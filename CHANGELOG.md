@@ -29,6 +29,16 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`list_application_due` returns a short page (#593).** It returns
+  `{items, nextCursor, total, omitted}`: 25 rows by default (`limit` up to
+  100, `cursor` for the next page), cut short to stay under 40K characters.
+  `waiting` rows are left out unless `includeWaiting` is set. An assessment
+  invite read from mail with no gig is linked to the one open application
+  its sender domain, company and role name (`matchedBy`); one linked to none
+  carries its `sender` and `subject`. An assessment whose deadline passed,
+  or with no deadline and older than
+  `applicationDue.assessmentExpireAfterDays` (default 14, zero keeps
+  them), is expired and left out unless `includeExpired` is set.
 - **`record_application` without a gig key files under the real board
   (#564).** It matches a stored gig by URL, then the one stored gig with
   the same company and role and no application yet, before creating one;

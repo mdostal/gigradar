@@ -359,10 +359,17 @@ describe("list_application_due", () => {
     }
     const { client, close } = await connectedClient();
     try {
-      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject([
-        { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
-        { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
-      ]);
+      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject({
+        items: [
+          { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
+          { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
+        ],
+        nextCursor: null, total: 2, omitted: { waiting: 0, expired: 0 },
+      });
+      const first = parseJsonResult(await client.callTool({ name: "list_application_due", arguments: { limit: 1 } })) as { items: unknown[]; nextCursor: string };
+      expect(first.items).toMatchObject([{ gigKey: "test:sooner" }]);
+      expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: { limit: 1, cursor: first.nextCursor } })))
+        .toMatchObject({ items: [{ gigKey: "test:later" }], nextCursor: null });
     } finally {
       await close();
     }

@@ -460,6 +460,7 @@ export const ApplicationDueConfigSchema = z.object({
   nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
   ghostAfterDays: z.number().int().min(0).max(3650).optional(),
   closeWhenPostingCloses: z.boolean().optional(),
+  assessmentExpireAfterDays: z.number().int().min(0).max(3650).optional(),
 });
 
 /** Mirrors `Config.dailyBrief` in src/lib/types.ts (PANT-1910). */
