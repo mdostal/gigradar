@@ -1,3 +1,4 @@
+import { activeLease } from "../../lib/store/stuck-work.js";
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../../lib/types.js";
@@ -234,6 +235,7 @@ export interface SubmitPolicyVerdict {
 }
 
 export interface CheckSubmitResult {
+  workTogether?: ReturnType<typeof activeLease>;
   companyCap?: ReturnType<typeof evaluateCompanyCap>;
   /** policy.allowed && fit.allowed: the agent may send it now. */
   allowed: boolean;
@@ -323,7 +325,9 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }
     key = resolved.key;
   }
-  return judgeSubmit(requireGig("check_submit", key!), config, check, reasons, dryRun, route);
+  const verdict = judgeSubmit(requireGig("check_submit", key!), config, check, reasons, dryRun, route);
+  const workTogether = activeLease(key!, new Date().toISOString());
+  return workTogether ? { ...verdict, workTogether } : verdict;
 }
 
 function priorRefusals(reasons: string[]): SubmitRefusal[] {

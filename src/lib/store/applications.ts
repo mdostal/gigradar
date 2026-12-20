@@ -1,3 +1,4 @@
+import { recordStuckSubmission } from "../apply/stuck.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
@@ -25,6 +26,7 @@ import {
 
 export interface ApplicationDetails {
   gigKey: string;
+  holder?: string;
   channel: string;
   resumeUsed: string | null;
   /** Identifier of the letter actually sent, false if explicitly skipped, or null if unknown. */
@@ -314,6 +316,7 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
+    recordStuckSubmission(details.gigKey, effectiveDate, details.channel, details.holder, db);
     const precision = !existing && !draft?.submitted_at && details.dateKnown !== false ? submitted.precision : "instant";
     // Over a row of unknown channel the sender's evidence is taken, and what it does not say is kept.
     db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision)
