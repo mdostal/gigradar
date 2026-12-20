@@ -1652,6 +1652,28 @@ three paths make one gig, not three.
   `/job/<slug>_<digits>` link. Links to paid services do not match that path
   and are never read as listings. A scan with zero cards throws, so a markup
   change shows up as a scan error, never as an empty result.
+- **Job pages** (`parseLaddersJobPage`, `mergeLaddersJobPages`, PANT-3143).
+  A card carries no description, so the scan reads each listing's job page
+  in the same session, at most `MAX_LADDERS_JOB_PAGES` (15) a scan
+  (`settings.descriptionDetails`). Each page is read once: `raw.ladders.page`
+  records that it was, and later scans carry its description, `applyUrl`
+  and `paywalled` forward from the stored gig.
+  - The description comes from the JobPosting JSON-LD, else the page's
+    description block, else the card's own text. A block in an offer
+    container, or a short upgrade teaser, does not count.
+    `raw.ladders.description` says which one was used (`page`, `card`) or
+    `title-only` when none was, the same case `assessGig()` reports as a
+    title-only assessment.
+  - The application link is the first Apply link whose target leaves
+    theladders.com, unwrapped from a Ladders redirect. It is stored as
+    `Gig.applyUrl`, so `applyTargetUrl()` applies at the employer's ATS.
+    A link whose label, target or container reads as an offer is skipped.
+  - A job URL that lands on an upgrade page (`/premium`, `/upgrade`,
+    `/pricing`, `/checkout`, ...), or a page with no description and no
+    application link whose headings sell an upgrade, is `upsell`. The gig
+    keeps its Ladders URL, is marked `paywalled`, and gets no `applyUrl`
+    from it, so `evaluateAutoFire()` refuses it unless an employer link is
+    known (PANT-1965).
 - **Alert emails** (`parseLaddersAlertEmail`). The Gmail digest source
   parses mail from `theladders.com` without the LLM. It handles new-match,
   "<Company> is hiring" and pay-band digests. A company-hiring email names

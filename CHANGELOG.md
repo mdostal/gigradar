@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Ladders gigs carry a description and the employer's apply link
+  (#542).** A Ladders scan reads each new listing's job page in the
+  signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
+  stores its description and the employer's own application link
+  (`applyUrl`, unwrapped from Ladders' redirect). A card's own description
+  is kept when the feed shows one. A listing with neither is marked
+  title-only (`raw.ladders.description`). A job URL that lands on a
+  paid-upgrade offer marks the gig `paywalled`; the offer is never stored
+  as the application route.
 - **Himalayas gigs carry the employer's own application link (#541).**
   An `applicationLink` off Himalayas (an ATS or the employer's careers
   page), or an ATS link in the description, becomes the gig's apply link,
