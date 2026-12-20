@@ -5,7 +5,7 @@
 // Why a queue: a platform stops accepting applications after some number a
 // day, so the work has to persist and be drained a day at a time, the
 // applications most worth sending first (a draft already written, then
-// highest pay). Why a result log: a run that dies mid-way must leave a
+// Why a result log: a run that dies mid-way must leave a
 // record of every posting it touched, so a restart repeats nothing.
 //
 // This file decides WHEN an item may be claimed and what a result does to
@@ -17,14 +17,12 @@ import {
   DEFAULT_APPLY_LEASE_MS,
   claimNextApplyItem,
   peekOrderedApplyItems,
-  type ClaimApplyItemInput,
   completeApplyItem,
   deferPlatform,
   finishApplyAttempt,
   getApplyAttempt,
   getApplyItem,
   getDb,
-  getGig,
   getPlatformHold,
   listApplyQueue,
   markApplyItemNeedsCheck,
@@ -47,18 +45,17 @@ import {
 } from "../store/index.js";
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
-import type { Config } from "../types.js";
 import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextUtcDayResetIso,
   resolvePlatformRateLimit,
-  scoreQueueCandidate,
   windowStartIso,
 } from "./pacing.js";
 
 import { listStuckApplications } from "./stuck.js";
-import { privatePayPriority } from "./pay.js";
+import { queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
+export { buildRankKey } from "./queue-ranking.js";
 
 export { DEFAULT_PLATFORM_RATE_LIMITS };
 
@@ -71,7 +68,6 @@ const DAY_MS = 86_400_000;
  */
 export const MAX_DUPLICATES_PER_CALL = 100;
 
-type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources" | "profile">>;
 
 function iso(value: string | undefined): string {
   return (value === undefined ? new Date() : new Date(value)).toISOString();
@@ -307,41 +303,6 @@ function openHit(platform: string, now: string, db: NonNullable<DbOption["db"]>)
   return listPlatformLimitObservations({ platform }, { db, now }).find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
 }
 
-type RankingOptions = DbOption & { now?: string; readOnly?: boolean };
-
-export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
-  const levels = config.apply?.priorityLevels ?? [];
-  const nowMs = Date.parse(iso(opts.now));
-  return (key, needsCheck, meta) => {
-    const gig = getGig(key, opts);
-    const index = levels.findIndex(level => level.id === gig?.priorityLevel);
-    return [
-      needsCheck ? 1 : 0,
-      gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
-      index < 0 ? 0 : levels.length - index,
-      scoreQueueCandidate({ ...meta, needsCheck }, gig, config, nowMs),
-    ];
-  };
-}
-
-function queueRanking(config: ApplyConfigSource, opts: RankingOptions): Pick<ClaimApplyItemInput, "rankKey" | "priority"> {
-  if (config.apply?.priorityLevels?.length) return { rankKey: buildRankKey(config, opts) };
-  // Without levels the composite score remains opt-in.
-  if (config.apply?.ranking !== undefined) {
-    const now = iso(opts.now);
-    return { priority: (key, needsCheck, meta) => scoreQueueCandidate({
-      payTop: meta?.payTop ?? null, hasDraft: meta?.hasDraft ?? false, createdAt: meta?.createdAt ?? now, needsCheck,
-    }, getGig(key, opts), config, Date.parse(now)) };
-  }
-  if (config.groups?.some(g => g.needs.engagementProfiles.some(p => p.privateFloor !== undefined))) {
-    return { priority: (key, needsCheck) => {
-      const gig = getGig(key, opts);
-      return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
-    } };
-  }
-  return {};
-}
-
 export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
@@ -465,6 +426,20 @@ export type NextApplyItemResult =
       duplicates: SkippedDuplicate[];
     };
 
+/** Recover abandoned work before a read-only peek can rule out an entire platform. */
+export function reconcileApplyQueue(config: ApplyConfigSource, { db, now }: Required<DbOption> & { now: string },
+  leaseMs = DEFAULT_APPLY_LEASE_MS) {
+  return withTransaction(db, () => {
+    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
+    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
+    markInterruptedAttempts(now, leaseMs, { db, detached: true });
+    reconcileSubmittedApplyItems(now, { db });
+    reconcileRecordedApplications(now, { db });
+    releaseStaleDuplicatePending(now, { db });
+    return recovered;
+  });
+}
+
 /**
  * The next item a lane should apply to on a platform, or why there is
  * none. In one transaction: takes back items whose lease expired (marking
@@ -501,12 +476,7 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
   const now = iso(input.now);
   const { platform, config } = input;
   return withTransaction(db, () => {
-    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
-    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
-    markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
-    reconcileSubmittedApplyItems(now, { db });
-    reconcileRecordedApplications(now, { db });
-    releaseStaleDuplicatePending(now, { db });
+    const recovered = reconcileApplyQueue(config, { db, now }, input.leaseMs);
 
     const limit = effectivePlatformLimit(platform, config, { db, now });
     const hold = getPlatformHold(platform, { db, now });

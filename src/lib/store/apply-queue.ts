@@ -1,3 +1,5 @@
+import { queueRanking, type ApplyConfigSource } from "../apply/queue-ranking.js";
+import { findDuplicateApplication } from "../apply/dedupe.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
@@ -275,7 +277,18 @@ export function peekOrderedApplyItems(input: ClaimApplyItemInput = {}, opts: DbO
   return orderedCandidates(input, opts.db ?? getDb(), iso(input.now), false);
 }
 
-function compareKeys(a: readonly number[], b: readonly number[]) {
+/** Preview the first non-duplicate using the same ranking as nextApplyItem. */
+export function peekNextApplyItem(input: { platform: string; config: ApplyConfigSource; now: string }, opts: DbOption = {}) {
+  const snapshot = { db: opts.db ?? getDb(), now: input.now, readOnly: true };
+  const { items } = peekOrderedApplyItems({ ...input, ...queueRanking(input.config, snapshot) }, snapshot);
+  for (const { item, rankKey } of items) {
+    const { gigKey, company, role, id: queueId } = item;
+    if (!findDuplicateApplication({ gigKey, company, role, queueId }, snapshot)) return { item, rankKey };
+  }
+  return null;
+}
+
+export function compareApplyRankKeys(a: readonly number[], b: readonly number[]) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return b[i]! - a[i]!;
   }
@@ -344,7 +357,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       ?? (input.priority ? [input.priority(gigKey, needsCheck, meta)] : []);
     items.push({ item, rankKey, levelId, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
   }
-  items.sort((a, b) => compareKeys(a.rankKey, b.rankKey));
+  items.sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey));
   return { items, skipped };
 }
 
