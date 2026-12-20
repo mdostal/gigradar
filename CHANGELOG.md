@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`record_application` without a gig key files under the real board
+  (#564).** It matches a stored gig by URL, then the one stored gig with
+  the same company and role and no application yet, before creating one;
+  a new gig takes the configured source its board or ATS URL's host maps
+  to, and `import` only when none does, so board counts, board health, the
+  platform chart and dedupe see it. The reply's `gigMatch` says which gig
+  it matched or created and why. `check_submit` resolves a URL the same
+  way.
 - **`list_accounts` and `update_account` answer short (#557).** By
   default `list_accounts` returns one row per account (id, platform,
   sign-in method, overall health), invalid entries and missing-account

@@ -2287,8 +2287,21 @@ cycle; if that reload fails the cycle is skipped.
   SQLite savepoint that is rolled back (`withRolledBackSavepoint()`). The
   answer has `key: null` and `assessment` (`full`, or `title-only` with no
   description), and no gig or `autofire_decisions` row is kept. A stored
-  gig's check still logs its decision. Only `record_application` and the
-  importers insert a gig for an applied URL (`gigForApplicationUrls()`).
+  gig's check still logs its decision. Only `record_application` inserts
+  a gig for an applied URL (`gigForApplicationUrls()`).
+- **Which gig an application without a gig key is filed under** (#564).
+  `gigForApplicationUrls()` and `resolveGigForApplicationUrls()` make the
+  same lookups: a stored gig one of the URLs names, else the one stored gig
+  with the same company and role (`sameCompanyRole()`) that has no
+  application yet (several, or only gigs already applied to, is no match).
+  A new gig goes under the configured source whose host the board URL (or
+  else the ATS URL) is on (`sourceForUrls()`,
+  `src/lib/sources/source-for-url.ts`: the source's allowed origins, its
+  platform's home, a config-driven source's `settings.url`), and under
+  `import` only when none is, so board counts, board health and the
+  platform chart see it. `record_application` returns `gigMatch`: the key,
+  `created`, `by` (`gigKey`, `url`, `company-role`, `new`), the source and
+  the reason.
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
