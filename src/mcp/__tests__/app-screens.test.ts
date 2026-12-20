@@ -21,7 +21,9 @@ class FakeApp {
   connect(): Promise<void> { return Promise.resolve(); }
   getHostContext(): null { return null; }
   updateModelContext(): Promise<void> { return Promise.resolve(); }
-  openLink(): Promise<void> { return Promise.resolve(); }
+  /** Every app.openLink request the view made. */
+  links: unknown[] = [];
+  openLink(req: unknown): Promise<void> { this.links.push(req); return Promise.resolve(); }
 }
 
 /** The view script exactly as appHtml() inlines it (the last <script>). */
@@ -293,7 +295,7 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(engagements.textContent).toContain("No engagements to show.");
   });
 
-  it("Today has an empty stuck-band slot above the Needs-you list", () => {
+  it("Today with no stuck applications has an empty stuck-band slot above the Needs-you list", () => {
     const root = render("now-today", TODAY).root();
     const slot = root.querySelector("[data-slot='stuck-band']");
     expect(slot).not.toBeNull();
@@ -436,5 +438,102 @@ describe("Ignore reason strip", () => {
     expect(m.app.calls).toEqual([
       { name: "bulk_update_gig_status", arguments: { keys: ["boarda:1", "boardb:2"], status: "ignored", reason: "Other: duplicate postings" } },
     ]);
+  });
+});
+
+// PANT-3098: Today's compact stuck band (UI spec §1e).
+describe("Today stuck band", () => {
+  function stuckItem(n: number, over: Record<string, unknown> = {}) {
+    return {
+      issueId: `stuck:board-a:${n}:${NOON}`, kind: "stuck-application", gigKey: `board-a:${n}`, state: "stuck",
+      reason: "captcha", applyPlatform: "ats-a", foundOn: "board-a", ageMs: 41 * 60_000,
+      role: `Role ${n}`, company: `Company ${n}`, gigFound: true, ...over,
+    };
+  }
+  function stuckIssue(n: number) {
+    return {
+      id: `stuck:board-a:${n}:${NOON}`, severity: "error", source: "apply", title: "Application stuck", message: "Stuck.",
+      context: { kind: "stuck-application", gigKey: `board-a:${n}`, episodeStartedAt: NOON }, raisedAt: NOON, resolvedAt: null,
+    };
+  }
+  const FOUR = [1, 2, 3, 4].map((n) => stuckItem(n));
+  const withStuck = (items: unknown[], extra: Record<string, unknown> = {}) =>
+    ({ ...TODAY, stuckCount: items.length, stuck: { count: items.length, items }, ...extra });
+  function band(root: HTMLElement): HTMLElement | null {
+    return root.querySelector("[data-slot='stuck-band'] .stuck-band") as unknown as HTMLElement | null;
+  }
+  function rows(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll("[data-slot='stuck-band'] .sc-row")] as unknown as HTMLElement[];
+  }
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("shows the red 'N Stuck' header, three rows, then 'All N in the list', which expands in place", () => {
+    const m = render("now-today", withStuck(FOUR));
+    const b = band(m.root())!;
+    expect(b).not.toBeNull();
+    const head = b.querySelector(".stuck-band-head .st")!;
+    expect(head.getAttribute("data-status")).toBe("stuck");
+    expect(head.className).toContain("st-red");
+    expect(head.textContent).toMatch(/ 4 Stuck$/);
+    expect(rows(m.root()).map((r) => r.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3"]);
+    const more = b.querySelector("[data-action='stuck-all']") as unknown as HTMLButtonElement;
+    expect(more.textContent).toBe("All 4 in the list");
+    more.click();
+    expect(rows(m.root())).toHaveLength(4);
+    expect(m.root().querySelector("[data-action='stuck-all']")).toBeNull();
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("each row has one button, Open gig, and no third-party text", () => {
+    const root = render("now-today", withStuck([stuckItem(1, { evidence: { platform: "ats-a", text: "Page says hi" } })])).root();
+    const [row] = rows(root);
+    expect([...row!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open gig"]);
+    expect(row!.textContent).toContain("Role 1, Company 1");
+    expect(row!.textContent).toContain("41m");
+    expect(row!.textContent).not.toContain("Page says hi");
+    expect(row!.querySelector(".quoted")).toBeNull();
+  });
+
+  it("Open gig switches to Gig detail in place through read-only open_gig, with no write tool and no openLink", async () => {
+    const m = render("now-today", withStuck(FOUR));
+    (rows(m.root())[1]!.querySelector("[data-action='open-gig']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_gig", arguments: { key: "board-a:2" } }]);
+    expect(m.app.links).toEqual([]);
+    expect(m.root().textContent).toContain("Opening gig");
+    expect(m.root().querySelector("[data-slot='stuck-band']")).toBeNull();
+  });
+
+  it("a stuck item whose gig is gone shows its key and 'Gig not found', with no button", () => {
+    const root = render("now-today", withStuck([stuckItem(9, { role: "board-a:9", company: "Gig not found", gigFound: false })])).root();
+    const [row] = rows(root);
+    expect(row!.textContent).toContain("board-a:9, Gig not found");
+    expect(row!.querySelector("button")).toBeNull();
+  });
+
+  it("an empty stuck list draws no band", () => {
+    const root = render("now-today", withStuck([])).root();
+    expect(root.querySelector("[data-slot='stuck-band']")?.childNodes.length).toBe(0);
+  });
+
+  it("no stuck item appears both in the band and in the Needs-you list", () => {
+    const payload = withStuck(FOUR, { openIssues: [...TODAY.openIssues, stuckIssue(1), stuckIssue(2)] });
+    const root = render("now-today", payload).root();
+    (root.querySelector("[data-action='stuck-all']") as unknown as HTMLButtonElement).click();
+    const bandKeys = new Set(rows(root).map((r) => r.getAttribute("data-gig")));
+    const needsYou = [...root.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Needs you")!;
+    const listed = [...needsYou.querySelectorAll("tbody tr")].map((tr) => tr.textContent ?? "");
+    expect(listed).toHaveLength(TODAY.openIssues.length);
+    const twice = [...bandKeys].filter((k) => listed.some((t) => t.includes("Application stuck") || t.includes(k!)));
+    expect(twice).toEqual([]);
+  });
+
+  it("today.js calls no write tool and never app.openLink", () => {
+    const src = viewScript("now-today").split("// ---- ui/screens/today.js ----")[1]!.split("// ---- ui/")[0]!;
+    expect(src).not.toMatch(/openLink|openExternal|window\.open|location\./);
+    const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]);
+    expect(tools).toEqual([]);
   });
 });

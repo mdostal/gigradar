@@ -17,6 +17,7 @@ import {
   resolveIssueAction,
   retrySourceAction,
 } from "./actions";
+import { OpenInT3Link } from "../open-in-t3-link";
 
 const SEVERITY_BADGE_CLASS: Record<StoredIssue["severity"], string> = {
   warning: "bg-theme-warn-bg text-theme-warn-fg ring-1 ring-inset ring-theme-warn-border",
@@ -143,6 +144,17 @@ function IssueGroup({
 function formatDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
+/**
+ * A derived stuck-application issue (lib/apply/stuck.ts) and its gig key.
+ * These get the Open in T3 prompt link and never a host-browser action:
+ * "Open browser to help clear it" opens a browser on the host (PANT-3098).
+ */
+function stuckGigKey(issue: StoredIssue): string | null {
+  if (issue.context?.kind !== "stuck-application") return null;
+  const gigKey = issue.context.gigKey;
+  return typeof gigKey === "string" && gigKey.length > 0 ? gigKey : null;
 }
 
 /** `issue.context` is `Record<string, unknown> | null` — narrow the two fields raiseIssue() sets for this issue title (scheduler/index.ts) before trusting them as strings. */
@@ -556,8 +568,10 @@ function IssueRow({
     });
   }
 
-  const verification = resolvable ? verificationContext(issue) : null;
-  const sourceDownId = resolvable ? issueSourceId(issue) : null;
+  const stuck = issue.context?.kind === "stuck-application";
+  const stuckGig = stuckGigKey(issue);
+  const verification = resolvable && !stuck ? verificationContext(issue) : null;
+  const sourceDownId = resolvable && !stuck ? issueSourceId(issue) : null;
 
   return (
     <div className="rounded-md border border-theme-surface-border p-3">
@@ -595,7 +609,13 @@ function IssueRow({
           target={{ kind: "source", ...verification }}
         />
       )}
-      {resolvable && isApplyVerification(issue) && (
+      {resolvable && stuckGig && (
+        <div className="mt-3 flex items-center gap-2 text-xs text-theme-text-dim">
+          <span>Work on it in T3:</span>
+          <OpenInT3Link kind="gig" itemKey={stuckGig} label={`stuck application ${stuckGig}`} />
+        </div>
+      )}
+      {resolvable && !stuck && isApplyVerification(issue) && (
         <VerificationCopilot issueId={issue.id} target={{ kind: "apply" }} />
       )}
       {sourceDownId && captureEligibleSourceIds.has(sourceDownId) && (
