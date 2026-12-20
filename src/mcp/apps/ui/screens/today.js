@@ -129,7 +129,7 @@ function stuckAction(id, item) {
     });
   }
   if (id === "abandon") {
-    state.abandon = { issueId: item.issueId, reason: "", note: "", ignore: false };
+    state.abandon = { issueId: item.issueId, reason: item.declineAssessment ? "Assessment not worth it" : "", note: "", ignore: false };
     return render();
   }
   if (id === "undo") return saveWork(item, { state: "stuck", reason: "undo" });
@@ -141,7 +141,7 @@ function abandonStrip(item, extra) {
   var reasons = ["Assessment not worth it", "Role closed", "Can't get past sign-in", "Not a fit after all", "Other…"].concat(extra || []);
   return h("div", { class: "card" },
     h("div", { class: "row-actions" }, reasons.map(function (reason) {
-      return h("button", { type: "button", class: "btn", "aria-pressed": String(a.reason === reason),
+      return h("button", { type: "button", class: a.reason === reason ? "btn btn-primary" : "btn", "aria-pressed": String(a.reason === reason),
         onclick: function () { a.reason = reason; render(); } }, reason);
     })),
     h("input", { placeholder: "Optional note", "aria-label": "Note", value: a.note, oninput: function (e) { a.note = e.target.value; } }),

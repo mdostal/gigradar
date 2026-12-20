@@ -2,8 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { recallAnswers } from "../../lib/apply/answer-memory.js";
 import { changeWork } from "../../lib/apply/stuck.js";
-import { extractAssessment } from "../../lib/assessments/briefing.js";
-import { assessmentVerdict } from "../../lib/assessments/policy.js";
+import { stuckAssessment } from "../../lib/apply/stuck-assessment.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { getDb, getDraft, getGig, withTransaction } from "../../lib/store/index.js";
 import { blockerReport } from "../../lib/store/stuck-work.js";
@@ -29,8 +28,9 @@ export function resumeStuck({ gigKey, episodeId, holder }: { gigKey: string; epi
     const { item, work } = changeWork(gigKey, episodeId, { via: "resume", state: "reopened", holder }, config);
     const draft = getDraft(gigKey);
     const detail = String(blockerReport(item)?.detail ?? "").slice(0, 500);
-    const answers = Object.entries(draft?.content.answers ?? {});
-    const prefill = recallAnswers().filter(a => !/password|passcode|token|secret|one.time|session|captcha|2fa/i.test(a.topic + " " + a.question));
+    const sensitive = /password|passcode|token|secret|one.time|session|captcha|2fa|verification code/i;
+    const answers = Object.entries(draft?.content.answers ?? {}).filter(([question]) => !sensitive.test(question));
+    const prefill = recallAnswers().filter(a => !sensitive.test(a.topic + " " + a.question));
     return {
       gigKey, episodeId,
       gig: { applyUrl: navigationUrl(gig.applyUrl ?? gig.url), platformId: item.platformId },
@@ -39,10 +39,7 @@ export function resumeStuck({ gigKey, episodeId, holder }: { gigKey: string; epi
       blocker: { reason: item.reason, since: item.since },
       tabUrl: navigationUrl(work.tab_url),
       prefill: prefill.map(({ topic, answer }) => ({ topic, answer })),
-      ...(item.reason === "assessment" ? { assessmentVerdict: assessmentVerdict(
-        extractAssessment(detail) ?? extractAssessment("Assessment required")!,
-        config.assessmentPolicy, gig, { observedAt: item.since, timezone: config.profile?.timezone },
-      ) } : {}),
+      ...(item.reason === "assessment" ? { assessmentVerdict: stuckAssessment(item, gig, config) } : {}),
       thirdPartyText: [
         { source: "title", text: gig.title }, { source: "company", text: gig.company },
         { source: "page", text: detail },

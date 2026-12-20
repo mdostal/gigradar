@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { changeWork, listStuckApplications, sweepStuck } from "../../lib/apply/stuck.js";
 import { reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { saveConfig } from "../../lib/config/save.js";
-import { claimNextApplyItem, getDb, recordApplication, recordScan } from "../../lib/store/index.js";
+import { claimNextApplyItem, getDb, recordApplication, recordScan, saveDraft } from "../../lib/store/index.js";
 import { callTool, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn() }));
@@ -94,6 +94,7 @@ it.each([true,false])("records another lane, resumed=%s", resumed => {
 });
 
 it("scripted MCP handoff isolates text, skips claims, advises and records the holder", async () => {
+  saveDraft(gigKey, { coverText: "Hello", answers: { Password: "SENTINEL" } });
   const args = { gigKey, episodeId, holder };
   const check = async () => parseJsonResult(await callTool("check_submit", { key: gigKey, route: "browser" })) as { allowed: boolean };
   const before = await check();

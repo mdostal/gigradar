@@ -1,3 +1,5 @@
+import { stuckAssessment } from "../../lib/apply/stuck-assessment.js";
+import type { StuckItem } from "../../lib/apply/stuck.js";
 import { getDb } from "../../lib/store/db.js";
 import { workFor, type WorkState } from "../../lib/store/stuck-work.js";
 import type { Config } from "../../lib/types.js";
@@ -267,6 +269,7 @@ export interface TodayStuckItem {
   state: WorkState;
   episodeId: string;
   blockerReason: string;
+  declineAssessment?: boolean;
   action: string;
   reason: string;
   applyPlatform: string | null;
@@ -311,6 +314,9 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
         issueId: issue.id,
         kind: "stuck-application",
         gigKey,
+        ...(reason === "assessment" && gig ? {
+          declineAssessment: stuckAssessment(c as unknown as StuckItem, gig, config).verdict === "decline",
+        } : {}),
         state, action, episodeId: String(c.episodeStartedAt), blockerReason: reason,
         reason: STUCK_REASON_FOR[reason] ?? reason,
         applyPlatform: typeof c.platformId === "string" ? c.platformId : null,
