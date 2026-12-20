@@ -16,6 +16,8 @@
 import {
   DEFAULT_APPLY_LEASE_MS,
   claimNextApplyItem,
+  peekOrderedApplyItems,
+  type ClaimApplyItemInput,
   completeApplyItem,
   deferPlatform,
   finishApplyAttempt,
@@ -55,6 +57,7 @@ import {
   windowStartIso,
 } from "./pacing.js";
 
+import { listStuckApplications } from "./stuck.js";
 import { privatePayPriority } from "./pay.js";
 
 export { DEFAULT_PLATFORM_RATE_LIMITS };
@@ -152,7 +155,7 @@ function malformedObservation(o: PlatformLimitObservation, db: NonNullable<DbOpt
 export function effectivePlatformLimit(
   platform: string,
   config: ApplyConfigSource,
-  opts: DbOption & { now?: string } = {},
+  opts: DbOption & { now?: string; readOnly?: boolean } = {},
 ): EffectivePlatformLimit | null {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
@@ -164,7 +167,7 @@ export function effectivePlatformLimit(
     for (const o of observations) {
       if (o.window !== window) continue;
       if (o.value !== null) return o;
-      if (o.kind === "discovered") malformedObservation(o, db, now);
+      if (!opts.readOnly && o.kind === "discovered") malformedObservation(o, db, now);
     }
     return undefined;
   };
@@ -246,6 +249,10 @@ export function platformDayWindow(now: string, limit: Pick<EffectivePlatformLimi
 export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string } = {}): number | null {
   const now = iso(opts.now);
   const limit = effectivePlatformLimit(platform, config, { ...opts, now });
+  return remainingForLimit(platform, limit, now, opts);
+}
+
+function remainingForLimit(platform: string, limit: EffectivePlatformLimit | null, now: string, opts: DbOption) {
   if (!limit) return null;
   if (limit.closedUntil) return 0;
   const left: number[] = [];
@@ -298,6 +305,100 @@ export function closePlatformUntilReset(
 /** The newest valid hit on the platform whose reset is still ahead, if any. */
 function openHit(platform: string, now: string, db: NonNullable<DbOption["db"]>): PlatformLimitObservation | undefined {
   return listPlatformLimitObservations({ platform }, { db, now }).find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
+}
+
+type RankingOptions = DbOption & { now?: string; readOnly?: boolean };
+
+export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
+  const levels = config.apply?.priorityLevels ?? [];
+  const nowMs = Date.parse(iso(opts.now));
+  return (key, needsCheck, meta) => {
+    const gig = getGig(key, opts);
+    const index = levels.findIndex(level => level.id === gig?.priorityLevel);
+    return [
+      needsCheck ? 1 : 0,
+      gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
+      index < 0 ? 0 : levels.length - index,
+      scoreQueueCandidate({ ...meta, needsCheck }, gig, config, nowMs),
+    ];
+  };
+}
+
+function queueRanking(config: ApplyConfigSource, opts: RankingOptions): Pick<ClaimApplyItemInput, "rankKey" | "priority"> {
+  if (config.apply?.priorityLevels?.length) return { rankKey: buildRankKey(config, opts) };
+  // Without levels the composite score remains opt-in.
+  if (config.apply?.ranking !== undefined) {
+    const now = iso(opts.now);
+    return { priority: (key, needsCheck, meta) => scoreQueueCandidate({
+      payTop: meta?.payTop ?? null, hasDraft: meta?.hasDraft ?? false, createdAt: meta?.createdAt ?? now, needsCheck,
+    }, getGig(key, opts), config, Date.parse(now)) };
+  }
+  if (config.groups?.some(g => g.needs.engagementProfiles.some(p => p.privateFloor !== undefined))) {
+    return { priority: (key, needsCheck) => {
+      const gig = getGig(key, opts);
+      return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
+    } };
+  }
+  return {};
+}
+
+export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const snapshot = { db, now, readOnly: true };
+  const queue = listApplyQueue({ platform: input.platform }, { db });
+  const platforms = new Set(input.platform ? [input.platform] : queue.map(q => q.platform));
+  const budgets = Array.from(platforms, platform => {
+    const limit = effectivePlatformLimit(platform, config, snapshot);
+    const left = remainingForLimit(platform, limit, now, snapshot);
+    const running = queue.filter(q => q.platform === platform && q.state === "running").length;
+    const holdUntil = [getPlatformHold(platform, snapshot), limit?.closedUntil].filter(Boolean).sort().at(-1) ?? null;
+    return { platform, remaining: left === null ? null : Math.max(0, left - running),
+      cap: limit?.effectivePerDay ?? null, holdUntil };
+  });
+  const byPlatform = new Map(budgets.map(b => [b.platform, b]));
+  const { items: candidates, skipped } = peekOrderedApplyItems({
+    config, now, platform: input.platform, ...queueRanking(config, snapshot),
+    skipReason(item, counted) {
+      const budget = byPlatform.get(item.platform)!;
+      if (budget.holdUntil) return "platform hold";
+      if (budget.remaining === 0 && (!counted || budget.cap === 0)) return "platform cap reached";
+      return null;
+    },
+  }, { db });
+
+  // Simulate the in-flight counts of successive claims without reserving any slots.
+  const taken = new Map<string, number>();
+  const employers = new Map<string, number>();
+  const selected = new Set<string>();
+  const items = [];
+  for (const { item, levelId, rankKey, countedCheck, companyKey, remaining } of candidates) {
+    const { gigKey, platform, role: title, company, url } = item;
+    const used = taken.get(platform) ?? 0;
+    const slots = employers.get(companyKey) ?? 0;
+    const left = byPlatform.get(platform)!.remaining;
+    const reason = left !== null && used >= left && !countedCheck ? "platform cap reached"
+      : remaining !== null && slots >= remaining ? "company cap reached"
+      : selected.has(gigKey) || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
+        ? "duplicate application" : null;
+    if (reason) {
+      skipped.push({ gigKey, reason });
+      continue;
+    }
+    const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
+    items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey });
+    selected.add(gigKey);
+    taken.set(platform, used + 1);
+    employers.set(companyKey, slots + 1);
+    if (items.length >= (input.limit ?? 20)) break;
+  }
+  const reported = new Set([...selected, ...skipped.map(s => s.gigKey)]);
+  for (const stuck of listStuckApplications(now, config, { db })) {
+    if ((!input.platform || input.platform === stuck.platformId) && !reported.has(stuck.gigKey)) {
+      skipped.push({ gigKey: stuck.gigKey, reason: stuck.reason });
+    }
+  }
+  return { items, budgets, skipped, target: null };
 }
 
 export interface NextApplyItemInput {
@@ -470,38 +571,11 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
       }
     }
 
-    const hasPrivateFloor = Boolean(
-      config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined)),
-    );
-    // The composite score is opt-in through `apply.ranking`. Without it the
-    // order is dev's: the private pay floor when one is set, else DRAIN_ORDER.
-    const useCompositeRanking = config.apply?.ranking !== undefined;
-    const nowMs = Date.parse(now);
-    const priority = useCompositeRanking
-      ? (gigKey: string, needsCheck: boolean, meta?: { payTop: number | null; hasDraft: boolean; createdAt: string }) => {
-          const gig = getGig(gigKey, { db });
-          return scoreQueueCandidate(
-            {
-              payTop: meta?.payTop ?? null,
-              hasDraft: meta?.hasDraft ?? false,
-              createdAt: meta?.createdAt ?? now,
-              needsCheck,
-            },
-            gig,
-            config,
-            nowMs,
-          );
-        }
-      : hasPrivateFloor
-        ? (gigKey: string, needsCheck: boolean) => {
-            const gig = getGig(gigKey, { db });
-            return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
-          }
-        : undefined;
+    const ranking = queueRanking(config, { db, now });
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.
-      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, priority }, { db });
+      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, ...ranking }, { db });
       if (!item) break;
       const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
       if (!duplicateOf) return { item, reason: null, recovered, duplicates };

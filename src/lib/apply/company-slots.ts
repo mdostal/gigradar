@@ -94,7 +94,7 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000;
  */
 function scoreRoles(rows: SlotCandidateRow[], opts: DbOption) {
   const pays = new Map(rows.map((row) => {
-    const gig = getGig(row.key, opts);
+    const gig = getGig(row.key, { ...opts, readOnly: true });
     return [row.key, gig ? effectiveAnnualPostedPay(gig) : null] as const;
   }));
   const topPay = Math.max(0, ...[...pays.values()].map((pay) => pay ?? 0));
