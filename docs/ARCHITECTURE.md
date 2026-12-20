@@ -1958,6 +1958,23 @@ sign-in. The search text and filters in the URL are kept. At most 1000
 openings are read; a page that fails after others were read throws a
 `PartialSourceFetchError`. `customAuth: "browser-session"` opts out.
 
+**A Workday site by tenant and site id (#563).** `kind: "workday"` routes a
+source entry to `workdaySourceFor()` (`src/lib/sources/workday-source.ts`);
+no tenant is named in core. Settings (checked by the config schema,
+`src/lib/sources/workday-settings.ts`): `host` (`<tenant>.wdN.myworkdayjobs.com`,
+or `wdN.myworkdaysite.com` with `tenant`), `site`, and optionally
+`searchText` and `appliedFacets`. The scan reads the same JSON endpoint.
+A 401/403/429, or a web page in place of the list, throws a
+`VerificationChallengeError`: the runner reports it with the list page and
+the `import_source_snapshot` call, and `source_runs` records
+`headless-blocked`, never an empty board. The source's page extractor reads
+the list page's `a[data-automation-id="jobTitle"]` rows (with `locations`,
+`postedOn`, `remoteType` and `time`; these names were written against a
+hand-made fixture, not checked on a live page) in a signed-in browser or
+from saved HTML, and also accepts the endpoint's own rows (`{ jobPostings }`)
+read by the signed-in page. `settings.browserPreferred` with a `cdpUrl`
+reads the list page in that browser first.
+
 The biggest fix to this repo's core/user-layer boundary rule since it was
 written: an owner can point gigradar at **any** job site — Monster, a niche
 board, gun.io, anything — purely through `config.json`, with `kind:
