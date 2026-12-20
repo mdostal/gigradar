@@ -19,8 +19,15 @@ useIsolatedGigradarHome();
 
 const DESCRIPTION = "Fractional contract role, 20 hours a week, fully remote. Lead the data platform and analytics team.";
 
-function setup() {
-  const doc = validConfigDoc();
+interface LedgerRow { gigKey: string; status: string; recorded: boolean }
+
+/** import_applications goes through the ledger reconcile (#537): its rows, each missing one recorded. */
+async function importRows(applications: Record<string, unknown>[]): Promise<LedgerRow[]> {
+  return (parseJsonResult(await callTool("import_applications", { applications })) as { rows: LedgerRow[] }).rows;
+}
+
+function setup(extra: Record<string, unknown> = {}) {
+  const doc = validConfigDoc(extra);
   const groups = doc.groups as Record<string, unknown>[];
   groups[0]!.roleArea = { coreTitles: ["Head of Data"], keywords: [], redKeywords: ["Sales"] };
   saveConfig(doc);
@@ -39,14 +46,14 @@ function unassessed(gig: StoredGig): boolean {
 describe("new gigs from imports are assessed", () => {
   it("import_applications stores assessGig's tier, band and score for a listing with a description", async () => {
     setup();
-    const [row] = parseJsonResult(await callTool("import_applications", { applications: [{
+    const [row] = await importRows([{
       url: "https://jobs.example.com/listing/head-of-data-4711",
       title: "Head of Data",
       company: "Southwind Labs",
       description: DESCRIPTION,
       channel: "manual",
-    }] })) as { gigKey: string; gigCreated: boolean }[];
-    expect(row).toMatchObject({ gigCreated: true });
+    }]);
+    expect(row).toMatchObject({ status: "missing", recorded: true });
     const gig = getGig(row!.gigKey)!;
     const a = expected(gig);
     expect(gig).toMatchObject({ tier: a.tier, matchBand: a.band, matchScore: a.score, assessment: "full" });
@@ -57,11 +64,11 @@ describe("new gigs from imports are assessed", () => {
 
   it("labels a title-only import, with the reason visible through explain_gate", async () => {
     setup();
-    const [row] = parseJsonResult(await callTool("import_applications", { applications: [{
+    const [row] = await importRows([{
       url: "https://jobs.example.com/listing/sales-lead-4712",
       title: "Sales Lead",
       channel: "manual",
-    }] })) as { gigKey: string }[];
+    }]);
     const gig = getGig(row!.gigKey)!;
     expect(gig).toMatchObject({ tier: "red", assessment: "title-only" });
     expect(unassessed(gig)).toBe(false);
@@ -98,10 +105,37 @@ describe("new gigs from imports are assessed", () => {
     expect(unassessed(gig)).toBe(false);
   });
 
+  it("record_application stores an assessed tier on a new gig filed under a configured board source", async () => {
+    setup({ sources: [{ id: "ladders", enabled: true }] });
+    const recorded = parseJsonResult(await callTool("record_application", {
+      boardUrl: "https://www.theladders.com/job/head-of-data-southwind_81239999",
+      title: "Head of Data",
+      company: "Southwind Labs",
+      channel: "ladders",
+      resumeUsed: null,
+      answersUsed: null,
+      confirmation: null,
+    })) as { gigKey: string; gigMatch: { created: boolean; by: string; sourceId: string } };
+    expect(recorded.gigMatch).toMatchObject({ created: true, by: "new", sourceId: "ladders" });
+    const gig = getGig(recorded.gigKey)!;
+    const a = expected(gig);
+    expect(gig).toMatchObject({ sourceId: "ladders", tier: "green", matchBand: a.band, matchScore: a.score, assessment: "title-only" });
+    expect(unassessed(gig)).toBe(false);
+  });
+
+  it("import_applications' dry run records nothing, so assesses no gig", async () => {
+    setup();
+    const url = "https://jobs.example.com/listing/head-of-data-4715";
+    const rows = (parseJsonResult(await callTool("import_applications", { dryRun: true, applications: [{ url, title: "Head of Data", channel: "manual" }] })) as { rows: LedgerRow[] }).rows;
+    expect(rows).toMatchObject([{ status: "missing", recorded: false, gigKey: null }]);
+    const [row] = await importRows([{ url, title: "Head of Data", channel: "manual" }]);
+    expect(getGig(row!.gigKey)).toMatchObject({ tier: "green", assessment: "title-only" });
+  });
+
   it("does not re-assess a gig that already exists", async () => {
     setup();
     const url = "https://jobs.example.com/listing/head-of-data-4713";
-    const [first] = parseJsonResult(await callTool("import_applications", { applications: [{ url, title: "Head of Data", channel: "manual" }] })) as { gigKey: string }[];
+    const [first] = await importRows([{ url, title: "Head of Data", channel: "manual" }]);
     const doc = validConfigDoc();
     (doc.groups as Record<string, unknown>[])[0]!.roleArea = { coreTitles: [], keywords: [], redKeywords: ["Head"] };
     saveConfig(doc);
@@ -110,9 +144,9 @@ describe("new gigs from imports are assessed", () => {
   });
 
   it("still records with no saved config, leaving the gig unassessed", async () => {
-    const [row] = parseJsonResult(await callTool("import_applications", { applications: [{
+    const [row] = await importRows([{
       url: "https://jobs.example.com/listing/head-of-data-4714", title: "Head of Data", channel: "manual",
-    }] })) as { gigKey: string; recorded: boolean }[];
+    }]);
     expect(row).toMatchObject({ recorded: true });
     expect(getGig(row!.gigKey)?.assessment).toBeUndefined();
   });
