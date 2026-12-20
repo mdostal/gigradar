@@ -148,6 +148,9 @@ CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterpart
 `;
 
 export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS daily_report_snapshots (
+  day TEXT PRIMARY KEY, generated_at TEXT NOT NULL, model_version INTEGER NOT NULL, model_json TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
   local_day TEXT PRIMARY KEY
 );
