@@ -249,14 +249,14 @@ export interface CompanySlotGate {
  * spends nothing; claiming and firing do).
  */
 export function checkCompanySlot(gigKey: string, company: string | null | undefined, config: ConfigSource,
-  opts: Options & { plans?: Map<string, CompanySlotPlan>; allowHoldback?: boolean } = {}): CompanySlotGate {
+  opts: Options & { plans?: Map<string, CompanySlotPlan>; dryRun?: boolean; allowHoldback?: boolean } = {}): CompanySlotGate {
   const companyKey = canonicalCompanyKey(company);
   const open = { allowed: true, companyKey, slotState: null, holdbackUntil: null, reason: null };
   if (!companyKey || !companySlotSettings(config).enabled) return open;
   const now = new Date(opts.now ?? Date.now()).toISOString();
   let slotPlan = opts.plans?.get(companyKey);
   if (!slotPlan) {
-    slotPlan = planCompanySlots(companyKey, config, { db: opts.db, now });
+    slotPlan = planCompanySlots(companyKey, config, { db: opts.db, now, dryRun: opts.dryRun });
     opts.plans?.set(companyKey, slotPlan);
   }
   if (!slotPlan.budgeted) return open;
