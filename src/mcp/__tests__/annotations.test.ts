@@ -51,6 +51,7 @@ const EXPECTED = {
   update_gig_status: WRITE_IDEMPOTENT,
   bulk_update_gig_status: WRITE_IDEMPOTENT,
   resolve_comp_anomaly: WRITE_IDEMPOTENT,
+  set_priority_level: WRITE_IDEMPOTENT,
   confirm_rank_bucket: WRITE_IDEMPOTENT,
   resolve_issue: WRITE_IDEMPOTENT,
   engage_kill_switch: WRITE_IDEMPOTENT,

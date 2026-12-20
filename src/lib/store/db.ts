@@ -139,6 +139,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "comp_anomaly", "TEXT");
   ensureColumn(db, "gigs", "matched_rank_buckets", "TEXT");
   ensureColumn(db, "gigs", "rank_bucket", "TEXT");
+  ensureColumn(db, "gigs", "priority_level", "TEXT");
+  ensureColumn(db, "gigs", "priority_reasons", "TEXT");
   // new-domain-group-live-verification story: same additive, nullable-
   // column pattern as matched_group_bands above -- see types.ts's
   // Gig.matchedGroupProfileIds doc comment for the real bug this closes

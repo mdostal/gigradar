@@ -162,6 +162,8 @@ CREATE TABLE IF NOT EXISTS gigs (
   rate_min          REAL,
   rate_max          REAL,
   comp_anomaly      TEXT,
+  priority_level    TEXT,
+  priority_reasons  TEXT,
   rate_unit         TEXT,               -- 'hour' | 'month' | 'year'
   weekly_hours      REAL,
   remote            INTEGER,            -- 0/1, nullable (unknown != false)
@@ -1255,6 +1257,72 @@ CREATE TABLE IF NOT EXISTS funnel_cursors (
   cursor TEXT NOT NULL
 ) STRICT;
 
+-- Unified inbox (PANT-3193, #601): email and every portal's threads in one
+-- queue. A platform thread is keyed by (source, account_id,
+-- external_thread_id) and a message by that plus external_message_id, so
+-- re-reading a portal is idempotent. \`triage\` is the owner's and survives
+-- re-sweeps; a 'done' thread reopens only when a newer inbound message
+-- arrives. An email thread that is a portal's notification points at that
+-- thread through \`notification_of\` and is not listed on its own.
+-- No column ever holds a cookie, a token or a storageState value
+-- (store/unified-inbox.ts scrubs links and text before writing).
+CREATE TABLE IF NOT EXISTS unified_inbox_threads (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  external_thread_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  subject TEXT,
+  category TEXT NOT NULL CHECK (category IN ('direct-message', 'project-invite', 'interview-scheduling', 'status-update', 'board-listing', 'fyi')),
+  urgency TEXT NOT NULL CHECK (urgency IN ('high', 'normal', 'low')),
+  unread INTEGER NOT NULL DEFAULT 0,
+  triage TEXT NOT NULL CHECK (triage IN ('needs-action', 'waiting', 'snoozed', 'done')),
+  snoozed_until TEXT,
+  triaged_at TEXT,
+  deep_link TEXT NOT NULL,
+  last_message_at TEXT NOT NULL,
+  last_inbound_at TEXT,
+  gig_key TEXT,
+  application_id TEXT,
+  person_id TEXT,
+  notification_of INTEGER REFERENCES unified_inbox_threads(id) ON DELETE SET NULL,
+  notification_match TEXT,
+  first_seen_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (source, account_id, external_thread_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_unified_inbox_queue ON unified_inbox_threads(triage, last_message_at);
+CREATE INDEX IF NOT EXISTS idx_unified_inbox_notification ON unified_inbox_threads(notification_of);
+
+-- \`link_paths\`: JSON list of origin + path of the links an email carried
+-- (query strings and fragments dropped), read by the notification dedupe.
+CREATE TABLE IF NOT EXISTS unified_inbox_messages (
+  thread_id INTEGER NOT NULL REFERENCES unified_inbox_threads(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  external_thread_id TEXT NOT NULL,
+  external_message_id TEXT NOT NULL,
+  sender TEXT NOT NULL,
+  sent_at TEXT NOT NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('inbound', 'outbound')),
+  excerpt TEXT,
+  deep_link TEXT,
+  link_paths TEXT,
+  PRIMARY KEY (source, account_id, external_thread_id, external_message_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_unified_inbox_messages_thread ON unified_inbox_messages(thread_id, sent_at);
+
+-- Where the next read of a platform's inbox resumes, and whether the last
+-- read was still signed in. \`cursor\` is the adapter's opaque paging
+-- position, never a token (the store refuses one that looks like a secret).
+CREATE TABLE IF NOT EXISTS platform_inbox_cursors (
+  platform_id TEXT NOT NULL,
+  account_id TEXT NOT NULL,
+  cursor TEXT,
+  auth_state TEXT NOT NULL CHECK (auth_state IN ('ok', 'expired', 'challenge')),
+  swept_at TEXT NOT NULL,
+  PRIMARY KEY (platform_id, account_id)
+) STRICT;
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
-
