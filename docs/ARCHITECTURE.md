@@ -3225,6 +3225,20 @@ the application's stage.
   was learned. Rows are taken in order, so a later row repeating an earlier
   missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
   or missing inside a rolled-back savepoint and keeps nothing.
+- **New gigs are assessed (PANT-3103).** `ensureGig()`, `gigForListing()`,
+  `gigForApplicationUrls()`, `importApplications()`,
+  `reconcileApplicationLedger()` and the tracker reconciler take an optional `assess(gig)`; when given, a gig they insert
+  is stamped through `assessedGig()` with `assessGig()`'s tier, band, score
+  and groups. The store reads no config: the MCP tools
+  (`record_application`, `import_applications`, `import_tracker_rows`) pass
+  `assessGig(gig, config)` built from the raw config
+  (`src/mcp/tools/assess-option.ts`; an invalid config means no assess and
+  the row is still recorded), and `syncTracker()` passes it from the config
+  it was given. An existing gig is never re-judged here. The gig's
+  `assessment` column says how it was judged: `full`, or `title-only` when
+  it had no description, which `explainGate()` reports as a non-blocking
+  `title-only` info rule with `TITLE_ONLY_ASSESSMENT_REASON`. Scans write
+  the column too.
 - **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
   job) and `board_url` (the listing it came through), written by
   `recordApplication()`, the apply loop, `attemptSubmit()`,

@@ -10,7 +10,7 @@ import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
-import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type AssessOption, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
   isApplicationStage,
@@ -533,6 +533,8 @@ export interface ImportedApplication {
   url: string;
   title: string;
   company?: string;
+  /** The listing's description, when the history has it: a new gig is judged on it (PANT-3103), else on the title alone. */
+  description?: string;
   /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
   sourceId?: string;
   externalId?: string;
@@ -584,7 +586,7 @@ export interface ImportedApplicationResult {
  */
 export function importApplications(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+  opts: DbOption & AssessOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
 ): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
@@ -595,7 +597,7 @@ export function importApplications(
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
       const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
-      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
+      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db, assess: opts.assess });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
       const application = recordApplication({
@@ -673,7 +675,7 @@ export interface LedgerReconcileResult {
  */
 export function reconcileApplicationLedger(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+  opts: DbOption & AssessOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
 ): LedgerReconcileResult {
   const db = opts.db ?? getDb();
   const dryRun = opts.dryRun === true;
@@ -685,7 +687,7 @@ export function reconcileApplicationLedger(
       { db, windowDays: opts.windowDays },
     );
     if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
-    const [imported] = importApplications([row], { db, timeZone: opts.timeZone });
+    const [imported] = importApplications([row], { db, assess: opts.assess, timeZone: opts.timeZone });
     return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
   });
   const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
@@ -805,10 +807,10 @@ function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
  * and otherwise a new gig under the `import` source keyed by the URL.
  */
 function gigForListing(
-  row: { url: string; title: string; company?: string | null; sourceId?: string; externalId?: string },
+  row: { url: string; title: string; company?: string | null; description?: string | null; sourceId?: string; externalId?: string },
   byUrl: Map<string, string>,
   alsoUrls: (string | null)[],
-  opts: DbOption,
+  opts: DbOption & AssessOption,
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const identity = listingIdentity(row.url);
@@ -819,7 +821,11 @@ function gigForListing(
   if (key && getGig(key, { db })) return { key, created: false };
   const sourceId = row.sourceId ?? "import";
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
-  const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+  const description = row.description?.trim() || undefined;
+  const made = ensureGig(
+    { sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
+    { db, assess: opts.assess },
+  );
   key = made.key;
   byUrl.set(identity, key);
   return { key, created: made.inserted };
@@ -922,7 +928,7 @@ function newGigForApplication(
  */
 export function gigForApplicationUrls(
   input: ApplicationGigInput,
-  opts: DbOption & { sources?: readonly SourceHosts[] } = {},
+  opts: DbOption & AssessOption & { sources?: readonly SourceHosts[] } = {},
 ): ApplicationGigMatch {
   const db = opts.db ?? getDb();
   const urls = applicationUrls(input.atsUrl, input.boardUrl);
@@ -931,7 +937,7 @@ export function gigForApplicationUrls(
     const found = findGigForApplication(db, urls, input);
     if (!("none" in found)) return { ...found, created: false };
     const { gig, reason } = newGigForApplication(urls, input, opts.sources ?? [], found.none);
-    const made = ensureGig(gig, { db });
+    const made = ensureGig(gig, { db, assess: opts.assess });
     return { key: made.key, created: made.inserted, by: made.inserted ? "new" : "url", sourceId: gig.sourceId, reason: made.inserted ? `created ${made.key}: ${reason}` : `matched stored gig ${made.key}` };
   });
 }
