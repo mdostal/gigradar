@@ -747,7 +747,8 @@ export function listGigs(filter: GigFilter = {}, opts: DbOption = {}): StoredGig
  * by its alias rows. What the board setup check scores.
  */
 export function listBoardGigs(sourceId: string, opts: DbOption = {}): StoredGig[] {
-  const rows = (opts.db ?? getDb()).prepare(`
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`
     SELECT * FROM gigs
     WHERE unavailable_since IS NULL
       AND (source_id = :source_id OR board_match_source = :source_id
