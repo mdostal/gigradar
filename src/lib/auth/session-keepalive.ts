@@ -39,7 +39,7 @@
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
-import { sessionBackendFrom } from "./session-backend.js";
+import { isPortunusAvailable, sessionBackendFrom } from "./session-backend.js";
 import { persistCapturedSession, writeStorageStateAtomically } from "./session-capture.js";
 import { existsSync } from "node:fs";
 import { listPlatforms } from "../accounts/platforms.js";
@@ -47,7 +47,7 @@ import { domainMatchesAllowlist, SessionAuthError } from "./browser-session.js";
 import { inspectSession } from "./session-readiness.js";
 import { sessionStatePathFor } from "./session-capture.js";
 import { VerificationChallengeError } from "../sources/verification-challenge.js";
-import { expiryStatus, recordSessionHealth } from "../store/session-health.js";
+import { expiryStatus, probedVaultSession, recordSessionHealth } from "../store/session-health.js";
 import { SOURCE_ORIGINS, platformAllowlist } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
 import { isAuthenticatedATeam } from "../sources/ateam.js";
@@ -68,7 +68,7 @@ export const DEFAULT_KEEPALIVE_DWELL_MS = 20_000;
 export interface KeepAliveTarget {
   sourceId: string;
   probeOnly?: boolean;
-  /** The same real, authenticated URL that source's own fetch() already uses -- reusing a URL/auth-check pairing already proven live, never a new, unverified one. */
+  /** Descriptor address, always scoped to this platform. */
   url: string;
   isAuthenticated: (page: Page) => Promise<boolean>;
 }
@@ -94,9 +94,11 @@ export function keepaliveTargets(): KeepAliveTarget[] {
     const origins = SOURCE_ORIGINS[sourceId] ?? platformAllowlist(sourceId);
     if (!origins?.length) return [];
     const adapter = platform.refreshAdapter;
-    const url = (!adapter && platform.inboxPages?.[0]?.url) || platform.openProjectPages?.[0]?.url
-      || platform.profilePages[0]?.url || platform.home;
-    if (!allowedUrl(url, [...origins])) return [];
+    const url = [adapter ? platform.openProjectPages?.[0]?.url : platform.profilePages[0]?.url,
+      platform.inboxPages?.[0]?.url, platform.openProjectPages?.[0]?.url, platform.home]
+      .filter((candidate): candidate is string => !!candidate)
+      .find(candidate => allowedUrl(candidate, [...origins]));
+    if (!url) return [];
     if (adapter) return [{ sourceId, url, isAuthenticated: refreshChecks[adapter] }];
     return [{
       sourceId, url, probeOnly: true,
@@ -118,12 +120,13 @@ export function keepaliveTargets(): KeepAliveTarget[] {
 
 export async function storedSource(sourceId: string, configured?: SourceConfig): Promise<SourceConfig | undefined> {
   if (configured && !configured.enabled) return;
-  if (configured?.settings?.sessionStatePath || configured?.settings?.sessionBackend) return configured;
+  if (configured?.settings?.sessionStatePath || (configured?.settings?.sessionBackend && configured.settings.sessionBackend !== "local")) return configured;
   const path = sessionStatePathFor(sourceId);
   if (existsSync(path)) return { id: sourceId, enabled: true, settings: { ...configured?.settings, sessionStatePath: path } };
+  if (configured?.settings?.sessionBackend === "local") return;
   // Imported vault entries may predate any scan configuration.
   const vault = { id: sourceId, enabled: true, settings: { ...configured?.settings, sessionBackend: "portunus" } };
-  if ((await inspectSession(vault)).readiness === "connected") return vault;
+  if (await isPortunusAvailable() && (probedVaultSession(sourceId) || (await inspectSession(vault)).readiness === "connected")) return vault;
 }
 
 export async function probeSession(target: KeepAliveTarget, cfg: SourceConfig) {

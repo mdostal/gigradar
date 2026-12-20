@@ -590,7 +590,6 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   async function runKeepaliveCycle(config: Config): Promise<void> {
     if (!keepaliveTracker) throw new Error("gigradar scheduler: internal error — runKeepaliveCycle invoked before a keepalive BackoffTracker was created");
     for (const target of keepaliveTargets()) {
-
       // A source whose keepalive has been failing every attempt (e.g. a
       // week-long Cloudflare block) backs off instead of getting hammered
       // every 10 minutes forever -- see this file's own header comment on
@@ -602,9 +601,9 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         await keepAliveSessionFn(target, sourceConfig);
         keepaliveTracker.recordSuccess(target.sourceId);
         console.log(`gigradar scheduler: keepalive succeeded for "${target.sourceId}".`);
-      } catch (e) {
+      } catch {
         keepaliveTracker.recordFailure(target.sourceId);
-        console.warn(`gigradar scheduler: keepalive failed for "${target.sourceId}": ${e instanceof Error ? e.message : String(e)}`);
+        console.warn(`gigradar scheduler: keepalive failed for "${target.sourceId}"`);
       }
     }
   }

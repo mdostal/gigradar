@@ -1213,7 +1213,7 @@ describe("startScheduler: session keepalive (session-keepalive-refresh story)", 
     await expect((handle.getKeepaliveJob() as Cron).trigger()).resolves.not.toThrow();
 
     expect(keepAliveSessionFn).toHaveBeenCalledTimes(2); // both attempted -- gofractional's failure didn't stop ateam
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keepalive failed for "gofractional": session expired/invalid'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keepalive failed for "gofractional"'));
   });
 
   it("stop() also stops the keepalive job, not just the main scan job", () => {

@@ -1,3 +1,4 @@
+import { recordSessionHealth } from "../../lib/store/session-health.js";
 // The apply-loop MCP tools (PANT-1869): queue a gig, read the overview,
 // answer a waiting question. Real server over InMemoryTransport, real temp
 // store, invented data.
@@ -167,6 +168,7 @@ describe("apply tools", () => {
 
 describe("get_daily_brief (PANT-1910)", () => {
   it("returns each line's top list and actions, reads a dailyBrief setting, and stores nothing", async () => {
+    recordSessionHealth("contra", "portunus", "expiring");
     saveConfig(validConfigDoc({ dailyBrief: { size: 1 } }) as never);
     recordScan([{ sourceId: "example-board", gigs: [
       makeGig({ sourceId: "example-board", externalId: "1", title: "Fractional CTO", company: "Example Robotics", matchedGroupIds: ["g1"], matchedGroupScores: { g1: 0.9 }, rate: { min: 150, unit: "hour" }, closesAt: "2099-01-31" }),
@@ -176,6 +178,7 @@ describe("get_daily_brief (PANT-1910)", () => {
     const { client, close } = await connectedClient();
     try {
       const all = parseJsonResult(await client.callTool({ name: "get_daily_brief", arguments: {} })) as { lines: { localDay: string }[] };
+      expect(all).toMatchObject({ sessionAlerts: [{ sourceId: "contra", status: "expiring", resyncUrl: "/issues#session-contra" }] });
       expect(all.lines).toMatchObject([{
         line: { id: "g1", label: "Group 1" },
         timezone: "America/Chicago",

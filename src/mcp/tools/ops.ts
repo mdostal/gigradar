@@ -65,6 +65,7 @@ export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: 
   linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
   for (const target of keepaliveTargets()) {
+    if (target.probeOnly) continue;
     const source = config.sources.find((candidate) =>
       candidate.id === target.sourceId && candidate.enabled && candidate.settings?.sessionBackend === "portunus");
     if (!source || errors.some((error) => error.sourceId === target.sourceId)) continue;
