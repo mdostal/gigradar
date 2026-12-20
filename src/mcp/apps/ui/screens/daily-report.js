@@ -17,11 +17,18 @@ function renderDailyReport() {
   var date = new Intl.DateTimeFormat("en-CA", { timeZone: v.timezone });
   var boards = v.boards.boards.map(boardsLightModel);
   var sections = [];
+  function readReport(args) {
+    return callTool("open_daily_report", args).then(function (report) { state.report = report; });
+  }
   function step(label, delta) {
     return h("button", { type: "button", class: "btn", disabled: !!state.busy || (live && delta === 1),
       onclick: function () {
         return act("Reading report", function () {
           var args = delta ? { day: reportDay(v.day, delta) } : {};
+          if (v.applied.groupBy === "found-on") {
+            args.groupBy = "found-on";
+            return readReport(args);
+          }
           return callTool("get_daily_report", args).then(function (report) { state.report = report; });
         });
       } }, label);
@@ -40,7 +47,9 @@ function renderDailyReport() {
   }
   var applied = reportNumber(v.summary.applied);
   section("Applied by platform and level", v.summary.applied.known
-    ? (v.summary.applied.value ? platformLevelChart(v.applied) : h("p", null, "No applications on this day."))
+    ? (v.summary.applied.value ? platformLevelChart(v.applied, {
+      onGroup: function (groupBy) { return readReport({ day: v.day, groupBy: groupBy }); },
+    }) : h("p", null, "No applications on this day."))
     : h("p", null, applied + " · Application history unavailable."));
   section("Daily target", h("p", null, applied + (live ? " so far" : " applied") +
     (v.target.daily.known ? " of " + reportNumber(v.target.daily) : " · No daily target set.")), v.target.note);

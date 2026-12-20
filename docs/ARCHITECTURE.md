@@ -3296,6 +3296,14 @@ the application's stage.
   the stage its gig's status and outcome imply. A mail decision on file
   dates that change; otherwise it is dated at the migration, because the
   store never held when it happened, and marked `migration`.
+- **Platform chart** (`src/lib/metrics/platform-level-chart.ts`). Boards
+  and the daily report accept `groupBy`. The default `applied-on` counts
+  each distinct stored apply hop once. `found-on` counts one discovery
+  board per application. The collapsed table counts each board and hop pair.
+  A null tag falls back to the inferred platform and contributes once per
+  application to the pre-tagging footnote. An empty hop list or explicit
+  unknown stays Unknown. New daily snapshots retain discovery totals so
+  toggling never has to reconstruct a closed day from live data.
 - **Metrics** (`src/lib/metrics/metrics-calc.ts`, `/metrics`,
   `get_metrics`). Submissions per day and the run rate count
   `applications.submitted_at`. `computeSubmissionBreakdown()` splits them
