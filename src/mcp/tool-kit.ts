@@ -47,6 +47,12 @@ export const WRITE: ToolAnnotations = {
   openWorldHint: false,
 };
 
+/** The owner's zone for a date-only submission and the daily cap; never throws (src/lib/config/owner-zone.ts). */
+export { ownerTimeZone } from "../lib/config/owner-zone.js";
+
+/** A submission time with its offset, or a date-only day read in the owner's zone. */
+export const submittedAtSchema = z.union([z.iso.datetime({ offset: true }), z.iso.date()]);
+
 /** Successful tool result: JSON-serializes `data` into the single text content block every tool here returns. */
 export function toolOk(data: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };

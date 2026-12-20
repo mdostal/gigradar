@@ -122,6 +122,22 @@ describe("researchEmployerAndGig", () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM company_apply_policies").get()).toEqual({ n: 0 });
   });
 
+  it("never reads a verification-walled board page: the employer's apply link stands in (PANT-3142)", async () => {
+    const employer = "https://careers.acme.example/openings/fractional-cto";
+    const key = seedGig({ visibleBrowserOnly: true, applyUrl: employer });
+    const fetchPage = pages({ [employer]: { text: "Fractional CTO at Acme." } });
+    const run = await researchEmployerAndGig(key, { db, now: NOW, fetchPage });
+    expect(fetchPage.calls).toEqual([employer]);
+    expect(run.dossier.status).toBe("verified");
+  });
+
+  it("fetches nothing for a verification-walled gig with no employer link (PANT-3142)", async () => {
+    const key = seedGig({ visibleBrowserOnly: true });
+    const fetchPage = pages({ [GIG_URL]: { text: "should not be read" } });
+    await expect(researchEmployerAndGig(key, { db, now: NOW, fetchPage })).rejects.toThrow(/visible browser/);
+    expect(fetchPage.calls).toEqual([]);
+  });
+
   it("records an unreadable page as failed", async () => {
     const key = seedGig();
     const run = await researchEmployerAndGig(key, { db, now: NOW, fetchPage: pages({}) });

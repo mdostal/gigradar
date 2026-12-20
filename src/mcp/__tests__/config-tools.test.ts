@@ -214,3 +214,26 @@ describe("get_config and the private pay floors", () => {
     expect(JSON.stringify(view)).not.toMatch(/\b87\b|163/);
   });
 });
+
+it("masks priority thresholds in reads and diffs, restoring reordered masks by id and unit", async () => {
+  const top = { id: "top", label: "Top", rate: { unit: "hour", atLeast: 8765 } };
+  const mid = { id: "mid", label: "Mid", rate: { unit: "hour", atLeast: 6543 } };
+  const apply = { priorityLevels: [top, mid] };
+  expect(saveConfig(validConfigDoc({ apply })).ok).toBe(true);
+  const view = parseJsonResult(await callTool("get_config")) as {
+    apply: { priorityLevels: { id: string; rate: { unit: string; atLeast: string } }[] };
+  };
+  expect(view.apply.priorityLevels.map((l) => l.rate.atLeast)).toEqual([REDACTED, REDACTED]);
+  const proposal = await callTool("propose_config_edit", {
+    apply: { priorityLevels: [{ ...top, rate: { ...top.rate, atLeast: 9876 } }, mid] },
+  });
+  expect(parseJsonResult(proposal)).toMatchObject({
+    changes: [{ path: "apply.priorityLevels.0.rate.atLeast", before: REDACTED, after: REDACTED }],
+  });
+  expect(JSON.stringify(proposal)).not.toMatch(/8765|9876/);
+  view.apply.priorityLevels.reverse();
+  parseJsonResult(await callTool("save_config_section", { apply: view.apply }));
+  expect(readRawConfig().apply).toEqual({ priorityLevels: [mid, top] });
+  view.apply.priorityLevels[0]!.rate.unit = "year";
+  expectToolError(await callTool("save_config_section", { apply: view.apply }));
+});

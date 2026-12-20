@@ -27,7 +27,14 @@ CREATE TABLE IF NOT EXISTS source_runs (
   new INTEGER,
   passed INTEGER,
   complete INTEGER CHECK (complete IN (0, 1)),
-  error_class TEXT
+  error_class TEXT,
+  -- An agent-attested T3-tab visit (#506): 'agent', the tab and the last
+  -- listing it read (URLs the agent gives, never page text). Also added by
+  -- db.ts's ensureColumn() for a pre-existing DB.
+  attested_by TEXT,
+  tab_url TEXT,
+  listings_seen INTEGER,
+  last_listing_url TEXT
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_source_runs_source ON source_runs(source_id, ran_at);
 `;
@@ -166,6 +173,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   apply_url         TEXT,               -- off-site apply URL a posting links to, when shown (PANT-1960); see db.ts's ensureColumn()
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
+  visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
@@ -334,7 +342,12 @@ CREATE TABLE IF NOT EXISTS applications (
   -- whose row holds the exact Markdown, PDF and graph citations. NULL when
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
-  tailored_resume_id INTEGER
+  tailored_resume_id INTEGER,
+  -- How precise a known submitted_at is (#501): 'instant', or 'day' for a
+  -- date-only value stored as the start of that day in profile.timezone.
+  -- date_known still says whether any date is known. Also added by db.ts's
+  -- ensureColumn(); rows from before it read as 'instant'.
+  submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.
