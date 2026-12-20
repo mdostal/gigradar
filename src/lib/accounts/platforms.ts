@@ -52,6 +52,8 @@ export interface PlatformMcpConfig {
 }
 
 export interface PlatformDescriptor {
+  /** Optional visible account control for a read-only session probe. */
+  signedInSelector?: string;
   /** Existing scan adapters refresh the session after dwelling on their projects page. */
   refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
@@ -107,6 +109,7 @@ const page = (label: string, url: string, confirmed: boolean, checkedAt?: string
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
+    signedInSelector: ".global-nav__me",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",

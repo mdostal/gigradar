@@ -105,12 +105,16 @@ export function keepaliveTargets(): KeepAliveTarget[] {
       async isAuthenticated(page) {
         if (!allowedUrl(page.url(), [...origins])) return false;
         // SPAs can render their account menu after navigation completes.
-        const signedIn = page.locator('a[href*="logout" i], a[href*="signout" i], [data-testid*="user-menu" i], [aria-label*="account menu" i], button:has-text("Sign out"), button:has-text("Log out")');
+        const signedIn = page.locator([
+          'a[href*="logout" i]', 'a[href*="signout" i]', '[data-testid*="user-menu" i]',
+          '[aria-label*="account menu" i]', 'button:has-text("Sign out")', 'button:has-text("Log out")',
+          ...(platform.signedInSelector ? [platform.signedInSelector] : []),
+        ].join(", "));
         const login = page.locator('input[type=password], form[action*="login" i]');
         await signedIn.or(login).filter({ visible: true }).first().waitFor({ timeout: 5000 }).catch(() => {});
         if (!allowedUrl(page.url(), [...origins]) || await login.filter({ visible: true }).count()) return false;
         if (await signedIn.filter({ visible: true }).count()) return true;
-        if (/\/(login|sign-in|signin|authwall)(\/|$)/i.test(new URL(page.url()).pathname)) return false;
+        if (/\/(log-?in|sign-?in|authwall)(\/|$)/i.test(new URL(page.url()).pathname)) return false;
         // An unknown layout cannot prove either authentication or revocation.
         throw new VerificationChallengeError(sourceId, url);
       },
@@ -133,16 +137,18 @@ export async function probeSession(target: KeepAliveTarget, cfg: SourceConfig) {
   const backend = sessionBackendFrom(cfg);
   try {
     await keepAliveSession(target, cfg);
-    recordSessionHealth(cfg.id, backend, expiryStatus(cfg, await inspectSession(cfg)));
+    const inspection = await inspectSession(cfg);
+    recordSessionHealth(cfg.id, backend, inspection.readiness === "needs-login" ? "expired" : expiryStatus(cfg, inspection));
   } catch (error) {
     // Never retain the browser error, page text or storage state.
     if (error instanceof VerificationChallengeError) recordSessionHealth(cfg.id, backend, "challenge");
     else if (error instanceof SessionAuthError) recordSessionHealth(cfg.id, backend, "expired");
     else {
       const inspection = await inspectSession(cfg);
-      if (inspection.readiness === "needs-login" || expiryStatus(cfg, inspection) === "expired") {
-        recordSessionHealth(cfg.id, backend, "expired");
-      }
+      const status = inspection.readiness === "needs-login" ? "expired" : expiryStatus(cfg, inspection);
+      // A browser failure cannot confirm a live session. Ask for verification
+      // unless the stored deadline already calls for a renewal.
+      recordSessionHealth(cfg.id, backend, status === "live" ? "challenge" : status);
     }
     throw error;
   }

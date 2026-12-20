@@ -1,5 +1,6 @@
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
+import type { SessionBackendId } from "../auth/session-backend.js";
 import type { SourceConfig } from "../types.js";
 
 export type SessionStatus = "live" | "expiring" | "expired" | "challenge";
@@ -19,8 +20,8 @@ export function expiryStatus(cfg: SourceConfig, inspection: {
   return deadline <= now + sessionWarningDays(cfg) * 86_400_000 ? "expiring" : "live";
 }
 
-export function recordSessionHealth(sourceId: string, backend: "local" | "portunus" | "pantheon", status: SessionStatus, opts: DbOption = {}) {
-  (opts.db ?? getDb()).prepare(`INSERT INTO session_health VALUES (?, ?, ?, ?)
+export function recordSessionHealth(sourceId: string, backend: SessionBackendId, status: SessionStatus, opts: DbOption = {}) {
+  (opts.db ?? getDb()).prepare(`INSERT INTO session_health (backend, source_id, status, checked_at) VALUES (?, ?, ?, ?)
     ON CONFLICT(source_id) DO UPDATE SET backend=excluded.backend, status=excluded.status, checked_at=excluded.checked_at`)
     .run(backend, sourceId, status, new Date().toISOString());
 }
@@ -32,7 +33,6 @@ export function sessionAlerts(opts: DbOption = {}) {
     }[];
   return rows.map(row => ({ ...row, resyncUrl: "/issues#session-" + encodeURIComponent(row.sourceId) }));
 }
-
 
 export function probedVaultSession(sourceId: string, opts: DbOption = {}) {
   return !!(opts.db ?? getDb()).prepare("SELECT 1 FROM session_health WHERE source_id=? AND backend='portunus'").get(sourceId);
