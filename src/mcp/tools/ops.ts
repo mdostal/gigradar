@@ -39,6 +39,7 @@ import { registerAllSources } from "../../lib/sources/register-all.js";
 import { workdayBoardFromUrl } from "../../lib/sources/workday-cxs.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { linkSourceRunsToCycle } from "../../lib/store/source-runs.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
 import { importTrackerRows, importTrackerThreads } from "../../lib/trackers/import.js";
@@ -47,7 +48,7 @@ import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
-import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, ownerTimeZone, paginateList, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
@@ -55,12 +56,13 @@ import { MISSING_API_KEY_ERROR } from "./drafts.js";
 export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
-  const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
-  recordScanCycle({
+  const { passed, errors, newlyInsertedKeys, sourceRunIds } = await runRadar(config, {}, { credential: resolveLlmCredential() });
+  const cycleId = recordScanCycle({
     trigger,
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
+  linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
   for (const target of KEEPALIVE_TARGETS) {
     const source = config.sources.find((candidate) =>
@@ -161,7 +163,7 @@ interface RawSource {
 }
 
 /** The raw config's sources[], shape-checked loosely (the raw document may be mid-setup). */
-function rawSources(raw = readRawConfig()): RawSource[] {
+export function rawSources(raw = readRawConfig()): RawSource[] {
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   return sources.flatMap((s): RawSource[] => {
     if (typeof s !== "object" || s === null) return [];
@@ -238,6 +240,8 @@ export async function sourceHealth() {
   }
   return {
     sources,
+    // Every stuck application, board or not: the count get_apply_overview and open_today show (PANT-3136).
+    stuckCount: openIssues.filter(i => i.context?.kind === "stuck-application").length,
     lastScanCycle: getLastScanCycle() ?? null,
     codeFreshness: evaluateCodeFreshness(),
   };
@@ -345,7 +349,7 @@ export function registerOpsTools(server: McpServer): void {
       return importTrackerRows(
         args.trackerId,
         { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows },
-        { assess: assessFromSavedConfig() },
+        { assess: assessFromSavedConfig(), timeZone: ownerTimeZone() },
       );
     }),
   );

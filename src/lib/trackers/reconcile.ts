@@ -201,6 +201,8 @@ export interface ReconcileOptions extends DbOption, AssessOption {
   now?: string;
   /** The address the board account is registered to (#294), recorded on applications found there. */
   sentFrom?: string | null;
+  /** The owner's zone (`profile.timezone`), so a board's date lands on the owner's day (#501). */
+  timeZone?: string;
 }
 
 /**
@@ -306,7 +308,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
           submittedAt: row.appliedAt ?? now,
           dateKnown: row.appliedAt !== undefined,
           sentFrom: opts.sentFrom,
-        }, { db, allowInFlight: true, learnedFrom: "tracker", evidence });
+        }, { db, allowInFlight: true, learnedFrom: "tracker", evidence, timeZone: opts.timeZone });
         // "Closed before we applied" was wrong: the board says we applied.
         if (found && outcomeReason === "expired_unapplied") {
           setStatus(gigKey, "applied", { db });
@@ -372,7 +374,7 @@ export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerR
   return withTransaction(db, () => {
     // The snapshot holds what the page showed; what normalizeRow() derives is worked out again from it and `takenAt`.
     saveTrackerSnapshot({ trackerId: tracker.id, takenAt: readAt, via, rows }, { db });
-    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom, assess: opts.assess });
+    const result = reconcileTrackerRows(tracker, normalized, { db, now: readAt, sentFrom: opts.sentFrom, timeZone: opts.timeZone, assess: opts.assess });
     result.outcome = "ok";
     recordTrackerRun({ trackerId: tracker.id, outcome: "ok", summary: summarizeTrackerSync(result), ranAt: readAt }, { db });
     return result;
@@ -414,7 +416,7 @@ export async function syncTracker(
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   const result = applyTrackerRows(tracker, rows, "fetch", {
-    ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId),
+    ...opts, db, now, sentFrom: opts.sentFrom ?? sentFromAddress(config, sourceId), timeZone: opts.timeZone ?? (config.profile?.timezone || "UTC"),
     // A gig first found on the board is judged like a scanned one (PANT-3103).
     // A config with no groups to judge against stores it unassessed instead
     // of refusing the sync.

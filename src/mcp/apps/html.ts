@@ -87,10 +87,13 @@ export const VIEW_FILES = [
   "components/lightsTable.js",
   "components/platformLevelChart.js",
   "components/limitRow.js",
+  "components/openInT3Tab.js",
   "screens/shortlist.js",
   "screens/gig.js",
   "screens/draft.js",
   "screens/weekly.js",
+  "screens/today.js",
+  "screens/engagements.js",
   "app.js",
 ] as const;
 
