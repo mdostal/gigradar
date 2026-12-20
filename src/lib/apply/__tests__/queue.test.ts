@@ -720,6 +720,18 @@ describe("priority claim and batch", () => {
     expect(listApplyBatch(config, {}, { db, now: at(4) }).target).toMatchObject({ used: 3, reserved: 0, remaining: 0 });
   });
 
+  it("shares one platform budget across browser reservations and core claims", () => {
+    const config = cfg({ pacing: { dailyTarget: 4 }, rateLimits: { greenhouse: { perDay: 2 } } });
+    const gigKeys = ["x", "y", "z"].map(id => add(id, "oak").gigKey);
+    const reserve = (key: string) => reserveApplySlots({ platform, lane: "browser", gigKeys: [key] }, { db, config, now });
+    expect(reserve(gigKeys[0]!).reserved).toHaveLength(1);
+    const preview = listApplyBatch(config, {}, { db, now });
+    expect(preview.items).toHaveLength(1);
+    expect(nextApplyItem({ platform, now, config }, { db }).item?.gigKey).toBe(preview.items[0]!.gigKey);
+    expect(nextApplyItem({ platform, now, config }, { db }).reason).toBe("cap-reached");
+    expect(reserve(gigKeys.find(key => key !== gigKeys[0] && key !== preview.items[0]!.gigKey)!).refused[0]?.limitType).toBe("platform-day");
+  });
+
   it("sweeps expired slots and enforces ceilings across browser and core", () => {
     const config = cfg({ priorityLevels, pacing: { dailyTarget: 3, levelCeilings: { elm: 1 } } });
     const a = add("a", "elm").gigKey;
@@ -753,7 +765,7 @@ describe("priority claim and batch", () => {
     reserve(a);
     reportBrowserApply({ reportId: "stop", observedAt: now, platform, gigKey: a, status: "blocked", reason: "captcha" }, { db, now });
     reserve(b);
-    reportBrowserApply({ reportId: "ask", observedAt: now, platform, gigKey: b, status: "needs-answer", questions: [{ label: "Start date?" }] }, { db, now });
+    reportBrowserApply({ reportId: "ask", observedAt: now, platform, gigKey: b, status: "needs-answer", questions: [{ label: "Start date?", kind: "date" }] }, { db, now });
     reserve(c);
     for (const gigKey of [c, d]) recordApplication({ gigKey, channel: platform, resumeUsed: null, answersUsed: null,
       confirmation: null, submittedAt: "2026-03-02" }, { db, timeZone: config.profile.timezone });

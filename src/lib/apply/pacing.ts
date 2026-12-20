@@ -54,9 +54,9 @@ export const DEFAULT_LINKEDIN_EASY_APPLY_LIMIT: Readonly<Required<PlatformRateLi
   resetWindow: "utc-day",
 };
 
-/** Default 4x/day paced schedule spanning the US workday prior to LinkedIn's 00:00 UTC reset. */
 type SlotSchedule = Required<Omit<ApplyPacingConfig, "dailyTarget" | "levelCeilings">>;
 
+/** Default 4x/day paced schedule spanning the US workday prior to LinkedIn's 00:00 UTC reset. */
 export const DEFAULT_APPLY_PACING: Readonly<SlotSchedule> = {
   runsPerDay: 4,
   spreadAcrossRuns: true,

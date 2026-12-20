@@ -162,7 +162,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     }
 
     // started and blocked only leave this row: they never claim, park or change the queue item.
-    if (input.status === "blocked" || input.status === "needs-answer") finishReservation(db, input.gigKey, "released");
+    if (input.status === "blocked") finishReservation(db, input.gigKey, "released");
     const blocked = input.status === "blocked" ? input : undefined;
     db.prepare(
       `INSERT INTO apply_browser_reports

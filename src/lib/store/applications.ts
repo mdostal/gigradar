@@ -1,4 +1,4 @@
-import { finishReservation } from "../store/apply-reservations.js";
+import { finishReservation } from "./apply-reservations.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { deriveApplicationTags, type TagsProvenance } from "../accounts/application-tags.js";
 import type { PlatformAliases } from "../accounts/platforms.js";

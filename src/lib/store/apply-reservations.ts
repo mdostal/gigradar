@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Config } from "../types.js";
-import { localDay, localDayStartMs } from "../daily/settings.js";
+import { localDay, localDayStartMs, validTimezone } from "../daily/settings.js";
 import { remainingToday } from "../apply/queue.js";
 import { getPlatformHold } from "./apply-queue.js";
 import { recordHoldEvent } from "./apply-hold-events.js";
@@ -33,7 +33,7 @@ export function sweepReservations(db: DatabaseSync, now: string) {
 export function reservationPlan(config: Settings, db: DatabaseSync, now: string) {
   const pacing = config.apply?.pacing;
   const target = pacing?.dailyTarget;
-  const zone = config.profile?.timezone || "UTC";
+  const zone = validTimezone(config.profile?.timezone);
   const day = localDay(new Date(now), zone);
   const tomorrow = new Date(Date.parse(day) + 86400000).toISOString().slice(0, 10);
   const start = new Date(localDayStartMs(day, zone)).toISOString();
@@ -54,7 +54,7 @@ export function reservationPlan(config: Settings, db: DatabaseSync, now: string)
   for (const row of sent) count(row.priority_level as string | null);
   const live = new Map<string, string>();
   let reserved = 0;
-  for (const row of db.prepare("SELECT * FROM apply_reservations WHERE state='live' AND expires_at>?").all(now)) {
+  for (const row of db.prepare("SELECT gig_key, platform, local_day, level_id FROM apply_reservations WHERE state='live' AND expires_at>?").all(now)) {
     live.set(String(row.gig_key), String(row.platform));
     if (row.local_day === day) {
       reserved++;
@@ -72,8 +72,10 @@ export function reservationPlan(config: Settings, db: DatabaseSync, now: string)
     return state === "reopened" || state === "owner-cleared";
   }
   const lookup = db.prepare("SELECT priority_level FROM gigs WHERE key=?");
+  const cache = new Map<string, string | null | undefined>();
   function levelOf(key: string) {
-    return lookup.get(key)?.priority_level as string | null | undefined;
+    if (!cache.has(key)) cache.set(key, lookup.get(key)?.priority_level as string | null | undefined);
+    return cache.get(key);
   }
   function refusal(gigKey: string, remaining: number | null): Refusal | null {
     const level = levelOf(gigKey);
