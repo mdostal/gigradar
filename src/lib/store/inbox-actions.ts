@@ -4,7 +4,7 @@ import type { UnifiedInboxTriage } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
 import { ensureGig, getGig } from "./gigs.js";
 import { getPerson } from "./people.js";
-import { listUnifiedInbox, sanitizeDeepLink, setUnifiedInboxTriage, type StoredInboxThread } from "./unified-inbox.js";
+import { REDACTED, listUnifiedInbox, sanitizeDeepLink, setUnifiedInboxTriage, type StoredInboxThread } from "./unified-inbox.js";
 
 export function inboxThread(id: number) {
   const [thread] = listUnifiedInbox({ id });
@@ -25,7 +25,18 @@ export function readInboxDraft(id: number): string | undefined {
   return row?.body as string | undefined;
 }
 
+// Adapter session values are scrubbed at ingestion. Mail subjects, pasted
+// drafts and link identifiers can also contain credentials of their own.
+export function safeInboxText(value?: string) {
+  if (!value) return value;
+  return /(?:bearer\s+|https?:\/\/\S+@|eyJ[\w-]+\.[\w-]+\.|(?:authorization|cookie|session\w*|password|secret|credential|token|api[-_]?key|sid|code|signature)["']?\s*[:=]|(?:sk-|ghp_)[\w-]{12,})/i.test(value)
+    ? REDACTED : value;
+}
+
 export function saveInboxDraft(id: number, body: string) {
+  if (!body.trim() || body.length > 20000 || safeInboxText(body) !== body) {
+    throw new Error("Provide a non-empty draft without credentials (up to 20000 characters)");
+  }
   const db = getDb();
   withTransaction(db, () => {
     inboxThread(id);
