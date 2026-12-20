@@ -1286,13 +1286,13 @@ CREATE TABLE IF NOT EXISTS unified_inbox_threads (
 CREATE INDEX IF NOT EXISTS idx_unified_inbox_queue ON unified_inbox_threads(triage, last_message_at);
 CREATE INDEX IF NOT EXISTS idx_unified_inbox_notification ON unified_inbox_threads(notification_of);
 
--- \`link_paths\`: JSON list of origin + path of the links an email carried
--- (query strings and fragments dropped), read by the notification dedupe.
 CREATE TABLE IF NOT EXISTS inbox_reply_drafts (
   thread_id INTEGER PRIMARY KEY REFERENCES unified_inbox_threads(id) ON DELETE CASCADE,
   body TEXT NOT NULL
 );
 
+-- \`link_paths\`: JSON list of origin + path of the links an email carried
+-- (query strings and fragments dropped), read by the notification dedupe.
 CREATE TABLE IF NOT EXISTS unified_inbox_messages (
   thread_id INTEGER NOT NULL REFERENCES unified_inbox_threads(id) ON DELETE CASCADE,
   source TEXT NOT NULL,

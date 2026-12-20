@@ -81,7 +81,7 @@ export function sanitizeDeepLink(link: string | undefined, secrets: readonly str
   }
   if (url.hash.includes("=") || carriesSecret(url.hash, secrets)) url.hash = "";
   const out = url.toString();
-  return carriesSecret(out, secrets) ? `${url.origin}${url.pathname}`.replace(/\/$/, "") || undefined : out;
+  return carriesSecret(out, secrets) ? undefined : out;
 }
 
 /** A cursor that could be a credential (long, a JWT, or a session value) is not kept. */
@@ -203,6 +203,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
 
   for (const input of threads) {
     const source = input.source;
+    if (carriesSecret(source, secrets)) throw new Error("Inbox source carries a session value");
+    const linkId = (value?: string) => value && !carriesSecret(value, secrets) ? value : null;
     const accountId = input.accountId;
     const externalThreadId = input.externalThreadId;
     if (carriesSecret(externalThreadId, secrets) || carriesSecret(accountId, secrets)) {
@@ -234,8 +236,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
       const last = lastMessageAt ?? now;
       const result = insertThread.run(
         source, accountId, externalThreadId, sender, subject ?? null, input.category, input.urgency, input.unread ? 1 : 0,
-        initialTriage(input.category, lastDirection), deepLink, last, lastInboundAt, input.gigKey ?? null,
-        input.applicationId ?? null, input.personId ?? null, now, now,
+        initialTriage(input.category, lastDirection), deepLink, last, lastInboundAt, linkId(input.gigKey),
+        linkId(input.applicationId), linkId(input.personId), now, now,
       );
       id = Number(result.lastInsertRowid);
       summary.newThreads += 1;
@@ -245,8 +247,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
       updateThread.run(
         sender, subject ?? null, input.category, input.urgency, input.unread ? 1 : 0, deepLink,
         maxIso([existing.last_message_at, lastMessageAt]) ?? existing.last_message_at,
-        maxIso([existing.last_inbound_at, lastInboundAt]), input.gigKey ?? null, input.applicationId ?? null,
-        input.personId ?? null, now, id,
+        maxIso([existing.last_inbound_at, lastInboundAt]), linkId(input.gigKey), linkId(input.applicationId),
+        linkId(input.personId), now, id,
       );
       if (existing.triage === "done" && newerInbound) {
         reopen.run(initialTriage(input.category, "inbound"), now, id);
@@ -585,6 +587,7 @@ interface StoredThreadRow {
 
 export interface UnifiedInboxFilter {
   id?: number;
+  /** Skip message and notification queries for compact pages. */
   summaryOnly?: boolean;
   triage?: readonly UnifiedInboxTriage[];
   source?: string;
