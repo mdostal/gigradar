@@ -244,3 +244,21 @@ describe("app view code (viewSource(): ui/components/*.js, ui/screens/*.js and u
     expect(callers).toEqual(["components/openInT3Tab.js"]);
   });
 });
+
+it("filters before paging and keeps private rules and numeric priority reasons out of every app", async () => {
+  seed();
+  const key = "braintrust:1";
+  const level = { id: "alpha", label: "Alpha", rate: { unit: "hour", atLeast: 876543 } };
+  expect(saveConfig(validConfigDoc({ apply: { priorityLevels: [level] } })).ok).toBe(true);
+  const { setPriorityLevel } = await import("../../lib/store/gigs.js");
+  setPriorityLevel(key, { source: "manual", levelId: level.id, reasons: ["choice 654321"] });
+  for (const name of ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"]) {
+    const result = await callTool(name, name === "open_shortlist" ? { view: "all" } : ["open_gig", "open_draft"].includes(name) ? { key } : {});
+    const payload = structured(result);
+    expect(JSON.stringify(result), name).not.toMatch(/876543|atLeast|654321|priorityReasons|priorityAssignment/);
+    if (name === "open_gig") expect(payload.gig).toMatchObject({ levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" });
+  }
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "alpha" })).rows)
+    .toEqual([expect.objectContaining({ key, levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" })]);
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "_none" })).total).toBe(2);
+});
