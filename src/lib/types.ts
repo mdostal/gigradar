@@ -1395,6 +1395,8 @@ export interface Gig {
    * treat both identically (no bucket UI/filter state), never a guess.
    */
   rankBucket?: RankBucketAssignment;
+  /** Computed after group verification, consumed by the store on upsert. */
+  priorityAssignment?: import("./matching/priority-level.js").PriorityAssignment;
   /** Every in-scope group's OWN `RankBucketAssignment` (`Record<groupId, RankBucketAssignment>`) — mirrors `matchedGroupBands`'s own per-group shape exactly. */
   matchedRankBuckets?: Record<string, RankBucketAssignment>;
   /**

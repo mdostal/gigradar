@@ -69,7 +69,7 @@ import { listDrafts } from "../../lib/store/drafts.js";
 import { chooseResume, type ResumeChoice } from "../../lib/apply/resume-choice.js";
 import { readResumeProfile } from "../../lib/config/resume-rules.js";
 import { getResumeOverride, listResumeOverrides } from "../../lib/store/resume-overrides.js";
-import { getGig, listGigs, setCompAnomaly, setRankBucket, setStatus } from "../../lib/store/gigs.js";
+import { getGig, listGigs, setCompAnomaly, setPriorityLevel, setRankBucket, setStatus } from "../../lib/store/gigs.js";
 import { getLastScanCycle } from "../../lib/store/scan-cycles.js";
 import type { GigFilter, GigStatus, StoredGig } from "../../lib/store/types.js";
 import type { Config, MatchBand, Rate, RankBucketAssignment, Tier } from "../../lib/types.js";
@@ -124,6 +124,8 @@ export interface GigListRow {
   company?: string;
   sourceId: string;
   tier?: Tier;
+  priorityLevel?: string | null;
+  priorityReasons?: string[];
   matchBand?: MatchBand;
   status: GigStatus;
   firstSeen: string;
@@ -206,6 +208,8 @@ function toShortRow(
     title: gig.title,
     ...(gig.company !== undefined ? { company: gig.company } : {}),
     sourceId: gig.sourceId,
+    priorityLevel: gig.priorityLevel,
+    priorityReasons: gig.priorityReasons,
     ...(resolveDisplayTier(gig, groupId) !== undefined ? { tier: resolveDisplayTier(gig, groupId) } : {}),
     ...(resolveDisplayBand(gig, groupId) !== undefined ? { matchBand: resolveDisplayBand(gig, groupId) } : {}),
     status: gig.status,
@@ -582,6 +586,30 @@ export function registerGigTools(server: McpServer): void {
       annotations: WRITE_IDEMPOTENT,
     },
     ({ key, override }) => runTool(() => resolveCompAnomaly(key, override)),
+  );
+
+  server.registerTool(
+    "set_priority_level",
+    {
+      title: "Set priority level",
+      description: "Pin a configured apply priority level, or null to keep a gig unleveled, across rescans and config changes. Supply the owner's reason.",
+      inputSchema: {
+        key: gigKeySchema,
+        levelId: z.string().nullable(),
+        reason: z.string().max(200).refine((value) => value.trim().length > 0, "A reason is required"),
+      },
+      annotations: WRITE_IDEMPOTENT,
+    },
+    ({ key, levelId, reason }) => runTool(() => {
+      if (levelId !== null) {
+        const config = ConfigSchema.safeParse(readRawConfig());
+        if (!config.data?.apply?.priorityLevels?.some((level) => level.id === levelId)) {
+          throw new Error("set_priority_level: levelId must be a configured apply.priorityLevels id or null");
+        }
+      }
+      setPriorityLevel(key, { levelId, source: "manual", reasons: [reason] });
+      return { key, priorityLevel: levelId, priorityLevelSource: "manual" };
+    }),
   );
 
   server.registerTool(

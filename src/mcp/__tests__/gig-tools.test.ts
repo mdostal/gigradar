@@ -429,3 +429,31 @@ it("reports corrected decisions and advanced platform pulls in both MCP reports"
     });
   }
 });
+
+it("pins owner levels through rescans and apply saves, recomputing only active rule rows", async () => {
+  const first = { id: "first", label: "First", unbanded: "include" };
+  const second = { id: "second", label: "Second", unbanded: "include" };
+  expect(saveConfig(validConfigDoc({ apply: { priorityLevels: [first, second] } })).ok).toBe(true);
+  seedGigs();
+  const key = "braintrust:1";
+  const manual = { key, levelId: "first", reason: "  Owner choice 7  " };
+  for (const edit of [{ levelId: "unknown" }, { reason: "" }, { reason: " " }, { reason: "x".repeat(201) }]) {
+    expectToolError(await callTool("set_priority_level", { ...manual, ...edit }));
+  }
+  expect(getGig(key)?.priorityLevelSource).toBeUndefined();
+  parseJsonResult(await callTool("set_priority_level", manual));
+  parseJsonResult(await callTool("set_priority_level", { ...manual, key: "braintrust:2", levelId: null }));
+  recordScan([{ sourceId: "braintrust", gigs: listGigs({ sourceId: "braintrust" }).map((gig) => ({
+    ...gig, priorityAssignment: { levelId: "second", reasons: ["from scan"] },
+  })) }]);
+  expect(getGig(key)).toMatchObject({ priorityLevel: "first", priorityLevelSource: "manual" });
+  parseJsonResult(await callTool("update_gig_status", { key: "wellfound:9", status: "archived" }));
+  const result = parseJsonResult(await callTool("save_config_section", { apply: { priorityLevels: [second, first] } }));
+  expect(result).toMatchObject({ levelsRecomputed: 1 });
+  expect(getGig("wellfound:9")?.priorityLevelSource).toBeUndefined();
+  expect(getGig("braintrust:2")).toMatchObject({ priorityLevel: null, priorityLevelSource: "manual" });
+  expect(getGig("braintrust:3")).toMatchObject({ priorityLevel: "second", priorityLevelSource: "rule" });
+  const pinned = { key, priorityLevel: "first", priorityReasons: [manual.reason] };
+  expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({ ...pinned, priorityLevelSource: "manual" });
+  expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject({ gigs: expect.arrayContaining([expect.objectContaining(pinned)]) });
+});

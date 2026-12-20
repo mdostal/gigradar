@@ -124,6 +124,8 @@ way), and archives it (`status: "archived"`,
 `runNotifyOnGreenMatch()`.
 
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+Scans and assessed imports store the level id in `gigs.priority_level` and its source, reasons and optional unleveled cause in `priority_reasons`. Saving the apply section recalculates non-archived rule assignments. A manual `set_priority_level` choice, including null, survives both operations. Only manual decisions store a timestamp inside the JSON so generated explanations remain digit-free.
+
 An apply priority level controls application order independently of a role’s tier, its pay band against the gate floor, and its shortlist rank bucket. For example, a “Top” level could select contract roles whose upper-mid posted rate clears a private hourly threshold. The first matching level wins. Unbanded roles require explicit inclusion, and unmatched roles default to drain-last.
 
 

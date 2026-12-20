@@ -105,6 +105,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `update_gig_status` | write, idempotent | Set one gig's pipeline status. `ignored` needs a `reason` (stored as the outcome note); other statuses don't. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. `ignored` needs a `reason`; without one the whole call is refused before any gig changes. |
 | `resolve_comp_anomaly` | write, idempotent | Set `override` to null to confirm original pay or supply a corrected range and unit. Find warnings with `list_gigs` and `flaggedCompOnly`. |
+| `set_priority_level` | write, idempotent | Pin a configured level id or null with an owner reason (1–200 characters). Rescans and apply saves preserve it. |
 | `confirm_rank_bucket` | write, idempotent | Confirm (or clear) a gig's rank bucket in a group. |
 | `resolve_issue` | write, idempotent | Mark an issue resolved. |
 | `get_submit_policy` | read-only | The submit policy: default mode, overrides, cap, dry run, graduated rules, kill switch, and which sources gigradar can submit to itself. |
