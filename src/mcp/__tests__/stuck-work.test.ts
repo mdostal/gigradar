@@ -110,3 +110,13 @@ it("scripted MCP handoff isolates text, skips claims, advises and records the ho
   expect(row()).toMatchObject({ state: "submitted", resolved_by: "work-together" });
   expect(queue()?.state).toBe("done");
 });
+
+it("rolls back the work row and queue if issue resolution fails", () => {
+  const original = issues();
+  getDb().exec(`CREATE TRIGGER break_resolution BEFORE UPDATE OF resolved_at ON issues
+    BEGIN SELECT RAISE(ABORT, 'resolution failed'); END`);
+  expect(() => move("abandoned", { reason: "Not a fit" })).toThrow(/resolution failed/);
+  expect(row()).toBeUndefined();
+  expect(queue()?.state).toBe("queued");
+  expect(issues()).toEqual(original);
+});
