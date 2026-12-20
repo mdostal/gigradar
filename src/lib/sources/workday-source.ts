@@ -9,48 +9,22 @@
 import { z } from "zod";
 import type { Gig, SourceConfig } from "../types.js";
 import { pageExtractor } from "./page-extractor.js";
+import { WorkdaySettingsSchema, workdaySettingsProblem, WORKDAY_SHARED_HOST } from "./workday-settings.js";
 import type { Source } from "./source.js";
 import { fetchWorkdayOpenings, PostingSchema, toGig, workdayBoardFromUrl, workdayListUrl, type WorkdayBoard, type WorkdayPosting } from "./workday-cxs.js";
 
 const MODULE_PREFIX = "gigradar workday-source";
-const TENANT_HOST = /^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/;
-const SHARED_HOST = /^wd\d+\.myworkdaysite\.com$/;
-const ID = /^[\w-]+$/;
 /** More rows than a Workday list can show; anything past it is not a list page. */
 const MAX_ROWS = 5000;
 
-const SettingsSchema = z.object({
-  /** `acme.wd5.myworkdayjobs.com`, or the shared `wd5.myworkdaysite.com` (which then needs `tenant`). */
-  host: z.string().transform((host) => host.trim().toLowerCase()).refine((host) => TENANT_HOST.test(host) || SHARED_HOST.test(host), {
-    message: "host must be a Workday career host, such as <tenant>.wd5.myworkdayjobs.com or wd5.myworkdaysite.com",
-  }),
-  /** The site id in the career page's address (`/en-US/<site>`). */
-  site: z.string().regex(ID, "site must be the site id from the career page's address"),
-  /** The tenant id, when it is not the host's first label (always so on myworkdaysite.com). */
-  tenant: z.string().regex(ID, "tenant must be the tenant id from the career page's address").optional(),
-  /** The site's own search box. */
-  searchText: z.string().optional(),
-  /** The site's own filters (facet name to Workday ids), as its address carries them. */
-  appliedFacets: z.record(z.string(), z.array(z.string().regex(/^[0-9a-f]{32}$/i))).optional(),
-}).refine((settings) => !SHARED_HOST.test(settings.host) || settings.tenant !== undefined, {
-  message: "a wdN.myworkdaysite.com host needs settings.tenant",
-  path: ["tenant"],
-});
-
-/** Why a `kind: "workday"` source's settings cannot name a board, or undefined when they can. */
-export function workdaySettingsProblem(settings: unknown): string | undefined {
-  const parsed = SettingsSchema.safeParse(settings ?? {});
-  return parsed.success ? undefined : parsed.error.issues.map((issue) => `settings.${issue.path.join(".")}: ${issue.message}`).join("; ");
-}
-
 /** The board a `kind: "workday"` source's settings name. Throws a message naming the bad setting. */
 export function workdayBoardFromSettings(cfg: Pick<SourceConfig, "id" | "settings">): WorkdayBoard {
-  const parsed = SettingsSchema.safeParse(cfg.settings ?? {});
+  const parsed = WorkdaySettingsSchema.safeParse(cfg.settings ?? {});
   if (!parsed.success) {
     throw new Error(`${MODULE_PREFIX}: source "${cfg.id}" ${workdaySettingsProblem(cfg.settings)}.`);
   }
   const { host, site, tenant, searchText, appliedFacets } = parsed.data;
-  const url = SHARED_HOST.test(host) ? `https://${host}/recruiting/${tenant}/${site}` : `https://${host}/${site}`;
+  const url = WORKDAY_SHARED_HOST.test(host) ? `https://${host}/recruiting/${tenant}/${site}` : `https://${host}/${site}`;
   const board = workdayBoardFromUrl(url)!;
   return { ...board, ...(tenant && { tenant }), searchText: searchText ?? "", appliedFacets: appliedFacets ?? {} };
 }
