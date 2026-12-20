@@ -2287,8 +2287,21 @@ cycle; if that reload fails the cycle is skipped.
   SQLite savepoint that is rolled back (`withRolledBackSavepoint()`). The
   answer has `key: null` and `assessment` (`full`, or `title-only` with no
   description), and no gig or `autofire_decisions` row is kept. A stored
-  gig's check still logs its decision. Only `record_application` and the
-  importers insert a gig for an applied URL (`gigForApplicationUrls()`).
+  gig's check still logs its decision. Only `record_application` inserts
+  a gig for an applied URL (`gigForApplicationUrls()`).
+- **Which gig an application without a gig key is filed under** (#564).
+  `gigForApplicationUrls()` and `resolveGigForApplicationUrls()` make the
+  same lookups: a stored gig one of the URLs names, else the one stored gig
+  with the same company and role (`sameCompanyRole()`) that has no
+  application yet (several, or only gigs already applied to, is no match).
+  A new gig goes under the configured source whose host the board URL (or
+  else the ATS URL) is on (`sourceForUrls()`,
+  `src/lib/sources/source-for-url.ts`: the source's allowed origins, its
+  platform's home, a config-driven source's `settings.url`), and under
+  `import` only when none is, so board counts, board health and the
+  platform chart see it. `record_application` returns `gigMatch`: the key,
+  `created`, `by` (`gigKey`, `url`, `company-role`, `new`), the source and
+  the reason.
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
@@ -3130,6 +3143,16 @@ the application's stage.
   derived from `url` (an out-link's wrapped ATS link becomes `atsUrl`).
   `npm run apply:import-log <file|->` imports a legacy TSV/CSV log the
   same way (header aliases such as `link`, `role`, `employer`, `applied`).
+- **Ledger reconcile (#537).** `import_applications` and
+  `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
+  ledger file a bulk run wrote but never stored: each row is matched to an
+  application on record by URL, then by company and role sent within
+  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
+  a near-duplicate included, is left as it is; a missing row goes through
+  `importApplications()`, so it keeps its own date and `import` as where it
+  was learned. Rows are taken in order, so a later row repeating an earlier
+  missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
+  or missing inside a rolled-back savepoint and keeps nothing.
 - **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
   job) and `board_url` (the listing it came through), written by
   `recordApplication()`, the apply loop, `attemptSubmit()`,
@@ -4160,7 +4183,7 @@ secret-shaped key. Every tool carries MCP `annotations` with an accurate
 (`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
 and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 
-**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. An agent's save (`remember_answer`) is always `savedBy: "agent"`, even when the owner stated the answer in the thread; only answers with `savedBy: "owner"` feed drafts and form fills. The owner confirms on the dashboard's Saved answers page (`src/app/answers/`, `confirmAnswer()`): unconfirmed answers first, one-click Confirm (refused if the answer changed since the page showed it) and an edit that saves and confirms. In a thread, the read-only `get_answer_confirmation` tool returns the exact stored answer and the `/answers?topic=` link to show the owner; no MCP tool marks an answer owner-confirmed. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
 
 **Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
 

@@ -57,7 +57,7 @@ export default function AppliedPage() {
         {applications.map((application) => (
           <li key={application.gigKey} className="rounded-lg border border-brand-border p-4">
             <h2 className="font-semibold">
-              <a className="text-brand-accent hover:underline" href={application.url}>{application.title}</a>
+              <a className="inline-block py-0.5 text-brand-accent hover:underline" href={application.url}>{application.title}</a>
             </h2>
             {application.company && <p className="text-brand-text-dim">{application.company}</p>}
             <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">

@@ -162,6 +162,7 @@ export {
   listApplicationLedger,
   listApplications,
   listStageHistory,
+  reconcileApplicationLedger,
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
@@ -172,6 +173,8 @@ export type {
   ApplicationLedgerEntry,
   ImportedApplication,
   ImportedApplicationResult,
+  LedgerReconcileResult,
+  LedgerRowReport,
   RecordedApplicationMatch,
   StageHistoryEntry,
 } from "./applications.js";

@@ -1,6 +1,9 @@
 // Answer-memory tools (answer-memory story): the owner's confirmed answers
 // to recurring application-form questions, so an agent filling a form looks
 // the answer up here instead of asking again (or, worse, guessing).
+// An agent's save is always unconfirmed; get_answer_confirmation hands
+// the owner the exact answer and the dashboard link (/answers) where only
+// the owner confirms it. No tool here can mark an answer owner-confirmed.
 //
 // Thin clients of src/lib/apply/answer-memory.ts. No config is read here;
 // the memory adapter (src/lib/memory/) reads the raw `memory` section
@@ -10,7 +13,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { recallAnswersFromMemory, rememberAnswer } from "../../lib/apply/answer-memory.js";
+import { listAnswersForReview, normalizeTopic, recallAnswersFromMemory, rememberAnswer } from "../../lib/apply/answer-memory.js";
 import { MEMORY_SYNC_SOURCES, syncMemory } from "../../lib/memory/backfill.js";
 import { memoryStatus } from "../../lib/memory/index.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
@@ -41,7 +44,7 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "Save a form answer",
       description:
-        "Saves an unconfirmed agent answer. Saving an existing topic replaces it. Record the basis in `source`; this text does not establish owner confirmation.",
+        "Saves an unconfirmed agent answer. Saving an existing topic replaces it. Record the basis in `source`; this text does not establish owner confirmation, even when the owner stated the answer in the thread. To get it confirmed, call get_answer_confirmation and show the owner its answer and link.",
       inputSchema: {
         topic: z.string().min(1).describe('Short stable name for the fact, e.g. "work-authorization" or "home-address".'),
         question: z.string().min(1).describe("How forms phrase the question, including common variants, for matching."),
@@ -52,6 +55,38 @@ export function registerMemoryTools(server: McpServer): void {
       annotations: WRITE_IDEMPOTENT,
     },
     (args) => runTool(() => rememberAnswer({ ...args, savedBy: "agent" })),
+  );
+
+  server.registerTool(
+    "get_answer_confirmation",
+    {
+      title: "Ask the owner to confirm a saved answer",
+      description:
+        "Returns one saved answer exactly as stored, whether the owner has confirmed it, and the dashboard link (`confirmPath`, or `confirmUrl` when `baseUrl` is given) where the owner confirms it with one click or edits it. Show the owner `answer` verbatim and the link. Read-only: no MCP tool marks an answer owner-confirmed; only the owner does, on the dashboard's /answers page. Until then the answer stays unconfirmed and drafts and form fills do not reuse it.",
+      inputSchema: {
+        topic: z.string().min(1).describe("The saved answer's topic, as remember_answer or list_answers returned it."),
+        baseUrl: z.string().trim().url().optional().describe("Optional GigRadar base URL (e.g. http://127.0.0.1:3000) so the link is absolute."),
+      },
+      annotations: READ_ONLY,
+    },
+    ({ topic, baseUrl }) =>
+      runTool(() => {
+        const key = normalizeTopic(topic);
+        const saved = listAnswersForReview().find((a) => a.topic === key);
+        if (!saved) throw new Error(`No saved answer for "${key}". Save it with remember_answer first.`);
+        const confirmPath = `/answers?topic=${encodeURIComponent(key)}#answer-${encodeURIComponent(key)}`;
+        return {
+          topic: saved.topic,
+          question: saved.question,
+          answer: saved.answer,
+          category: saved.category,
+          source: saved.source,
+          savedBy: saved.savedBy,
+          confirmed: saved.savedBy === "owner",
+          confirmPath,
+          ...(baseUrl ? { confirmUrl: `${baseUrl.replace(/\/+$/, "")}${confirmPath}` } : {}),
+        };
+      }),
   );
 
   server.registerTool(
