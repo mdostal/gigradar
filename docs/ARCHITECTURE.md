@@ -3104,6 +3104,16 @@ the application's stage.
   derived from `url` (an out-link's wrapped ATS link becomes `atsUrl`).
   `npm run apply:import-log <file|->` imports a legacy TSV/CSV log the
   same way (header aliases such as `link`, `role`, `employer`, `applied`).
+- **Ledger reconcile (#537).** `import_applications` and
+  `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
+  ledger file a bulk run wrote but never stored: each row is matched to an
+  application on record by URL, then by company and role sent within
+  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
+  a near-duplicate included, is left as it is; a missing row goes through
+  `importApplications()`, so it keeps its own date and `import` as where it
+  was learned. Rows are taken in order, so a later row repeating an earlier
+  missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
+  or missing inside a rolled-back savepoint and keeps nothing.
 - **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
   job) and `board_url` (the listing it came through), written by
   `recordApplication()`, the apply loop, `attemptSubmit()`,

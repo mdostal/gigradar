@@ -8,7 +8,7 @@ import { z } from "zod";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
-import { gigForApplicationUrls, importApplications, recordApplication } from "../../lib/store/applications.js";
+import { gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
@@ -109,7 +109,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",
-    description: "Record applications that were made outside gigradar (by hand, by another tool, on a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is matched to a stored gig by sourceId + externalId, then by URL, and otherwise gets its own gig under the \"import\" source. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, a bulk run's ledger file, a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is first matched to an application on record by URL, then by company and role sent within 45 days; a matched row (a near-duplicate included) is left as it is. A missing row is recorded with its own date as imported, against the stored gig named by sourceId + externalId or its URL, or a new gig under the \"import\" source. Returns every row as matched or missing. dryRun reports the same and records nothing. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
     inputSchema: {
       applications: z.array(z.object({
         url: z.string().url().describe("The real listing or application URL, never a search page."),
@@ -128,9 +128,10 @@ export function registerApplicationTools(server: McpServer): void {
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
         stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
       })).min(1).max(500),
+      dryRun: z.boolean().optional().describe("List which rows have no matching application without recording any. Defaults to false."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications }) => runTool(() => importApplications(applications, { timeZone: ownerTimeZone() })));
+  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, timeZone: ownerTimeZone() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",
