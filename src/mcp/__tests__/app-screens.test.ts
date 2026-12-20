@@ -1,3 +1,4 @@
+import { platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
 // PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
 // the DOM of the four working screens with snapshots. The snapshots were taken
 // from the single-file app.js before it was split into ui/screens/*.js; the
@@ -584,6 +585,27 @@ describe("Today stuck band", () => {
 
 // PANT-3107: the Boards app (open_board_health).
 describe("Boards", () => {
+  it("renders the platform model with matching SVG counts and accessible table cells", () => {
+    const day = "2026-03-09";
+    const chart = platformLevelChartModel({
+      groupBy: "applied-on", range: { from: day, to: day },
+      rows: [["Lever", "Indeed"], ["Lever"], []].map(platform => ({
+        submittedAt: day, dateKnown: true, dimensions: { platform },
+      })),
+    });
+    const root = render("boards", { ...BOARDS, chart }).root();
+    const image = root.querySelector('.pc-chart[role="img"]')!;
+    expect(image.getAttribute("aria-label")).toBe("Applications by platform, last 7 days: Lever 2, Indeed 1, Unknown 1.");
+    const bars = [...image.querySelectorAll(".pc-row")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("svg rect.pc-plain")?.getAttribute("data-count")]);
+    expect(bars).toEqual([["lever", "2"], ["indeed", "1"], ["unknown", "1"]]);
+    expect([...root.querySelectorAll("table.sr-only.pc-table tbody tr")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("td")?.textContent])).toEqual(bars);
+    expect(root.querySelector('[data-metric="applied-total"]')?.textContent).toBe("3");
+    expect(root.querySelector(".pc-foot")?.textContent).toBe(chart.multiTagNote);
+    expect(root.textContent).toContain("Set priority levels to break this down.");
+  });
+
   function flush(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }
