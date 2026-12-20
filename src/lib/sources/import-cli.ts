@@ -6,6 +6,7 @@ import { loadConfig } from "../config/load.js";
 import { applyInstallEnv } from "../store/install-env.js";
 import { registerAllSources } from "./register-all.js";
 import { getSource } from "./source.js";
+import { workdaySourceFor } from "./workday-source.js";
 
 async function main(): Promise<void> {
   // Same data directory, database and vault key as the dashboard and MCP
@@ -25,7 +26,8 @@ async function main(): Promise<void> {
   }
   await registerAllSources();
   if (printExtractor) {
-    const extractor = getSource(source)?.pageExtractor;
+    const configured = loadConfig().sources.find((entry) => entry.id === source);
+    const extractor = configured?.kind === "workday" ? workdaySourceFor(configured).pageExtractor : getSource(source)?.pageExtractor;
     if (!extractor) throw new Error(`Source "${source}" has no page extractor.`);
     console.log(`JSON.stringify(${extractor.script})`);
     return;

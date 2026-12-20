@@ -20,10 +20,13 @@ import { resolveDisplayBand, resolveDisplayRankBucket, resolveDisplayTier } from
 import { getDraft, listDrafts } from "../../lib/store/drafts.js";
 import { getGig, listGigs } from "../../lib/store/gigs.js";
 import { listIssues, type StoredIssue } from "../../lib/notify/issues.js";
+import type { StuckItem } from "../../lib/apply/stuck.js";
+import type { BoardHealthReport, BoardLight } from "../../lib/status/board-health.js";
 import { getInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
 import type { MatchBand, RankBucketAssignment, ScamAlertSummary, Tier } from "../../lib/types.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
+import { scamAlertBadge, type ScamAlertBadge } from "../../lib/forensics/scam-alert-badge.js";
 import { getDraftView, type DraftView } from "../tools/drafts.js";
 import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
@@ -73,6 +76,8 @@ export interface ShortlistRow {
   boardMatchSource: string | null;
   compAnomaly?: StoredGig["compAnomaly"];
   scamAlert?: ScamAlertSummary;
+  /** The badge the app shows for `scamAlert` (same text and tone as the dashboard). */
+  scamBadge?: ScamAlertBadge;
   rate: StoredGig["rate"] | null;
   weeklyHours: number | null;
   remote: boolean | null;
@@ -121,8 +126,13 @@ function configGroups(raw: Record<string, unknown>): { id: string; label: string
   });
 }
 
-function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
+/** The gig's counterparty warning and its badge, or nothing when there is no warning. */
+function scamFields(g: StoredGig): { scamAlert?: ScamAlertSummary; scamBadge?: ScamAlertBadge } {
   const scamAlert = evaluateScamAlertGate(getCounterpartyVerificationForGig(g)).warning ?? undefined;
+  return scamAlert ? { scamAlert, scamBadge: scamAlertBadge(scamAlert) } : {};
+}
+
+function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
   return {
     key: g.key,
     title: g.title,
@@ -137,7 +147,7 @@ function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | 
     boardMatchScore: g.boardMatchScore ?? null,
     boardMatchSource: g.boardMatchScore !== undefined ? g.boardMatchSource ?? g.sourceId : null,
     ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
-    ...(scamAlert ? { scamAlert } : {}),
+    ...scamFields(g),
     rate: g.rate ?? null,
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,
@@ -208,6 +218,8 @@ export interface GigDetailView {
   ignoreReasons: string[];
   draftStatus: DraftStatus | null;
   prep: ReturnType<typeof getInterviewPrep> | null;
+  scamAlert?: ScamAlertSummary;
+  scamBadge?: ScamAlertBadge;
 }
 
 /** The Gig detail app's payload: the gig (no `raw`), its per-rule gate verdict, rank bucket, draft status and prep packet. */
@@ -228,6 +240,7 @@ export function gigDetailView(key: string, groupId?: string): GigDetailView {
     ignoreReasons: ignoreReasonChips(rawConfig),
     draftStatus: getDraft(key)?.status ?? null,
     prep: getInterviewPrep(key) ?? null,
+    ...scamFields(found),
   };
 }
 
@@ -299,7 +312,6 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
       const c = issue.context as Record<string, unknown>;
       const gigKey = String(c.gigKey ?? "");
       const gig = gigKey ? getGig(gigKey) : undefined;
-      const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
       const reason = String(c.reason ?? "");
       const work = workFor({ gigKey, episodeStartedAt: String(c.episodeStartedAt) });
       const state = work?.state ?? "stuck";
@@ -312,19 +324,11 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
       }[state];
       return {
         issueId: issue.id,
-        kind: "stuck-application",
-        gigKey,
+        ...stuckCardItem(c, now, gig),
         ...(reason === "assessment" && gig ? {
           declineAssessment: stuckAssessment(c as unknown as StuckItem, gig, config).verdict === "decline",
         } : {}),
         state, action, episodeId: String(c.episodeStartedAt), blockerReason: reason,
-        reason: STUCK_REASON_FOR[reason] ?? reason,
-        applyPlatform: typeof c.platformId === "string" ? c.platformId : null,
-        foundOn: typeof c.discoveryBoard === "string" ? c.discoveryBoard : gig?.sourceId ?? null,
-        ageMs: Number.isFinite(started) ? Math.max(0, now - started) : null,
-        role: gig ? gig.title : gigKey,
-        company: gig ? gig.company ?? null : "Gig not found",
-        gigFound: !!gig,
       };
     });
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: config.profile?.timezone || "UTC" });
@@ -338,4 +342,57 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
       action: row.state === "submitted" ? "Submitted" : "Abandoned (" + row.reason + ")",
     }));
   return { count: items.length, items, closed, abandonReasons: config.apply?.stuckAbandonReasons ?? [] };
+}
+
+type StuckCardItem = Omit<TodayStuckItem, "issueId" | "episodeId" | "blockerReason" | "action" | "declineAssessment">;
+
+/** One stuck episode (a StuckItem, or a stuck issue's context) as the stuckCard model, joined with its gig. */
+function stuckCardItem(c: Record<string, unknown>, now: number, gig = c.gigKey ? getGig(String(c.gigKey)) : undefined): StuckCardItem {
+  const gigKey = String(c.gigKey ?? "");
+  const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
+  const reason = String(c.reason ?? "");
+  return {
+    kind: "stuck-application",
+    gigKey,
+    state: "stuck",
+    reason: STUCK_REASON_FOR[reason] ?? reason,
+    applyPlatform: typeof c.platformId === "string" ? c.platformId : null,
+    foundOn: typeof c.discoveryBoard === "string" ? c.discoveryBoard : gig?.sourceId ?? null,
+    ageMs: Number.isFinite(started) ? Math.max(0, now - started) : null,
+    role: gig ? gig.title : gigKey,
+    company: gig ? gig.company ?? null : "Gig not found",
+    gigFound: !!gig,
+  };
+}
+
+/** A Boards stuck card: the stuckCard model plus the episode it belongs to. */
+export interface BoardsStuckItem extends StuckCardItem {
+  episodeStartedAt: string;
+}
+
+/**
+ * The Boards app (PANT-3107): every open stuck application, oldest first, as
+ * full cards; the ones closed today; and one light per board from
+ * getBoardHealth. `closedToday` stays empty until the stuck work state
+ * (stuck_work, from the work-together story) exists: the detector alone
+ * can't tell an abandoned episode from a finished one. Read-only: one
+ * listStuckApplications() read and one getBoardHealth() call, no writes.
+ */
+export function boardsView(stuck: StuckItem[], health: BoardHealthReport, now: number) {
+  const open: BoardsStuckItem[] = [...stuck]
+    .sort((a, b) => a.episodeStartedAt.localeCompare(b.episodeStartedAt))
+    .map((item) => ({ ...stuckCardItem(item as unknown as Record<string, unknown>, now), episodeStartedAt: item.episodeStartedAt }));
+  const lights: Record<BoardLight, number> = { worked: 0, partial: 0, "not-worked": 0, "not-yet": 0, "no-data": 0 };
+  for (const board of health.boards) lights[board.light]++;
+  return {
+    generatedAt: new Date(now).toISOString(),
+    day: health.day,
+    timeZone: health.timeZone,
+    stuckCount: open.length,
+    stuck: open,
+    closedToday: [] as BoardsStuckItem[],
+    lights,
+    boards: health.boards,
+    warnings: health.warnings,
+  };
 }

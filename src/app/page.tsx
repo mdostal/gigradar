@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import { readRawConfig } from "@/lib/config/save";
+import { scamAlertBadge } from "@/lib/forensics/scam-alert-badge";
+import type { ScamAlertSummary } from "@/lib/types";
 import { listIssues } from "@/lib/notify/issues";
 import { SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { getGig, listDrafts, listGigs } from "@/lib/store";
@@ -70,35 +72,39 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
           >
             {gig.tier}
           </span>
-          <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 font-medium text-theme-text hover:underline max-sm:line-clamp-2 max-sm:basis-[calc(100%-5rem)] sm:truncate">
+          <a href={gig.url} target="_blank" rel="noopener noreferrer" className="min-w-0 flex-1 py-0.5 font-medium text-theme-text hover:underline max-sm:line-clamp-2 max-sm:basis-[calc(100%-5rem)] sm:truncate">
             {gig.title}
           </a>
           {gig.compAnomaly && (
-            <span className="rounded border border-theme-warn-border px-2 text-xs text-theme-warn-fg" title={gig.compAnomaly.reason}>
+            <span className="whitespace-nowrap rounded border border-theme-warn-border px-2 text-xs text-theme-warn-fg" title={gig.compAnomaly.reason}>
               ⚠ Pay {gig.compAnomaly.status}
             </span>
           )}
-          {gig.scamAlert && (
-            <span
-              className={`rounded border px-2 text-xs ${gig.scamAlert.userDisposition === "dismissed" ? "border-theme-surface-border text-theme-text-dim" : gig.scamAlert.verdict === "high_risk" ? "border-theme-err-border text-theme-err-fg" : gig.scamAlert.verdict === "caution" ? "border-theme-warn-border text-theme-warn-fg" : "border-theme-ok-border text-theme-ok-fg"}`}
-              title={gig.scamAlert.signals.map((s) => `${s.label}: ${s.detail}`).join(" | ")}
-            >
-              {gig.scamAlert.userDisposition === "dismissed"
-                ? "Dismissed"
-                : gig.scamAlert.verdict === "high_risk"
-                  ? "▲ Scam alert"
-                  : gig.scamAlert.verdict === "caution"
-                    ? "● Caution, verify"
-                    : "✓ Verified"}
-            </span>
-          )}
-          <span className="truncate text-theme-text-dim">{gig.company ?? ""}</span>
-          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.sourceId}</span>
-          <span className="font-theme-mono text-xs text-theme-text-dim">{gig.status}</span>
+          {gig.scamAlert && <ScamAlertChip alert={gig.scamAlert} />}
+          <span className="min-w-0 truncate text-xs text-theme-text-dim">
+            {[gig.company, gig.sourceId, gig.status].filter(Boolean).join(" · ")}
+          </span>
           <OpenInT3Link kind="gig" itemKey={gig.key} label={gig.title} />
         </li>
       ))}
     </ul>
+  );
+}
+
+const SCAM_TONE_CLASS = {
+  danger: "border-theme-err-border text-theme-err-fg",
+  warn: "border-theme-warn-border text-theme-warn-fg",
+  ok: "border-theme-ok-border text-theme-ok-fg",
+  muted: "border-theme-surface-border text-theme-text-dim",
+} as const;
+
+/** The counterparty check on a gig row: one plain-text chip, its signals in the tooltip. */
+function ScamAlertChip({ alert }: { alert: ScamAlertSummary }) {
+  const b = scamAlertBadge(alert);
+  return (
+    <span className={`whitespace-nowrap rounded border px-2 text-xs ${SCAM_TONE_CLASS[b.tone]}`} title={b.title || undefined}>
+      {b.label}
+    </span>
   );
 }
 

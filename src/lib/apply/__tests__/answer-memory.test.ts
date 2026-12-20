@@ -4,7 +4,7 @@ import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { closeDb, getDb } from "../../store/db.js";
-import { forgetAnswer, normalizeTopic, recallAnswers, rememberAnswer } from "../answer-memory.js";
+import { confirmAnswer, forgetAnswer, listAnswersForReview, normalizeTopic, recallAnswers, rememberAnswer } from "../answer-memory.js";
 
 let tmpDir: string;
 let db: DatabaseSync;
@@ -140,5 +140,58 @@ describe("shared connection on a Node without DatabaseSync.isOpen", () => {
       closeDb();
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("owner confirmation (PANT-3135)", () => {
+  const agentSave = (topic: string, answer: string) =>
+    rememberAnswer({ topic, question: `${topic} question?`, answer, source: "owner said so in the thread", savedBy: "agent" }, { db, now: NOW });
+
+  it("lists unconfirmed answers before confirmed ones and leaves career-tree rules out", () => {
+    rememberAnswer({ topic: "alpha", question: "Alpha?", answer: "A", savedBy: "owner" }, { db, now: NOW });
+    agentSave("zulu", "Z");
+    rememberAnswer({ topic: "mike", question: "Mike?", answer: "M" }, { db, now: NOW });
+    rememberAnswer({ topic: "rule", question: "Rule", answer: "{}", category: "profile-rule", savedBy: "owner" }, { db, now: NOW });
+
+    expect(listAnswersForReview({ db }).map((a) => [a.topic, a.savedBy])).toEqual([
+      ["mike", null],
+      ["zulu", "agent"],
+      ["alpha", "owner"],
+    ]);
+  });
+
+  it("confirms the answer exactly as the owner saw it", () => {
+    agentSave("start-date", "Two weeks notice");
+
+    const saved = confirmAnswer("Start Date", { seen: "Two weeks notice" }, { db, now: "2026-02-01T00:00:00.000Z" });
+
+    expect(saved).toMatchObject({ topic: "start-date", question: "start-date question?", answer: "Two weeks notice", savedBy: "owner", source: "owner (confirmed on /answers)" });
+    expect(recallAnswers(undefined, { db })).toEqual([saved]);
+  });
+
+  it("refuses to confirm an answer that changed after the owner saw it", () => {
+    agentSave("start-date", "Two weeks notice");
+    agentSave("start-date", "Immediately");
+
+    expect(() => confirmAnswer("start-date", { seen: "Two weeks notice" }, { db })).toThrow(/changed since it was shown/);
+    expect(recallAnswers(undefined, { db })[0]).toMatchObject({ answer: "Immediately", savedBy: "agent" });
+  });
+
+  it("saves the owner's edit and confirms it", () => {
+    agentSave("day-rate", "1000");
+
+    const saved = confirmAnswer("day-rate", { seen: "1000", edited: "  1200 USD  " }, { db, now: NOW });
+
+    expect(saved).toMatchObject({ answer: "1200 USD", savedBy: "owner", source: "owner (edited on /answers)" });
+    expect(recallAnswers(undefined, { db })).toEqual([saved]);
+  });
+
+  it("throws for a topic that is not saved", () => {
+    expect(() => confirmAnswer("nothing-here", { seen: "x" }, { db })).toThrow(/no saved answer/);
+  });
+
+  it("keeps an agent save unconfirmed whatever its source says", () => {
+    agentSave("availability", "Monday");
+    expect(recallAnswers(undefined, { db })[0]?.savedBy).toBe("agent");
   });
 });

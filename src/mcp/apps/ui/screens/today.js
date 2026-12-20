@@ -2,7 +2,7 @@
 // payload: the stuck band, Needs-you issues, retainer and invoice alerts,
 // plugin health.
 // The stuck band (PANT-3098, UI spec §1e) shows up to three stuckCard rows,
-// then a control for the rest. Only the agent takes a lease after the
+// then “All N on Boards” for the rest. Only the agent takes a lease after the
 // owner asks in chat. Stuck issues are kept out of Needs you so
 // each shows once.
 // Concatenated by src/mcp/apps/html.ts (viewSource()) into one function scope
@@ -84,10 +84,9 @@ function stuckBand(stuck) {
   var closed = (stuck && stuck.closed) || [];
   if (!items.length && !closed.length) return null;
   var count = stuck.count != null ? stuck.count : items.length;
-  var all = !!state.todayStuckAll;
   return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
     h("h2", { class: "stuck-band-head" }, statusChip("stuck", { prefix: fmtCount(count) })),
-    h("div", { class: "stuck-band-rows" }, (all ? items : items.slice(0, STUCK_BAND_ROWS)).map(function (item) {
+    h("div", { class: "stuck-band-rows" }, items.slice(0, STUCK_BAND_ROWS).map(function (item) {
       var asked = item.state === "stuck" && state.askedIssues && state.askedIssues.has(item.issueId);
       var row = asked ? Object.assign({}, item, { state: "asked", action: "Watch the thread, then check status when the tab is open." }) : item;
       return h("div", null, stuckCard(row, {
@@ -96,7 +95,7 @@ function stuckBand(stuck) {
         onAction: item.gigFound === false ? null : stuckAction, busy: !!state.busy,
       }), state.abandon && state.abandon.issueId === item.issueId ? abandonStrip(item, stuck.abandonReasons) : null);
     })),
-    !all && items.length > STUCK_BAND_ROWS ? stuckBandOverflow(count) : null,
+    count > STUCK_BAND_ROWS ? stuckBandOverflow(count) : null,
     closed.length ? h("details", null, h("summary", null, "Closed today"),
       closed.map(function (item) { return stuckCard(item, { onAction: stuckAction, busy: !!state.busy }); })) : null);
 }
@@ -152,14 +151,13 @@ function abandonStrip(item, extra) {
     h("button", { class: "btn", onclick: function () { state.abandon = null; render(); } }, "Cancel"));
 }
 
-// The overflow control. Expands the rest in place until the Boards app ships;
-// d-boards-app-stuck-lights swaps this for "All N on Boards" calling the
-// read-only open_board_health.
+// The overflow control: "All N on Boards" switches to the Boards screen in
+// place through the read-only open_board_health (openBoards in boards.js).
 var stuckBandOverflow = function (count) {
   return h("button", {
-    type: "button", class: "link", "data-action": "stuck-all",
-    onclick: function () { state.todayStuckAll = true; render(); },
-  }, "All " + fmtCount(count) + " in the list");
+    type: "button", class: "link", "data-action": "open-boards",
+    onclick: function () { openBoards(); },
+  }, "All " + fmtCount(count) + " on Boards");
 };
 
 /** "12.5 of 20 h used (63%)" from a retainer burn summary. Shared with the Engagements screen. */

@@ -1,7 +1,7 @@
 // Browser agents report observations after the fact through MCP. The
 // report only changes local records. It never opens a browser or submits.
 import { enqueueGigForApply, recordApplyQuestion } from "./apply-loop.js";
-import { recordApplyResult } from "./queue.js";
+import { closePlatformUntilReset, recordApplyResult } from "./queue.js";
 import {
   claimApplyItemForReport,
   deferPlatform,
@@ -17,6 +17,7 @@ import {
   NOTICE_TEXT_REQUIRED,
   recordPlatformLimitObservation,
   type LimitWindow,
+  type PlatformLimitObservation,
 } from "../store/platform-limits.js";
 
 import { OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
@@ -49,8 +50,9 @@ type BrowserReport = BrowserReportBase & (
 
 /**
  * PANT-3120: what the platform's page said about the limit it hit. All
- * optional; a rate-limited report with none of them holds the platform as
- * before and records nothing. limit, window or resetAt without noticeText is
+ * optional; a rate-limited report with none of them holds the platform for a
+ * day and records nothing. A valid hit with a reset closes the platform
+ * until that reset instead (PANT-3121). limit, window or resetAt without noticeText is
  * refused: the notice is the evidence.
  */
 export interface RateLimitEvidence {
@@ -136,9 +138,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       if (result.ignored) throw new Error(result.reason ?? "The queue item could not be updated.");
       queueId = item.id;
     } else if (input.status === "rate-limited") {
-      const until = new Date(Date.parse(observed) + DAY_MS).toISOString();
-      if (until > now) deferPlatform(input.platform, until, { db, now });
-      // The hold above is unchanged (PANT-3121 enforces learned limits); the notice is kept as evidence.
+      let validHit: PlatformLimitObservation | undefined;
       if (notice) {
         const recorded = recordPlatformLimitObservation({
           platform: input.platform, kind: "hit", value: input.limit ?? null, window: input.window ?? "day",
@@ -148,6 +148,15 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
           observationId: recorded.observation.id, accepted: recorded.accepted,
           ...(recorded.rejectReason ? { rejectReason: recorded.rejectReason } : {}),
         };
+        if (recorded.accepted) validHit = recorded.observation;
+      }
+      // PANT-3121: a valid hit closes the platform until its stated reset, not later;
+      // without a valid reset the hold is a flat day from the observation, as before.
+      if (validHit?.resetAt && validHit.resetAt > now) {
+        closePlatformUntilReset(input.platform, validHit, { db, now });
+      } else {
+        const until = new Date(Date.parse(observed) + DAY_MS).toISOString();
+        if (until > now) deferPlatform(input.platform, until, { db, now });
       }
     }
 

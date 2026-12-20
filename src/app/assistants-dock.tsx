@@ -75,7 +75,7 @@ export function AssistantsDock({
             type="button"
             onClick={onClose}
             aria-label="Close Assistants Dock"
-            className="rounded border border-theme-surface-border px-2 py-1 text-xs font-medium text-theme-text hover:bg-theme-surface-raised"
+            className="min-h-9 rounded border border-theme-surface-border px-3 py-1 text-xs font-medium text-theme-text hover:bg-theme-surface-raised"
           >
             Close
           </button>
@@ -96,7 +96,7 @@ export function AssistantsDock({
                 aria-selected={isSelected}
                 onClick={() => onSelectTab(plugin.id)}
                 className={[
-                  "rounded px-2 py-1 text-xs font-medium transition-colors",
+                  "min-h-8 rounded px-2 py-1 text-xs font-medium transition-colors",
                   isSelected
                     ? "bg-theme-accent text-theme-accent-ink"
                     : "bg-theme-surface text-theme-text hover:border-theme-accent",
