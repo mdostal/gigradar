@@ -1,3 +1,5 @@
+import { lastSevenDays, platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
+import { withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
 // Registers gigradar's three MCP Apps (PANT-1557): Shortlist, Gig detail and
 // Draft review, built to the MCP Apps standard (ext-apps) so they render
 // inline in a T3 Code thread on desktop, web and phone, in light and dark.
@@ -251,10 +253,14 @@ export function registerApps(server: McpServer): void {
         // Read-only: derives the stuck episodes, never calls sweepStuck.
         const stuck = listStuckApplications(now, peekRawConfig());
         const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
+        const chart = platformLevelChartModel({
+          rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
+          groupBy: "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
+        });
         const l = view.lights;
         return appResult(
           `Boards: ${view.stuckCount} stuck application(s). Lights for ${view.day}: ${l.worked} worked, ${l.partial} partial, ${l["not-worked"]} not worked, ${l["not-yet"]} not yet, ${l["no-data"]} no data.`,
-          view,
+          { ...view, chart },
         );
       }),
   );
