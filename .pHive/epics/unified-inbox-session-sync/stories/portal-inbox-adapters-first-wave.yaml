@@ -6,7 +6,7 @@ epic_story_number: 5
 complexity: large
 methodology: classic
 depends_on: [platform-descriptors-fractional-tier, platform-inbox-contract-and-store]
-github_issue: #604
+github_issue: "#604"
 multica: PANT-3196
 
 why: |

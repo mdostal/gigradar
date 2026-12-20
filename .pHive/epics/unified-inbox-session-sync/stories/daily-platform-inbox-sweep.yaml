@@ -6,7 +6,7 @@ epic_story_number: 6
 complexity: medium
 methodology: classic
 depends_on: [portal-inbox-adapters-first-wave, platform-session-health-and-reauth]
-github_issue: #607
+github_issue: "#607"
 multica: PANT-3199
 
 why: |

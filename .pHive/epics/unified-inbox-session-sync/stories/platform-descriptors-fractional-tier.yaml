@@ -6,7 +6,7 @@ epic_story_number: 2
 complexity: medium
 methodology: classic
 depends_on: []
-github_issue: #600
+github_issue: "#600"
 multica: PANT-3192
 
 why: |

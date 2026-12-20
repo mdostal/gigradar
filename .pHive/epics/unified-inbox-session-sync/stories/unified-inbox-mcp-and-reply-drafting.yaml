@@ -6,7 +6,7 @@ epic_story_number: 8
 complexity: medium
 methodology: classic
 depends_on: [platform-inbox-contract-and-store]
-github_issue: #605
+github_issue: "#605"
 multica: PANT-3197
 
 why: |
