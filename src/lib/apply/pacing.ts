@@ -515,7 +515,7 @@ export function rescoreAndPruneApplyQueue(
 
         if (ranking.evictRedAndOutOfBand && tier === "red") {
           evictReason = "evicted before apply: gig re-tiered red against current criteria";
-        } else if (ranking.evictRedAndOutOfBand && band === "out-of-band") {
+        } else if (ranking.evictRedAndOutOfBand && band === "out-of-band" && refreshedGig.priorityLevel == null) {
           evictReason = "evicted before apply: gig rate is out-of-band";
         } else if (fit !== null && fit < ranking.minFitScore) {
           evictReason = `evicted before apply: fit score ${fit.toFixed(2)} is below minFitScore ${ranking.minFitScore.toFixed(2)}`;

@@ -218,6 +218,8 @@ export {
   FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
   peekOrderedApplyItems,
+  peekNextApplyItem,
+  compareApplyRankKeys,
   claimApplyItemForReport,
   clearPlatformHold,
   DUPLICATE_PENDING_STALE_MS,
