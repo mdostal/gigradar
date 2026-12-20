@@ -6,6 +6,8 @@ epic_story_number: 8
 complexity: medium
 methodology: classic
 depends_on: [platform-inbox-contract-and-store]
+github_issue: #605
+multica: PANT-3197
 
 why: |
   An agent should answer 'what is in all my inboxes' in one call and prepare replies without ever sending on its own.

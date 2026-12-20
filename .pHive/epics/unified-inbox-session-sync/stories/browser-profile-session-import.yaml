@@ -6,6 +6,8 @@ epic_story_number: 1
 complexity: large
 methodology: classic
 depends_on: [platform-descriptors-fractional-tier]
+github_issue: #602
+multica: PANT-3194
 
 why: |
   `session-capture.ts` captures one site at a time in a fresh Chromium. When the owner is already signed in to many portals in one browser, there is no way to split that browser's state into per-platform sessions in Portunus without logging in again site by site.

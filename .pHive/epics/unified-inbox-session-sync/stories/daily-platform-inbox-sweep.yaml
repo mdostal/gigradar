@@ -6,6 +6,8 @@ epic_story_number: 6
 complexity: medium
 methodology: classic
 depends_on: [portal-inbox-adapters-first-wave, platform-session-health-and-reauth]
+github_issue: #607
+multica: PANT-3199
 
 why: |
   Adapters only help if they run unattended every morning beside the mail sweep.

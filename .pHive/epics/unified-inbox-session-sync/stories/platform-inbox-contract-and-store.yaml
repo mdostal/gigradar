@@ -6,6 +6,8 @@ epic_story_number: 4
 complexity: large
 methodology: classic
 depends_on: []
+github_issue: #601
+multica: PANT-3193
 
 why: |
   `src/lib/inbox/` sweeps mail only. Portal messages, project invites and application status changes need one normalized shape and one store so the dashboard, MCP tools and Daily Brief read a single queue. A portal item that also sent a notification email must show once.

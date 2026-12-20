@@ -6,6 +6,8 @@ epic_story_number: 3
 complexity: medium
 methodology: classic
 depends_on: [platform-descriptors-fractional-tier]
+github_issue: #603
+multica: PANT-3195
 
 why: |
   `session-keepalive.ts` keeps three scan sources alive and `session-readiness.ts` reads expiry passively. Platforms that are only inbox sources have no probe, so a dead session shows up as a failed morning sweep.

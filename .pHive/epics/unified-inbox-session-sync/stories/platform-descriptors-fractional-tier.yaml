@@ -6,6 +6,8 @@ epic_story_number: 2
 complexity: medium
 methodology: classic
 depends_on: []
+github_issue: #600
+multica: PANT-3192
 
 why: |
   Most fractional/executive portals the owner uses have no platform descriptor. `src/lib/accounts/platforms.ts` knows LinkedIn, Wellfound, GoFractional, A.Team, Braintrust and the job boards; BTG, Catalant, Shiny and Contra exist only as custom-llm source presets (`src/lib/sources/source-presets.ts`), and Operators, micro1, Solace, BluWave, Chameleon Collective, Cerius, EY GigNow, Toptal, Dialectica, Begun and InterimExecs are absent. `SOURCE_ORIGINS` (`src/lib/sources/origins.ts`) has allowlists only for scan sources. The session importer, the health probe and every inbox adapter need one registry that says where each portal's inbox, open projects and sign-in live, and which origins its session may carry.
