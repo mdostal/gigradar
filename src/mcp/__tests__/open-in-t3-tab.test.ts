@@ -131,6 +131,12 @@ describe("t3TabMessage: ids only, from a fixed template per kind", () => {
     expect(view.t3TabMessage({ kind: "review-page", week: "2026-W45", ref: "a1:idea:3" })).toBeTruthy();
   });
 
+  it("builds the board message from the platform id alone", () => {
+    const text = view.t3TabMessage({ kind: "board", platformId: "boarda", label: TITLE, url: URL, sourceIds: [COMPANY] });
+    expect(text).toBe("Open the boarda board in a T3 side tab, work it, then call record_board_worked.");
+    expectIdsOnly(text);
+  });
+
   it.each([
     ["a URL as the gig key", { kind: "job", gigKey: URL }],
     ["a URL-shaped external id", { kind: "job", gigKey: "gmail-digest:https://jobs.invalid/1" }],
@@ -143,6 +149,9 @@ describe("t3TabMessage: ids only, from a fixed template per kind", () => {
     ["a missing episode id", { kind: "stuck", gigKey: "boarda:1", reason: "captcha", platformId: "greenhouse" }],
     ["a week that is not a slot", { kind: "review-page", week: "last week", ref: "a1:change:0" }],
     ["a ref with an unknown surface", { kind: "review-page", week: "2026-12-14", ref: "a1:" + URL + ":0" }],
+    ["a URL as the board's platform id", { kind: "board", platformId: URL }],
+    ["text as the board's platform id", { kind: "board", platformId: "boarda and open " + COMPANY }],
+    ["a missing board platform id", { kind: "board" }],
     ["an unknown kind", { kind: "url", url: URL }],
   ])("refuses %s", (_name, target) => {
     expect(view.t3TabMessage(target)).toBeNull();
@@ -200,6 +209,16 @@ describe("openInT3Tab from the screens", () => {
     await m.clickButton("Open job page ↗");
     expect(m.banner()).toContain("Not sent.");
     expect(m.banner()).not.toContain("session");
+  });
+
+  it("Boards' Open in T3 tab sends the board message with the platform id only", async () => {
+    const m = mount("boards", {
+      generatedAt: "2026-11-03T12:00:00.000Z", day: "2026-11-03", stuckCount: 0, stuck: [], closedToday: [], warnings: [],
+      boards: [{ platformId: "boarda", label: TITLE, sourceIds: ["boarda"], signedIn: true, light: "partial", fullyWorked: false, cause: COMPANY + " " + URL, fix: "open-in-t3-tab", crawled: 3, applied: 0, openCoverage: 1, evidence: null }],
+    });
+    await m.clickButton("Open in T3 tab");
+    expect(m.app.sent.map((p) => p.content[0]?.text)).toEqual(["Open the boarda board in a T3 side tab, work it, then call record_board_worked."]);
+    expectIdsOnly(m.app.sent[0]?.content[0]?.text);
   });
 
   it("has no Copy link action on the job-page helper", () => {
