@@ -1958,6 +1958,23 @@ sign-in. The search text and filters in the URL are kept. At most 1000
 openings are read; a page that fails after others were read throws a
 `PartialSourceFetchError`. `customAuth: "browser-session"` opts out.
 
+**A Workday site by tenant and site id (#563).** `kind: "workday"` routes a
+source entry to `workdaySourceFor()` (`src/lib/sources/workday-source.ts`);
+no tenant is named in core. Settings (checked by the config schema,
+`src/lib/sources/workday-settings.ts`): `host` (`<tenant>.wdN.myworkdayjobs.com`,
+or `wdN.myworkdaysite.com` with `tenant`), `site`, and optionally
+`searchText` and `appliedFacets`. The scan reads the same JSON endpoint.
+A 401/403/429, or a web page in place of the list, throws a
+`VerificationChallengeError`: the runner reports it with the list page and
+the `import_source_snapshot` call, and `source_runs` records
+`headless-blocked`, never an empty board. The source's page extractor reads
+the list page's `a[data-automation-id="jobTitle"]` rows (with `locations`,
+`postedOn`, `remoteType` and `time`; these names were written against a
+hand-made fixture, not checked on a live page) in a signed-in browser or
+from saved HTML, and also accepts the endpoint's own rows (`{ jobPostings }`)
+read by the signed-in page. `settings.browserPreferred` with a `cdpUrl`
+reads the list page in that browser first.
+
 The biggest fix to this repo's core/user-layer boundary rule since it was
 written: an owner can point gigradar at **any** job site — Monster, a niche
 board, gun.io, anything — purely through `config.json`, with `kind:
@@ -2287,8 +2304,21 @@ cycle; if that reload fails the cycle is skipped.
   SQLite savepoint that is rolled back (`withRolledBackSavepoint()`). The
   answer has `key: null` and `assessment` (`full`, or `title-only` with no
   description), and no gig or `autofire_decisions` row is kept. A stored
-  gig's check still logs its decision. Only `record_application` and the
-  importers insert a gig for an applied URL (`gigForApplicationUrls()`).
+  gig's check still logs its decision. Only `record_application` inserts
+  a gig for an applied URL (`gigForApplicationUrls()`).
+- **Which gig an application without a gig key is filed under** (#564).
+  `gigForApplicationUrls()` and `resolveGigForApplicationUrls()` make the
+  same lookups: a stored gig one of the URLs names, else the one stored gig
+  with the same company and role (`sameCompanyRole()`) that has no
+  application yet (several, or only gigs already applied to, is no match).
+  A new gig goes under the configured source whose host the board URL (or
+  else the ATS URL) is on (`sourceForUrls()`,
+  `src/lib/sources/source-for-url.ts`: the source's allowed origins, its
+  platform's home, a config-driven source's `settings.url`), and under
+  `import` only when none is, so board counts, board health and the
+  platform chart see it. `record_application` returns `gigMatch`: the key,
+  `created`, `by` (`gigKey`, `url`, `company-role`, `new`), the source and
+  the reason.
 - Rule for contributors: do not add code, tests or docs that forbid a mode
   or make it unreachable from a surface. Guard the mechanism (everything
   goes through `evaluateAutoFire()`), not the owner's choice.
@@ -2381,8 +2411,16 @@ Greenhouse, is PANT-1857).
      `failed`. So does any answered question that does not hold its answer
      when read back: a text field still empty or holding something else, a
      choice or checkbox not showing the answer. An action that did not throw
-     proves nothing. (A file input cannot be read back; the form's own errors
-     cover a missing file.) If the fill revealed new questions, steps 4 and 5
+     proves nothing. (A file input cannot be read back. When the driver reads
+     the attached file's name the page shows, it sets `FormQuestion.shownFile`
+     and the upload must show as the chosen file's name, waiting
+     `deps.settle` for it; otherwise the form's own errors cover a missing
+     file.) Before reading back, a dialog the driver recognised as the
+     platform's standard notice (`FormSnapshot.acknowledgement`) is clicked
+     and recorded as a consent (`rule:<driver>:standard-acknowledgement`,
+     with the notice's text); it must then close, at most three a round. A
+     dialog the driver does not recognise is `human-verification`, so it is
+     never accepted. If the fill revealed new questions, steps 4 and 5
      repeat for them, at most three rounds, so a required question that only
      appears later is answered or stops the run.
      When a driver reports an upload widget's state (`FormQuestion.uploadState`,
@@ -2550,6 +2588,37 @@ Greenhouse, is PANT-1857).
     engine fixture (a No-before-Yes single-select in real Chromium).
   - Its markup is **not live-verified**: the fixtures under
     `drivers/__fixtures__/bamboohr/` are invented.
+- **Eightfold** (`drivers/eightfold.ts`, #543). It matches a tenant
+  careers page (`https://<tenant>.eightfold.ai/careers...`) or, on an
+  employer's own domain, a page that loads Eightfold's app (from
+  `eightfold.ai` or `vscdn.net`). Recognition is `matches()`'s job alone, so
+  a page read without its scripts (a trimmed T3 preview) still snapshots.
+  - The posting's "Apply" button advances to the form (`step: "posting"`).
+    Fields are read with Greenhouse's `readQuestions`; the resume upload is
+    read separately, with the name of the file the page shows as attached
+    (`shownFile`).
+  - Eightfold prefills the resume from an earlier application and holds a
+    new upload until a candidate-privacy dialog is accepted. In a hidden tab
+    the dialog does not render, and the run used to stall with no error.
+    The dialog is accepted (`acknowledgement`) only when its whole text is
+    the standard notice (`STANDARD_NOTICES`, any company name) and it has
+    exactly one Accept button. Any other dialog is `human-verification`
+    (`other`): the page is handed to the owner and nothing is accepted.
+  - The replacement is confirmed twice: the engine waits for the upload to
+    show as the chosen file, and `reviewErrors` refuses the submit while the
+    page shows any other file, a prefilled one with no resume chosen, or a
+    dialog still open. An upload still held (the dialog never appeared)
+    ends `failed`, never submitted.
+  - Only Eightfold's own confirmation counts as success: no form or submit
+    control left and a visible "thank you for applying" or "application
+    submitted" message.
+  - Tests: `drivers/__tests__/eightfold.test.ts`. Eval: the `eightfold`
+    engine fixture (a prefilled resume replaced through the notice in real
+    Chromium).
+  - Its markup and the notice wording are **not live-verified**: the
+    fixtures under `drivers/__fixtures__/eightfold/` are invented. A live
+    notice worded differently is handed to the owner, not accepted; add its
+    wording to `STANDARD_NOTICES` once confirmed.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
@@ -2905,10 +2974,55 @@ drain are unchanged.
   found, and for a hit at its `resetAt` (or after its window without
   one). `clear_platform_limit` marks a row `cleared` with a reason and
   time, and keeps it. `get_apply_overview` returns the newest valid
-  day/week/month limit and hit per platform as `limits`. The ledger is
-  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
-  the rate-limited hold above don't read it, and a `rate-limited` report
-  without any of the new fields holds the platform exactly as before.
+  day/week/month limit and hit per platform as `limits`. Only valid rows
+  are read; rejected, cleared and expired rows never count.
+- **Lower limit wins** (`effectivePlatformLimit()`, PANT-3121). The day
+  budget starts from the config entry, or the built-in default when the
+  owner set none (`source: "config"` or `"default"`). The newest valid
+  `day` observation with a value replaces it only when it is lower
+  (`source: "learned"`, with its `observationId`); a higher one is ignored
+  and reported as `learnedHigherIgnored`. A learned value never raises the
+  owner's setting. With no valid observations the result is exactly
+  `resolvePlatformRateLimit()`, so turning the ledger off changes nothing.
+  The newest valid `week` and `month` observations add their own budgets,
+  counted over the last 7 and 30 days. `remainingToday()` is the smallest
+  remainder of the three (0 while a hit closes the platform), and
+  `get_apply_overview` returns the whole result per platform as
+  `effectiveLimit`, with `dailyCap` its `effectivePerDay`.
+  `platformDailyCap()` stays the config-only value.
+- **Closed until reset.** A valid hit with a `resetAt` closes the
+  platform until exactly that time (`setPlatformHold()`; a longer flat
+  hold is shortened to it) and raises one warning issue naming the
+  observation (dedupe `platform-limit-hit:<platform>:<resetAt>`, so a
+  second report of the same hit raises nothing). The claim also honours
+  an open hit recorded by `record_platform_limit` without a hold row, and
+  `recordApplyResult()` with `rate-limited` holds until the open hit's
+  reset. A hit without a valid reset keeps the flat one-day hold above.
+  The ledger is fed only by a person or an agent in a browser, so a
+  headless fetch never closes a platform.
+- **One clock per limit** (design §10.4). Every refusal says which clock
+  it was counted on:
+
+  | Limit | Clock | Frees at |
+  |---|---|---|
+  | valid hit with `resetAt` | `platform-reset` | the hit's `resetAt` |
+  | hold without an observation | `flat-24h` | 24 hours after the hit |
+  | day budget, `utc-day` | `utc-day` | next 00:00 UTC |
+  | day budget, `rolling-24h` | `rolling-24h` | 24 hours after the submission that frees the slot |
+  | learned day value with a `resetAt` | `platform-reset` | the next occurrence of that time of day |
+  | learned day value without one | the config/default window | as above |
+  | week observation | `rolling-7d` | 7 days after the freeing submission |
+  | month observation | `rolling-30d` | 30 days after the freeing submission |
+
+- **Hold events** (`src/lib/store/apply-hold-events.ts`, table
+  `apply_hold_events`). Each platform refusal in `nextApplyItem()` writes
+  one row per limit (`platform-hit`, `platform-day`, `platform-week`,
+  `platform-month`) with its clock, a reason code (`closed-until-reset`,
+  `rate-limited-hold`, `cap-reached`, `automation-off`) and our own
+  detail text. Rows dedupe on limit type, platform, gig and window
+  start, so the many retries in one window write one row.
+  `listHoldEvents({localDay, timezone})` reads a day's rows for the
+  daily report. A failed write is logged and never blocks the claim.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
@@ -3091,6 +3205,16 @@ the application's stage.
   derived from `url` (an out-link's wrapped ATS link becomes `atsUrl`).
   `npm run apply:import-log <file|->` imports a legacy TSV/CSV log the
   same way (header aliases such as `link`, `role`, `employer`, `applied`).
+- **Ledger reconcile (#537).** `import_applications` and
+  `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
+  ledger file a bulk run wrote but never stored: each row is matched to an
+  application on record by URL, then by company and role sent within
+  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
+  a near-duplicate included, is left as it is; a missing row goes through
+  `importApplications()`, so it keeps its own date and `import` as where it
+  was learned. Rows are taken in order, so a later row repeating an earlier
+  missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
+  or missing inside a rolled-back savepoint and keeps nothing.
 - **Job URLs.** Each row stores `channel`, `ats_url` (the employer's ATS
   job) and `board_url` (the listing it came through), written by
   `recordApplication()`, the apply loop, `attemptSubmit()`,
@@ -4121,7 +4245,7 @@ secret-shaped key. Every tool carries MCP `annotations` with an accurate
 (`src/mcp/__tests__/submit-policy.test.ts`). See [`docs/mcp-setup.md`](./mcp-setup.md) for the tool table
 and client config (T3 Code, Claude Code, Claude Desktop), not duplicated here.
 
-**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
+**Answer memory (`src/lib/apply/answer-memory.ts`, table `applicant_answers`).** The owner's confirmed answers to the questions application forms keep asking, one row per topic; saving a topic again replaces it. `recallAnswers(question)` matches a form question against each answer's topic, question and category (never the answer text) and returns nothing when nothing matches: an answer that is not saved is not known, and one answer is never inferred from another. `stageApplication()` passes owner-confirmed answers to `generateDraft()` as applicant data; the MCP tools `list_answers` and `remember_answer` give an agent filling a form the same read and write. An agent's save (`remember_answer`) is always `savedBy: "agent"`, even when the owner stated the answer in the thread; only answers with `savedBy: "owner"` feed drafts and form fills. The owner confirms on the dashboard's Saved answers page (`src/app/answers/`, `confirmAnswer()`): unconfirmed answers first, one-click Confirm (refused if the answer changed since the page showed it) and an edit that saves and confirms. In a thread, the read-only `get_answer_confirmation` tool returns the exact stored answer and the `/answers?topic=` link to show the owner; no MCP tool marks an answer owner-confirmed. The rows are personal data. They live in the owner's database, and are copied to a second memory backend only when the owner configures one (next paragraph).
 
 **Memory adapter (`src/lib/memory/`, #255).** Answer memory is stored through a `MemoryBackend`: `save(record)`, `search(query)` and an optional `remove(kind, key)` over `MemoryRecord`s (`kind`, `key`, readable `text`, the words a search may `match`, structured `fields`, `source`, `updatedAt`).
 

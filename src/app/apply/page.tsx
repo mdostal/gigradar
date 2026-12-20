@@ -191,7 +191,7 @@ export default async function ApplyPage() {
               <p className="mt-1 text-sm"><strong className="capitalize">{recommendation.choice}</strong> · {recommendation.reason}</p>
               {saved.override && <p className="mt-1 text-sm">Your choice · <strong className="capitalize">{saved.override}</strong></p>}
               <details className="mt-2">
-                <summary className="cursor-pointer text-sm">Change cover letter settings</summary>
+                <summary className="min-h-6 cursor-pointer py-0.5 text-sm">Change cover letter settings</summary>
                 <form action={saveLetterSettingsAction} className="mt-2 flex flex-wrap items-end gap-3">
                   <input type="hidden" name="id" value={item.id} />
                   <label className="grid gap-1 text-sm">Form
@@ -222,6 +222,9 @@ export default async function ApplyPage() {
 
       <section className="mt-8" aria-labelledby="needs-answer-heading">
         <h2 id="needs-answer-heading" className="text-lg font-semibold">Questions for you ({overview.needsAnswer.length})</h2>
+        <p className="mt-1 text-sm text-brand-text-dim">
+          Answers an agent saved wait for you under <a href="/answers" className="underline">Saved answers</a>; only confirmed ones are reused.
+        </p>
         {overview.needsAnswer.length === 0 ? <p className="mt-2 text-brand-text-dim">No open questions.</p> : (
           <ul className="mt-2 space-y-3">
             {overview.needsAnswer.map((n) => (

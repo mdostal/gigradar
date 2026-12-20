@@ -4,6 +4,7 @@ import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 import { BROKER_REF_PATTERN } from "./secret-fields.js";
 import { ROLE_FAMILIES } from "../apply/role-families.js";
+import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -235,10 +236,14 @@ export const SourceConfigSchema = z.object({
   assumeEngagementType: EngagementTypeSchema.optional(),
   id: z.string(),
   enabled: z.boolean(),
-  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
+  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox", "workday"]).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   /** multi-group-architecture epic — see SourceConfig.groupIds's own doc comment in types.ts. Omitted = every group. */
   groupIds: z.array(z.string()).optional(),
+}).superRefine((source, ctx) => {
+  // A Workday source names its board by tenant host and site id (#563).
+  const problem = source.kind === "workday" ? workdaySettingsProblem(source.settings) : undefined;
+  if (problem) ctx.addIssue({ code: "custom", message: problem, path: ["settings"] });
 }).refine(
   // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
   (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||

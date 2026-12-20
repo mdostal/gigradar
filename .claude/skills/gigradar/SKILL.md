@@ -45,6 +45,7 @@ gigs.
 | Real status back from the boards | `reconcile_statuses`, or `list_trackers` with `import_tracker_rows` from a signed-in browser |
 | Numbers and charts | `get_metrics`, drawn as a T3 visual reply |
 | What is stuck, or what they need to do now | `open_today` (stuck applications first, with count and rows, then the other open issues; read only) |
+| Are the boards worked, or to work on the stuck ones | `open_board_health` (every stuck application as a full card, closed today, one light per board with its fix; read only) |
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |
 | The weekly account review | `get_weekly_review` |
@@ -88,6 +89,12 @@ the conversation; the tools decide what to ask and save every answer.
 A skip is never a "no". When the owner says plainly that they have not
 done something, save that with `remember_answer`, not in the graph: the
 graph only holds what they did.
+
+`remember_answer` always saves an unconfirmed candidate. To make it one
+drafts and form fills reuse, call `get_answer_confirmation` and show
+the owner the exact `answer` and its link to the dashboard's Saved
+answers page (`/answers`), where they confirm or edit it. No tool can
+confirm it for them.
 
 ## Changing criteria and settings
 

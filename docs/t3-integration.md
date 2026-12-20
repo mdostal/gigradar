@@ -183,7 +183,10 @@ Every registered app now renders in a thread (PANT-3094): Shortlist, Gig
 detail, Draft review, Weekly account review, **Today** (`open_today`:
 Needs-you issues, retainer and invoice alerts, plugin health) and
 **Engagements** (`open_engagements`: retainer burn, drift findings,
-contracts, invoices, obligations). Today and Engagements are read-only.
+contracts, invoices, obligations) and **Boards** (`open_board_health`:
+stuck applications as full cards, closed today, one light per board; its
+fixes are Open in T3 tab and Retry source). Today, Engagements and the
+Boards tool itself are read-only.
 `src/mcp/__tests__/app-screens.test.ts` renders each one from a fixture
 under happy-dom and fails on a throw or the banner error.
 

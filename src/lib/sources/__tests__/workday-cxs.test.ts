@@ -3,6 +3,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { atsJobFromUrl } from "../../apply/job-url.js";
 import { PartialSourceFetchError } from "../source.js";
+import { VerificationChallengeError } from "../verification-challenge.js";
 import { fetchWorkdayOpenings, workdayBoardFromUrl } from "../workday-cxs.js";
 
 const NOW = Date.parse("2026-12-17T12:00:00Z");
@@ -112,7 +113,10 @@ describe("fetchWorkdayOpenings()", () => {
   it("throws, rather than reporting no openings, on an error or an unexpected answer", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("nope", { status: 404 }));
     await expect(fetchWorkdayOpenings("college", BOARD, NOW)).rejects.toThrow("HTTP 404");
+    // A web page in place of the list needs a browser (#563).
     fetchMock.mockResolvedValueOnce(new Response("<html></html>"));
+    await expect(fetchWorkdayOpenings("college", BOARD, NOW)).rejects.toBeInstanceOf(VerificationChallengeError);
+    fetchMock.mockResolvedValueOnce(Response.json({ openings: [] }));
     await expect(fetchWorkdayOpenings("college", BOARD, NOW)).rejects.toThrow("did not answer with a list of openings");
     fetchMock.mockResolvedValueOnce(Response.json({ total: 1, jobPostings: [{ bulletFields: ["JR1"] }] }));
     await expect(fetchWorkdayOpenings("college", BOARD, NOW)).rejects.toThrow("none of the 1 openings");

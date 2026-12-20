@@ -17,7 +17,8 @@
 // app's Approve calls set_draft_status, which sends the application only
 // under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
 // which records a submission made elsewhere and sends nothing itself.
-import { currentIssues } from "../../lib/apply/stuck.js";
+import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
+import { DAY, boardHealthReport } from "../tools/board-health.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -40,7 +41,7 @@ import { z } from "zod";
 
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
 import { appHtml, type AppName } from "./html.js";
-import { draftReviewView, gigDetailView, shortlistView, todayStuck } from "./views.js";
+import { boardsView, draftReviewView, gigDetailView, shortlistView, todayStuck } from "./views.js";
 
 export const APP_URIS: Record<AppName, string> = {
   shortlist: "ui://gigradar/shortlist.html",
@@ -49,6 +50,7 @@ export const APP_URIS: Record<AppName, string> = {
   "weekly-review": "ui://gigradar/weekly-review.html",
   "now-today": "ui://gigradar/now-today.html",
   engagements: "ui://gigradar/engagements.html",
+  boards: "ui://gigradar/boards.html",
 };
 
 const APP_DESCRIPTIONS: Record<AppName, string> = {
@@ -58,6 +60,7 @@ const APP_DESCRIPTIONS: Record<AppName, string> = {
   "draft-review": "GigRadar draft review: edit, approve or reject, copy-ready text, mark submitted.",
   "now-today": "GigRadar Now/Today pulse: open issues, retainer/invoice alerts, and plugin health.",
   engagements: "GigRadar Engagements: active retainers, hour-cap burn, contracts, invoices, and drift flags.",
+  boards: "GigRadar Boards: every stuck application as a full card, the ones closed today, and each board's light for the day.",
 };
 
 /** Text for the model plus structuredContent for the app. The text stays short: the app shows the rows. */
@@ -224,6 +227,33 @@ export function registerApps(server: McpServer): void {
         };
         return appResult(
           `Today pulse: ${stuck.count} stuck application(s), ${openIssues.length} other open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
+          view,
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "open_board_health",
+    {
+      title: "Open Boards",
+      description:
+        "Show the GigRadar Boards app in T3 Code: every stuck application as a full card (oldest first), the ones closed today, and one light per job board for the day (worked, partial, not worked, not yet, no data) with its fix. Use it for \"are the boards worked?\" or \"work on the stuck ones\". Read-only.",
+      inputSchema: {
+        day: z.string().regex(DAY).optional().describe("Local day YYYY-MM-DD in the schedule's time zone. Defaults to today."),
+      },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS.boards } },
+    },
+    (args) =>
+      runAppTool(() => {
+        const now = new Date();
+        // Read-only: derives the stuck episodes, never calls sweepStuck.
+        const stuck = listStuckApplications(now, peekRawConfig());
+        const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
+        const l = view.lights;
+        return appResult(
+          `Boards: ${view.stuckCount} stuck application(s). Lights for ${view.day}: ${l.worked} worked, ${l.partial} partial, ${l["not-worked"]} not worked, ${l["not-yet"]} not yet, ${l["no-data"]} no data.`,
           view,
         );
       }),

@@ -162,6 +162,7 @@ export {
   listApplicationLedger,
   listApplications,
   listStageHistory,
+  reconcileApplicationLedger,
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
@@ -172,6 +173,8 @@ export type {
   ApplicationLedgerEntry,
   ImportedApplication,
   ImportedApplicationResult,
+  LedgerReconcileResult,
+  LedgerRowReport,
   RecordedApplicationMatch,
   StageHistoryEntry,
 } from "./applications.js";
@@ -233,6 +236,7 @@ export {
   requeueAnswered,
   requeueApplyItem,
   requeueParked,
+  setPlatformHold,
 } from "./apply-queue.js";
 export type {
   ApplyQueueFilter,
@@ -255,6 +259,8 @@ export {
 export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
 export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
 export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answer.js";
+export { HOLD_LIMIT_TYPES, holdEventDedupeKey, listHoldEvents, recordHoldEvent } from "./apply-hold-events.js";
+export type { HoldEventInput, HoldLimitType, StoredHoldEvent } from "./apply-hold-events.js";
 export { foldText, keyTokens } from "./text-key.js";
 export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";

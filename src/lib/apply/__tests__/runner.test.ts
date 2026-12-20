@@ -7,7 +7,8 @@ import type { Config, EngagementProfile, Gig, RoleAreaConfig } from "../../types
 import { registerSource } from "../../sources/source.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
 import { closeDb, getDb, getGig, listGigs } from "../../store/index.js";
-import { runRadar } from "../runner.js";
+import { listSourceRuns } from "../../store/source-runs.js";
+import { importSourceSnapshot, runRadar } from "../runner.js";
 
 // Exercises the REAL runner path (runRadar -> gate -> recordScan/store), not
 // just the store's own prior unit tests (see src/lib/store/__tests__). The
@@ -579,5 +580,47 @@ describe("runRadar: rate-band-match-quality", () => {
     nextGigs = [makeGig("1", "Fractional CTO")];
     await runRadar(makeBandConfig(), { db });
     expect(getGig("braintrust:1", { db })?.matchBand).toBe("in-band");
+  });
+});
+
+describe("kind workday (#563)", () => {
+  const workday = { id: "harbor-adjunct", enabled: true, kind: "workday" as const, settings: { host: "harborstate.wd5.myworkdayjobs.com", site: "Careers" } };
+  const listPage = fs.readFileSync(path.join(__dirname, "..", "..", "sources", "__tests__", "fixtures", "workday-list-page.html"), "utf8");
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reports a refused job list as needing a browser, with the list page and the import call, never as an empty board", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 403 }));
+    const config = { ...makeConfig(), sources: [workday] };
+
+    const result = await runRadar(config, { db });
+
+    expect(result.results).toEqual([]);
+    expect(result.errors).toEqual([expect.objectContaining({
+      sourceId: "harbor-adjunct", needsVerification: true, outcome: "needs-sign-in",
+      blockedUrl: "https://harborstate.wd5.myworkdayjobs.com/Careers",
+      pageUrls: ["https://harborstate.wd5.myworkdayjobs.com/Careers"],
+      importCall: 'import_source_snapshot({ sourceId: "harbor-adjunct", listings })',
+    })]);
+    expect(listSourceRuns({ sourceId: "harbor-adjunct" }, { db })).toEqual([expect.objectContaining({ outcome: "headless-blocked", errorClass: "verification-challenge" })]);
+  });
+
+  it("reports settings that name no board as that source's error and scans the rest", async () => {
+    nextGigs = [makeGig("1")];
+    const config = { ...makeConfig(), sources: [{ ...workday, settings: { site: "Careers" } }, { id: "braintrust", enabled: true }] };
+
+    const result = await runRadar(config, { db });
+
+    expect(result.errors).toEqual([{ sourceId: "harbor-adjunct", message: expect.stringContaining("settings.host") }]);
+    expect(getGig("braintrust:1", { db })).toBeDefined();
+  });
+
+  it("imports the rows a signed-in browser read from the list page", async () => {
+    const config = { ...makeConfig(), sources: [{ ...workday, enabled: false }] };
+
+    const imported = await importSourceSnapshot(config, "harbor-adjunct", { html: listPage }, { db });
+
+    expect(imported.found).toBe(2);
+    expect(getGig("harbor-adjunct:JR1042", { db })).toMatchObject({ title: "Adjunct Instructor, Computer Science" });
   });
 });
