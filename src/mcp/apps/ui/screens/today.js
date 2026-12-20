@@ -2,9 +2,8 @@
 // payload: the stuck band, Needs-you issues, retainer and invoice alerts,
 // plugin health.
 // The stuck band (PANT-3098, UI spec §1e) shows up to three stuckCard rows,
-// then a control for the rest. Its one action is Open gig, which switches to
-// Gig detail in place through the read-only open_gig: no write tool, and
-// no link opened outside the app. Stuck issues are kept out of Needs you so
+// then a control for the rest. Only the agent takes a lease after the
+// owner asks in chat. Stuck issues are kept out of Needs you so
 // each shows once.
 // Concatenated by src/mcp/apps/html.ts (viewSource()) into one function scope
 // with ui/app.js, which defines state, h(), callTool and the other shared
@@ -89,7 +88,7 @@ function stuckBand(stuck) {
   return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
     h("h2", { class: "stuck-band-head" }, statusChip("stuck", { prefix: fmtCount(count) })),
     h("div", { class: "stuck-band-rows" }, (all ? items : items.slice(0, STUCK_BAND_ROWS)).map(function (item) {
-      var asked = item.state === "stuck" && state.askedIssue === item.issueId;
+      var asked = item.state === "stuck" && state.askedIssues && state.askedIssues.has(item.issueId);
       var row = asked ? Object.assign({}, item, { state: "asked", action: "Watch the thread, then check status when the tab is open." }) : item;
       return h("div", null, stuckCard(row, {
         density: "row", expanded: !!item.episodeId,
@@ -103,7 +102,7 @@ function stuckBand(stuck) {
 }
 
 function refreshStuck() {
-  return callTool("open_today").then(function (view) { state.today = view; state.askedIssue = null; });
+  return callTool("open_today").then(function (view) { state.today = view; state.askedIssues = new Set(); });
 }
 
 function saveWork(item, move, ignore) {
@@ -123,7 +122,10 @@ function stuckAction(id, item) {
     return act("Asking the agent", async function () {
       var sent = await openInT3Tab({ kind: "stuck", gigKey: item.gigKey, episodeId: item.episodeId,
         platformId: item.applyPlatform, reason: item.blockerReason });
-      if (sent && id === "work-together") state.askedIssue = item.issueId;
+      if (sent && id === "work-together") {
+        if (!state.askedIssues) state.askedIssues = new Set();
+        state.askedIssues.add(item.issueId);
+      }
     });
   }
   if (id === "abandon") {

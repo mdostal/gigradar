@@ -853,17 +853,6 @@ CREATE TABLE IF NOT EXISTS resume_overrides (
   resume_id TEXT NOT NULL
 ) STRICT;
 
--- Apply queue (PANT-1863). One row per gig per platform waiting to be
--- applied to; drained a platform at a time, a day at a time (apply-queue.ts,
--- policy in src/lib/apply/queue.ts). url/company/role/pay_top/has_draft are
--- copied in at enqueue so a drain orders and dedupes without joining gigs.
--- attempts counts claims. not_before holds an item back (a rate-limited
--- platform, a deferral). A running row carries a lease; a lease that
--- expired means the process died and the row goes back to queued.
--- Columns added after the first version of this table (claimed_at,
--- claim_seq, duplicate_of, needs_check) are also added to an existing
--- database by ensureApplyQueueColumns() in db.ts: add any new column in
--- both places, and never index one here (this script runs before that).
 CREATE TABLE IF NOT EXISTS stuck_work (
   id INTEGER PRIMARY KEY,
   gig_key TEXT NOT NULL,
@@ -883,6 +872,17 @@ CREATE TABLE IF NOT EXISTS stuck_work (
   UNIQUE(gig_key, episode_started_at)
 ) STRICT;
 
+-- Apply queue (PANT-1863). One row per gig per platform waiting to be
+-- applied to; drained a platform at a time, a day at a time (apply-queue.ts,
+-- policy in src/lib/apply/queue.ts). url/company/role/pay_top/has_draft are
+-- copied in at enqueue so a drain orders and dedupes without joining gigs.
+-- attempts counts claims. not_before holds an item back (a rate-limited
+-- platform, a deferral). A running row carries a lease; a lease that
+-- expired means the process died and the row goes back to queued.
+-- Columns added after the first version of this table (claimed_at,
+-- claim_seq, duplicate_of, needs_check) are also added to an existing
+-- database by ensureApplyQueueColumns() in db.ts: add any new column in
+-- both places, and never index one here (this script runs before that).
 CREATE TABLE IF NOT EXISTS apply_queue (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   gig_key          TEXT NOT NULL,

@@ -1,6 +1,5 @@
 import { getDb } from "../../lib/store/db.js";
 import { workFor, type WorkState } from "../../lib/store/stuck-work.js";
-import type { StuckItem } from "../../lib/apply/stuck.js";
 import type { Config } from "../../lib/types.js";
 // Data the three MCP Apps render (PANT-1557, story 4 of the T3 epic; see
 // docs/t3-integration.md's "MCP Apps" section). Each open_* tool returns one
@@ -299,7 +298,7 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
       const gig = gigKey ? getGig(gigKey) : undefined;
       const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
       const reason = String(c.reason ?? "");
-      const work = workFor(c as unknown as StuckItem);
+      const work = workFor({ gigKey, episodeStartedAt: String(c.episodeStartedAt) });
       const state = work?.state ?? "stuck";
       const action = {
         stuck: "Ask the agent to reopen the form and fill in what it can.",

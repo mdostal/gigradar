@@ -1,13 +1,13 @@
 import { postingClosed, transition, workFor } from "../store/stuck-work.js";
 // The evidence is authoritative. Issues are notifications, never work state.
-import { getDb, withTransaction, type DbOption } from "../store/index.js";
+import { getDb, withTransaction } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
 import { listIssues, persistIssue, resolveIssue, type StoredIssue } from "../notify/issues.js";
 import { BLOCKED_REASONS, OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
 import type { ApplyConfig } from "../types.js";
 
 type Clock = string | Date | number;
 type Settings = { apply?: ApplyConfig };
-type Options = DbOption;
 
 export interface StuckItem {
   gigKey: string;
@@ -137,7 +137,7 @@ export function episodeStartedAt(gigKey: string, at: string, opts: DbOption = {}
   return episodes(at, opts, gigKey).current.get(gigKey)?.episodeStartedAt ?? at;
 }
 
-function detect(now: Clock, cfg: Settings, opts: Options) {
+function detect(now: Clock, cfg: Settings, opts: DbOption) {
   const { current, ignored, malformed } = episodes(now, opts);
   const threshold = new Date(now).getTime() - (cfg.apply?.stuckAfterMinutes ?? 20) * 60_000;
   const items = [...current.values()].filter(item => {
@@ -153,7 +153,7 @@ export function stuckMessage(reason: StuckItem["reason"]): string {
   return messages[reason];
 }
 
-export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: Options = {}): StuckItem[] {
+export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: DbOption = {}): StuckItem[] {
   return detect(now, cfg, opts).items;
 }
 
@@ -165,7 +165,7 @@ function issueFor(item: StuckItem) {
   };
 }
 
-export function sweepStuck(now: Clock, opts: Options & { config?: Settings } = {}) {
+export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings } = {}) {
   const db = opts.db ?? getDb();
   const stamp = { db, now: new Date(now).toISOString() };
   return withTransaction(db, () => {
@@ -210,7 +210,7 @@ export function sweepStuck(now: Clock, opts: Options & { config?: Settings } = {
 
 // A derived issue has no persistent id yet. Keep real ids on matches and
 // suppress stale open notifications until the next sweep resolves them.
-export function currentIssues(now: Clock, cfg: Settings, open = true, opts: Options = {}): StoredIssue[] {
+export function currentIssues(now: Clock, cfg: Settings, open = true, opts: DbOption = {}): StoredIssue[] {
   const stored = listIssues(open ? { open: true } : {}, opts);
   const existing = new Map(stored.filter(i => !i.resolvedAt).map(i => [i.dedupeKey, i]));
   const stuck = listStuckApplications(now, cfg, opts).map(item => {

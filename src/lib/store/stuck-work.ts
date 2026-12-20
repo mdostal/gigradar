@@ -15,7 +15,7 @@ export interface WorkRow {
   blocker_json: string;
 }
 
-export function workFor(item: StuckItem, db = getDb()) {
+export function workFor(item: Pick<StuckItem, "gigKey" | "episodeStartedAt">, db = getDb()) {
   return db.prepare("SELECT * FROM stuck_work WHERE gig_key=? AND episode_started_at=?")
     .get(item.gigKey, item.episodeStartedAt) as unknown as WorkRow | undefined;
 }
@@ -89,7 +89,7 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
     const until = !leased ? null : holder ? new Date(Date.parse(now) + (opts.minutes ?? 30) * 60000).toISOString() : old!.lease_until;
     const resolved = to === "submitted" ? (renew ? "work-together" : move.channel!) : null;
     const report = blockerReport(item, db);
-    const history = JSON.parse(old?.history_json ?? "[]");
+    const history: unknown[] = JSON.parse(old?.history_json ?? "[]");
     history.push({ ...move, state: to, actor, at: now });
     db.prepare(`INSERT INTO stuck_work (gig_key,episode_started_at,state,holder,lease_until,blocker_json,
       tab_url,tab_url_checked_at,refusal_code,reason,actor,resolved_by,history_json,updated_at)
@@ -103,7 +103,7 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
         reason ?? null,actor,resolved,JSON.stringify(history),now);
     if (terminal || undo) {
       db.prepare(`UPDATE apply_queue SET state=?,last_status=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?
-        WHERE gig_key=? AND (state!='done' OR last_status='abandoned')`)
+        WHERE gig_key=? AND (state!='done' OR last_status IN ('abandoned','filled'))`)
         .run(undo ? "parked" : "done",to,now,item.gigKey);
       if (terminal) db.prepare("UPDATE issues SET resolved_at=? WHERE dedupe_key=? AND resolved_at IS NULL")
         .run(now,"stuck:" + item.gigKey + ":" + item.episodeStartedAt);

@@ -15,8 +15,8 @@ function block(observedAt: string) {
     reason: "captcha", detail: "Untrusted", tabUrl: "https://example.com/form?session=SENTINEL" }, { now: observedAt });
 }
 beforeEach(() => {
-  saveConfig(validConfigDoc({ submitPolicy: { default: "auto" } }));
-  recordScan([{ sourceId: "example-board", gigs: [{ ...makeGig({ sourceId: "example-board", externalId: "1" }), tier: "green", matchBand: "in-band" }] }]);
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }], applyProfile: { email: "a@example.com" }, submitPolicy: { default: "auto" } }));
+  recordScan([{ sourceId: "example-board", gigs: [{ ...makeGig({ sourceId: "example-board", externalId: "1", title: "Fractional CTO" }), tier: "green", matchBand: "in-band" }] }]);
   episodeId = at(-2);
   getDb().prepare(`INSERT INTO apply_queue(gig_key,platform,url,role,created_at,updated_at)
     VALUES (?,'example-board','url','role',?,?)`).run(gigKey, episodeId, episodeId);
@@ -97,6 +97,7 @@ it("scripted MCP handoff isolates text, skips claims, advises and records the ho
   const args = { gigKey, episodeId, holder };
   const check = async () => parseJsonResult(await callTool("check_submit", { key: gigKey, route: "browser" })) as { allowed: boolean };
   const before = await check();
+  expect(before.allowed).toBe(true);
   const bundle = parseJsonResult(await callTool("resume_stuck_application", args)) as Record<string, unknown>;
   const { thirdPartyText, ...trusted } = bundle;
   expect(JSON.stringify(thirdPartyText)).toContain("Untrusted");
