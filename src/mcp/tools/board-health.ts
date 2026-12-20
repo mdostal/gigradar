@@ -18,21 +18,25 @@ import { rawSources } from "./ops.js";
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-/** get_board_health's result: every configured board's light for the day plus the stuck count. */
-export function boardHealthView(args: { day?: string } = {}, now: Date = new Date()) {
+/** Every configured board's light for the day (no stuck count): get_board_health and open_board_health share it. */
+export function boardHealthReport(args: { day?: string } = {}, now: Date = new Date()) {
   const raw = peekRawConfig();
   const profile = typeof raw.profile === "object" && raw.profile !== null ? (raw.profile as Record<string, unknown>) : {};
   const zone = typeof profile.timezone === "string" && isValidTimeZone(profile.timezone) ? profile.timezone : "UTC";
   const day = args.day ?? localDay(now, zone);
   if (!DAY.test(day)) throw new Error(`day must be YYYY-MM-DD, got "${day}".`);
-  const report = getBoardHealth(day, {
+  return getBoardHealth(day, {
     now,
     timeZone: zone,
     schedule: typeof raw.schedule === "string" ? raw.schedule : undefined,
     boards: configuredBoards(rawSources(raw), (id) => getSource(id)?.auth),
     readers: storeBoardHealthReaders({ now: now.toISOString() }),
   });
-  return { ...report, stuck: listStuckApplications(now, raw).length };
+}
+
+/** get_board_health's result: every configured board's light for the day plus the stuck count. */
+export function boardHealthView(args: { day?: string } = {}, now: Date = new Date()) {
+  return { ...boardHealthReport(args, now), stuck: listStuckApplications(now, peekRawConfig()).length };
 }
 
 export function registerBoardHealthTools(server: McpServer): void {
