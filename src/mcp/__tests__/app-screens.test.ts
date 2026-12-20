@@ -296,7 +296,7 @@ const reportChart = platformLevelChartModel({
 });
 const REPORT = {
   day: BOARDS.day, timezone: "UTC", state: "in-progress", asOf: NOON, addedAfterClose: [],
-  summary: { applied: { value: 1, known: true }, replies: unknown, interviews: unknown, stuck: unknown },
+  summary: { applied: { value: 1, known: true }, replies: unknown, interviews: unknown, stuck: { known: true, value: BOARDS.stuckCount } },
   applied: reportChart, target: { daily: unknown }, limits: { configured: [], active: [] },
   boards: BOARDS, stuck: { rows: [] }, employerHolds: { rows: [] }, outcomes: { partial: true, rows: [] },
 };

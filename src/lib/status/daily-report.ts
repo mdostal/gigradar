@@ -33,7 +33,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   const history = db.prepare("SELECT min(ran_at) AS first FROM source_runs").get()?.first;
   const beforeHistory = closed && (!history || String(history) >= end);
   const boards = getBoardHealth(day, {
-    now: asOf, timeZone: timezone, schedule: typeof raw.schedule === "string" ? raw.schedule : undefined,
+    now: closed ? end : asOf, timeZone: timezone, schedule: typeof raw.schedule === "string" ? raw.schedule : undefined,
     boards: configuredBoards(sources, id => getSource(id)?.auth),
     readers: beforeHistory ? { ...readers, hasAnyRun: () => false } : readers,
   });
