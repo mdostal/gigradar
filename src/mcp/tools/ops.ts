@@ -22,7 +22,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { importSourceSnapshot, runRadar } from "../../lib/apply/runner.js";
-import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
+import { keepaliveTargets, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { runApplicationHistoryImport } from "../../lib/history/run.js";
@@ -64,7 +64,7 @@ export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: 
   });
   linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
-  for (const target of KEEPALIVE_TARGETS) {
+  for (const target of keepaliveTargets()) {
     const source = config.sources.find((candidate) =>
       candidate.id === target.sourceId && candidate.enabled && candidate.settings?.sessionBackend === "portunus");
     if (!source || errors.some((error) => error.sourceId === target.sourceId)) continue;

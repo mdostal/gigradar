@@ -148,6 +148,11 @@ CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterpart
 `;
 
 export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS session_health (
+  source_id TEXT PRIMARY KEY,
+  status TEXT NOT NULL CHECK(status IN ('live','expiring','expired','challenge')),
+  checked_at TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS scheduled_apply_runs (
   local_day TEXT PRIMARY KEY
 );

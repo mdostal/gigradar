@@ -64,7 +64,7 @@ import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
-import { KEEPALIVE_TARGETS, keepAliveSession } from "../lib/auth/session-keepalive.js";
+import { keepaliveTargets, keepAliveSession, storedSource, probeSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
 import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
@@ -85,7 +85,7 @@ export const DEFAULT_IDLE_RECHECK_MS = 60 * 60 * 1000; // 1 hour
 // follow-up). A fixed, internal cadence -- NOT owner-configurable like
 // Config.schedule, since this is an implementation detail of keeping an
 // already-captured session alive, not a scan the owner tunes. Every 10
-// minutes gives KEEPALIVE_TARGETS' own real dwell time (session-keepalive.
+// minutes gives keepaliveTargets' own real dwell time (session-keepalive.
 // ts's DEFAULT_KEEPALIVE_DWELL_MS) many more chances per hour to catch
 // whatever background refresh window a site's own client-side JS may use
 // than the 30-min main scan cycle alone ever did (that cycle's own
@@ -522,7 +522,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   const setTimeoutFn = options.setTimeoutFn ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimeoutFn = options.clearTimeoutFn ?? ((handle: TimeoutHandle) => clearTimeout(handle));
   const exitFn = options.exitFn ?? ((code: number) => process.exit(code));
-  const keepAliveSessionFn = options.keepAliveSessionFn ?? keepAliveSession;
+  const keepAliveSessionFn = options.keepAliveSessionFn ?? probeSession;
   const keepaliveIntervalCron = options.keepaliveIntervalCron ?? DEFAULT_KEEPALIVE_INTERVAL_CRON;
   const staleIssueNoteFn = options.staleIssueNoteFn ?? (() => formatStaleSourceIssueNote("scheduler", { now: nowFn }));
 
@@ -580,7 +580,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 
   /**
    * session-keepalive-refresh story. One keepalive pass across every real
-   * browser-session-auth target (session-keepalive.ts's KEEPALIVE_TARGETS)
+   * browser-session-auth target (session-keepalive.ts's keepaliveTargets)
    * this config has enabled — a target with no matching enabled
    * SourceConfig is silently skipped (nothing to keep alive). Each
    * target's own failure is caught and logged individually, never
@@ -589,15 +589,16 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
    */
   async function runKeepaliveCycle(config: Config): Promise<void> {
     if (!keepaliveTracker) throw new Error("gigradar scheduler: internal error — runKeepaliveCycle invoked before a keepalive BackoffTracker was created");
-    for (const target of KEEPALIVE_TARGETS) {
-      const sourceConfig = config.sources.find((s) => s.id === target.sourceId && s.enabled);
-      if (!sourceConfig) continue;
+    for (const target of keepaliveTargets()) {
+
       // A source whose keepalive has been failing every attempt (e.g. a
       // week-long Cloudflare block) backs off instead of getting hammered
       // every 10 minutes forever -- see this file's own header comment on
       // keepaliveTracker for the real incident this fixes.
       if (keepaliveTracker.isInBackoff(target.sourceId)) continue;
       try {
+        const sourceConfig = await storedSource(target.sourceId, config.sources.find(s => s.id === target.sourceId));
+        if (!sourceConfig) continue;
         await keepAliveSessionFn(target, sourceConfig);
         keepaliveTracker.recordSuccess(target.sourceId);
         console.log(`gigradar scheduler: keepalive succeeded for "${target.sourceId}".`);

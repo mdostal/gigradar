@@ -52,6 +52,8 @@ export interface PlatformMcpConfig {
 }
 
 export interface PlatformDescriptor {
+  /** Existing scan adapters refresh the session after dwelling on their projects page. */
+  refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
   id: string;
   label: string;
@@ -138,6 +140,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "wellfound",
+    refreshAdapter: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
@@ -168,6 +171,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "gofractional",
+    refreshAdapter: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
@@ -209,6 +213,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    refreshAdapter: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
