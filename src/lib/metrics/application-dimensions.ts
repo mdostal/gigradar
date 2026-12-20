@@ -75,7 +75,7 @@ export function analyticsMinimum(config: Record<string, unknown>): number {
 export function withApplicationDimensions(
   applications: readonly ApplicationLedgerEntry[],
   gigs: readonly StoredGig[],
-): AnalyticsApplication[] {
+): (AnalyticsApplication & { levelId?: string | null; unleveledCause?: StoredGig["unleveledCause"] })[] {
   const gigsByKey = new Map(gigs.map((gig) => [gig.key, gig]));
   const bucket = (value?: string | null) => [value?.trim() || "Unknown"];
   return applications.map((app) => {
@@ -86,7 +86,7 @@ export function withApplicationDimensions(
     const engagement = gig && effectiveEngagementType(gig);
     const family = ROLE_FAMILIES.find(([, pattern]) => gig && pattern.test(gig.title))?.[0];
     const groups = [...new Set(gig?.matchedGroupIds ?? [])];
-    return { ...app, dimensions: {
+    return { ...app, levelId: gig?.priorityLevel, unleveledCause: gig?.unleveledCause, dimensions: {
       platform: bucket(applicationPlatform(channel, app.sourceId.trim().toLowerCase(), platform)),
       channel: bucket(channel),
       source: bucket(app.sourceId),
