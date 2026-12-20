@@ -1,5 +1,4 @@
 import { stuckAssessment } from "../../lib/apply/stuck-assessment.js";
-import type { StuckItem } from "../../lib/apply/stuck.js";
 import { getDb } from "../../lib/store/db.js";
 import { workFor, type WorkState } from "../../lib/store/stuck-work.js";
 import type { Config } from "../../lib/types.js";
