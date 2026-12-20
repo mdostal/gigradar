@@ -612,6 +612,12 @@ export interface Config {
      * afterwards is not overridden.
      */
     closeWhenPostingCloses?: boolean;
+    /**
+     * Days after which an assessment invite with no deadline leaves the due
+     * list as expired (PANT-3179); one with a deadline expires when it
+     * passes. Omitted => 14. Zero keeps undated invites.
+     */
+    assessmentExpireAfterDays?: number;
   };
   /**
    * The daily brief (PANT-1910): per line of work (config group), the best

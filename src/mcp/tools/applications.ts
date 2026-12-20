@@ -1,4 +1,4 @@
-import { listApplicationDue } from "../../lib/store/application-due.js";
+import { DUE_PAGE_DEFAULT_LIMIT, listApplicationDue, pageApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
 import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/application-stage-record.js";
@@ -22,13 +22,20 @@ const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
 export function registerApplicationTools(server: McpServer): void {
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
-    description: "Read the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and applications waiting for a response.",
-    inputSchema: {},
+    description: "Read one page of the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and networking follow-ups. An assessment invite read from mail is linked to its application by sender domain, company and role; one linked to none carries its `sender` and `subject`. Expired assessments (deadline passed, or undated and older than applicationDue.assessmentExpireAfterDays) and `waiting` rows (applications awaiting a response) are left out unless asked for; `omitted` counts them. Pass `nextCursor` back as `cursor` for the next page.",
+    inputSchema: {
+      limit: z.number().int().min(1).max(100).optional().describe(`Rows per page. Default ${DUE_PAGE_DEFAULT_LIMIT}; a page is cut short to stay readable.`),
+      cursor: z.string().trim().min(1).max(2000).optional().describe("The nextCursor of an earlier page."),
+      includeWaiting: z.boolean().optional().describe("Include applications waiting for a response."),
+      includeExpired: z.boolean().optional().describe("Include expired assessments, marked state: expired."),
+    },
     annotations: READ_ONLY,
-  }, () => runTool(() => {
+  }, ({ limit, cursor, includeWaiting, includeExpired }) => runTool(() => {
     const raw = readRawConfig();
     const { timezone, assessmentPolicy } = readDailyConfig(raw);
-    return listApplicationDue(ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data, Date.now(), { policy: assessmentPolicy, timezone });
+    const items = listApplicationDue(ApplicationDueConfigSchema.safeParse(raw?.applicationDue).data, Date.now(),
+      { policy: assessmentPolicy, timezone, includeExpired: true });
+    return pageApplicationDue(items, { limit, cursor, includeWaiting, includeExpired });
   }));
 
   server.registerTool("get_daily_brief", {
