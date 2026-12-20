@@ -32,8 +32,14 @@ export const REDACTED = "[redacted]";
 // ---------------------------------------------------------------------------
 // Secret scrubbing
 
-/** Query parameter names that carry credentials in a link. */
-const SECRET_PARAM = /(?:token|auth|session|sess|sid|sig|signature|secret|password|passwd|pwd|key|code|otp|magic|jwt|access|refresh|cookie|nonce|ticket|hash)/i;
+/**
+ * Query parameter names that carry credentials in a link: any name containing
+ * one of the long words, or a short word as the whole name or its last
+ * `_`/`-` part (`auth`, `x-auth`, but not Gmail's `authuser`).
+ */
+const SECRET_PARAM_WORD = /(?:token|secret|passw|signature|session|cookie|jwt|apikey|api_key|credential)/i;
+const SECRET_PARAM_NAME = /^(?:.*[_-])?(?:auth|sid|sess|sig|key|code|otp|magic|access|refresh|nonce|ticket|hash|pwd)$/i;
+const isSecretParam = (name: string): boolean => SECRET_PARAM_WORD.test(name) || SECRET_PARAM_NAME.test(name);
 const JWT = /\beyJ[\w-]{6,}\.[\w-]{6,}\.[\w-]{6,}/;
 
 /** Every cookie and storage value in a session, for `sessionSecrets`. Values shorter than 8 characters are too common to redact on. */
@@ -62,15 +68,16 @@ export function sanitizeDeepLink(link: string | undefined, secrets: readonly str
   try {
     url = new URL(link);
   } catch {
-    // Mail references (`mail:<mailbox>/<thread>`) are not URLs a browser opens; keep them unless they carry a secret.
-    return link.startsWith("mail:") && !carriesSecret(link, secrets) ? link : undefined;
+    return undefined;
   }
+  // Mail references (`mail:<mailbox>/<thread>`, from `mailThreadUrl()`) name an IMAP thread; keep them unless they carry a secret.
+  if (url.protocol === "mail:") return carriesSecret(link, secrets) ? undefined : link;
   if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
   url.username = "";
   url.password = "";
   for (const name of [...url.searchParams.keys()]) {
     const value = url.searchParams.get(name) ?? "";
-    if (SECRET_PARAM.test(name) || carriesSecret(value, secrets)) url.searchParams.delete(name);
+    if (isSecretParam(name) || carriesSecret(value, secrets)) url.searchParams.delete(name);
   }
   if (url.hash.includes("=") || carriesSecret(url.hash, secrets)) url.hash = "";
   const out = url.toString();
