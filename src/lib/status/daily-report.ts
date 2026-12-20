@@ -1,4 +1,5 @@
 import { isValidTimeZone, zonedTimeToUtc } from "../apply/zoned-time.js";
+import { displayLevels } from "../config/raw-config-views.js";
 import { peekRawConfig } from "../config/save.js";
 import { dayHolds, dayOutcomes, dayStuck, measurement } from "../daily/report-sections.js";
 import { withApplicationDimensions } from "../metrics/application-dimensions.js";
@@ -29,7 +30,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   const closed = day < today;
   const asOf = closed ? new Date(Date.parse(end) - 1).toISOString() : now.toISOString();
   const sources = Array.isArray(raw.sources) ? raw.sources.filter(s => typeof s?.id === "string" && s.enabled === true) : [];
-  const readers = storeBoardHealthReaders({ db, now: asOf });
+  const readers = storeBoardHealthReaders({ levels: displayLevels(raw), db, now: asOf });
   const history = db.prepare("SELECT min(ran_at) AS first FROM source_runs").get()?.first;
   const beforeHistory = closed && (!history || String(history) >= end);
   const boards = getBoardHealth(day, {
@@ -40,7 +41,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   const w = { db, start, end, asOf, apply: raw.apply as ApplyConfig | undefined,
     gigs: listGigs({}, { db }), applications: listApplicationLedger({ db }) };
   const applied = platformLevelChartModel({
-    rows: withApplicationDimensions(w.applications, w.gigs), groupBy: "applied-on",
+    levels: displayLevels(raw), rows: withApplicationDimensions(w.applications, w.gigs), groupBy: "applied-on",
     range: { from: day, to: day }, day, timeZone: timezone,
   });
   const tally = applyTally({ sinceIso: start, untilIso: end }, { db });

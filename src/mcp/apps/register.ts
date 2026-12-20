@@ -22,6 +22,7 @@ import { withApplicationDimensions } from "../../lib/metrics/application-dimensi
 import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
 import { getDailyReport } from "../../lib/status/daily-report.js";
 import { DAY, boardHealthReport } from "../tools/board-health.js";
+import { displayLevels } from "../../lib/config/raw-config-views.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -274,7 +275,7 @@ export function registerApps(server: McpServer): void {
         const stuck = listStuckApplications(now, peekRawConfig());
         const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
         const chart = platformLevelChartModel({
-          rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
+          levels: displayLevels(peekRawConfig()), rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
           groupBy: "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
         });
         const l = view.lights;
