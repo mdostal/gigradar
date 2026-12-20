@@ -306,6 +306,10 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
 ) STRICT;
 
+-- submitted_precision: how precise a known submitted_at is (#501): 'instant', or 'day' for a
+-- date-only value stored as the start of that day in profile.timezone.
+-- date_known still says whether any date is known. Also added by db.ts's
+-- ensureColumn(); rows from before it read as 'instant'.
 CREATE TABLE IF NOT EXISTS applications (
   gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
   channel TEXT NOT NULL,
@@ -343,10 +347,6 @@ CREATE TABLE IF NOT EXISTS applications (
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
   tailored_resume_id INTEGER,
-  -- How precise a known submitted_at is (#501): 'instant', or 'day' for a
-  -- date-only value stored as the start of that day in profile.timezone.
-  -- date_known still says whether any date is known. Also added by db.ts's
-  -- ensureColumn(); rows from before it read as 'instant'.
   submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))
 ) STRICT;
 
