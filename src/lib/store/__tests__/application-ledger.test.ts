@@ -11,6 +11,7 @@ import {
   listApplications,
   listStageHistory,
   parseAnswersUsed,
+  reconcileApplicationLedger,
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
@@ -210,5 +211,77 @@ describe("legacy answers_used rows (PANT-2178)", () => {
     expect(byKey.get(legacy)).toEqual({ phone: "903-555-0100" });
     expect(byKey.get(garbage)).toEqual({ "(unparsed)": "{broken" });
     expect(() => listApplicationLedger({ db: temp.db() })).not.toThrow();
+  });
+});
+
+describe("reconcileApplicationLedger", () => {
+  // A bulk run's ledger: one row already on record by URL, one near-duplicate
+  // of it (another board's URL, same employer and role, a day later) and one
+  // the store never heard of.
+  const ledger = [
+    { url: "https://jobs.example.com/roles/c1?utm_source=bulk", title: "Fractional CTO", company: "Northwind Robotics", channel: "bulk-run", submittedAt: "2026-03-02T09:00:00.000Z" },
+    { url: "https://boards.example.net/listings/northwind-fractional-cto-881", title: "Fractional CTO", company: "Northwind Robotics", channel: "bulk-run", submittedAt: "2026-03-03T14:00:00.000Z" },
+    { url: "https://careers.example.org/openings/5120", title: "Head of Platform", company: "Lakeshore Analytics", channel: "bulk-run", submittedAt: "2026-03-04T08:30:00.000Z" },
+  ];
+
+  function seedRecorded() {
+    const key = seed("c1");
+    record(key);
+    return key;
+  }
+
+  it("dry run lists the rows with no matching application, by URL then company and role, and keeps nothing", () => {
+    const key = seedRecorded();
+    const result = reconcileApplicationLedger(ledger, { db: temp.db(), dryRun: true });
+    expect(result).toMatchObject({ dryRun: true, matched: 2, missing: 1, recorded: 0 });
+    expect(result.rows.map((r) => [r.row, r.status, r.matchedBy, r.gigKey, r.recorded])).toEqual([
+      [1, "matched", "url", key, false],
+      [2, "matched", "company-role", key, false],
+      [3, "missing", null, null, false],
+    ]);
+    expect(result.rows[2]).toMatchObject({ url: ledger[2]!.url, title: "Head of Platform", company: "Lakeshore Analytics", submittedAt: "2026-03-04T08:30:00.000Z" });
+    expect(listApplicationLedger({ db: temp.db() })).toHaveLength(1);
+    expect(listGigs({}, { db: temp.db() })).toHaveLength(1);
+  });
+
+  it("records only the missing rows, with their original date, as imported", () => {
+    const key = seedRecorded();
+    const result = reconcileApplicationLedger(ledger, { db: temp.db() });
+    expect(result).toMatchObject({ dryRun: false, matched: 2, missing: 1, recorded: 1 });
+    const added = result.rows[2]!;
+    expect(added).toMatchObject({ status: "missing", recorded: true });
+    expect(added.gigKey).not.toBe(key);
+
+    const applications = listApplicationLedger({ db: temp.db() });
+    expect(applications).toHaveLength(2);
+    expect(applications.find((a) => a.gigKey === added.gigKey)).toMatchObject({ channel: "bulk-run", submittedAt: "2026-03-04T08:30:00.000Z", dateKnown: true });
+    expect(listStageHistory({ gigKey: added.gigKey! }, { db: temp.db() }).map((h) => [h.toStage, h.learnedFrom, h.at])).toEqual([
+      ["applied", "import", "2026-03-04T08:30:00.000Z"],
+    ]);
+    // The near-duplicate was not recorded a second time, and the recorded application is unchanged.
+    expect(listStageHistory({ gigKey: key }, { db: temp.db() })).toHaveLength(1);
+
+    const again = reconcileApplicationLedger(ledger, { db: temp.db() });
+    expect(again).toMatchObject({ matched: 3, missing: 0, recorded: 0 });
+    expect(listApplicationLedger({ db: temp.db() })).toHaveLength(2);
+  });
+
+  it("matches a later row to an earlier missing one in the same ledger", () => {
+    const repeat = { ...ledger[2]!, url: "https://boards.example.net/listings/lakeshore-head-of-platform-12", submittedAt: "2026-03-05T08:30:00.000Z" };
+    const dry = reconcileApplicationLedger([ledger[2]!, repeat], { db: temp.db(), dryRun: true });
+    expect(dry.rows.map((r) => [r.status, r.matchedBy])).toEqual([["missing", null], ["matched", "company-role"]]);
+    expect(listApplicationLedger({ db: temp.db() })).toEqual([]);
+
+    const result = reconcileApplicationLedger([ledger[2]!, repeat], { db: temp.db() });
+    expect(result).toMatchObject({ missing: 1, matched: 1, recorded: 1 });
+    expect(result.rows[1]!.gigKey).toBe(result.rows[0]!.gigKey);
+    expect(listApplicationLedger({ db: temp.db() })).toHaveLength(1);
+  });
+
+  it("rejects the whole ledger on one bad row, dry run included", () => {
+    const bad = [ledger[2]!, { ...ledger[0]!, url: "not a url" }];
+    expect(() => reconcileApplicationLedger(bad, { db: temp.db(), dryRun: true })).toThrow(/import row 2: "url"/);
+    expect(() => reconcileApplicationLedger(bad, { db: temp.db() })).toThrow(/import row 2: "url"/);
+    expect(listApplicationLedger({ db: temp.db() })).toEqual([]);
   });
 });

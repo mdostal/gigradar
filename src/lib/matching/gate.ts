@@ -1,4 +1,4 @@
-import type { EngagementProfile, EngagementType, Gig, Needs, Profile, MatchResult, RoleAreaConfig } from "../types.js";
+import { TITLE_ONLY_ASSESSMENT_REASON, type EngagementProfile, type EngagementType, type Gig, type Needs, type Profile, type MatchResult, type RoleAreaConfig } from "../types.js";
 import { tier } from "./tiering.js";
 
 /**
@@ -102,6 +102,10 @@ export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?:
       id: "comp-anomaly", label: "Compensation warning", outcome: "info", blocking: false,
       reason: [flag.status, change, flag.reason, flag.evidenceQuote].filter(Boolean).join(" · "),
     });
+  }
+  // A label, not a check (PANT-3103): the verdict above is unchanged.
+  if (gig.assessment === "title-only") {
+    rules.push({ id: "title-only", label: "Assessment", outcome: "info", blocking: false, reason: TITLE_ONLY_ASSESSMENT_REASON });
   }
   return { pass, rules };
 }

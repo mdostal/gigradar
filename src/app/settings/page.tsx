@@ -17,6 +17,7 @@ import { HashDetails } from "@/app/fallback/hash-details";
 export const dynamic = "force-dynamic";
 
 const MORE_TOOLS = [
+  { href: "/answers", label: "Saved answers", hint: "Confirm or edit the answers forms reuse" },
   { href: "/content", label: "Content library", hint: "Reusable answers, bios and writing samples" },
   { href: "/profile-assist", label: "Profile assist", hint: "Draft profile text for each board" },
   { href: "/evals", label: "Apply-quality evals", hint: "How well drafts and answers score" },

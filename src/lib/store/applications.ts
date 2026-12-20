@@ -3,15 +3,17 @@ import { deriveApplicationTags, type TagsProvenance } from "../accounts/applicat
 import type { PlatformAliases } from "../accounts/platforms.js";
 import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
+import { sourceForUrls, type SourceHosts } from "../sources/source-for-url.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
-import { getDb, withTransaction } from "./db.js";
+import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
+import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
-import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type AssessOption, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
   isApplicationStage,
@@ -303,6 +305,16 @@ export function recordApplication(
   const submittedAt = submitted.at;
 
   return withTransaction(db, () => {
+    const application = writeApplication();
+    // PANT-3180: a recorded submission closes the gig's queue rows on every platform.
+    closeApplyItemsForRecordedSubmission(details.gigKey, {
+      submittedAt: application.submittedAt,
+      evidence: opts.evidence ?? details.confirmation ?? `recorded application (${application.channel})`,
+    }, { db });
+    return application;
+  });
+
+  function writeApplication() {
     const gig = getGig(details.gigKey, { db });
     if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
 
@@ -417,7 +429,7 @@ export function recordApplication(
       setStatus(details.gigKey, "applied", { db });
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
-  });
+  }
 }
 
 /**
@@ -593,6 +605,8 @@ export interface ImportedApplication {
   url: string;
   title: string;
   company?: string;
+  /** The listing's description, when the history has it: a new gig is judged on it (PANT-3103), else on the title alone. */
+  description?: string;
   /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
   sourceId?: string;
   externalId?: string;
@@ -648,27 +662,18 @@ export interface ImportedApplicationResult {
  */
 export function importApplications(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { timeZone?: string; platformAliases?: PlatformAliases } = {},
+  opts: DbOption & AssessOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
 ): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
     return rows.map((row, index) => {
-      const where = `import row ${index + 1}`;
-      const identity = listingIdentity(row.url);
-      if (!identity) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
-      if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
-      if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
-      if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
-      if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
-      if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
-        throw new Error(`${where}: "sourceId" and "externalId" go together`);
-      }
+      checkImportedApplication(row, index);
 
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
       const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
-      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
+      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db, assess: opts.assess });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
       const application = recordApplication({
@@ -694,6 +699,83 @@ export function importApplications(
       return { gigKey: key, gigCreated, recorded, stage };
     });
   });
+}
+
+/** Throws, naming the row, when an import row cannot be recorded. */
+function checkImportedApplication(row: ImportedApplication, index: number): void {
+  const where = `import row ${index + 1}`;
+  if (!listingIdentity(row.url)) throw new Error(`${where}: "url" must be the real http(s) listing or application URL`);
+  if (!row.title?.trim()) throw new Error(`${where}: "title" is required`);
+  if (!row.channel?.trim()) throw new Error(`${where}: "channel" is required`);
+  if (row.submittedAt !== undefined && Number.isNaN(Date.parse(row.submittedAt))) throw new Error(`${where}: "submittedAt" is not a date`);
+  if (row.stage !== undefined && !isApplicationStage(row.stage)) throw new Error(`${where}: unknown stage "${String(row.stage)}"`);
+  if ((row.sourceId === undefined) !== (row.externalId === undefined)) {
+    throw new Error(`${where}: "sourceId" and "externalId" go together`);
+  }
+}
+
+/** One row of an application ledger, as `reconcileApplicationLedger()` reports it. */
+export interface LedgerRowReport {
+  /** Its position among the rows given, from 1. */
+  row: number;
+  url: string;
+  title: string;
+  company: string | null;
+  submittedAt: string | null;
+  /** `matched`: an application on record names it; `missing`: none does. */
+  status: "matched" | "missing";
+  /** How the application on record was found; null when missing. */
+  matchedBy: RecordedApplicationMatch["by"] | null;
+  /** The application on record it matched, or the one this run recorded for it; null in a dry run's missing rows. */
+  gigKey: string | null;
+  /** This run recorded it (never in a dry run). */
+  recorded: boolean;
+}
+
+export interface LedgerReconcileResult {
+  dryRun: boolean;
+  matched: number;
+  missing: number;
+  recorded: number;
+  rows: LedgerRowReport[];
+}
+
+/**
+ * Compares an application ledger (rows a bulk run or another tool wrote down
+ * as sent, #537) with the store: each row is matched to an application on
+ * record by URL, else by company and role (`findRecordedApplication()`). A
+ * matched row is left as it is, so a near-duplicate of a recorded application
+ * is never recorded twice. A missing row is recorded through
+ * `importApplications()` with its own date and `import` as where it was
+ * learned. Rows are taken in order, so a later row that repeats an earlier
+ * missing one matches it. A dry run reports the same outcome and keeps
+ * nothing. All or nothing: one bad row rejects the batch.
+ */
+export function reconcileApplicationLedger(
+  rows: readonly ImportedApplication[],
+  opts: DbOption & AssessOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
+): LedgerReconcileResult {
+  const db = opts.db ?? getDb();
+  const dryRun = opts.dryRun === true;
+  rows.forEach(checkImportedApplication);
+  const reconcile = () => rows.map((row, index): LedgerRowReport => {
+    const base = { row: index + 1, url: row.url, title: row.title, company: row.company ?? null, submittedAt: row.submittedAt ?? null };
+    const match = findRecordedApplication(
+      { urls: [row.url, row.atsUrl, row.boardUrl], company: row.company, title: row.title, at: row.submittedAt },
+      { db, windowDays: opts.windowDays },
+    );
+    if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
+    const [imported] = importApplications([row], { db, assess: opts.assess, timeZone: opts.timeZone, platformAliases: opts.platformAliases });
+    return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
+  });
+  const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
+  return {
+    dryRun,
+    matched: report.filter((r) => r.status === "matched").length,
+    missing: report.filter((r) => r.status === "missing").length,
+    recorded: report.filter((r) => r.recorded).length,
+    rows: report,
+  };
 }
 
 /** What an import may add to an application already on record: only fields nobody filled. */
@@ -803,10 +885,10 @@ function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
  * and otherwise a new gig under the `import` source keyed by the URL.
  */
 function gigForListing(
-  row: { url: string; title: string; company?: string | null; sourceId?: string; externalId?: string },
+  row: { url: string; title: string; company?: string | null; description?: string | null; sourceId?: string; externalId?: string },
   byUrl: Map<string, string>,
   alsoUrls: (string | null)[],
-  opts: DbOption,
+  opts: DbOption & AssessOption,
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const identity = listingIdentity(row.url);
@@ -817,7 +899,11 @@ function gigForListing(
   if (key && getGig(key, { db })) return { key, created: false };
   const sourceId = row.sourceId ?? "import";
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
-  const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+  const description = row.description?.trim() || undefined;
+  const made = ensureGig(
+    { sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
+    { db, assess: opts.assess },
+  );
   key = made.key;
   byUrl.set(identity, key);
   return { key, created: made.inserted };
@@ -834,56 +920,125 @@ function storedGigForApplicationUrls(db: NonNullable<DbOption["db"]>, urls: { bo
   return gigs.find((g) => names(g.url))?.key ?? recorded.find((a) => names(a.ats_url, a.board_url))?.gig_key;
 }
 
+/** How the gig for an application given by URL was found or made (#564), as record_application reports it. */
+export interface ApplicationGigMatch {
+  key: string;
+  created: boolean;
+  /** `url`: a stored gig names one of the URLs; `company-role`: one stored gig has the same employer and title; `new`: none did. */
+  by: "url" | "company-role" | "new";
+  sourceId: string;
+  reason: string;
+}
+
+interface ApplicationGigInput { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null }
+
+/**
+ * The stored gig an application given by URL is for, without writing (#564):
+ * one that any of the URLs names, else the one stored gig with the same
+ * employer and title (`sameCompanyRole()`) and no application recorded
+ * yet. A gig that already has an application is never picked by company
+ * and title, so a second application to a reposted role is not folded
+ * into the first; check_submit still reports it as the same employer and
+ * title. Several candidates is no match.
+ */
+function findGigForApplication(
+  db: NonNullable<DbOption["db"]>,
+  urls: { boardUrl: string | null; atsUrl: string | null },
+  input: ApplicationGigInput,
+): Omit<ApplicationGigMatch, "created"> | { none: string } {
+  let byUrl: Map<string, string> | undefined;
+  const named = storedGigForApplicationUrls(db, urls)
+    ?? [urls.boardUrl, urls.atsUrl].map((u) => (u ? (byUrl ??= gigsByListing(db)).get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
+  const gigSource = (key: string) => getGig(key, { db })?.sourceId ?? key.slice(0, key.indexOf(":"));
+  if (named) return { key: named, by: "url", sourceId: gigSource(named), reason: `matched stored gig ${named}: it names the same job URL` };
+  const title = input.title?.trim();
+  const company = input.company?.trim();
+  if (!title || !company) return { none: "no stored gig names that URL" };
+  const rows = db.prepare(`SELECT key, title, company FROM gigs WHERE company IS NOT NULL ORDER BY key`).all() as unknown as { key: string; title: string; company: string }[];
+  const same = rows.filter((g) => sameCompanyRole({ company, role: title }, { company: g.company, role: g.title }));
+  const applied = new Set((db.prepare("SELECT gig_key FROM applications").all() as unknown as { gig_key: string }[]).map((r) => r.gig_key));
+  const open = same.filter((g) => !applied.has(g.key));
+  if (open.length === 1) {
+    const key = open[0]!.key;
+    return { key, by: "company-role", sourceId: gigSource(key), reason: `matched stored gig ${key}: no gig names that URL, and it is the one stored gig for "${title}" at ${company} with no application yet` };
+  }
+  if (open.length > 1) return { none: `no stored gig names that URL, and ${open.length} stored gigs share "${title}" at ${company} (${open.map((g) => g.key).join(", ")}), so none was picked` };
+  if (same.length > 0) return { none: `no stored gig names that URL; ${same.map((g) => g.key).join(", ")} for "${title}" at ${company} already has an application, so this one is filed separately` };
+  return { none: "no stored gig names that URL or has the same company and role" };
+}
+
+/**
+ * The gig an application given by URL would be filed under when no stored
+ * gig matches (#564): keyed by the URL's listing identity, under the
+ * configured source whose host the board URL (or else the ATS URL) is on,
+ * and under `import` only when neither maps to one.
+ */
+function newGigForApplication(
+  urls: { boardUrl: string | null; atsUrl: string | null },
+  input: ApplicationGigInput,
+  sources: readonly SourceHosts[],
+  why: string,
+): { gig: Gig; reason: string } {
+  const url = urls.boardUrl ?? urls.atsUrl!;
+  const identity = listingIdentity(url);
+  if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
+  if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
+  const source = sourceForUrls([urls.boardUrl, urls.atsUrl], sources);
+  const sourceId = source?.sourceId ?? "import";
+  const externalId = createHash("sha256").update(identity).digest("hex").slice(0, 16);
+  const filed = source
+    ? `filed under source "${sourceId}", the configured source for ${source.host}`
+    : `filed under "import": no configured source reads ${[urls.boardUrl, urls.atsUrl].filter(Boolean).map((u) => new URL(u!).hostname).join(" or ")}`;
+  return {
+    gig: { sourceId, externalId, title: input.title.trim(), company: input.company?.trim() || undefined, url },
+    reason: `${why}; ${filed}`,
+  };
+}
+
 /**
  * The gig to record an application against when the caller has a URL but
  * no gig key (a browser agent applying from a board gigradar does not
- * scan): the stored gig any of the URLs names, or a new one under the
- * `import` source. `title` is required for a new gig. Inserts; only
- * record_application and the importers call it (check_submit uses
- * resolveGigForApplicationUrls(), which never does).
+ * scan): the stored gig any of the URLs names, else the one open stored
+ * gig with the same company and role, else a new one under the configured
+ * source the URL's host maps to (`import` when none does) (#564). `title`
+ * is required for a new gig. Inserts; only record_application calls it
+ * (check_submit uses resolveGigForApplicationUrls(), which never does).
  */
 export function gigForApplicationUrls(
-  input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
-  opts: DbOption = {},
-): { key: string; created: boolean } {
+  input: ApplicationGigInput,
+  opts: DbOption & AssessOption & { sources?: readonly SourceHosts[] } = {},
+): ApplicationGigMatch {
   const db = opts.db ?? getDb();
   const urls = applicationUrls(input.atsUrl, input.boardUrl);
-  const url = urls.boardUrl ?? urls.atsUrl;
-  if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
+  if (!(urls.boardUrl ?? urls.atsUrl)) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
   return withTransaction(db, () => {
-    const found = storedGigForApplicationUrls(db, urls);
-    if (found) return { key: found, created: false };
-    const byUrl = gigsByListing(db);
-    if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so one can be recorded");
-    return gigForListing({ url, title: input.title, company: input.company }, byUrl, [], { db });
+    const found = findGigForApplication(db, urls, input);
+    if (!("none" in found)) return { ...found, created: false };
+    const { gig, reason } = newGigForApplication(urls, input, opts.sources ?? [], found.none);
+    const made = ensureGig(gig, { db, assess: opts.assess });
+    return { key: made.key, created: made.inserted, by: made.inserted ? "new" : "url", sourceId: gig.sourceId, reason: made.inserted ? `created ${made.key}: ${reason}` : `matched stored gig ${made.key}` };
   });
 }
 
 /**
- * gigForApplicationUrls() without the insert (PANT-3102): the stored gig the
- * URLs name, or the gig gigForApplicationUrls() would record, unsaved, as
- * `transient`. A question about a job writes nothing. `title` is required
- * for a transient gig.
+ * gigForApplicationUrls() without the insert (PANT-3102): the stored gig it
+ * would match, or the gig it would record, unsaved, as `transient`. A
+ * question about a job writes nothing. `title` is required for a
+ * transient gig.
  */
 export function resolveGigForApplicationUrls(
-  input: { boardUrl?: string | null; atsUrl?: string | null; title?: string | null; company?: string | null },
-  opts: DbOption = {},
+  input: ApplicationGigInput,
+  opts: DbOption & { sources?: readonly SourceHosts[] } = {},
 ): { key: string } | { transient: Gig } {
   const db = opts.db ?? getDb();
   const urls = applicationUrls(input.atsUrl, input.boardUrl);
-  const url = urls.boardUrl ?? urls.atsUrl;
-  if (!url) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
-  const found = storedGigForApplicationUrls(db, urls);
-  if (found) return { key: found };
-  const identity = listingIdentity(url);
-  if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
-  // The same lookups gigForListing() makes before it inserts.
-  const listed = gigsByListing(db).get(identity);
-  if (listed && getGig(listed, { db })) return { key: listed };
-  const externalId = createHash("sha256").update(identity).digest("hex").slice(0, 16);
-  if (getGig(gigKey("import", externalId), { db })) return { key: gigKey("import", externalId) };
+  if (!(urls.boardUrl ?? urls.atsUrl)) throw new Error("give a gigKey, or the boardUrl or atsUrl the application was made on");
+  const found = findGigForApplication(db, urls, input);
+  if (!("none" in found)) return { key: found.key };
   if (!input.title?.trim()) throw new Error("no stored gig matches that URL; give the job \"title\" (and \"company\") so it can be judged");
-  return { transient: { sourceId: "import", externalId, title: input.title.trim(), company: input.company?.trim() || undefined, url } };
+  const { gig } = newGigForApplication(urls, input, opts.sources ?? [], found.none);
+  const key = gigKey(gig.sourceId, gig.externalId);
+  return getGig(key, { db }) ? { key } : { transient: gig };
 }
 
 /**
@@ -907,6 +1062,16 @@ export function countRecentApplications(now: string, opts: DbOption & { timeZone
     WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1 AND submitted_precision = 'day'`)
     .all(new Date(end.getTime() - 3 * 86_400_000).toISOString(), end.toISOString()) as { submitted_at: string }[];
   return row.total + days.filter((day) => localDayEnd(day.submitted_at, zone) > Date.parse(cutoff)).length;
+}
+
+/** Which of `gigKeys` have a recorded application. */
+export function gigsWithRecordedApplication(gigKeys: string[], opts: DbOption = {}): Set<string> {
+  const unique = [...new Set(gigKeys)];
+  if (unique.length === 0) return new Set();
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`SELECT gig_key FROM applications WHERE gig_key IN (${unique.map(() => "?").join(", ")})`)
+    .all(...unique) as { gig_key: string }[];
+  return new Set(rows.map((row) => row.gig_key));
 }
 
 export function listApplications(opts: DbOption = {}) {

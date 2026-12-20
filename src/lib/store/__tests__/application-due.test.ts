@@ -153,7 +153,7 @@ it("briefs separate mail requests, flags early-stage effort, and keeps invite UR
         + "No AI assistance. Start at https://app.codesignal.com/attempt?token=private"),
       mail("take-home", "2026-02-03T00:00Z", "Please submit the unpaid take-home assignment. Build and deploy a full app."),
       mail("recording", "2026-02-03T00:00Z", "Please complete our one-way recorded interview."),
-      { ...mail("unlinked", "2026-02-04T00:00Z", "Please complete an AI interview."), subject: "Interview request", threadId: "other" },
+      { ...mail("unlinked", "2026-02-04T00:00Z", "Please complete an AI interview."), subject: "Interview request", threadId: "other", sender: "talent@unrelated.test" },
     ];
     recordInboxMessages("owner@example.test", requests, opts);
     recordInboxMessages("owner@example.test", requests, opts);

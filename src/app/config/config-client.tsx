@@ -65,6 +65,8 @@ interface DraftSource {
   isGmailDigest: boolean;
   /** #294: true for an IMAP mailbox row (SourceConfig.kind "imap-mailbox"); it is set up under Config → Mail and kept as is here. */
   isImapMailbox?: boolean;
+  /** #563: true for a Workday career site row (SourceConfig.kind "workday"), kept as is here; its settings are host and site. */
+  isWorkday?: boolean;
   settings: SettingPair[];
   /**
    * multi-group-architecture epic, Slice 2. Mirrors `SourceConfig.groupIds`
@@ -416,6 +418,7 @@ function sourceToDraft(source: SourceConfig): DraftSource {
     isCustom: source.kind === "custom-llm",
     isGmailDigest: source.kind === "gmail-digest",
     ...(source.kind === "imap-mailbox" && { isImapMailbox: true }),
+    ...(source.kind === "workday" && { isWorkday: true }),
     settings: settingsToPairs(source.settings),
     groupIds: source.groupIds,
   };
@@ -548,7 +551,7 @@ function pairsToSettings(pairs: SettingPair[]): Record<string, unknown> | undefi
 
 function draftToSource(draft: DraftSource): SourceConfig {
   const settings = pairsToSettings(draft.settings);
-  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : draft.isImapMailbox ? ("imap-mailbox" as const) : undefined;
+  const kind = draft.isCustom ? ("custom-llm" as const) : draft.isGmailDigest ? ("gmail-digest" as const) : draft.isImapMailbox ? ("imap-mailbox" as const) : draft.isWorkday ? ("workday" as const) : undefined;
   return {
     id: draft.id,
     enabled: draft.enabled,
@@ -1150,7 +1153,7 @@ function SettingsEditor({
         <button
           type="button"
           onClick={() => onChange([...pairs, { key: "", value: "" }])}
-          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
+          className="min-h-6 self-start py-1 text-xs font-medium text-theme-text-dim hover:underline"
         >
           + Add setting
         </button>
@@ -1254,7 +1257,7 @@ function StringListEditor({
         <button
           type="button"
           onClick={() => onChange([...values, ""])}
-          className="self-start text-xs font-medium text-theme-text-dim hover:underline"
+          className="min-h-6 self-start py-1 text-xs font-medium text-theme-text-dim hover:underline"
         >
           + Add
         </button>
@@ -1534,7 +1537,7 @@ function AutoFireRulesEditor({
       <button
         type="button"
         onClick={() => onChange([...rules, defaultAutoFireRule()])}
-        className="self-start text-xs font-medium text-theme-text-dim hover:underline"
+        className="min-h-6 self-start py-1 text-xs font-medium text-theme-text-dim hover:underline"
       >
         + Add rule
       </button>
@@ -2526,14 +2529,14 @@ export function ConfigClient({
               onClick={() =>
                 setDraft({ ...draft, sources: [...draft.sources, { id: "", enabled: true, isCustom: false, isGmailDigest: false, settings: [] }] })
               }
-              className="self-start text-sm font-medium text-theme-text-dim hover:underline"
+              className="min-h-6 self-start py-0.5 text-sm font-medium text-theme-text-dim hover:underline"
             >
               + Add source (blank)
             </button>
-            <button type="button" onClick={handleAddCustomSource} className="self-start text-sm font-medium text-theme-text-dim hover:underline">
+            <button type="button" onClick={handleAddCustomSource} className="min-h-6 self-start py-0.5 text-sm font-medium text-theme-text-dim hover:underline">
               + Add custom source
             </button>
-            <button type="button" onClick={handleAddGmailDigestSource} className="self-start text-sm font-medium text-theme-text-dim hover:underline">
+            <button type="button" onClick={handleAddGmailDigestSource} className="min-h-6 self-start py-0.5 text-sm font-medium text-theme-text-dim hover:underline">
               + Add email digest source
             </button>
           </div>

@@ -342,8 +342,13 @@ export interface SourceConfig {
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
    * `"env:VAR"` reference.
+   *
+   * `"workday"` (#563): a Workday career site, routed to
+   * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:
+   * `host` (`<tenant>.wdN.myworkdayjobs.com`, or `wdN.myworkdaysite.com`
+   * with `tenant`), `site`, and optionally `searchText` and `appliedFacets`.
    */
-  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox" | "workday";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -619,6 +624,12 @@ export interface Config {
      * afterwards is not overridden.
      */
     closeWhenPostingCloses?: boolean;
+    /**
+     * Days after which an assessment invite with no deadline leaves the due
+     * list as expired (PANT-3179); one with a deadline expires when it
+     * passes. Omitted => 14. Zero keeps undated invites.
+     */
+    assessmentExpireAfterDays?: number;
   };
   /**
    * The daily brief (PANT-1910): per line of work (config group), the best
@@ -725,6 +736,13 @@ export interface Config {
    * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
    */
   scamAlerts?: ScamAlertsConfig;
+  /**
+   * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
+   * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
+   * resolves it at send time and POSTs `{title, kind}` for every new error
+   * issue, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. Omitted => inert.
+   */
+  notify?: { webhookUrl?: string };
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -851,7 +869,8 @@ export interface AccountConfig {
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
    * For an ATS whose candidate accounts are per employer (Workday): the
-   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com"). The
+   * owner keeps one Workday entry and lists every tenant here.
    */
   tenants?: string[];
   notes?: string;
@@ -952,6 +971,12 @@ export interface SubmitPolicyConfig {
   requireInBand?: boolean;
   /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
   dryRun?: boolean;
+  /**
+   * Priority levels (`apply.priorityLevels` ids) whose gigs pass the fit check
+   * of a mode, whatever their tier and band (PANT-3141). Only `graduated` and
+   * `auto` check fit. With no levels configured this does nothing.
+   */
+  eligibleLevels?: { graduated?: string[]; auto?: string[] };
 }
 
 /** A cap on applications to one platform. */
@@ -1169,6 +1194,21 @@ export interface AutoFireDecision {
   mode?: SubmitMode;
   /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
   dryRun?: boolean;
+  /** One entry per refusal, in `reasons` order: the rule that refused and the config key that controls it (not persisted). */
+  refusals?: SubmitRefusal[];
+}
+
+/** The rules a submit decision can refuse on (PANT-3141). */
+export type SubmitRule =
+  | "gig" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert";
+
+/** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
+export interface SubmitRefusal {
+  rule: SubmitRule;
+  configKey: string | null;
+  reason: string;
 }
 
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
@@ -1364,7 +1404,21 @@ export interface Gig {
   rankBucket?: RankBucketAssignment;
   /** Every in-scope group's OWN `RankBucketAssignment` (`Record<groupId, RankBucketAssignment>`) — mirrors `matchedGroupBands`'s own per-group shape exactly. */
   matchedRankBuckets?: Record<string, RankBucketAssignment>;
+  /**
+   * a-imports-assessed (PANT-3103): what `assessGig()` had to judge.
+   * "title-only" when the gig had no description, so its tier, band and
+   * score come from the title alone; explain_gate shows that as a reason.
+   * Unset on a gig nothing assessed.
+   */
+  assessment?: GigAssessmentKind;
 }
+
+/** What a gig's assessment was based on: its description, or its title alone. */
+export type GigAssessmentKind = "full" | "title-only";
+
+/** The reason explain_gate gives for a title-only assessment. */
+export const TITLE_ONLY_ASSESSMENT_REASON =
+  "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
 /**
  * One LLM-drafted application: a cover message plus any structured answers

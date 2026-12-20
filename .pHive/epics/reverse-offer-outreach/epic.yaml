@@ -1,0 +1,10 @@
+name: reverse-offer-outreach
+title: Offer fractional help after applying for a full-time role
+methodology: classic
+git_flow:
+  base_branch: dev
+tracking:
+  planning_issue: PANT-3138
+  github_issue: 538
+  prerequisite: PANT-3114
+stories: [flag, candidates, pitch, tracking]

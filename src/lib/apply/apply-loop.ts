@@ -45,7 +45,7 @@ import {
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
 import { computeSlotBudget, type ApplyPolicyConfig } from "./pacing.js";
-import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
+import { effectivePlatformLimit, nextApplyItem, platformForUrl, recordApplyResult, remainingToday, type EffectivePlatformLimit } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
@@ -61,6 +61,7 @@ import {
   getApplyItem,
   getGig,
   getPlatformHold,
+  gigsWithRecordedApplication,
   markApplyItemSent,
   requeueApplyItem,
   listApplicantAnswers,
@@ -80,6 +81,7 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
+import { platformLimitsByPlatform, type PlatformLimits } from "../store/platform-limits.js";
 import type { Config, Gig } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
@@ -750,7 +752,7 @@ export interface ApplyPlatformOverview {
   parked: number;
   deferred: number;
   done: number;
-  /** Effective automated applications allowed per window (after reserve buffer), or null for no cap. */
+  /** Effective automated applications allowed per day window (after reserve buffer), the lower of config and a learned limit (PANT-3121), or null for no day cap. */
   dailyCap: number | null;
   /** Configured hard daily cap before reserve buffer, or null for no cap. */
   hardDailyCap: number | null;
@@ -772,6 +774,16 @@ export interface ApplyPlatformOverview {
   holdUntil: string | null;
   reserveSlots: number | null;
   reserveObservedAt: string | null;
+  /** PANT-3120: the newest browser-seen limits in force, as evidence. */
+  limits: PlatformLimits;
+  /**
+   * PANT-3121: the budget the claim enforces: the lower of the owner's
+   * setting and the newest valid day observation (source, and any learned
+   * value above the owner's shown as `learnedHigherIgnored`), the week and
+   * month windows, and `closedUntil` while an observed hit keeps the
+   * platform closed. Null when nothing limits the platform.
+   */
+  effectiveLimit: EffectivePlatformLimit | null;
 }
 
 /**
@@ -816,9 +828,11 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
-  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
+  const limits = platformLimitsByPlatform({ db: opts.db, now });
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys()])) {
     const signal = signals.get(platform);
     const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
+    const effectiveLimit = effectivePlatformLimit(platform, config, { db: opts.db, now });
     platforms.set(platform, {
       platform,
       queued: 0,
@@ -826,7 +840,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       parked: 0,
       deferred: 0,
       done: 0,
-      dailyCap: platformDailyCap(platform, config),
+      dailyCap: effectiveLimit?.effectivePerDay ?? null,
       hardDailyCap: budget.hardDailyCap,
       reserveBuffer: budget.reserveBuffer,
       resetWindow: budget.resetWindow,
@@ -838,10 +852,13 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       holdUntil: getPlatformHold(platform, { db: opts.db, now }),
       reserveSlots: signal?.reserveSlots ?? null,
       reserveObservedAt: signal?.observedAt ?? null,
+      limits: limits.get(platform) ?? {},
+      effectiveLimit,
     });
   }
   for (const item of queue) platforms.get(item.platform)![item.state] += 1;
   const parked = queue.filter((i) => i.state === "parked");
+  const recorded = gigsWithRecordedApplication(parked.map((i) => i.gigKey), { db: opts.db });
   const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
   const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
     ...question,
@@ -890,7 +907,8 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
     stuckCount: stuck.length,
     /** Every stuck application plus every gig an open question holds, newest first. */
     needsHuman: [...needsHuman.values()].sort((a, b) => b.since.localeCompare(a.since)),
-    awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
+    // PANT-3180: a gig whose application is recorded is never waiting to be sent.
+    awaitingSend: parked.filter((i) => i.lastStatus === "filled" && !recorded.has(i.gigKey)),
     // Everything else that is parked, so nothing waits unseen: failed items,
     // a duplicate waiting on its twin, and a parked item the stuck detector
     // holds no current evidence for.

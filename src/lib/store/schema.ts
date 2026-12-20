@@ -306,6 +306,11 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
 ) STRICT;
 
+-- Where it was found and where it was sent (PANT-3110): a platform id or
+-- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
+-- tags_provenance says what they were read from ('recorded' when set at
+-- record time). channel stays the raw evidence. NULL on rows from before
+-- them until the backfill. Also added by db.ts's ensureColumn().
 CREATE TABLE IF NOT EXISTS applications (
   gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
   channel TEXT NOT NULL,
@@ -348,11 +353,6 @@ CREATE TABLE IF NOT EXISTS applications (
   -- date_known still says whether any date is known. Also added by db.ts's
   -- ensureColumn(); rows from before it read as 'instant'.
   submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day')),
-  -- Where it was found and where it was sent (PANT-3110): a platform id or
-  -- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
-  -- tags_provenance says what they were read from ('recorded' when set at
-  -- record time). channel stays the raw evidence. NULL on rows from before
-  -- them until the backfill. Also added by db.ts's ensureColumn().
   discovery_board TEXT,
   apply_platforms TEXT,
   tags_provenance TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))
@@ -969,6 +969,53 @@ CREATE TABLE IF NOT EXISTS apply_platform_holds (
   until      TEXT NOT NULL,      -- ISO datetime
   updated_at TEXT NOT NULL
 ) STRICT;
+
+-- PANT-3120: what a platform's own page said about its limit, seen in the
+-- owner's visible browser (report_browser_apply or record_platform_limit).
+-- PANT-3121 reads the valid rows for the platform budget (effectivePlatformLimit). A row out of bounds is
+-- kept with status 'rejected' and its reason; clearing is audited on the
+-- row (status 'cleared', status_reason, status_changed_at). The SQL column
+-- is limit_window because WINDOW is an SQLite keyword; the API says window.
+-- notice_text is third-party page text, capped at 1000 characters.
+CREATE TABLE IF NOT EXISTS platform_limit_observations (
+  id                INTEGER PRIMARY KEY,
+  platform          TEXT NOT NULL,
+  value             INTEGER,
+  limit_window      TEXT NOT NULL CHECK (limit_window IN ('day', 'week', 'month')),
+  kind              TEXT NOT NULL CHECK (kind IN ('discovered', 'hit')),
+  found_at          TEXT NOT NULL,
+  reset_at          TEXT,
+  notice_text       TEXT NOT NULL,
+  feeder            TEXT NOT NULL CHECK (feeder IN ('browser-report', 'agent-record')),
+  status            TEXT NOT NULL CHECK (status IN ('valid', 'rejected', 'cleared', 'expired')),
+  status_reason     TEXT,
+  status_changed_at TEXT
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_platform_limit_observations
+  ON platform_limit_observations(platform, kind, found_at DESC);
+
+-- PANT-3121: each time a claim was refused because a limit was reached, so
+-- the daily report can say which limit stopped the day without
+-- recomputing it. One row per limit type, platform, gig and window
+-- (dedupe_key = limit_type:platform:gig_key:window_start); a claim retried
+-- many times in one window writes one row. detail is our own words, never
+-- third-party page text.
+CREATE TABLE IF NOT EXISTS apply_hold_events (
+  id           INTEGER PRIMARY KEY,
+  at           TEXT NOT NULL,
+  gig_key      TEXT,
+  platform     TEXT,
+  employer_key TEXT,
+  limit_type   TEXT NOT NULL CHECK (limit_type IN ('platform-hit', 'platform-day', 'platform-week', 'platform-month',
+                 'daily-target', 'employer-cap', 'employer-open-at-once', 'employer-sibling')),
+  clock        TEXT NOT NULL,
+  reason_code  TEXT NOT NULL,
+  detail       TEXT,
+  dedupe_key   TEXT NOT NULL UNIQUE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_apply_hold_events_at ON apply_hold_events(at);
 
 -- Browser observations are retried by report ID. Budget readings expire and
 -- stay separate from the submission-based local rolling cap.

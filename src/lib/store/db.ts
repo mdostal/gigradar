@@ -15,6 +15,7 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { braintrustCompany } from "../sources/braintrust-company.js";
 import { getDefaultDbPath } from "./path.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
 import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
@@ -158,16 +159,45 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "board_match_score", "REAL");
   // PANT-1961: which board gave board_match_score; a merged board listing scores another source's gig.
   ensureColumn(db, "gigs", "board_match_source", "TEXT");
+  // PANT-3103: "title-only" when assessGig() judged a gig with no description; explain_gate shows why.
+  ensureColumn(db, "gigs", "assessment", "TEXT");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");
   ensureColumn(db, "issues", "dedupe_key", "TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_open_key ON issues(dedupe_key) WHERE resolved_at IS NULL AND dedupe_key IS NOT NULL");
   ensureApplyQueueColumns(db);
+  backfillBraintrustCompanies(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
   ensureMarketForensicsTables(db, busyTimeoutMs);
   return db;
+}
+
+// #566: recover archived listings even if they never appear in another scan.
+function backfillBraintrustCompanies(db: DatabaseSyncType): void {
+  const pending = () => db.prepare("PRAGMA user_version").get()?.user_version === 0;
+  if (!pending()) return;
+  withTransaction(db, () => {
+    if (!pending()) return; // Another opener may have committed while we waited.
+    const rows = db.prepare(`
+      SELECT key, company, raw FROM gigs
+      WHERE source_id = 'braintrust' AND raw IS NOT NULL
+    `).all() as { key: string; company: string | null; raw: string }[];
+    const fill = db.prepare("UPDATE gigs SET company = ? WHERE key = ?");
+    for (const row of rows) {
+      if (row.company?.trim()) continue;
+      let job: unknown;
+      try {
+        job = JSON.parse(row.raw);
+      } catch {
+        continue; // A corrupt payload must not prevent the store opening.
+      }
+      const company = braintrustCompany(job);
+      if (company) fill.run(company, row.key);
+    }
+    db.exec("PRAGMA user_version = 1");
+  });
 }
 
 /** Ensures Market Forensics tables and indexes exist idempotently on pre-existing DBs. */

@@ -80,8 +80,20 @@ function select(options, value, onchange, ariaLabel) {
     }));
 }
 
-function badge(text, kind) {
-  return h("span", { class: "badge" + (kind ? " badge-" + kind : "") }, text);
+function badge(text, kind, title) {
+  return h("span", { class: "badge" + (kind ? " badge-" + kind : ""), title: title || null }, text);
+}
+
+// Advisory flags on a gig: pay anomaly and the counterparty check. Same
+// wording and tone as the dashboard; the server picks the scam badge
+// (src/lib/forensics/scam-alert-badge.ts), this only maps its tone.
+var SCAM_TONE = { danger: "red", warn: "warn", ok: "green", muted: "muted" };
+
+function advisoryBadges(gig, scamBadge) {
+  return [
+    gig.compAnomaly ? badge("Pay " + gig.compAnomaly.status, "warn", gig.compAnomaly.reason) : null,
+    scamBadge ? badge(scamBadge.label, SCAM_TONE[scamBadge.tone] || "muted", scamBadge.title) : null,
+  ].filter(Boolean);
 }
 
 function fmtRate(rate) {
@@ -408,6 +420,10 @@ var SCREENS = {
   engagements: {
     render: function (payload, s) { s.engagements = payload; },
     view: function () { return renderEngagements(); },
+  },
+  boards: {
+    render: function (payload, s) { s.boards = payload; s.boardsAll = false; },
+    view: function () { return renderBoards(); },
   },
 };
 

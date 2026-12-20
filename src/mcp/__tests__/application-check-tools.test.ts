@@ -167,3 +167,74 @@ describe("aliasUrls (#475)", () => {
     expect(linked.priorApplications.map((p) => p.gigKey)).toEqual([recorded.gigKey]);
   });
 });
+
+describe("record_application without a gigKey (#564)", () => {
+  const BOARD = "https://www.theladders.com/job/staff-platform-engineer-northwind_81234567";
+  const details = { channel: "ladders", resumeUsed: null, answersUsed: null, confirmation: null };
+  interface Recorded { gigKey: string; gigMatch: { key: string; created: boolean; by: string; sourceId: string; reason: string } }
+  const withLadders = () => saveConfig(validConfigDoc({
+    submitPolicy: { default: "auto" }, sources: [{ id: "ladders", enabled: true }],
+  }));
+
+  it("matches the scanned gig by URL and says so", async () => {
+    setup();
+    recordScan([{ sourceId: "ladders", gigs: [makeGig({ sourceId: "ladders", externalId: "81234567", title: "Staff Platform Engineer", url: BOARD })] }]);
+    const recorded = parseJsonResult(await callTool("record_application", { ...details, boardUrl: `${BOARD}?utm_source=mail` })) as Recorded;
+    expect(recorded.gigKey).toBe("ladders:81234567");
+    expect(recorded.gigMatch).toMatchObject({ key: "ladders:81234567", created: false, by: "url", sourceId: "ladders" });
+    expect(recorded.gigMatch.reason).toContain("same job URL");
+  });
+
+  it("matches the scanned gig by company and role when the URL is the employer's ATS", async () => {
+    setup();
+    recordScan([{ sourceId: "ladders", gigs: [makeGig({ sourceId: "ladders", externalId: "81234567", title: "Staff Platform Engineer", company: "Northwind Robotics", url: BOARD })] }]);
+    const recorded = parseJsonResult(await callTool("record_application", {
+      ...details, atsUrl: ATS, title: "Staff Platform Engineer (Remote)", company: "Northwind Robotics, Inc.",
+    })) as Recorded;
+    expect(recorded.gigMatch).toMatchObject({ key: "ladders:81234567", created: false, by: "company-role" });
+    expect(listApplications()).toHaveLength(1);
+    expect(listApplications()[0]).toMatchObject({ gigKey: "ladders:81234567", atsUrl: ATS });
+  });
+
+  it("never folds a new application into a gig that already has one by company and role", async () => {
+    setup();
+    const first = await recordFirst();
+    const again = parseJsonResult(await callTool("record_application", {
+      ...details, atsUrl: "https://boards.greenhouse.io/northwind/jobs/4099999", title: "Staff Platform Engineer", company: "Northwind Robotics",
+    })) as Recorded;
+    expect(again.gigMatch).toMatchObject({ created: true, by: "new" });
+    expect(again.gigKey).not.toBe(first);
+    expect(again.gigMatch.reason).toContain("already has an application");
+  });
+
+  it("files a new gig under the configured source the board URL's host maps to", async () => {
+    withLadders();
+    const recorded = parseJsonResult(await callTool("record_application", {
+      ...details, boardUrl: BOARD, atsUrl: ATS, title: "Staff Platform Engineer", company: "Northwind Robotics",
+    })) as Recorded;
+    expect(recorded.gigKey.startsWith("ladders:")).toBe(true);
+    expect(recorded.gigMatch).toMatchObject({ created: true, by: "new", sourceId: "ladders" });
+    expect(recorded.gigMatch.reason).toContain('filed under source "ladders"');
+    expect(getGig(recorded.gigKey)).toMatchObject({ sourceId: "ladders", url: BOARD });
+    // A retry from the ATS side finds the same gig.
+    const again = parseJsonResult(await callTool("record_application", { ...details, atsUrl: ATS })) as Recorded;
+    expect(again.gigMatch).toMatchObject({ key: recorded.gigKey, by: "url" });
+  });
+
+  it("files under import only when no configured source reads the host", async () => {
+    withLadders();
+    const recorded = parseJsonResult(await callTool("record_application", {
+      ...details, atsUrl: ATS, title: "Staff Platform Engineer", company: "Northwind Robotics",
+    })) as Recorded;
+    expect(recorded.gigKey.startsWith("import:")).toBe(true);
+    expect(recorded.gigMatch).toMatchObject({ created: true, by: "new", sourceId: "import" });
+    expect(recorded.gigMatch.reason).toContain('filed under "import"');
+  });
+
+  it("reports a given gigKey as the match", async () => {
+    setup();
+    recordScan([{ sourceId: "ladders", gigs: [makeGig({ sourceId: "ladders", externalId: "81234567", title: "Staff Platform Engineer", url: BOARD })] }]);
+    const recorded = parseJsonResult(await callTool("record_application", { ...details, gigKey: "ladders:81234567" })) as Recorded;
+    expect(recorded.gigMatch).toMatchObject({ key: "ladders:81234567", by: "gigKey", sourceId: "ladders", created: false });
+  });
+});

@@ -4,6 +4,7 @@ import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 import { BROKER_REF_PATTERN } from "./secret-fields.js";
 import { ROLE_FAMILIES } from "../apply/role-families.js";
+import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
 // codegen step. `roleArea` and `schedule` are `.optional()` — never
@@ -235,10 +236,14 @@ export const SourceConfigSchema = z.object({
   assumeEngagementType: EngagementTypeSchema.optional(),
   id: z.string(),
   enabled: z.boolean(),
-  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox"]).optional(),
+  kind: z.enum(["custom-llm", "gmail-digest", "imap-mailbox", "workday"]).optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   /** multi-group-architecture epic — see SourceConfig.groupIds's own doc comment in types.ts. Omitted = every group. */
   groupIds: z.array(z.string()).optional(),
+}).superRefine((source, ctx) => {
+  // A Workday source names its board by tenant host and site id (#563).
+  const problem = source.kind === "workday" ? workdaySettingsProblem(source.settings) : undefined;
+  if (problem) ctx.addIssue({ code: "custom", message: problem, path: ["settings"] });
 }).refine(
   // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
   (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
@@ -317,6 +322,10 @@ export const SubmitPolicySchema = z
     autoTiers: z.array(TierSchema).min(1).optional(),
     requireInBand: z.boolean().optional(),
     dryRun: z.boolean().optional(),
+    eligibleLevels: z
+      .object({ graduated: z.array(z.string().min(1)).optional(), auto: z.array(z.string().min(1)).optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -451,6 +460,7 @@ export const ApplicationDueConfigSchema = z.object({
   nudgeAfterDays: z.number().int().min(0).max(3650).optional(),
   ghostAfterDays: z.number().int().min(0).max(3650).optional(),
   closeWhenPostingCloses: z.boolean().optional(),
+  assessmentExpireAfterDays: z.number().int().min(0).max(3650).optional(),
 });
 
 /** Mirrors `Config.dailyBrief` in src/lib/types.ts (PANT-1910). */
@@ -691,6 +701,15 @@ export const ConfigObjectSchema = z.object({
         .optional(),
     })
     .optional(),
+  // Optional error-issue webhook (PANT-3099): see types.ts's Config.notify.
+  notify: z
+    .object({
+      webhookUrl: z
+        .string()
+        .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "Store a reference such as env:GIGRADAR_WEBHOOK_URL, never the URL")
+        .optional(),
+    })
+    .optional(),
   // Career Growth (PANT-2180): see types.ts's CareerGrowthConfig.
   careerGrowth: z
     .object({
@@ -714,6 +733,14 @@ export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
     }
     if (override.groupId && !config.groups.some((group) => group.id === override.groupId)) {
       ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "groupId"], message: "Select a configured group" });
+    }
+  }
+  const levelIds = new Set((config.apply?.priorityLevels ?? []).map((level) => level.id));
+  for (const mode of ["graduated", "auto"] as const) {
+    for (const [index, id] of (config.submitPolicy?.eligibleLevels?.[mode] ?? []).entries()) {
+      if (!levelIds.has(id)) {
+        ctx.addIssue({ code: "custom", path: ["submitPolicy", "eligibleLevels", mode, index], message: "Select a configured priority level" });
+      }
     }
   }
 });

@@ -585,7 +585,7 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
     // `mode` is returned to the caller but has no column of its own.
-    expect(persisted[0]).toEqual({ ...decision, mode: undefined, allowed: false, dailyCap: null });
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined, refusals: undefined, allowed: false, dailyCap: null });
   });
 
   it("research gate (PANT-2754): required holds without public research, advisory fires with a warning", () => {

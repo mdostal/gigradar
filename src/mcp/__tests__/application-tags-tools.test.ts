@@ -45,10 +45,10 @@ describe("import_applications tags", () => {
         { url: ATS, title: "Staff Engineer", channel: "pb" },
         { url: "https://careers.example.org/openings/4411", title: "VP Engineering", channel: "manual", discoveryBoard: "wellfound", applyPlatforms: ["careers.example.org"] },
       ],
-    })) as { gigKey: string }[];
-    expect(result).toHaveLength(2);
+    })) as { recorded: number; rows: { gigKey: string }[] };
+    expect(result.recorded).toBe(2);
     const { getDb } = await import("../../lib/store/db.js");
-    const rows = result.map((r) => ({ ...getDb().prepare("SELECT discovery_board, apply_platforms, tags_provenance FROM applications WHERE gig_key = ?").get(r.gigKey) }));
+    const rows = result.rows.map((r) => ({ ...getDb().prepare("SELECT discovery_board, apply_platforms, tags_provenance FROM applications WHERE gig_key = ?").get(r.gigKey) }));
     expect(rows).toEqual([
       { discovery_board: "privateboard", apply_platforms: '["greenhouse"]', tags_provenance: "recorded" },
       { discovery_board: "wellfound", apply_platforms: '["careers.example.org"]', tags_provenance: "recorded" },

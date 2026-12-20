@@ -104,6 +104,16 @@ describe("accounts registry writes", () => {
     expect(readRawConfig().accounts).toBeUndefined();
   });
 
+  it("keeps Workday to one entry with a tenants list", () => {
+    expect(saveConfig(configDoc()).ok).toBe(true);
+    const workday = { id: "workday", platform: "workday", tenants: ["harborlabs.wd5.myworkdayjobs.com"] };
+    expect(upsertAccount(workday).ok).toBe(true);
+    expect(upsertAccount({ ...workday, tenants: [...workday.tenants, "otherco.wd1.myworkdayjobs.com"] }).ok).toBe(true);
+    const second = upsertAccount({ id: "workday-otherco", platform: "workday", tenants: ["otherco.wd1.myworkdayjobs.com"] });
+    expect(second).toMatchObject({ ok: false, error: expect.stringContaining('add the tenant to "workday"') });
+    expect(readRawConfig().accounts).toEqual([{ ...workday, tenants: [...workday.tenants, "otherco.wd1.myworkdayjobs.com"] }]);
+  });
+
   it("refuses duplicate account ids in the document", () => {
     expect(saveConfig(configDoc({ accounts: [testAccount, testAccount] })).ok).toBe(false);
   });
@@ -162,19 +172,54 @@ describe("MCP list_accounts / update_account", () => {
     try {
       const write = await client.callTool({ name: "update_account", arguments: { account: testAccount } });
       expect(write.isError).toBeFalsy();
-      expect(text(write)).toContain(`env:${SECRET_VAR}`);
+      expect(JSON.parse(text(write))).toEqual({ ok: true, account: testAccount });
 
       const list = await client.callTool({ name: "list_accounts", arguments: {} });
       expect(list.isError).toBeFalsy();
       const body = text(list);
       expect(body).not.toContain(SECRET_VALUE);
-      const parsed = JSON.parse(body) as { accounts: unknown[]; health: { accountId: string }[]; offers: { platform: string }[] };
-      expect(parsed.accounts).toEqual([testAccount]);
-      expect(parsed.health.map((h) => h.accountId)).toEqual(["wf-test-person"]);
-      expect(parsed.offers.map((o) => o.platform)).toEqual(["linkedin"]);
+      const parsed = JSON.parse(body) as { accounts: unknown[]; offers: { platform: string }[] };
+      expect(parsed.accounts).toEqual([{ id: "wf-test-person", platform: "wellfound", signIn: "password", health: expect.any(String) }]);
+      expect(parsed.offers).toEqual([{ platform: "linkedin", label: expect.any(String) }]);
+      expect(body).not.toContain("platforms");
+
+      const one = JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: { id: "wf-test-person" } }))) as {
+        account: unknown; health: { accountId: string }; platform: { id: string } | null;
+      };
+      expect(one.account).toEqual(testAccount);
+      expect(one.health.accountId).toBe("wf-test-person");
+      expect(one.platform?.id).toBe("wellfound");
+      expect((await client.callTool({ name: "list_accounts", arguments: { id: "no-such-account" } })).isError).toBe(true);
+
+      const full = JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: { detail: true } }))) as { accounts: unknown[]; platforms: unknown[] };
+      expect(full.accounts).toEqual([testAccount]);
+      expect(full.platforms.length).toBeGreaterThan(0);
 
       const removed = await client.callTool({ name: "update_account", arguments: { removeId: "wf-test-person" } });
-      expect(JSON.parse(text(removed))).toMatchObject({ ok: true, removed: true, accounts: [] });
+      expect(JSON.parse(text(removed))).toEqual({ ok: true, id: "wf-test-person", removed: true });
+    } finally {
+      await close();
+    }
+  });
+
+  it("keeps the default answers small however many accounts there are", async () => {
+    const accounts = Array.from({ length: 40 }, (_, n) => ({
+      ...testAccount,
+      id: `account-${n}`,
+      notes: "Invented notes that only the full entry carries. ".repeat(10),
+    }));
+    expect(saveConfig(configDoc({ accounts })).ok).toBe(true);
+    const { client, close } = await connectedClient();
+    try {
+      const list = text(await client.callTool({ name: "list_accounts", arguments: {} }));
+      expect(JSON.parse(list).accounts).toHaveLength(40);
+      // 40 rows of about 90 characters; the full view is well past 100K.
+      expect(list.length).toBeLessThan(6_000);
+      const full = text(await client.callTool({ name: "list_accounts", arguments: { detail: true } }));
+      expect(full.length).toBeGreaterThan(list.length * 5);
+
+      const write = text(await client.callTool({ name: "update_account", arguments: { account: { ...testAccount, id: "account-7" } } }));
+      expect(write.length).toBeLessThan(1_000);
     } finally {
       await close();
     }
@@ -202,7 +247,7 @@ describe("MCP list_accounts / update_account", () => {
     try {
       const account = { ...testAccount, signIn: { method: "password", credentialRef: brokerRef } };
       expect((await client.callTool({ name: "update_account", arguments: { account } })).isError).toBeFalsy();
-      expect((JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: {} }))) as { accounts: unknown[] }).accounts).toEqual([account]);
+      expect((JSON.parse(text(await client.callTool({ name: "list_accounts", arguments: { id: account.id } }))) as { account: unknown }).account).toEqual(account);
 
       const fake = await client.callTool({ name: "update_account", arguments: { account: { ...account, signIn: { method: "password", credentialRef: `pantheon:${SECRET_VALUE}` } } } });
       expect(fake.isError).toBe(true);

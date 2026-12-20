@@ -4,8 +4,67 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Workday career sites as a source (#563).** A source entry
+  `{ "kind": "workday", "settings": { "host": "<tenant>.wdN.myworkdayjobs.com", "site": "<site id>" } }`
+  (or host `wdN.myworkdaysite.com` with `tenant`; optional `searchText`
+  and `appliedFacets`) reads the site's public job list JSON, every page.
+  A refusal (401, 403, 429) or a web page served instead of the list is
+  reported as needing a browser (`headless-blocked`, with the list page
+  and the `import_source_snapshot` call), never as an empty board. The
+  source has a page extractor, so rows a signed-in or visible browser
+  reads from the list page, or the list JSON that page loaded, come in
+  through the snapshot import (`npm run sources:import -- --source <id>`).
+  The same needs-browser reporting applies to a custom source whose url
+  is a Workday site.
+- **Owner confirmation of saved answers (#535).** A new Saved answers page
+  (`/answers`, linked from Settings and Apply) lists answer memory with the
+  answers nobody has confirmed first, each with a one-click Confirm and an
+  edit that saves and confirms. Confirm is refused if the answer changed
+  after the page showed it. In a thread, the read-only
+  `get_answer_confirmation` MCP tool returns the exact stored answer and
+  the `/answers?topic=` link to show the owner. `remember_answer` still
+  saves only unconfirmed answers, and no MCP tool can confirm one.
+
 ### Fixed
 
+- **A recorded submission closes the gig's apply-queue rows (#596).**
+  `record_application`, and an "application received" mail import, finish
+  every open queue row for that gig, on any platform, as submitted. The
+  note gives the submission time and the evidence (the confirmation, or
+  `mail:<id>`). A row a lane is running is left to that lane. Before each
+  claim, parked rows behind an application recorded earlier are closed the
+  same way. `get_apply_overview` never lists a gig with a recorded
+  application under `awaitingSend`.
+- **`list_application_due` returns a short page (#593).** It returns
+  `{items, nextCursor, total, omitted}`: 25 rows by default (`limit` up to
+  100, `cursor` for the next page), cut short to stay under 40K characters.
+  `waiting` rows are left out unless `includeWaiting` is set. An assessment
+  invite read from mail with no gig is linked to the one open application
+  its sender domain, company and role name (`matchedBy`); one linked to none
+  carries its `sender` and `subject`. An assessment whose deadline passed,
+  or with no deadline and older than
+  `applicationDue.assessmentExpireAfterDays` (default 14, zero keeps
+  them), is expired and left out unless `includeExpired` is set.
+- **`record_application` without a gig key files under the real board
+  (#564).** It matches a stored gig by URL, then the one stored gig with
+  the same company and role and no application yet, before creating one;
+  a new gig takes the configured source its board or ATS URL's host maps
+  to, and `import` only when none does, so board counts, board health, the
+  platform chart and dedupe see it. The reply's `gigMatch` says which gig
+  it matched or created and why. `check_submit` resolves a URL the same
+  way.
+- **`list_accounts` and `update_account` answer short (#557).** By
+  default `list_accounts` returns one row per account (id, platform,
+  sign-in method, overall health), invalid entries and missing-account
+  offers by platform, instead of the whole registry with every platform
+  descriptor (over 100K characters). Pass `id` for one account's entry,
+  health signals, program states and platform descriptor, or
+  `detail: true` for everything. `update_account` returns only the entry it
+  wrote, or `{id, removed}`. Workday is one entry whose `tenants` lists
+  every employer tenant; a second Workday entry is refused with the id to
+  extend.
 - **Ladders gigs carry a description and the employer's apply link
   (#542).** A Ladders scan reads each new listing's job page in the
   signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
@@ -160,6 +219,36 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Eightfold apply driver (#543).** Careers sites on Eightfold
+  (`*.eightfold.ai/careers` and employer domains that load Eightfold's app)
+  are filled by the apply engine. The prefilled resume is replaced with the
+  chosen one, and the replacement must show on the page before the run goes
+  on. The candidate-privacy dialog that holds a new upload is accepted only
+  when it is the standard notice, and recorded as a consent; any other
+  dialog is needs-human. An upload left held (the dialog never appeared in
+  a hidden tab) now fails the run instead of stalling it. Success is only
+  Eightfold's own confirmation. `npm run eval:apply` has an `eightfold`
+  case. The notice wording and page markup are not yet checked against a
+  live site.
+- **Ledger rows missing from the store (#537).** `import_applications`
+  takes `dryRun` and reports every row as matched (an application on
+  record by URL, then by company and role within 45 days) or missing;
+  `npm run apply:import-log -- <file> --dry-run` lists the missing rows by
+  line. A non-dry run records only the missing rows, with their original
+  date and `import` as where they were learned, so applications a bulk run
+  wrote to a ledger file reach stats, dedupe and follow-ups. A
+  near-duplicate of a recorded application is never recorded twice. The
+  tool now returns `{ dryRun, matched, missing, recorded, rows }`.
+- **Platform limits seen in the browser are recorded (PANT-3120, #520).**
+  `record_platform_limit` stores a limit a platform states (per day, week
+  or month) with the notice's exact text, and `report_browser_apply`
+  stores a hit when a `rate-limited` report carries `noticeText` (with
+  optional `limit`, `window`, `resetAt`). Out-of-bounds values, resets and
+  hits with no recent attempt are kept as `rejected` and raise a warning
+  issue; rows expire after 30 days or at their reset, and
+  `clear_platform_limit` clears one with a reason. `get_apply_overview`
+  shows the latest per platform under `limits`. Nothing enforces these
+  yet: the caps and the rate-limited hold are unchanged.
 - **Survey-tool application forms: Fillout, Typeform and Tally
   (PANT-3128).** Apply drivers that read each screen's questions
   (verbatim label, kind, required flag, options, custom choice widgets),

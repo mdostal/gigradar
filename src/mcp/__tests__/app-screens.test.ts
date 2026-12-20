@@ -1,3 +1,4 @@
+import { platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
 // PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
 // the DOM of the four working screens with snapshots. The snapshots were taken
 // from the single-file app.js before it was split into ui/screens/*.js; the
@@ -21,7 +22,9 @@ class FakeApp {
   connect(): Promise<void> { return Promise.resolve(); }
   getHostContext(): null { return null; }
   updateModelContext(): Promise<void> { return Promise.resolve(); }
-  openLink(): Promise<void> { return Promise.resolve(); }
+  /** Every app.openLink request the view made. */
+  links: unknown[] = [];
+  openLink(req: unknown): Promise<void> { this.links.push(req); return Promise.resolve(); }
 }
 
 /** The view script exactly as appHtml() inlines it (the last <script>). */
@@ -96,6 +99,7 @@ const SHORTLIST = {
       weeklyHours: 20, remote: true, firstSeen: NOON, draftStatus: "draft", pick: true,
       compAnomaly: { status: "below-floor" },
       scamAlert: { verdict: "caution", userDisposition: null },
+      scamBadge: { label: "Verify company", tone: "warn", title: "New domain: registered last week" },
     },
     {
       key: "boardb:2", title: "Data Engineer", company: null, sourceId: "boardb", url: "https://jobs.invalid/2",
@@ -117,6 +121,7 @@ const GIG = {
   tier: "yellow",
   band: "near-band",
   scamAlert: { verdict: "high_risk", userDisposition: null },
+  scamBadge: { label: "Scam risk", tone: "danger", title: "Asks for a fee: onboarding fee" },
   gate: {
     pass: false,
     groupLabel: "Group one",
@@ -249,6 +254,42 @@ const ENGAGEMENTS = {
   ],
 };
 
+/** Boards (PANT-3107): four stuck cards, items closed today, every light. */
+function boardsStuck(n: number, over: Record<string, unknown> = {}) {
+  return {
+    kind: "stuck-application", gigKey: `board-a:${n}`, state: "stuck", reason: "captcha", applyPlatform: "ats-a",
+    foundOn: "board-a", ageMs: (5 - n) * 3_600_000, role: `Role ${n}`, company: `Company ${n}`, gigFound: true,
+    episodeStartedAt: `2026-11-03T0${n}:00:00.000Z`, ...over,
+  };
+}
+function boardsLight(platformId: string, light: string, over: Record<string, unknown> = {}) {
+  return {
+    platformId, label: `Board ${platformId}`, sourceIds: [`${platformId}-src`], signedIn: false, light, fullyWorked: light === "worked",
+    cause: light === "worked" ? "" : `Cause for ${platformId}.`, fix: null, crawled: 12, applied: 1, openCoverage: 3, evidence: null, ...over,
+  };
+}
+const BOARDS = {
+  generatedAt: NOON,
+  day: "2026-11-03",
+  timeZone: "UTC",
+  stuckCount: 4,
+  stuck: [1, 2, 3, 4].map((n) => boardsStuck(n)),
+  closedToday: [
+    boardsStuck(5, { state: "abandoned", work: { state: "abandoned" } }),
+    boardsStuck(6, { state: "submitted", work: { state: "submitted" } }),
+  ],
+  lights: { worked: 1, partial: 1, "not-worked": 1, "not-yet": 1, "no-data": 1 },
+  boards: [
+    boardsLight("board-a", "worked"),
+    boardsLight("board-b", "partial", { signedIn: true, fix: "open-in-t3-tab" }),
+    boardsLight("board-c", "not-worked", { fix: "retry-source", sourceIds: ["board-c-1", "board-c-2"] }),
+    boardsLight("board-d", "not-yet"),
+    boardsLight("board-e", "no-data", { crawled: 0, applied: 0, openCoverage: 0 }),
+  ],
+  warnings: [],
+};
+const BOARDS_EMPTY = { generatedAt: NOON, day: "2026-11-03", timeZone: "UTC", stuckCount: 0, stuck: [], closedToday: [], lights: { worked: 0, partial: 0, "not-worked": 0, "not-yet": 0, "no-data": 0 }, boards: [], warnings: [] };
+
 /** One fixture per APP_URIS key: the render-coverage test renders each. */
 const FIXTURES: Record<AppName, unknown> = {
   shortlist: SHORTLIST,
@@ -257,6 +298,7 @@ const FIXTURES: Record<AppName, unknown> = {
   "weekly-review": WEEKLY,
   "now-today": TODAY,
   engagements: ENGAGEMENTS,
+  boards: BOARDS,
 };
 
 describe("MCP App screens (DOM snapshots)", () => {
@@ -293,7 +335,7 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(engagements.textContent).toContain("No engagements to show.");
   });
 
-  it("Today has an empty stuck-band slot above the Needs-you list", () => {
+  it("Today with no stuck applications has an empty stuck-band slot above the Needs-you list", () => {
     const root = render("now-today", TODAY).root();
     const slot = root.querySelector("[data-slot='stuck-band']");
     expect(slot).not.toBeNull();
@@ -306,7 +348,7 @@ describe("MCP App screens (DOM snapshots)", () => {
 
   it("every registered app renders its fixture with no throw and no banner error", () => {
     const keys = Object.keys(APP_URIS) as AppName[];
-    expect(keys).toHaveLength(6);
+    expect(keys).toHaveLength(7);
     for (const key of keys) {
       const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".banner-error"), key).toBeNull();
@@ -436,5 +478,230 @@ describe("Ignore reason strip", () => {
     expect(m.app.calls).toEqual([
       { name: "bulk_update_gig_status", arguments: { keys: ["boarda:1", "boardb:2"], status: "ignored", reason: "Other: duplicate postings" } },
     ]);
+  });
+});
+
+// PANT-3098: Today's compact stuck band (UI spec §1e).
+describe("Today stuck band", () => {
+  function stuckItem(n: number, over: Record<string, unknown> = {}) {
+    return {
+      issueId: `stuck:board-a:${n}:${NOON}`, kind: "stuck-application", gigKey: `board-a:${n}`, state: "stuck",
+      reason: "captcha", applyPlatform: "ats-a", foundOn: "board-a", ageMs: 41 * 60_000,
+      role: `Role ${n}`, company: `Company ${n}`, gigFound: true, ...over,
+    };
+  }
+  function stuckIssue(n: number) {
+    return {
+      id: `stuck:board-a:${n}:${NOON}`, severity: "error", source: "apply", title: "Application stuck", message: "Stuck.",
+      context: { kind: "stuck-application", gigKey: `board-a:${n}`, episodeStartedAt: NOON }, raisedAt: NOON, resolvedAt: null,
+    };
+  }
+  const FOUR = [1, 2, 3, 4].map((n) => stuckItem(n));
+  const withStuck = (items: unknown[], extra: Record<string, unknown> = {}) =>
+    ({ ...TODAY, stuckCount: items.length, stuck: { count: items.length, items }, ...extra });
+  function band(root: HTMLElement): HTMLElement | null {
+    return root.querySelector("[data-slot='stuck-band'] .stuck-band") as unknown as HTMLElement | null;
+  }
+  function rows(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll("[data-slot='stuck-band'] .sc-row")] as unknown as HTMLElement[];
+  }
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("shows the red 'N Stuck' header, three rows, then 'All N on Boards'", () => {
+    const m = render("now-today", withStuck(FOUR));
+    const b = band(m.root())!;
+    expect(b).not.toBeNull();
+    const head = b.querySelector(".stuck-band-head .st")!;
+    expect(head.getAttribute("data-status")).toBe("stuck");
+    expect(head.className).toContain("st-red");
+    expect(head.textContent).toMatch(/ 4 Stuck$/);
+    expect(rows(m.root()).map((r) => r.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3"]);
+    expect((b.querySelector("[data-action='open-boards']") as unknown as HTMLButtonElement).textContent).toBe("All 4 on Boards");
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("'All N on Boards' switches to Boards in place through read-only open_board_health, with no openLink", async () => {
+    const m = render("now-today", withStuck(FOUR));
+    (band(m.root())!.querySelector("[data-action='open-boards']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_board_health", arguments: {} }]);
+    expect(m.app.links).toEqual([]);
+    expect(m.root().textContent).toContain("Opening Boards");
+    expect(m.root().querySelector("[data-slot='stuck-band']")).toBeNull();
+  });
+
+  it("each row has one button, Open gig, and no third-party text", () => {
+    const root = render("now-today", withStuck([stuckItem(1, { evidence: { platform: "ats-a", text: "Page says hi" } })])).root();
+    const [row] = rows(root);
+    expect([...row!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open gig"]);
+    expect(row!.textContent).toContain("Role 1, Company 1");
+    expect(row!.textContent).toContain("41m");
+    expect(row!.textContent).not.toContain("Page says hi");
+    expect(row!.querySelector(".quoted")).toBeNull();
+  });
+
+  it("Open gig switches to Gig detail in place through read-only open_gig, with no write tool and no openLink", async () => {
+    const m = render("now-today", withStuck(FOUR));
+    (rows(m.root())[1]!.querySelector("[data-action='open-gig']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_gig", arguments: { key: "board-a:2" } }]);
+    expect(m.app.links).toEqual([]);
+    expect(m.root().textContent).toContain("Opening gig");
+    expect(m.root().querySelector("[data-slot='stuck-band']")).toBeNull();
+  });
+
+  it("a stuck item whose gig is gone shows its key and 'Gig not found', with no button", () => {
+    const root = render("now-today", withStuck([stuckItem(9, { role: "board-a:9", company: "Gig not found", gigFound: false })])).root();
+    const [row] = rows(root);
+    expect(row!.textContent).toContain("board-a:9, Gig not found");
+    expect(row!.querySelector("button")).toBeNull();
+  });
+
+  it("an empty stuck list draws no band", () => {
+    const root = render("now-today", withStuck([])).root();
+    expect(root.querySelector("[data-slot='stuck-band']")?.childNodes.length).toBe(0);
+  });
+
+  it("no stuck item appears both in the band and in the Needs-you list", () => {
+    const payload = withStuck(FOUR, { openIssues: [...TODAY.openIssues, stuckIssue(1), stuckIssue(2)] });
+    const root = render("now-today", payload).root();
+    const bandKeys = new Set(rows(root).map((r) => r.getAttribute("data-gig")));
+    const needsYou = [...root.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Needs you")!;
+    const listed = [...needsYou.querySelectorAll("tbody tr")].map((tr) => tr.textContent ?? "");
+    expect(listed).toHaveLength(TODAY.openIssues.length);
+    const twice = [...bandKeys].filter((k) => listed.some((t) => t.includes("Application stuck") || t.includes(k!)));
+    expect(twice).toEqual([]);
+  });
+
+  it("today.js calls no write tool and never app.openLink", () => {
+    const src = viewScript("now-today").split("// ---- ui/screens/today.js ----")[1]!.split("// ---- ui/")[0]!;
+    expect(src).not.toMatch(/openLink|openExternal|window\.open|location\./);
+    const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]);
+    expect(tools).toEqual([]);
+  });
+});
+
+// PANT-3107: the Boards app (open_board_health).
+describe("Boards", () => {
+  it("renders the platform model with matching SVG counts and accessible table cells", () => {
+    const day = "2026-03-09";
+    const chart = platformLevelChartModel({
+      groupBy: "applied-on", range: { from: day, to: day },
+      rows: [["Lever", "Indeed"], ["Lever"], []].map(platform => ({
+        submittedAt: day, dateKnown: true, dimensions: { platform },
+      })),
+    });
+    const root = render("boards", { ...BOARDS, chart }).root();
+    const image = root.querySelector('.pc-chart[role="img"]')!;
+    expect(image.getAttribute("aria-label")).toBe("Applications by platform, last 7 days: Lever 2, Indeed 1, Unknown 1.");
+    const bars = [...image.querySelectorAll(".pc-row")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("svg rect.pc-plain")?.getAttribute("data-count")]);
+    expect(bars).toEqual([["lever", "2"], ["indeed", "1"], ["unknown", "1"]]);
+    expect([...root.querySelectorAll("table.sr-only.pc-table tbody tr")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("td")?.textContent])).toEqual(bars);
+    expect(root.querySelector('[data-metric="applied-total"]')?.textContent).toBe("3");
+    expect(root.querySelector(".pc-foot")?.textContent).toBe(chart.multiTagNote);
+    expect(root.textContent).toContain("Set priority levels to break this down.");
+  });
+
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  function cards(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll(".boards-stuck .sc-card")] as unknown as HTMLElement[];
+  }
+  function section(root: HTMLElement, heading: string): HTMLElement | undefined {
+    return ([...root.querySelectorAll("section")] as unknown as HTMLElement[]).find((s) => s.querySelector("h2")?.textContent === heading);
+  }
+
+  it("leads with the red band, then the three oldest stuck cards in full, then '+1 more' that expands in place", () => {
+    const m = render("boards", BOARDS);
+    const band = m.root().querySelector(".stuck-band") as unknown as HTMLElement;
+    expect(band.querySelector("h2")?.textContent).toBe("4 applications stuck. Each one needs you.");
+    expect(cards(m.root()).map((c) => c.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3"]);
+    const more = band.querySelector("[data-action='boards-more']") as unknown as HTMLButtonElement;
+    expect(more.textContent).toBe("+1 more");
+    more.click();
+    expect(cards(m.root()).map((c) => c.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3", "board-a:4"]);
+    expect(m.root().querySelector("[data-action='boards-more']")).toBeNull();
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("a card with no stuck_work state shows Open gig only; a gone gig shows none", () => {
+    const root = render("boards", { ...BOARDS, stuckCount: 2, stuck: [boardsStuck(1), boardsStuck(2, { gigFound: false, company: "Gig not found" })] }).root();
+    const [first, gone] = cards(root);
+    expect([...first!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open gig"]);
+    expect(gone!.querySelector("button")).toBeNull();
+  });
+
+  it("Open gig on a card uses Today's handler: read-only open_gig, no openLink", async () => {
+    const m = render("boards", BOARDS);
+    (cards(m.root())[0]!.querySelector("[data-action='open-gig']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_gig", arguments: { key: "board-a:1" } }]);
+    expect(m.app.links).toEqual([]);
+  });
+
+  it("third-party text is muted, prefixed and set as text", () => {
+    const root = render("boards", { ...BOARDS, stuck: [boardsStuck(1, { evidence: { platform: "ats-a", text: "<b>Verify</b> you are human" } })] }).root();
+    const quoted = root.querySelector(".boards-stuck .quoted")!;
+    expect(quoted.className).toContain("muted");
+    expect(quoted.textContent).toContain("Text from ats-a:");
+    expect(quoted.textContent).toContain("<b>Verify</b>");
+    expect(quoted.querySelector("b")).toBeNull();
+  });
+
+  it("Closed today shows one-line terminal cards, with Undo on the abandoned one", () => {
+    const root = render("boards", BOARDS).root();
+    const closed = section(root, "Closed today")!;
+    const rows = [...closed.querySelectorAll(".sc-closed")] as unknown as HTMLElement[];
+    expect(rows.map((r) => r.getAttribute("data-state"))).toEqual(["abandoned", "submitted"]);
+    expect([...rows[0]!.querySelectorAll("button")].map((b) => b.textContent)).toContain("Undo");
+    expect([...rows[1]!.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Undo");
+  });
+
+  it("shows one live light per board, every light, with the fixes as buttons", () => {
+    const root = render("boards", BOARDS).root();
+    const lights = [...root.querySelectorAll("tr[data-light]")].map((tr) => tr.getAttribute("data-light"));
+    expect(lights).toEqual(["worked", "partial", "not-worked", "not-yet", "no-data"]);
+    expect(root.querySelector(".lights-live")).not.toBeNull();
+    expect([...root.querySelectorAll(".lights-fix button")].map((b) => b.textContent)).toEqual(["Open in T3 tab", "Retry source"]);
+    expect(root.textContent).toContain("Cause for board-c.");
+  });
+
+  it("Retry source calls retry_source for each of the board's sources, then re-reads open_board_health", async () => {
+    const m = render("boards", BOARDS);
+    const calls: { name: string; arguments: Record<string, unknown> }[] = [];
+    m.app.callServerTool = (req) => {
+      calls.push(req);
+      return Promise.resolve({ structuredContent: req.name === "open_board_health" ? BOARDS : { ok: true } }) as never;
+    };
+    (m.root().querySelector(".lights-fix [data-action='retry-source']") as unknown as HTMLButtonElement).click();
+    for (let i = 0; i < 5; i++) await flush();
+    expect(calls).toEqual([
+      { name: "retry_source", arguments: { sourceId: "board-c-1" } },
+      { name: "retry_source", arguments: { sourceId: "board-c-2" } },
+      { name: "open_board_health", arguments: {} },
+    ]);
+    expect(m.app.links).toEqual([]);
+  });
+
+  it("the empty payload draws no band and no Closed today, and the lights say No data", () => {
+    const root = render("boards", BOARDS_EMPTY).root();
+    expect(root.querySelector(".stuck-band")).toBeNull();
+    expect(section(root, "Closed today")).toBeUndefined();
+    expect(root.querySelector(".lights .empty [data-status='no-data']")).not.toBeNull();
+    expect(root.querySelector(".banner-error")).toBeNull();
+  });
+
+  it("boards.js never calls app.openLink or a link opener, and offers no Copy link", () => {
+    const src = viewScript("boards").split("// ---- ui/screens/boards.js ----")[1]!.split("// ---- ui/")[0]!;
+    expect(src).not.toMatch(/openLink|openExternal|window\.open|location\.|clipboard/);
+    const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]).sort();
+    expect(tools).toEqual(["open_board_health", "retry_source"]);
+    const labels = [...render("boards", BOARDS).root().querySelectorAll("button")].map((b) => b.textContent ?? "");
+    expect(labels.some((l) => /copy link/i.test(l))).toBe(false);
   });
 });

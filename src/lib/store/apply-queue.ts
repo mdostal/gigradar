@@ -520,6 +520,63 @@ export function reconcileSubmittedApplyItems(now?: string, opts: DbOption = {}):
   });
 }
 
+/**
+ * An application for `gigKey` was recorded (by the owner, an agent's
+ * `record_application`, an import or a confirmation mail), so none of its
+ * queue rows may be sent again (PANT-3180). Every row for the gig, on any
+ * platform, that is not running and not already finished (or finished
+ * with `needsCheck` still set) moves to `done`/`submitted`, with a note
+ * carrying the submission time and the evidence. A running row is left to
+ * its lane: it is either the lane recording this very submission, or one
+ * whose late result applyOverview() keeps out of `awaitingSend`. Returns
+ * the rows it closed.
+ */
+export function closeApplyItemsForRecordedSubmission(
+  gigKey: string,
+  input: { submittedAt: string; evidence?: string | null },
+  opts: NowOption = {},
+): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const evidence = input.evidence?.trim();
+  const note = `closed: an application for this gig was recorded as submitted at ${iso(input.submittedAt)}${evidence ? ` (evidence: ${evidence})` : ""}`;
+  return withTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT id FROM apply_queue
+         WHERE gig_key = ? AND state <> 'running' AND (state <> 'done' OR needs_check = 1)
+           AND NOT (state = 'done' AND last_status IS 'submitted')
+         ORDER BY id`,
+      )
+      .all(gigKey) as unknown as { id: number }[];
+    return rows.map(({ id }) => finishAsSubmitted(db, id, now, note));
+  });
+}
+
+const FROM_APPLICATIONS = "the application this gig had recorded";
+
+/**
+ * Closes the queue rows of every gig that already has a recorded
+ * application and a parked (or needs-check) row, the rows no claim would
+ * look at again (left open before PANT-3180, or parked by a lane that was
+ * running when the application was recorded). Queued and deferred rows are
+ * left to the claim-time duplicate check, which logs them as duplicates.
+ * Run before every claim with reconcileSubmittedApplyItems().
+ */
+export function reconcileRecordedApplications(now?: string, opts: DbOption = {}): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gigs = db
+      .prepare(
+        `SELECT DISTINCT q.gig_key AS gig_key, a.submitted_at AS submitted_at FROM apply_queue q JOIN applications a ON a.gig_key = q.gig_key
+         WHERE q.state = 'parked' OR (q.state = 'done' AND q.needs_check = 1 AND q.last_status IS NOT 'submitted')
+         ORDER BY q.gig_key`,
+      )
+      .all() as unknown as { gig_key: string; submitted_at: string }[];
+    return gigs.flatMap((gig) => closeApplyItemsForRecordedSubmission(gig.gig_key, { submittedAt: gig.submitted_at, evidence: FROM_APPLICATIONS }, { db, now }));
+  });
+}
+
 /** Sets the sticky flag on an item that is not already known to be submitted. */
 function flagNeedsCheck(db: DatabaseSync, id: number): void {
   db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE id = ? AND NOT (state = 'done' AND last_status IS 'submitted')").run(id);
@@ -738,6 +795,28 @@ export function deferPlatform(platform: string, until: string, opts: NowOption =
       `INSERT INTO apply_platform_holds (platform, until, updated_at) VALUES (?, ?, ?)
        ON CONFLICT(platform) DO UPDATE SET until = excluded.until, updated_at = excluded.updated_at
        WHERE excluded.until > apply_platform_holds.until`,
+    ).run(platform, untilIso, now);
+    const row = db
+      .prepare("SELECT COUNT(*) AS total FROM apply_queue WHERE platform = ? AND state IN ('queued', 'deferred')")
+      .get(platform) as { total: number };
+    return row.total;
+  });
+}
+
+/**
+ * Sets the platform's hold to end exactly at `until`, shorter or longer than
+ * any hold it had (PANT-3121): a valid observed hit closes the platform until
+ * its stated reset, not later. deferPlatform() only ever lengthens a hold.
+ * Returns how many items wait behind the hold.
+ */
+export function setPlatformHold(platform: string, until: string, opts: NowOption = {}): number {
+  const db = opts.db ?? getDb();
+  const untilIso = iso(until);
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO apply_platform_holds (platform, until, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(platform) DO UPDATE SET until = excluded.until, updated_at = excluded.updated_at`,
     ).run(platform, untilIso, now);
     const row = db
       .prepare("SELECT COUNT(*) AS total FROM apply_queue WHERE platform = ? AND state IN ('queued', 'deferred')")
