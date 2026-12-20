@@ -20,7 +20,7 @@
     "start": "NODE_OPTIONS=--experimental-sqlite next start -H 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
-    "test:e2e": "NODE_OPTIONS=--experimental-sqlite playwright test",
+    "test:e2e": "node --experimental-sqlite --import tsx ./node_modules/@playwright/test/cli.js test",
     "radar": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/runner.ts",
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
