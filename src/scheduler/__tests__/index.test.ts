@@ -1164,6 +1164,17 @@ describe("startScheduler: runCycle persists the real per-cycle completion signal
 // see src/lib/auth/session-keepalive.ts's own header comment for the full
 // diagnosis.
 describe("startScheduler: session keepalive (session-keepalive-refresh story)", () => {
+  it("probes inbox sessions without a scan schedule and reloads disabled flags", async () => {
+    const source = { id: "contra", enabled: true, settings: { sessionBackend: "portunus" } };
+    const keepAliveSessionFn = vi.fn(async () => {});
+    const handle = start({ loadConfigFn: () => makeConfig({ schedule: undefined, sources: [source] }), keepAliveSessionFn });
+    await handle.getKeepaliveJob()!.trigger();
+    source.enabled = false;
+    await handle.getKeepaliveJob()!.trigger();
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(1);
+    expect(keepAliveSessionFn).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "contra", probeOnly: true }), expect.anything());
+  });
+
   it("schedules a second, independent Cron job on the keepalive cron pattern once Config.schedule is set", () => {
     const config = makeConfig({ schedule: "*/1 * * * * *", profile: { name: "T", roles: [], skills: [], timezone: "America/Chicago" } });
     const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn() });

@@ -156,9 +156,9 @@ export interface SchedulerHandle {
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
-  /** The active keepalive Cron job, once activate() has run — undefined while idling. */
+  /** The active keepalive Cron job, once the scheduler has loaded a config. */
   getKeepaliveJob: () => Cron | undefined;
-  /** The active keepalive BackoffTracker, once activate() has run — undefined while idling. */
+  /** The active keepalive BackoffTracker, once the scheduler has loaded a config. */
   getKeepaliveTracker: () => BackoffTracker | undefined;
 }
 
@@ -581,8 +581,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   /**
    * session-keepalive-refresh story. One keepalive pass across every real
    * browser-session-auth target (session-keepalive.ts's keepaliveTargets)
-   * this config has enabled — a target with no matching enabled
-   * SourceConfig is silently skipped (nothing to keep alive). Each
+   * with a stored session, skipping explicitly disabled sources. Each
    * target's own failure is caught and logged individually, never
    * aborting the others — same per-source isolation discipline as
    * runCycle()'s own per-source error handling in runner.ts.
@@ -595,6 +594,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // every 10 minutes forever -- see this file's own header comment on
       // keepaliveTracker for the real incident this fixes.
       if (keepaliveTracker.isInBackoff(target.sourceId)) continue;
+      if (stopped) return;
       try {
         const sourceConfig = await storedSource(target.sourceId, config.sources.find(s => s.id === target.sourceId));
         if (!sourceConfig) continue;
@@ -833,20 +833,21 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     );
     options.onScheduled?.(job);
 
-    // session-keepalive-refresh story. Activated alongside the main scan
-    // job (same lifecycle, same "only runs once Config.schedule is set"
-    // gating) — unattended automated scanning is the whole reason a
-    // session needs to survive between capture and next use, so keepalive
-    // never runs on its own independent of the main scheduler being
-    // active. Own try/catch per target inside runKeepaliveCycle() means a
-    // croner-internal fault is the only thing `catch` here needs to guard.
+  }
+
+  // Inbox-only accounts need health checks even when scan scheduling is off.
+  function activateKeepalive(timezone: string): void {
+    if (keepaliveJob) return;
     const keepaliveBaseIntervalMs = deriveBaseIntervalMs(keepaliveIntervalCron, timezone);
     keepaliveTracker = new BackoffTracker({ baseIntervalMs: keepaliveBaseIntervalMs, maxIntervalMs: maxBackoffMs, now: nowFn });
 
     keepaliveJob = new Cron(
       keepaliveIntervalCron,
-      { timezone, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ${err instanceof Error ? err.message : String(err)}`) },
-      () => runKeepaliveCycle(config),
+      { timezone, protect: true, catch: (err: unknown) => console.warn(`gigradar scheduler: keepalive cycle's own croner job faulted (non-fatal): ${err instanceof Error ? err.message : String(err)}`) },
+      () => {
+        const current = reloadConfigForCycle();
+        if (!stopped && current) return runKeepaliveCycle(current);
+      },
     );
     console.log(`gigradar scheduler: keepalive scheduled — cron "${keepaliveIntervalCron}" in timezone "${timezone}".`);
     options.onKeepaliveScheduled?.(keepaliveJob);
@@ -1039,6 +1040,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },
       );
+      activateKeepalive(config.profile.timezone);
       if (!config.schedule) {
         console.log(
           `gigradar scheduler: Config.schedule is unset — idling, rechecking in ${idleRecheckMs}ms. Set a cron expression in /config to start scheduled scans.`,
