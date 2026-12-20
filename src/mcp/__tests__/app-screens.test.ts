@@ -546,10 +546,10 @@ describe("Today stuck band", () => {
     expect(twice).toEqual([]);
   });
 
-  it("today.js calls no write tool and never app.openLink", () => {
+  it("today.js limits writes to state and optional ignore and never calls resume or app.openLink", () => {
     const src = viewScript("now-today").split("// ---- ui/screens/today.js ----")[1]!.split("// ---- ui/")[0]!;
     expect(src).not.toMatch(/openLink|openExternal|window\.open|location\./);
     const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]);
-    expect(tools).toEqual([]);
+    expect(tools).toEqual(["open_today", "set_stuck_application_state", "update_gig_status"]);
   });
 });

@@ -1,3 +1,4 @@
+import { finishAsSubmitted } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import type { StuckItem } from "../apply/stuck.js";
@@ -102,9 +103,14 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
         report?.tab_url ?? old?.tab_url ?? null,report?.observed_at ?? null,to === "refused" ? refusalCode! : null,
         reason ?? null,actor,resolved,JSON.stringify(history),now);
     if (terminal || undo) {
-      db.prepare(`UPDATE apply_queue SET state=?,last_status=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?
+      if (to === "submitted") {
+        const rows = db.prepare("SELECT id FROM apply_queue WHERE gig_key=? AND state!='done'").all(item.gigKey);
+        for (const row of rows) finishAsSubmitted(db, Number(row.id), now, "Application recorded");
+      } else {
+        db.prepare(`UPDATE apply_queue SET state=?,last_status=?,lease_owner=NULL,lease_expires_at=NULL,updated_at=?
         WHERE gig_key=? AND (state!='done' OR last_status IN ('abandoned','filled'))`)
-        .run(undo ? "parked" : "done",to,now,item.gigKey);
+          .run(undo ? "parked" : "done",to,now,item.gigKey);
+      }
       if (terminal) db.prepare("UPDATE issues SET resolved_at=? WHERE dedupe_key=? AND resolved_at IS NULL")
         .run(now,"stuck:" + item.gigKey + ":" + item.episodeStartedAt);
     }
