@@ -22,7 +22,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
 - **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
-- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics).
+- **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
 - **`RoleAreaConfig`** — user-supplied `{ coreTitles, keywords, redKeywords }` (never hardcoded) driving the tiering classifier's green/yellow/red precedence: a title-match in `coreTitles` wins GREEN even over a `redKeywords` hit; unmatched is YELLOW, never a hard reject.
@@ -42,6 +42,46 @@ when its source *did* return results this scan but that gig didn't reappear
 returns with `closed: true` (a posting that says it no longer takes
 applications) is flagged on that scan whatever the source, and is never
 inserted if it was not already stored (PANT-1960, see "Ladders").
+
+**Scan history, three levels.** `scan_cycles` keeps one row per cycle
+(how many enabled sources, which did not refresh). `source_runs` (#505)
+keeps one row per enabled source per `runRadar()` call, written by the
+runner for scheduled scans, `run_scan`, "Sweep now" and Pantheon runs:
+outcome `ok | partial | headless-blocked | needs-sign-in | failed`, the
+fetched/new/passed counts, `complete` (1, 0 or NULL), a core
+`error_class`, and `cycle_id` once the caller has recorded the cycle
+(`linkSourceRunsToCycle()`). A headless 403/429 or a verification page is
+`headless-blocked`, never `failed`: a headless result says nothing about
+the owner's signed-in board. No page text, URL or raw error message is
+stored for a scan, and a failed insert never fails the scan. `tracker_runs` is the
+same shape for status trackers.
+
+**Board health (#506).** An agent that worked a board in the visible T3
+tab attests it with `record_board_worked`: a `source_runs` row with outcome
+`ok`, `attested_by = 'agent'`, the `tab_url`, `listings_seen` and
+`last_listing_url` it gives (URLs only, host-checked against the
+platform's home, sign-in and listed pages, capped at 4000 characters), and
+`source_id` set to the source, or `platform:<id>` for a platform-only
+visit. `getBoardHealth(day)` (`src/lib/status/board-health.ts`, pure over
+injected readers) gives each configured board (enabled sources grouped by
+`platformForSource()`) one light for the owner's local day:
+
+- A board with a `signInUrl`, or a source on it with `auth != "none"`, is
+  `worked` only with an attested visit that day. A headless `ok` alone is
+  `partial` ("Open it in the T3 tab"); a headless result never turns it
+  green or red by itself.
+- A public board is `worked` on a headless `ok` with `complete = 1`;
+  `complete` 0 or NULL, or a `partial` run, is `partial`.
+- `fullyWorked` needs a `worked` light and no open coverage gigs (`new`,
+  available, green, not already applied to), so an unknown completeness
+  is never fully worked.
+- `not-worked`: only `failed`, `headless-blocked` or `needs-sign-in` runs
+  and no visit, or a past day with nothing. `not-yet`: today before the
+  scan `schedule` first fires, with nothing yet. `no-data`: no row for the
+  board at all, or a row that could not be read (with one warning).
+
+`get_board_health` returns it with the stuck application count and
+writes nothing.
 
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
@@ -84,6 +124,8 @@ way), and archives it (`status: "archived"`,
 `runNotifyOnGreenMatch()`.
 
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+An apply priority level controls application order independently of a role’s tier, its pay band against the gate floor, and its shortlist rank bucket. For example, a “Top” level could select contract roles whose upper-mid posted rate clears a private hourly threshold. The first matching level wins. Unbanded roles require explicit inclusion, and unmatched roles default to drain-last.
+
 
 Three per-group signals sit beside the gate and tiering. None of them
 changes what `gate()` or `tier()` decide.
@@ -1610,6 +1652,28 @@ three paths make one gig, not three.
   `/job/<slug>_<digits>` link. Links to paid services do not match that path
   and are never read as listings. A scan with zero cards throws, so a markup
   change shows up as a scan error, never as an empty result.
+- **Job pages** (`parseLaddersJobPage`, `mergeLaddersJobPages`, PANT-3143).
+  A card carries no description, so the scan reads each listing's job page
+  in the same session, at most `MAX_LADDERS_JOB_PAGES` (15) a scan
+  (`settings.descriptionDetails`). Each page is read once: `raw.ladders.page`
+  records that it was, and later scans carry its description, `applyUrl`
+  and `paywalled` forward from the stored gig.
+  - The description comes from the JobPosting JSON-LD, else the page's
+    description block, else the card's own text. A block in an offer
+    container, or a short upgrade teaser, does not count.
+    `raw.ladders.description` says which one was used (`page`, `card`) or
+    `title-only` when none was, the same case `assessGig()` reports as a
+    title-only assessment.
+  - The application link is the first Apply link whose target leaves
+    theladders.com, unwrapped from a Ladders redirect. It is stored as
+    `Gig.applyUrl`, so `applyTargetUrl()` applies at the employer's ATS.
+    A link whose label, target or container reads as an offer is skipped.
+  - A job URL that lands on an upgrade page (`/premium`, `/upgrade`,
+    `/pricing`, `/checkout`, ...), or a page with no description and no
+    application link whose headings sell an upgrade, is `upsell`. The gig
+    keeps its Ladders URL, is marked `paywalled`, and gets no `applyUrl`
+    from it, so `evaluateAutoFire()` refuses it unless an employer link is
+    known (PANT-1965).
 - **Alert emails** (`parseLaddersAlertEmail`). The Gmail digest source
   parses mail from `theladders.com` without the LLM. It handles new-match,
   "<Company> is hiring" and pay-band digests. A company-hiring email names
@@ -1821,6 +1885,21 @@ read-only.
 - **Employer ATS link.** The employer's ATS link becomes `Gig.applyUrl`
   wherever the board shows one: a card link, Himalayas'
   `applicationLink`, or a link in a feed description.
+- **Himalayas (PANT-3142).** Its apply button needs a sign-in, its
+  `applicationLink` often points back at Himalayas, and its pages sit
+  behind a verification check.
+  - Any `applicationLink` off himalayas.app (an ATS or the employer's own
+    careers page) becomes `Gig.applyUrl`; otherwise the first ATS link in
+    the description does. With neither, `raw.applyLink` says no direct
+    employer link was found.
+  - A Greenhouse, Lever, Workable, Ashby, Rippling, Breezy or
+    SmartRecruiters link is named in `raw.applyPlatform` (the
+    `platformForUrl()` id).
+  - Every Himalayas gig is `Gig.visibleBrowserOnly` (the
+    `gigs.visible_browser_only` column). Nothing reads such a board page
+    headless: `researchEmployerAndGig()` reads the employer's `applyUrl`
+    in its place, or reads nothing and says to open the listing in a
+    visible browser.
 - **Free-only.**
   - No source subscribes, starts a trial, enters payment details or clicks
     an upsell. The sources only GET pages and read them, and
@@ -2281,6 +2360,12 @@ Greenhouse, is PANT-1857).
      cover a missing file.) If the fill revealed new questions, steps 4 and 5
      repeat for them, at most three rounds, so a required question that only
      appears later is answered or stops the run.
+     When a driver reports an upload widget's state (`FormQuestion.uploadState`,
+     PANT-3128), the engine then waits for every answered file question to
+     read `uploaded`, re-reading the page every `deps.uploadWait.delayMs`
+     (default 1 s). A widget that shows an upload error returns `failed`; one
+     still not uploaded after `deps.uploadWait.timeoutMs` (default 60 s)
+     returns `needs-human`, so a stuck upload never hangs the run.
   6. Ask `decideSubmit(item)`. Not allowed returns `filled` with the
      decision's reasons. This is where the caller applies the owner's submit
      policy (`evaluateAutoFire()`, see "Submit policy" above); the engine has
@@ -2378,6 +2463,68 @@ Greenhouse, is PANT-1857).
     `indeed` and `ziprecruiter` engine fixtures. ZipRecruiter's fixture is
     its own apply form; the field-less 1-Click path is covered by the unit
     tests.
+- **Survey-tool forms: Fillout, Typeform and Tally**
+  (`drivers/survey-forms.ts`, PANT-3128). One spec-driven reader,
+  `createSurveyFormDriver(spec)`, backs `filloutDriver`, `typeformDriver`
+  and `tallyDriver`. A spec names where the tool keeps its question blocks,
+  titles, thank-you screen and upload widget.
+  - It matches https form URLs (`*.fillout.com/t/<id>`,
+    `(form.)typeform.com/to/<id>`, `tally.so/r|embed/<id>`) and, on another
+    page, a single embed of one (`data-fillout-id`, `data-tf-widget` /
+    `data-tf-live`, `data-tally-src`, or an iframe): `embeddedFormUrl` returns
+    its URL and the engine opens the form itself.
+  - Each screen's questions are read with their verbatim title (a tool's
+    question number and key hints are `aria-hidden` and left out), kind,
+    required flag and options. Custom `role="radio"` / `role="checkbox"`
+    widgets and comboboxes are read as choices; each option is clicked
+    through its own selector. A question the reader does not understand
+    throws, so the engine stops.
+  - Screens advance only with the form's own Next/OK/Continue/Start
+    button. A Skip control is never planned, a required question without
+    an answer stops the run as `needs-answer` before the form moves on, and
+    the engine fails a screen whose step id does not change.
+  - A file question carries the widget's `uploadState`; see step 5 of "The
+    run". `reviewErrors` also blocks the submit while a required file is
+    not shown as uploaded.
+  - Submit goes through `decideSubmit` like every driver. Success is only
+    the tool's thank-you screen; a closed notice is `closed`. A marketing or
+    newsletter tick box is a declined consent.
+  - A label that repeats on one screen (Fillout's "Full Name" under
+    "Reference 1:" and "Reference 2:") is not the applicant's: it only
+    matches a saved answer for the section-qualified label
+    (`exactAnswerLabel`), never a profile field.
+  - The selectors follow pages captured with the Playwright actuator from
+    each tool's own public template forms
+    (`drivers/__fixtures__/fillout|typeform|tally/`; each file's header
+    names its source and how its state was produced). Tests:
+    `drivers/__tests__/survey-forms.test.ts`. Evals: the `fillout`,
+    `typeform`, `typeform-unanswered` and `tally` engine fixtures, built
+    from the same captured screens.
+- **BambooHR** (`drivers/bamboohr.ts`, #529). It matches
+  `https://<company>.bamboohr.com/careers/<id>`.
+  - The posting's "Apply for This Job" button advances to the form
+    (`step: "posting"`). Native controls are read with Greenhouse's
+    `readQuestions`.
+  - BambooHR's dropdowns are custom widgets (a `role=combobox` toggle and a
+    `role=listbox` of options). A generic select-all or value set picks
+    every option or none, and the form then refuses to submit with no clear
+    error. Each one is planned as a real click on the toggle and one click
+    on the option with the wanted visible text. A field is a multiselect
+    only when the widget says `aria-multiselectable="true"`; a single
+    select given several values throws in `plan()`. The question id is the
+    hidden input the widget posts.
+  - A reCAPTCHA is a person's job: a challenge frame, a checkbox widget, or
+    BambooHR's own "could not verify you are human" refusal after submit
+    snapshots as `human-verification` (`recaptcha`). The engine hands the
+    open page to the owner and never retries headless. The invisible badge
+    is ignored.
+  - Only BambooHR's own confirmation counts as success: a bamboohr.com page
+    with no form or submit control and a visible "application was
+    submitted" or "thank you for applying" message.
+  - Tests: `drivers/__tests__/bamboohr.test.ts`. Eval: the `bamboohr`
+    engine fixture (a No-before-Yes single-select in real Chromium).
+  - Its markup is **not live-verified**: the fixtures under
+    `drivers/__fixtures__/bamboohr/` are invented.
 - **Adding a driver.** Implement `AtsDriver`, save a few pages of the ATS as
   HTML fixtures with invented applicant data, and test `snapshot()` and
   `plan()` against them and `runApplyItem()` through
@@ -2713,6 +2860,30 @@ drain are unchanged.
   the `not_before` of the platform's rate-limited items, so they are
   claimable at once. `recordApplyResult()` does not write `applications`; the caller that observed the submission records
   that with `recordApplication()`.
+- **Platform limits ledger** (`src/lib/store/platform-limits.ts`, table
+  `platform_limit_observations`, PANT-3120). A record of the limits a
+  platform states, as a person or an agent saw them in a browser. Only
+  two feeders write it: `report_browser_apply` with `rate-limited` and a
+  `noticeText` (a `hit`, feeder `browser-report`) and the MCP tool
+  `record_platform_limit` (a `discovered` limit, feeder `agent-record`).
+  `run_scan`, the scheduler, `src/lib/apply/runner.ts` and the sources
+  never call `recordPlatformLimitObservation()` (a test greps for it), so
+  a headless fetch can't become evidence. Every row keeps the notice's
+  text, trimmed and capped at 1000 characters; it is third-party text and
+  only ever leaves the store inside `thirdPartyText`. A value is never
+  read out of the text. Bounds: a value is an integer from 1 to 1000, a
+  `resetAt` falls after `foundAt` and at most 8 days later, and a hit needs
+  an apply attempt on that platform in the hour before it. A row that
+  fails a bound is still stored, as `rejected` with its reason, and raises
+  a warning issue (`platform-limit:<platform>`). A row stops counting
+  (`expired`, computed on read) 30 days after a `discovered` row was
+  found, and for a hit at its `resetAt` (or after its window without
+  one). `clear_platform_limit` marks a row `cleared` with a reason and
+  time, and keeps it. `get_apply_overview` returns the newest valid
+  day/week/month limit and hit per platform as `limits`. The ledger is
+  evidence only: `platformDailyCap()`, `remainingToday()`, the claim and
+  the rate-limited hold above don't read it, and a `rate-limited` report
+  without any of the new fields holds the platform exactly as before.
 
 ### Cross-channel dedupe (`src/lib/apply/dedupe.ts`)
 
@@ -2910,6 +3081,31 @@ the application's stage.
   `recordApplication()`, the apply loop, `attemptSubmit()`,
   `record_application` / `mark_draft_submitted` and imports. They are what
   `checkPriorApplication()` matches a later URL on.
+- **Retries keep evidence** (#501). Recording a gig that already has an
+  application never replaces a known value: `confirmation`,
+  `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
+  URLs and the tailored resume are filled only where the stored value is
+  NULL. A record with no time never makes an unknown date (`date_known =
+  0`) known.
+- **Submission precision** (#501). `submitted_precision` (`instant` or
+  `day`) says how precise a known `submitted_at` is; `date_known` still
+  says whether any date is known. A date-only `submittedAt`
+  (`YYYY-MM-DD`, accepted by `record_application` and
+  `import_applications`) is stored at the start of that day in
+  `profile.timezone`, which the caller passes in (`timeZone`; UTC when
+  none), with precision `day`; no time of day is invented. A later
+  instant on the same local day upgrades it to `instant` with that time
+  (moving the first history row as a newly known date does); an instant
+  on another day leaves it, and so does any caller that passes no zone
+  (the local day is unknown to it). The MCP tools, the CLIs and the web
+  actions read the zone with `ownerTimeZone()`
+  (`src/lib/config/owner-zone.ts`), which falls back to UTC rather than
+  throw, so a broken `config.json` never refuses `record_application`;
+  `syncTracker()`, the submit runner and the apply engine take it from
+  their config. `countRecentApplications()` counts a
+  `day` row whenever its local day overlaps the trailing 24 hours, so the
+  daily cap can only err towards blocking a send. Rows from before the
+  column read as `instant`.
 - **Migration.** `ensureApplicationLedger()` (`db.ts`) adds the two columns
   to an older database and `backfillStageHistory()` writes the history of
   every application that has none: `applied` at its submission time, then
@@ -3387,7 +3583,8 @@ plugin, never an edit to the reconciler, the MCP tool or the UI.
 An applicant tracking system's own candidate account lists every
 application sent through it, across employers. Two ship: **MyGreenhouse**
 (`mygreenhouse`, one account for every Greenhouse employer) and **Workday**
-(`workday`, one account per employer tenant, read one tenant's "My
+(`workday`, a separate sign-in per employer tenant, all listed on one
+account entry's `tenants`; read one tenant's "My
 Applications" page at a time). Lever has no candidate portal, so there is
 nothing to read.
 
@@ -3596,14 +3793,23 @@ The section is optional; ids are unique.
   `removeAccount()` is idempotent.
 - **Surfaces**: the `/config/accounts` page (`accounts-client.tsx`,
   `account-actions.ts`) and the MCP tools `list_accounts` (read-only) and
-  `update_account` (add/replace by id, or `removeId`). Both return the raw
-  entries, health, offers and platform descriptors, passed through
-  `redactSecrets()` as well.
+  `update_account` (add/replace by id, or `removeId`). Both answer short
+  by default (#557), since the whole registry with every platform
+  descriptor runs past 100K characters: `list_accounts` returns one row per
+  account (`summarizeAccounts()`: id, platform, sign-in method, overall
+  health) plus invalid entries and offers by platform; `{id}` returns that
+  account's entry, health signals, program states and platform descriptor
+  (`accountDetail()`); `{detail: true}` returns the whole view.
+  `update_account` returns only the entry it wrote, or `{id, removed}`.
+  Everything passes through `redactSecrets()` as well.
 
 - **ATS candidate accounts** (`ats.ts`, PANT-1962): platforms
-  `mygreenhouse` and `workday`. A Workday account lists the employer
-  tenants it is registered on in `tenants` (hosts such as
+  `mygreenhouse` and `workday`. Workday has one shape: a single account
+  entry whose `tenants` lists every employer tenant the owner is
+  registered on (hosts such as
   `acme.wd5.myworkdayjobs.com`, lowercased; anything else is refused).
+  `upsertAccount()` refuses a second Workday entry under another id and
+  names the entry to extend.
   `atsPortalForUrl()` says which portal (and tenant) an address belongs to
   and `atsAccountFor()` finds the covering account. Sign-in method
   `email-code` records that the portal emails a one-time code; the code is
@@ -3840,6 +4046,23 @@ Not done yet: the scheduler does not drain the queue (PANT-1877), nothing
 enqueues matches automatically, the browser the runner opens has no saved
 sign-in session, and the runner has only been exercised against saved
 fixtures, not a live site.
+
+### Stuck applications
+
+`listStuckApplications` in `src/lib/apply/stuck.ts` derives one episode per gig
+from browser reports, attempt history and the queue. A `blocked` or
+`needs-answer` report, a parked `needs-answer` item, a `needs-human` attempt
+or an explicit T3 relay stop qualifies immediately. A `started` report or
+running attempt without an outcome qualifies after `apply.stuckAfterMinutes`
+(default 20, minimum 1). Open owner work pauses the timeout.
+
+A filled report, a submitted attempt or an application recorded for that gig
+at or after the episode start ends the episode. A reasoned ignore or abandoned
+owner work also clears the alert. The next sweep reconciles open error issues
+by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
+trigger a sweep immediately. The scheduler sweeps every five minutes even
+when discovery is off. Read-only MCP views merge current evidence with saved
+issues without creating alerts. Only fixed messages reach desktop notifications.
 
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 

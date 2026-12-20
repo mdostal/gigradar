@@ -6,6 +6,74 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **`list_accounts` and `update_account` answer short (#557).** By
+  default `list_accounts` returns one row per account (id, platform,
+  sign-in method, overall health), invalid entries and missing-account
+  offers by platform, instead of the whole registry with every platform
+  descriptor (over 100K characters). Pass `id` for one account's entry,
+  health signals, program states and platform descriptor, or
+  `detail: true` for everything. `update_account` returns only the entry it
+  wrote, or `{id, removed}`. Workday is one entry whose `tenants` lists
+  every employer tenant; a second Workday entry is refused with the id to
+  extend.
+- **Ladders gigs carry a description and the employer's apply link
+  (#542).** A Ladders scan reads each new listing's job page in the
+  signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
+  stores its description and the employer's own application link
+  (`applyUrl`, unwrapped from Ladders' redirect). A card's own description
+  is kept when the feed shows one. A listing with neither is marked
+  title-only (`raw.ladders.description`). A job URL that lands on a
+  paid-upgrade offer marks the gig `paywalled`; the offer is never stored
+  as the application route.
+- **Himalayas gigs carry the employer's own application link (#541).**
+  An `applicationLink` off Himalayas (an ATS or the employer's careers
+  page), or an ATS link in the description, becomes the gig's apply link,
+  and Greenhouse, Lever, Workable, Ashby, Rippling, Breezy and
+  SmartRecruiters are named as the apply platform. A listing with no such
+  link says no direct link was found. Himalayas pages sit behind a
+  verification check, so they are never read headless: they are marked
+  for the visible-browser path, and research reads the employer's page
+  instead.
+- **MCP App links open in a T3 side tab, never the system browser (#495).**
+  "Open job page" in Gig detail and Draft review and the Weekly review links
+  no longer call `app.openLink`, which in T3 desktop opened the desktop
+  browser outside the signed-in T3 tab. They ask the agent, through a chat
+  message built from ids only (gig key, episode id, reason, platform id, or
+  a review week and item ref, never a URL, title, company or page text), to
+  open the page in a T3 side tab. With no agent session the app says to
+  start it and press again.
+- **`npm run sources:import` uses the dashboard's data directory (#534).**
+  On a systemd install the CLI reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
+  and `GIGRADAR_DB_PATH` from the `service.env` that the dashboard and MCP
+  server start with, then resolves the store with the same
+  `getDefaultDataDir()`. It no longer falls back to
+  `~/.local/share/gigradar` unless those variables are exported by hand.
+  If any of the three is already set in the shell, none is read from the
+  file, and values that are not absolute paths are not used.
+- **The apply overview lists stuck applications (#536).** The needs-a-human
+  list in `get_apply_overview` and on `/apply` is built from the stuck
+  detector plus every gig an open question holds, so it no longer reads
+  empty while an application waits on a check or an answer. The overview,
+  `open_today` and `get_source_health` each return the same `stuckCount`
+  for the same moment.
+- **`record_application` keeps late evidence and date-only days (#501).**
+  Recording a gig again fills a confirmation, resume, answers or cover
+  letter nobody had and never replaces a known one. A date-only
+  `submittedAt` (`record_application`, `import_applications`) is stored at
+  the start of that day in `profile.timezone` with the new
+  `submitted_precision = 'day'`, instead of 00:00Z (the previous local day
+  west of UTC); a later instant on the same local day upgrades it. The
+  daily cap counts a day-precision application whenever its local day
+  overlaps the trailing 24 hours.
+- **`list_inbox_mail` links outcomes to their gig and stops mislabelling
+  newsletters (#556).** A mail outcome is linked by a link in the message to
+  the gig's listing or application URL first, then by the company and role
+  it names when the sender is the listing's or application's host, the
+  employer's own domain or an applicant tracking system. Each outcome says
+  `match: "matched"` or `"unmatched"`. Mail with a `List-Unsubscribe`
+  header, from a newsletter service or a newsletter address is never
+  labelled interview or assessment, and an application receipt that only
+  says an interview may follow is labelled `receipt`, not interview.
 - **Axial Search gigs carry a company (#533).** The source reads the
   employer from a stored listing's detail page (JobPosting
   `hiringOrganization`) when it names someone other than Axial Search,
@@ -111,6 +179,36 @@ All notable changes to this project are documented in this file.
   wrote to a ledger file reach stats, dedupe and follow-ups. A
   near-duplicate of a recorded application is never recorded twice. The
   tool now returns `{ dryRun, matched, missing, recorded, rows }`.
+- **Platform limits seen in the browser are recorded (PANT-3120, #520).**
+  `record_platform_limit` stores a limit a platform states (per day, week
+  or month) with the notice's exact text, and `report_browser_apply`
+  stores a hit when a `rate-limited` report carries `noticeText` (with
+  optional `limit`, `window`, `resetAt`). Out-of-bounds values, resets and
+  hits with no recent attempt are kept as `rejected` and raise a warning
+  issue; rows expire after 30 days or at their reset, and
+  `clear_platform_limit` clears one with a reason. `get_apply_overview`
+  shows the latest per platform under `limits`. Nothing enforces these
+  yet: the caps and the rate-limited hold are unchanged.
+- **Survey-tool application forms: Fillout, Typeform and Tally
+  (PANT-3128).** Apply drivers that read each screen's questions
+  (verbatim label, kind, required flag, options, custom choice widgets),
+  walk the form with its own Next button (never Skip), wait for the upload
+  widget to show the file as uploaded (a stuck upload becomes
+  `needs-human` after `uploadWait.timeoutMs`) and count only the form's
+  thank-you screen as submitted. `npm run eval:apply` gains `fillout`,
+  `typeform`, `typeform-unanswered` and `tally` cases. Fixtures and eval
+  pages are captured from each tool's own public template forms. A label
+  repeated on one screen (a reference's "Full Name") is never filled from
+  the applicant's profile.
+
+- **BambooHR apply driver (#529).** `*.bamboohr.com/careers/<id>` pages
+  are filled by the apply engine. BambooHR's custom single-select fields
+  are opened and the option is clicked by its visible text (several only
+  where the field allows several), so a form no longer ends up with every
+  option or none chosen. A reCAPTCHA on submit is reported as needs-human
+  with the page left open for the owner, never retried headless. Success
+  is only BambooHR's own confirmation. `npm run eval:apply` has a
+  `bamboohr` case.
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.

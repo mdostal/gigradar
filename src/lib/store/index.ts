@@ -19,6 +19,8 @@ export {
 } from "./drafts.js";
 export { getInterviewPrep, listInterviewPrep, saveInterviewPrep } from "./prep.js";
 export { getLastScanCycle, recordScanCycle } from "./scan-cycles.js";
+export { linkSourceRunsToCycle, listSourceRuns, recordSourceRun } from "./source-runs.js";
+export type { SourceRunErrorClass, SourceRunInput, SourceRunOutcome, StoredSourceRun } from "./source-runs.js";
 export {
   completeAdapterRun,
   createAdapterRun,

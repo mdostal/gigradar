@@ -14,7 +14,7 @@ import { readRawConfig } from "../../lib/config/save.js";
 import { resolveDisplayBand, resolveDisplayRankBucket, resolveDisplayTier } from "../../lib/gigs/display-filter.js";
 import { getDraft, listDrafts } from "../../lib/store/drafts.js";
 import { getGig, listGigs } from "../../lib/store/gigs.js";
-import { listIssues } from "../../lib/notify/issues.js";
+import { listIssues, type StoredIssue } from "../../lib/notify/issues.js";
 import { getInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, GigStatus, StoredGig } from "../../lib/store/types.js";
 import type { MatchBand, RankBucketAssignment, ScamAlertSummary, Tier } from "../../lib/types.js";
@@ -250,4 +250,61 @@ export function draftReviewView(key: string): DraftReviewView {
   }
   const draft = getDraftView(key);
   return { draft, gigKey: key, copyText: copyReadyText(draft) };
+}
+
+/**
+ * One stuck application as Today's band shows it (PANT-3098): the stuckCard
+ * model (ui/components/stuckCard.js) joined with its gig for display. Store
+ * fields only: no page text, so the row density carries no third-party text.
+ */
+export interface TodayStuckItem {
+  issueId: string;
+  kind: "stuck-application";
+  gigKey: string;
+  state: "stuck";
+  reason: string;
+  applyPlatform: string | null;
+  foundOn: string | null;
+  ageMs: number | null;
+  role: string | null;
+  company: string | null;
+  /** False when the gig was deleted or deduped: the row shows the key and "Gig not found". */
+  gigFound: boolean;
+}
+
+/** stuckCard's reason vocabulary for the detector's reasons; the rest pass through and show as "Blocked". */
+const STUCK_REASON_FOR: Record<string, string> = {
+  "needs-answer": "question",
+  "form-tool-failure": "form-failed",
+};
+
+/**
+ * Today's stuck band from the open issues currentIssues() derives (the same
+ * listStuckApplications() episodes, so `count` equals open_today's
+ * stuckCount). Read-only: never sweeps or writes.
+ */
+export function todayStuck(issues: StoredIssue[], now: number): { count: number; items: TodayStuckItem[] } {
+  const items = issues
+    .filter((i) => i.context?.kind === "stuck-application")
+    .map((issue): TodayStuckItem => {
+      const c = issue.context as Record<string, unknown>;
+      const gigKey = String(c.gigKey ?? "");
+      const gig = gigKey ? getGig(gigKey) : undefined;
+      const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
+      const reason = String(c.reason ?? "");
+      return {
+        issueId: issue.id,
+        kind: "stuck-application",
+        gigKey,
+        state: "stuck",
+        reason: STUCK_REASON_FOR[reason] ?? reason,
+        applyPlatform: typeof c.platformId === "string" ? c.platformId : null,
+        foundOn: typeof c.discoveryBoard === "string" ? c.discoveryBoard : gig?.sourceId ?? null,
+        ageMs: Number.isFinite(started) ? Math.max(0, now - started) : null,
+        role: gig ? gig.title : gigKey,
+        company: gig ? gig.company ?? null : "Gig not found",
+        gigFound: !!gig,
+      };
+    });
+  return { count: items.length, items };
 }

@@ -171,7 +171,7 @@ export function checkGigIsFresh(status: string, unavailableSince: string | null)
 }
 
 /** Apply the selected rule's limit to submissions from all sources and channels. */
-export function checkDailyCapNotExceeded(rule: AutoFireRuleConfig, now: string, opts: DbOption = {}): boolean {
+export function checkDailyCapNotExceeded(rule: AutoFireRuleConfig, now: string, opts: DbOption & { timeZone?: string } = {}): boolean {
   return countRecentApplications(now, opts) < rule.dailyCap;
 }
 
@@ -475,7 +475,7 @@ export function evaluateAutoFire(
   failedChecks.push(...readinessProblems(gig, draft, config));
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
-  if (cap !== undefined && countRecentApplications(now, { db: opts.db }) >= cap) {
+  if (cap !== undefined && countRecentApplications(now, { db: opts.db, timeZone: config.profile?.timezone }) >= cap) {
     failedChecks.push(`daily cap reached (${cap} applications in the last 24h, all sources and channels)`);
   }
   if (failedChecks.length > 0) {

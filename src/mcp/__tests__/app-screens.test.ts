@@ -1,7 +1,9 @@
 // PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
 // the DOM of the four working screens with snapshots. The snapshots were taken
 // from the single-file app.js before it was split into ui/screens/*.js; the
-// split must leave them byte-identical. Fixtures are invented placeholders.
+// split must leave them byte-identical. PANT-3094 adds the Today and
+// Engagements screens and a render-coverage test over every APP_URIS key.
+// Fixtures are invented placeholders.
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { appHtml, type AppName } from "../apps/html.js";
@@ -19,7 +21,9 @@ class FakeApp {
   connect(): Promise<void> { return Promise.resolve(); }
   getHostContext(): null { return null; }
   updateModelContext(): Promise<void> { return Promise.resolve(); }
-  openLink(): Promise<void> { return Promise.resolve(); }
+  /** Every app.openLink request the view made. */
+  links: unknown[] = [];
+  openLink(req: unknown): Promise<void> { this.links.push(req); return Promise.resolve(); }
 }
 
 /** The view script exactly as appHtml() inlines it (the last <script>). */
@@ -186,6 +190,77 @@ const WEEKLY = {
   },
 };
 
+const TODAY = {
+  generatedAt: NOON,
+  periodYm: "2026-11",
+  openIssuesCount: 12,
+  openIssues: [
+    { id: "i1", severity: "error", source: "runRadar:boarda", title: "Board A sweep failed", message: "Timed out.", context: null, raisedAt: NOON, resolvedAt: null },
+    { id: "i2", severity: "warning", source: "profile", title: "Profile is stale", message: "Last edit 40 days ago.", context: null, raisedAt: NOON, resolvedAt: null },
+  ],
+  retainerAlertCount: 1,
+  alerts: [
+    {
+      engagementId: "e1",
+      clientName: "Client One",
+      findings: [{ code: "invoice_overdue", severity: "critical", message: "Invoice INV-1 is overdue.", engagementId: "e1", entityType: "invoice", entityId: "inv1" }],
+      burn: { engagementId: "e1", periodYm: "2026-11", includedHours: 18, changeOrderHours: 0, overageHours: 1, totalHours: 19, monthlyHoursCap: 20, percentUsed: 95, remainingHours: 1, warningLevel: "critical_95" },
+    },
+  ],
+  plugins: {
+    plugins: [
+      { id: "cardea", name: "Plugin A", tagline: "Tagline A", readOnly: true, failClosed: false, untrustedBoundary: true, capabilities: [], health: "connected", statusDetail: "Reachable." },
+      { id: "votum", name: "Plugin B", tagline: "Tagline B", readOnly: true, failClosed: true, untrustedBoundary: false, capabilities: [], health: "unconfigured", statusDetail: "Not set up." },
+    ],
+    activeCount: 1,
+    failClosedCount: 0,
+    checkedAt: NOON,
+  },
+};
+
+const ENGAGEMENTS = {
+  periodYm: "2026-11",
+  engagements: [
+    {
+      engagement: {
+        id: "e1", clientName: "Client One", rolodexIds: [], gigKey: null, status: "active", billingCadence: "monthly", billingDay: 1,
+        monthlyFeeCents: 500000, monthlyHoursCap: 20, noticeDays: 30, repoLinks: [], driveLinks: [], notes: null, createdAt: NOON, updatedAt: NOON,
+      },
+      burn: { engagementId: "e1", periodYm: "2026-11", includedHours: 12.5, changeOrderHours: 0, overageHours: 0, totalHours: 12.5, monthlyHoursCap: 20, percentUsed: 62.5, remainingHours: 7.5, warningLevel: "none" },
+      driftFindings: [{ code: "contract_unsigned", severity: "warning", message: "The SOW is not signed yet.", engagementId: "e1", entityType: "contract", entityId: "c2" }],
+      contracts: [
+        { id: "c1", engagementId: "e1", parentContractId: null, kind: "msa", version: 1, status: "signed", title: "Master agreement", effectiveDate: "2026-01-01", signedAt: NOON },
+        { id: "c2", engagementId: "e1", parentContractId: "c1", kind: "sow", version: 2, status: "sent", title: "Statement of work", effectiveDate: null, signedAt: null },
+      ],
+      invoices: [
+        { id: "inv1", engagementId: "e1", contractId: "c1", invoiceNumber: "INV-1", periodYm: "2026-10", amountCents: 500000, status: "overdue", provider: "manual", dueAt: "2026-11-01", driftFlags: [{ code: "late", severity: "critical", message: "Ten days late." }] },
+      ],
+      obligations: [{ id: "o1", contractId: "c1", kind: "testimonial", description: "Write a testimonial", dueDate: null, status: "pending" }],
+    },
+    {
+      engagement: {
+        id: "e2", clientName: "Client Two", rolodexIds: [], gigKey: null, status: "month_to_month", billingCadence: "hourly", billingDay: null,
+        monthlyFeeCents: 0, monthlyHoursCap: null, noticeDays: 14, repoLinks: [], driveLinks: [], notes: null, createdAt: NOON, updatedAt: NOON,
+      },
+      burn: { engagementId: "e2", periodYm: "2026-11", includedHours: 0, changeOrderHours: 0, overageHours: 0, totalHours: 0, monthlyHoursCap: null, percentUsed: null, remainingHours: null, warningLevel: "none" },
+      driftFindings: [],
+      contracts: [],
+      invoices: [],
+      obligations: [],
+    },
+  ],
+};
+
+/** One fixture per APP_URIS key: the render-coverage test renders each. */
+const FIXTURES: Record<AppName, unknown> = {
+  shortlist: SHORTLIST,
+  "gig-detail": GIG,
+  "draft-review": DRAFT_EDITABLE,
+  "weekly-review": WEEKLY,
+  "now-today": TODAY,
+  engagements: ENGAGEMENTS,
+};
+
 describe("MCP App screens (DOM snapshots)", () => {
   it("shortlist", () => {
     expect(snapshot(render("shortlist", SHORTLIST).root())).toMatchSnapshot();
@@ -208,8 +283,41 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(snapshot(render("weekly-review", WEEKLY).root())).toMatchSnapshot();
   });
 
+  it("now-today and engagements", () => {
+    expect(snapshot(render("now-today", TODAY).root())).toMatchSnapshot();
+    expect(snapshot(render("engagements", ENGAGEMENTS).root())).toMatchSnapshot();
+  });
+
+  it("now-today and engagements with empty payloads", () => {
+    const today = render("now-today", { generatedAt: NOON, periodYm: "2026-11", openIssuesCount: 0, openIssues: [], retainerAlertCount: 0, alerts: [], plugins: { plugins: [], activeCount: 0, failClosedCount: 0, checkedAt: NOON } }).root();
+    expect(today.textContent).toContain("Nothing needs you right now.");
+    const engagements = render("engagements", { periodYm: "2026-11", engagements: [] }).root();
+    expect(engagements.textContent).toContain("No engagements to show.");
+  });
+
+  it("Today with no stuck applications has an empty stuck-band slot above the Needs-you list", () => {
+    const root = render("now-today", TODAY).root();
+    const slot = root.querySelector("[data-slot='stuck-band']");
+    expect(slot).not.toBeNull();
+    expect(slot?.childNodes.length).toBe(0);
+    const needsYou = [...root.querySelectorAll("h2")].find((el) => el.textContent === "Needs you");
+    expect(needsYou).toBeDefined();
+    // DOCUMENT_POSITION_FOLLOWING: the Needs-you heading comes after the slot.
+    expect(slot!.compareDocumentPosition(needsYou as unknown as Node) & 4).toBe(4);
+  });
+
+  it("every registered app renders its fixture with no throw and no banner error", () => {
+    const keys = Object.keys(APP_URIS) as AppName[];
+    expect(keys).toHaveLength(6);
+    for (const key of keys) {
+      const root = render(key, FIXTURES[key]).root();
+      expect(root.querySelector(".banner-error"), key).toBeNull();
+      expect(root.textContent, key).not.toMatch(/Loading/);
+    }
+  });
+
   it("each screen before its payload arrives", () => {
-    for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review"]) {
+    for (const app of ["shortlist", "gig-detail", "draft-review", "weekly-review", "now-today", "engagements"]) {
       expect(snapshot(mount(app).root()), app).toMatchSnapshot();
     }
   });
@@ -224,10 +332,9 @@ describe("MCP App screens (DOM snapshots)", () => {
   });
 
   it("no registered app other than shortlist renders the shortlist screen", () => {
-    const fixtures: Record<string, unknown> = { "gig-detail": GIG, "draft-review": DRAFT_EDITABLE, "weekly-review": WEEKLY };
-    for (const key of Object.keys(APP_URIS)) {
+    for (const key of Object.keys(APP_URIS) as AppName[]) {
       if (key === "shortlist") continue;
-      const root = render(key, fixtures[key] ?? { generatedAt: NOON }).root();
+      const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".glance"), key).toBeNull();
       expect(root.textContent, key).not.toContain("Loading shortlist");
     }
@@ -331,5 +438,102 @@ describe("Ignore reason strip", () => {
     expect(m.app.calls).toEqual([
       { name: "bulk_update_gig_status", arguments: { keys: ["boarda:1", "boardb:2"], status: "ignored", reason: "Other: duplicate postings" } },
     ]);
+  });
+});
+
+// PANT-3098: Today's compact stuck band (UI spec §1e).
+describe("Today stuck band", () => {
+  function stuckItem(n: number, over: Record<string, unknown> = {}) {
+    return {
+      issueId: `stuck:board-a:${n}:${NOON}`, kind: "stuck-application", gigKey: `board-a:${n}`, state: "stuck",
+      reason: "captcha", applyPlatform: "ats-a", foundOn: "board-a", ageMs: 41 * 60_000,
+      role: `Role ${n}`, company: `Company ${n}`, gigFound: true, ...over,
+    };
+  }
+  function stuckIssue(n: number) {
+    return {
+      id: `stuck:board-a:${n}:${NOON}`, severity: "error", source: "apply", title: "Application stuck", message: "Stuck.",
+      context: { kind: "stuck-application", gigKey: `board-a:${n}`, episodeStartedAt: NOON }, raisedAt: NOON, resolvedAt: null,
+    };
+  }
+  const FOUR = [1, 2, 3, 4].map((n) => stuckItem(n));
+  const withStuck = (items: unknown[], extra: Record<string, unknown> = {}) =>
+    ({ ...TODAY, stuckCount: items.length, stuck: { count: items.length, items }, ...extra });
+  function band(root: HTMLElement): HTMLElement | null {
+    return root.querySelector("[data-slot='stuck-band'] .stuck-band") as unknown as HTMLElement | null;
+  }
+  function rows(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll("[data-slot='stuck-band'] .sc-row")] as unknown as HTMLElement[];
+  }
+  function flush(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+  }
+
+  it("shows the red 'N Stuck' header, three rows, then 'All N in the list', which expands in place", () => {
+    const m = render("now-today", withStuck(FOUR));
+    const b = band(m.root())!;
+    expect(b).not.toBeNull();
+    const head = b.querySelector(".stuck-band-head .st")!;
+    expect(head.getAttribute("data-status")).toBe("stuck");
+    expect(head.className).toContain("st-red");
+    expect(head.textContent).toMatch(/ 4 Stuck$/);
+    expect(rows(m.root()).map((r) => r.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3"]);
+    const more = b.querySelector("[data-action='stuck-all']") as unknown as HTMLButtonElement;
+    expect(more.textContent).toBe("All 4 in the list");
+    more.click();
+    expect(rows(m.root())).toHaveLength(4);
+    expect(m.root().querySelector("[data-action='stuck-all']")).toBeNull();
+    expect(m.app.calls).toEqual([]);
+  });
+
+  it("each row has one button, Open gig, and no third-party text", () => {
+    const root = render("now-today", withStuck([stuckItem(1, { evidence: { platform: "ats-a", text: "Page says hi" } })])).root();
+    const [row] = rows(root);
+    expect([...row!.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Open gig"]);
+    expect(row!.textContent).toContain("Role 1, Company 1");
+    expect(row!.textContent).toContain("41m");
+    expect(row!.textContent).not.toContain("Page says hi");
+    expect(row!.querySelector(".quoted")).toBeNull();
+  });
+
+  it("Open gig switches to Gig detail in place through read-only open_gig, with no write tool and no openLink", async () => {
+    const m = render("now-today", withStuck(FOUR));
+    (rows(m.root())[1]!.querySelector("[data-action='open-gig']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_gig", arguments: { key: "board-a:2" } }]);
+    expect(m.app.links).toEqual([]);
+    expect(m.root().textContent).toContain("Opening gig");
+    expect(m.root().querySelector("[data-slot='stuck-band']")).toBeNull();
+  });
+
+  it("a stuck item whose gig is gone shows its key and 'Gig not found', with no button", () => {
+    const root = render("now-today", withStuck([stuckItem(9, { role: "board-a:9", company: "Gig not found", gigFound: false })])).root();
+    const [row] = rows(root);
+    expect(row!.textContent).toContain("board-a:9, Gig not found");
+    expect(row!.querySelector("button")).toBeNull();
+  });
+
+  it("an empty stuck list draws no band", () => {
+    const root = render("now-today", withStuck([])).root();
+    expect(root.querySelector("[data-slot='stuck-band']")?.childNodes.length).toBe(0);
+  });
+
+  it("no stuck item appears both in the band and in the Needs-you list", () => {
+    const payload = withStuck(FOUR, { openIssues: [...TODAY.openIssues, stuckIssue(1), stuckIssue(2)] });
+    const root = render("now-today", payload).root();
+    (root.querySelector("[data-action='stuck-all']") as unknown as HTMLButtonElement).click();
+    const bandKeys = new Set(rows(root).map((r) => r.getAttribute("data-gig")));
+    const needsYou = [...root.querySelectorAll("section")].find((s) => s.querySelector("h2")?.textContent === "Needs you")!;
+    const listed = [...needsYou.querySelectorAll("tbody tr")].map((tr) => tr.textContent ?? "");
+    expect(listed).toHaveLength(TODAY.openIssues.length);
+    const twice = [...bandKeys].filter((k) => listed.some((t) => t.includes("Application stuck") || t.includes(k!)));
+    expect(twice).toEqual([]);
+  });
+
+  it("today.js calls no write tool and never app.openLink", () => {
+    const src = viewScript("now-today").split("// ---- ui/screens/today.js ----")[1]!.split("// ---- ui/")[0]!;
+    expect(src).not.toMatch(/openLink|openExternal|window\.open|location\./);
+    const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]);
+    expect(tools).toEqual([]);
   });
 });

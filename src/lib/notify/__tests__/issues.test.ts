@@ -195,3 +195,19 @@ describe("listIssues", () => {
     expect(listIssues({}, { db })).toEqual([]);
   });
 });
+
+it("upgrades an existing issues table and confines keyed dedupe to open rows", async () => {
+  const input = { severity: "error", source: "apply", title: "Application stuck", message: "Check" } as const;
+  const legacy = await raiseIssue(input, { db });
+  db.exec("DROP INDEX idx_issues_open_key; ALTER TABLE issues DROP COLUMN dedupe_key");
+  closeDb();
+  db = getDb({ path: path.join(tmpDir, "gigs.db") });
+  expect(db.prepare("SELECT dedupe_key FROM issues WHERE id = ?").get(legacy)?.dedupe_key).toBeNull();
+  const first = await raiseIssue({ ...input, dedupeKey: "one" }, { db });
+  expect(first).not.toBe(legacy);
+  expect(await raiseIssue({ ...input, title: "Changed", dedupeKey: "one" }, { db })).toBe(first);
+  expect(await raiseIssue({ ...input, dedupeKey: "two" }, { db })).not.toBe(first);
+  resolveIssue(first, { db });
+  expect(await raiseIssue({ ...input, dedupeKey: "one" }, { db })).not.toBe(first);
+  expect(sendDesktopNotificationMock).toHaveBeenCalledTimes(4);
+});

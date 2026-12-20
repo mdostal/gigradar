@@ -12,7 +12,7 @@ import { gigForApplicationUrls, reconcileApplicationLedger, recordApplication } 
 import { getGig } from "../../lib/store/gigs.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
-import { READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { ownerTimeZone, READ_ONLY, runTool, submittedAtSchema, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
   .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
@@ -70,14 +70,14 @@ export function registerApplicationTools(server: McpServer): void {
       answerSetUsed,
       answersUsed: z.record(z.string(), z.string()).nullable().describe("Questions mapped to answers actually sent. Use an empty object for no answers or null if unknown."),
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
-      submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Defaults to now."),
+      submittedAt: submittedAtSchema.optional().describe("Submission time with timezone, or just its date (YYYY-MM-DD, read as that day in the profile's timezone) when the time is unknown. Defaults to now."),
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
       aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
     const key = gigKey ?? gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }).key;
-    const recorded = recordApplication({ ...details, gigKey: key });
+    const recorded = recordApplication({ ...details, gigKey: key }, { timeZone: ownerTimeZone() });
     if (aliasUrls?.length) linkJobUrls([getGig(key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
     return recorded;
   }));
@@ -104,7 +104,7 @@ export function registerApplicationTools(server: McpServer): void {
         sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
         externalId: z.string().trim().min(1).optional(),
         channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
-        submittedAt: z.iso.datetime({ offset: true }).optional().describe("Submission time with timezone. Omit when unknown."),
+        submittedAt: submittedAtSchema.optional().describe("Submission time with timezone, or just its date (YYYY-MM-DD, read as that day in the profile's timezone). Omit when unknown."),
         resumeUsed: z.string().trim().min(1).nullable().optional(),
         coverLetterUsed,
         answerSetUsed,
@@ -115,7 +115,7 @@ export function registerApplicationTools(server: McpServer): void {
       dryRun: z.boolean().optional().describe("List which rows have no matching application without recording any. Defaults to false."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun })));
+  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, timeZone: ownerTimeZone() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",

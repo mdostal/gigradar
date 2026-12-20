@@ -17,6 +17,8 @@
 // app's Approve calls set_draft_status, which sends the application only
 // under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
 // which records a submission made elsewhere and sends nothing itself.
+import { currentIssues } from "../../lib/apply/stuck.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -24,7 +26,7 @@ import { computeOutcomeCounts, platformPullRates } from "../../lib/metrics/metri
 import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 import { listGigs } from "../../lib/store/gigs.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
-import { listIssues } from "../../lib/notify/issues.js";
+
 import {
   getRetainerBurn,
   listContracts,
@@ -38,7 +40,7 @@ import { z } from "zod";
 
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
 import { appHtml, type AppName } from "./html.js";
-import { draftReviewView, gigDetailView, shortlistView } from "./views.js";
+import { draftReviewView, gigDetailView, shortlistView, todayStuck } from "./views.js";
 
 export const APP_URIS: Record<AppName, string> = {
   shortlist: "ui://gigradar/shortlist.html",
@@ -190,9 +192,13 @@ export function registerApps(server: McpServer): void {
     },
     () =>
       runAppTool(() => {
-        const openIssues = listIssues({ open: true });
-        const engagements = listEngagements();
         const now = new Date();
+        // Read-only: derives the stuck episodes, never calls sweepStuck.
+        const allIssues = currentIssues(now.getTime(), peekRawConfig());
+        const stuck = todayStuck(allIssues, now.getTime());
+        // Each stuck application shows once, in the band, not again under Needs you (PANT-3098).
+        const openIssues = allIssues.filter((i) => i.context?.kind !== "stuck-application");
+        const engagements = listEngagements();
         const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
         const alerts = engagements
           .filter((e) => e.status !== "ended")
@@ -208,13 +214,16 @@ export function registerApps(server: McpServer): void {
           generatedAt: now.toISOString(),
           periodYm,
           openIssuesCount: openIssues.length,
+          // The same count get_apply_overview and get_source_health report (PANT-3136).
+          stuckCount: stuck.count,
+          stuck,
           openIssues: openIssues.slice(0, 10),
           retainerAlertCount: alerts.length,
           alerts,
           plugins,
         };
         return appResult(
-          `Today pulse: ${openIssues.length} open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
+          `Today pulse: ${stuck.count} stuck application(s), ${openIssues.length} other open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
           view,
         );
       }),

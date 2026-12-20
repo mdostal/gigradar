@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
+import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
 import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
@@ -91,6 +92,7 @@ interface ApplicationRow {
   stage: string;
   stage_updated_at: string | null;
   date_known: number;
+  submitted_precision: string;
   sent_from: string | null;
   ats_url: string | null;
   board_url: string | null;
@@ -174,6 +176,7 @@ function toApplication(row: ApplicationRow) {
     stage: row.stage as ApplicationStage,
     stageUpdatedAt: row.stage_updated_at,
     dateKnown: row.date_known !== 0,
+    submittedPrecision: (row.submitted_precision === "day" ? "day" : "instant") as SubmittedPrecision,
     sentFrom: row.sent_from,
     atsUrl: row.ats_url,
     boardUrl: row.board_url,
@@ -184,7 +187,56 @@ function toApplication(row: ApplicationRow) {
   };
 }
 
-/** Record an observed submission once per gig, retaining its original evidence on retries. */
+/**
+ * How precise a known `submitted_at` is (#501): `instant` is the moment it
+ * was sent; `day` is a date-only value, stored as the start of that day in
+ * the owner's time zone, so no time of day is invented.
+ */
+export type SubmittedPrecision = "instant" | "day";
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** The zone local days are read in: the owner's when it is a real zone, else UTC. */
+function dayZone(timeZone: string | undefined): string {
+  if (!timeZone) return "UTC";
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone });
+    return timeZone;
+  } catch {
+    return "UTC";
+  }
+}
+
+/**
+ * A submission time as stored: a date-only value ("2026-12-10") is the
+ * start of that day in `timeZone` with `day` precision; anything else is
+ * read as an instant, and an unparseable value throws as it always has.
+ */
+function readSubmittedAt(value: string | undefined, timeZone: string | undefined): { at: string; precision: SubmittedPrecision } {
+  const text = value?.trim();
+  if (text && DATE_ONLY.test(text)) return { at: zonedTimeToUtc(`${text}T00:00`, dayZone(timeZone)), precision: "day" };
+  return { at: new Date(value ?? Date.now()).toISOString(), precision: "instant" };
+}
+
+/** The local date ("2026-12-10") an instant falls on in `zone`. */
+function localDay(instant: string, zone: string): string {
+  return utcToZonedTime(instant, zone).slice(0, 10);
+}
+
+/** Where the local day that starts at `start` ends: the next local midnight in `zone`. */
+function localDayEnd(start: string, zone: string): number {
+  const [year, month, day] = localDay(start, zone).split("-").map(Number);
+  const next = new Date(Date.UTC(year!, month! - 1, day! + 1)).toISOString().slice(0, 10);
+  return Date.parse(zonedTimeToUtc(`${next}T00:00`, zone));
+}
+
+/**
+ * Record an observed submission once per gig. A retry keeps the original
+ * evidence and fills only what nobody knew; a known time replaces an
+ * unknown one, and an instant on the same local day refines a date-only one.
+ * Only a caller that passes `timeZone` can refine a date-only row: without
+ * the owner's zone the local day is unknown, so the row stays where it is.
+ */
 export function recordApplication(
   details: ApplicationDetails,
   opts: DbOption & {
@@ -194,10 +246,18 @@ export function recordApplication(
     /** Where this application was learned, for its first history row. Defaults to `manual`. */
     learnedFrom?: StageSource;
     evidence?: string | null;
+    /**
+     * The owner's zone (`profile.timezone`), the day a date-only `submittedAt`
+     * is read in (UTC when absent). A date-only row is refined by an instant
+     * only when this is given.
+     */
+    timeZone?: string;
   } = {},
 ) {
   const db = opts.db ?? getDb();
-  const submittedAt = new Date(details.submittedAt ?? Date.now()).toISOString();
+  const zone = dayZone(opts.timeZone);
+  const submitted = readSubmittedAt(details.submittedAt, zone);
+  const submittedAt = submitted.at;
 
   return withTransaction(db, () => {
     const gig = getGig(details.gigKey, { db });
@@ -208,27 +268,39 @@ export function recordApplication(
       | undefined;
     // A source can supply the actual date on a later import. Replace the
     // observation timestamp while retaining every subsequent stage change.
-    if (existing?.date_known === 0 && details.submittedAt && details.dateKnown !== false) {
-      setKnownSubmissionDate(db, existing, submittedAt);
-      existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
+    // A date-only row takes an instant from its own local day, never another day's.
+    if (existing && details.submittedAt && details.dateKnown !== false) {
+      const refines = existing.date_known === 0 || (
+        existing.submitted_precision === "day" && submitted.precision === "instant" && opts.timeZone !== undefined &&
+        localDay(submittedAt, zone) === localDay(existing.submitted_at, zone)
+      );
+      if (refines) {
+        setKnownSubmissionDate(db, existing, submittedAt, submitted.precision);
+        existing = db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow;
+      }
     }
     const sentFrom = normalizeAddress(details.sentFrom);
     const urls = applicationUrls(details.atsUrl, details.boardUrl);
     const tailoredResumeId = sentTailoredResume(db, details);
+    const resumeUsed = details.resumeUsed;
+    const answersUsed = details.answersUsed === null ? null : JSON.stringify(details.answersUsed);
+    const coverLetterUsed = details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null;
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
-      // A retry never rewrites the evidence, but it may supply the address or URLs nobody knew.
+      // A retry never rewrites the evidence, but it may supply any of it nobody knew.
       const fill = {
+        confirmation: existing.confirmation ?? details.confirmation,
+        resume_used: existing.resume_used ?? resumeUsed,
+        answers_used: existing.answers_used ?? answersUsed,
+        cover_letter_used: existing.cover_letter_used ?? coverLetterUsed,
         sent_from: existing.sent_from ?? sentFrom,
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
         tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
       };
-      if (
-        fill.sent_from === existing.sent_from && fill.ats_url === existing.ats_url && fill.board_url === existing.board_url &&
-        fill.tailored_resume_id === existing.tailored_resume_id
-      ) return toApplication(existing);
-      db.prepare("UPDATE applications SET sent_from = ?, ats_url = ?, board_url = ?, tailored_resume_id = ? WHERE gig_key = ?")
-        .run(fill.sent_from, fill.ats_url, fill.board_url, fill.tailored_resume_id, details.gigKey);
+      const columns = Object.keys(fill) as (keyof typeof fill)[];
+      if (columns.every((column) => fill[column] === existing![column])) return toApplication(existing);
+      db.prepare(`UPDATE applications SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE gig_key = ?`)
+        .run(...columns.map((column) => fill[column]), details.gigKey);
       return toApplication({ ...existing, ...fill });
     }
 
@@ -242,10 +314,14 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel, resume_used = excluded.resume_used,
-        answers_used = excluded.answers_used, confirmation = excluded.confirmation,
+    const precision = !existing && !draft?.submitted_at && details.dateKnown !== false ? submitted.precision : "instant";
+    // Over a row of unknown channel the sender's evidence is taken, and what it does not say is kept.
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel,
+        resume_used = coalesce(excluded.resume_used, applications.resume_used),
+        answers_used = coalesce(excluded.answers_used, applications.answers_used),
+        confirmation = coalesce(excluded.confirmation, applications.confirmation),
         cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
         answer_set_used = coalesce(excluded.answer_set_used, applications.answer_set_used),
         sent_from = coalesce(excluded.sent_from, applications.sent_from),
@@ -254,17 +330,18 @@ export function recordApplication(
         tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id)`).run(
         details.gigKey,
         details.channel,
-        details.resumeUsed,
-        details.answersUsed === null ? null : JSON.stringify(details.answersUsed),
+        resumeUsed,
+        answersUsed,
         details.confirmation,
         effectiveDate,
         details.dateKnown === false && !existing && !draft?.submitted_at ? 0 : 1,
         sentFrom,
-        details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null,
+        coverLetterUsed,
         details.answerSetUsed?.trim() || null,
         urls.atsUrl,
         urls.boardUrl,
         tailoredResumeId,
+        precision,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -297,16 +374,16 @@ function sentTailoredResume(db: ReturnType<typeof getDb>, details: ApplicationDe
 }
 
 /**
- * Gives an application stored with `date_known = 0` the date it was really
- * sent: the row, its first stage-history row and a submitted draft move to
- * `submittedAt`, and an `applied` stage dated at the old observation moves
- * with them. Later stage changes keep their dates.
+ * Gives an application stored with `date_known = 0`, or with only the day
+ * it was sent, the date it was really sent: the row, its first stage-history
+ * row and a submitted draft move to `submittedAt`, and an `applied` stage
+ * dated at the old value moves with them. Later stage changes keep their dates.
  */
-function setKnownSubmissionDate(db: DatabaseSync, existing: ApplicationRow, submittedAt: string): void {
-  db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1,
+function setKnownSubmissionDate(db: DatabaseSync, existing: ApplicationRow, submittedAt: string, precision: SubmittedPrecision): void {
+  db.prepare(`UPDATE applications SET submitted_at = ?, date_known = 1, submitted_precision = ?,
     stage_updated_at = CASE WHEN stage = 'applied' AND stage_updated_at = ?
       THEN ? ELSE stage_updated_at END WHERE gig_key = ?`)
-    .run(submittedAt, existing.submitted_at, submittedAt, existing.gig_key);
+    .run(submittedAt, precision, existing.submitted_at, submittedAt, existing.gig_key);
   db.prepare(`UPDATE application_stage_history SET at = ?
     WHERE gig_key = ? AND kind = 'stage' AND from_stage IS NULL`).run(submittedAt, existing.gig_key);
   db.prepare("UPDATE application_drafts SET submitted_at = ? WHERE gig_key = ? AND status = 'submitted'")
@@ -504,7 +581,10 @@ export interface ImportedApplicationResult {
  * All or nothing: one bad row rejects the whole batch. Importing the same
  * rows again changes nothing.
  */
-export function importApplications(rows: readonly ImportedApplication[], opts: DbOption = {}): ImportedApplicationResult[] {
+export function importApplications(
+  rows: readonly ImportedApplication[],
+  opts: DbOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const byUrl = gigsByListing(db);
@@ -530,7 +610,7 @@ export function importApplications(rows: readonly ImportedApplication[], opts: D
         sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
-      }, { db, learnedFrom: "import", evidence: row.url });
+      }, { db, learnedFrom: "import", evidence: row.url, timeZone: opts.timeZone });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
         stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
@@ -592,7 +672,7 @@ export interface LedgerReconcileResult {
  */
 export function reconcileApplicationLedger(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { dryRun?: boolean; windowDays?: number } = {},
+  opts: DbOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
 ): LedgerReconcileResult {
   const db = opts.db ?? getDb();
   const dryRun = opts.dryRun === true;
@@ -604,7 +684,7 @@ export function reconcileApplicationLedger(
       { db, windowDays: opts.windowDays },
     );
     if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
-    const [imported] = importApplications([row], { db });
+    const [imported] = importApplications([row], { db, timeZone: opts.timeZone });
     return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
   });
   const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
@@ -659,7 +739,7 @@ export function enrichApplication(gigKey: string, fill: ApplicationEnrichment, o
     }
     const fields = filled.map(([field]) => field);
     if (row.date_known === 0 && fill.submittedAt && !Number.isNaN(Date.parse(fill.submittedAt))) {
-      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString());
+      setKnownSubmissionDate(db, row, new Date(fill.submittedAt).toISOString(), "instant");
       fields.push("submittedAt");
     }
     return fields;
@@ -807,16 +887,27 @@ export function resolveGigForApplicationUrls(
   return { transient: { sourceId: "import", externalId, title: input.title.trim(), company: input.company?.trim() || undefined, url } };
 }
 
-/** Count observed submissions across channels in the trailing 24 hours. */
-export function countRecentApplications(now: string, opts: DbOption = {}): number {
+/**
+ * Count observed submissions across channels in the trailing 24 hours. An
+ * application known only by its day counts whenever that local day (in
+ * `timeZone`, the owner's) overlaps the window, so the cap can only err
+ * towards blocking a send.
+ */
+export function countRecentApplications(now: string, opts: DbOption & { timeZone?: string } = {}): number {
   const db = opts.db ?? getDb();
   const end = new Date(now);
   const cutoff = new Date(end.getTime() - 86_400_000).toISOString();
   // An application whose date is unknown (date_known = 0) was only seen on
   // a board today; nothing says it was sent in these 24 hours.
   const row = db.prepare(`SELECT COUNT(*) AS total FROM applications
-    WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1`).get(cutoff, end.toISOString()) as { total: number };
-  return row.total;
+    WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1 AND submitted_precision <> 'day'`)
+    .get(cutoff, end.toISOString()) as { total: number };
+  // A local day lasts at most 25 hours, so one starting two days before the cutoff cannot reach it.
+  const zone = dayZone(opts.timeZone);
+  const days = db.prepare(`SELECT submitted_at FROM applications
+    WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1 AND submitted_precision = 'day'`)
+    .all(new Date(end.getTime() - 3 * 86_400_000).toISOString(), end.toISOString()) as { submitted_at: string }[];
+  return row.total + days.filter((day) => localDayEnd(day.submitted_at, zone) > Date.parse(cutoff)).length;
 }
 
 export function listApplications(opts: DbOption = {}) {
@@ -884,14 +975,19 @@ export function matchApplicationConfirmation(email: ConfirmationEmail, opts: DbO
 }
 
 /** Reserve capacity before sending so overlapping scheduler runs cannot use the same slot. */
-export function reserveApplicationSubmission(gigKey: string, dailyCap: number, opts: DbOption & { config?: Pick<Config, "apply"> } = {}): boolean {
+export function reserveApplicationSubmission(
+  gigKey: string,
+  dailyCap: number,
+  opts: DbOption & { config?: Pick<Config, "apply"> & { profile?: Pick<Config["profile"], "timezone"> } } = {},
+): boolean {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const gig = getGig(gigKey, { db });
     if (!evaluateCompanyCap(gig?.company, opts.config ?? {}, { db, excludeGigKey: gigKey }).allowed) return false;
     const pending = db.prepare("SELECT COUNT(*) AS total FROM application_drafts WHERE status = 'submitting'")
       .get() as { total: number };
-    if (countRecentApplications(new Date().toISOString(), { db }) + pending.total >= dailyCap) return false;
+    const timeZone = opts.config?.profile?.timezone;
+    if (countRecentApplications(new Date().toISOString(), { db, timeZone }) + pending.total >= dailyCap) return false;
 
     const result = db.prepare(`UPDATE application_drafts SET status = 'submitting'
       WHERE gig_key = ? AND status IN ('draft', 'approved')
