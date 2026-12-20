@@ -3263,8 +3263,11 @@ the application's stage.
   board, then the gig's source. Nothing known gives `unknown` and `[]`;
   the record is never refused for it. A retry fills the tags of a row
   that has none and never overwrites them. `ensureColumn()` adds the
-  columns to an older database and leaves its rows NULL; filling those is
-  the backfill's job (PANT-3111).
+  columns to an older database and leaves its rows NULL.
+  `backfill_application_tags` (PANT-3111) previews counts by derived
+  provenance by default. After owner review, `dryRun: false` fills only
+  NULL tag fields in one transaction, skipping recorded and complete rows.
+  It leaves the channel intact and returns counts only.
 - **Retries keep evidence** (#501). Recording a gig that already has an
   application never replaces a known value: `confirmation`,
   `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
