@@ -170,19 +170,19 @@ describe("check_submit: policy and fit apart, and the saved dry run (#475)", () 
     return `${BROWSER_SOURCE}:${externalId}`;
   }
 
-  it("a gig with no draft passes the policy and fails only the fit", async () => {
+  it("a gig with no draft passes the policy and fails only the fit on the draft route", async () => {
     const key = seedUndrafted("fit-1", { submitPolicy: { default: "auto" } });
-    const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+    const check = parseJsonResult(await callTool("check_submit", { key, route: "draft" })) as Verdict;
     expect(check.allowed).toBe(false);
     expect(check.policy).toEqual({ allowed: true, reasons: [] });
-    expect(check.fit).toEqual({ allowed: false, reasons: ["no draft exists for this gig"] });
+    expect(check.fit).toMatchObject({ allowed: false, reasons: ["no draft exists for this gig"] });
   });
 
   it("graduated mode on a yellow gig fails the fit for its tier, and the policy for its missing rule", async () => {
     const key = seedUndrafted("fit-2", { submitPolicy: { default: "graduated" } }, "yellow");
-    const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+    const check = parseJsonResult(await callTool("check_submit", { key, route: "draft" })) as Verdict;
     expect(check.policy).toEqual({ allowed: false, reasons: [`no auto-fire rule configured for (${BROWSER_SOURCE}, yellow)`] });
-    expect(check.fit).toEqual({ allowed: false, reasons: ['tier check failed: tier is "yellow", not "green"', "no draft exists for this gig"] });
+    expect(check.fit).toMatchObject({ allowed: false, reasons: ['tier check failed: tier is "yellow", not "green"', "no draft exists for this gig"] });
   });
 
   it("manual mode fails the policy whatever the fit", async () => {
@@ -196,13 +196,93 @@ describe("check_submit: policy and fit apart, and the saved dry run (#475)", () 
     const policy = parseJsonResult(await callTool("get_submit_policy")) as { policy: { dryRun?: boolean } };
     expect(policy.policy.dryRun).toBe(true);
     for (let i = 0; i < 2; i++) {
-      const check = parseJsonResult(await callTool("check_submit", { key })) as Verdict;
+      const check = parseJsonResult(await callTool("check_submit", { key, route: "draft" })) as Verdict;
       expect(check.dryRun).toBe(true);
       expect(check.allowed).toBe(false);
       expect(check.policy.reasons).toContain("dry run: the submit policy sends nothing");
     }
     // And on a URL gigradar has no gig for.
     expect(parseJsonResult(await callTool("check_submit", { url: "https://www.indeed.com/rc/clk?jk=dry475" }))).toMatchObject({ dryRun: true, allowed: false });
+  });
+});
+
+describe("check_submit routes, priority levels and named refusals (#540)", () => {
+  interface Refusal { rule: string; configKey: string | null; reason: string }
+  interface Verdict { allowed: boolean; route: string; refusals: Refusal[]; reasons: string[] }
+  const level = { id: "cto", label: "CTO", titleKeywords: ["fractional cto"], unbanded: "include" };
+
+  function seedUndrafted(externalId: string, config: Record<string, unknown>, tier: Gig["tier"] = "green"): string {
+    saveConfig(validConfigDoc({ sources: [{ id: BROWSER_SOURCE, enabled: true }], applyProfile: { email: "a@example.com" }, ...config }));
+    seeded[BROWSER_SOURCE] = [...(seeded[BROWSER_SOURCE] ?? []), { ...makeGig({ sourceId: BROWSER_SOURCE, externalId, title: "Fractional CTO" }), tier, matchBand: "in-band" }];
+    recordScan([{ sourceId: BROWSER_SOURCE, gigs: seeded[BROWSER_SOURCE] }]);
+    return `${BROWSER_SOURCE}:${externalId}`;
+  }
+  const check = async (args: Record<string, unknown>) => parseJsonResult(await callTool("check_submit", args)) as Verdict;
+
+  it("a browser check with no draft skips draft readiness, passes, and records its advisory verdict", async () => {
+    const key = seedUndrafted("route-1", { submitPolicy: { default: "auto" } });
+    const verdict = await check({ key });
+    expect(verdict).toMatchObject({ allowed: true, route: "browser", refusals: [] });
+    expect(verdict.reasons.join(" ")).not.toContain("draft");
+    expect(listAutoFireDecisions(key)).toMatchObject([{ fired: false, allowed: true }]);
+    // The same gig on the draft route is refused by the draft rule, which names no config key.
+    expect((await check({ key, route: "draft" })).refusals).toEqual([{ rule: "draft", configKey: null, reason: "no draft exists for this gig" }]);
+    expect(listAutoFireDecisions(key)).toHaveLength(2);
+  });
+
+  it("on-approval refuses a browser apply with no approved draft and names the mode key", async () => {
+    const key = seedUndrafted("route-2", { submitPolicy: { default: "on-approval" } });
+    const verdict = await check({ key, route: "browser" });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "approval", configKey: "submitPolicy.default" })]);
+  });
+
+  it("auto accepts a yellow gig placed in an eligible priority level, and refuses it when the level is not eligible", async () => {
+    const eligible = seedUndrafted("level-1", {
+      apply: { priorityLevels: [level] }, submitPolicy: { default: "auto", eligibleLevels: { auto: ["cto"] } },
+    }, "yellow");
+    expect(await check({ key: eligible })).toMatchObject({ allowed: true, refusals: [] });
+
+    const other = { id: "other", label: "Other", titleKeywords: ["staff engineer"] };
+    const ineligible = seedUndrafted("level-2", {
+      apply: { priorityLevels: [level, other] }, submitPolicy: { default: "auto", eligibleLevels: { auto: ["other"] } },
+    }, "yellow");
+    const refused = await check({ key: ineligible });
+    expect(refused.allowed).toBe(false);
+    expect(refused.refusals).toEqual([expect.objectContaining({ rule: "fit-tier", configKey: "submitPolicy.eligibleLevels.auto" })]);
+  });
+
+  it("with no levels configured a yellow gig under auto is refused by the tier rule as before", async () => {
+    const key = seedUndrafted("level-3", { submitPolicy: { default: "auto" } }, "yellow");
+    const verdict = await check({ key });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "fit-tier", configKey: "submitPolicy.autoTiers" })]);
+  });
+
+  it("the kill switch refuses a browser check and names autoFire.killSwitch", async () => {
+    const key = seedUndrafted("kill-1", { submitPolicy: { default: "auto" }, autoFire: { killSwitch: true, rules: [] } });
+    const verdict = await check({ key, route: "browser" });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.refusals).toEqual([{ rule: "kill-switch", configKey: "autoFire.killSwitch", reason: "kill switch enabled" }]);
+    expect(listAutoFireDecisions(key)).toMatchObject([{ allowed: false, reasons: ["kill switch enabled"] }]);
+  });
+
+  it("the daily cap refuses a browser check and names submitPolicy.dailyCap", async () => {
+    const config = { submitPolicy: { default: "auto", dailyCap: 1 } };
+    const first = seedUndrafted("cap-a", config);
+    const second = seedUndrafted("cap-b", config);
+    saveDraft(first, { coverText: COVER, answers: {} });
+    parseJsonResult(await callTool("mark_draft_submitted", { key: first }));
+    const verdict = await check({ key: second, route: "browser" });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "daily-cap", configKey: "submitPolicy.dailyCap" })]);
+  });
+
+  it("the dry run refuses a browser check that passes everything else and names submitPolicy.dryRun", async () => {
+    const key = seedUndrafted("dry-b", { submitPolicy: { default: "auto", dryRun: true } });
+    const verdict = await check({ key, route: "browser" });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "dry-run", configKey: "submitPolicy.dryRun" })]);
   });
 });
 

@@ -317,6 +317,10 @@ export const SubmitPolicySchema = z
     autoTiers: z.array(TierSchema).min(1).optional(),
     requireInBand: z.boolean().optional(),
     dryRun: z.boolean().optional(),
+    eligibleLevels: z
+      .object({ graduated: z.array(z.string().min(1)).optional(), auto: z.array(z.string().min(1)).optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 
@@ -706,6 +710,14 @@ export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
     }
     if (override.groupId && !config.groups.some((group) => group.id === override.groupId)) {
       ctx.addIssue({ code: "custom", path: ["submitPolicy", "overrides", index, "groupId"], message: "Select a configured group" });
+    }
+  }
+  const levelIds = new Set((config.apply?.priorityLevels ?? []).map((level) => level.id));
+  for (const mode of ["graduated", "auto"] as const) {
+    for (const [index, id] of (config.submitPolicy?.eligibleLevels?.[mode] ?? []).entries()) {
+      if (!levelIds.has(id)) {
+        ctx.addIssue({ code: "custom", path: ["submitPolicy", "eligibleLevels", mode, index], message: "Select a configured priority level" });
+      }
     }
   }
 });
