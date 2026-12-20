@@ -1,6 +1,7 @@
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
+import { listSlotCandidates } from "./company-slots.js";
 import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
 // platform waiting to be applied to. The only place that writes raw SQL
@@ -232,6 +233,9 @@ export interface ClaimApplyItemInput {
    * no application the cap has not counted.
    */
   needsCheckOnly?: boolean;
+  rankKey?: (gigKey: string, needsCheck: boolean, meta: Pick<StoredApplyQueueItem, "payTop" | "hasDraft" | "createdAt">) => readonly number[];
+  /** Caller policy for a cross-platform preview. */
+  skipReason?: (item: StoredApplyQueueItem, countedCheck: boolean) => string | null;
   /** Optional priority before the standard drain order, evaluated within the claim transaction. */
   priority?: (
     gigKey: string,
@@ -260,67 +264,88 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
   const now = iso(input.now);
   const leaseExpiresAt = new Date(Date.parse(now) + (input.leaseMs ?? DEFAULT_APPLY_LEASE_MS)).toISOString();
   return withTransaction(db, () => {
-    const params: string[] = [now, now];
-    let platformClause = "";
-    if (input.platform !== undefined) {
-      platformClause = " AND q.platform = ?";
-      params.push(input.platform);
+    const { items } = orderedCandidates(input, db, now, true);
+    const first = items[0];
+    return first ? claimApplyItem(db, first.item.id, input.lane, now, leaseExpiresAt) : null;
+  });
+}
+
+/** The same candidate snapshot as a claim, without deferrals, slot writes or leases. */
+export function peekOrderedApplyItems(input: ClaimApplyItemInput = {}, opts: DbOption = {}) {
+  return orderedCandidates(input, opts.db ?? getDb(), iso(input.now), false);
+}
+
+function compareKeys(a: readonly number[], b: readonly number[]) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return b[i]! - a[i]!;
+  }
+  return b.length - a.length;
+}
+
+function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: string, claiming: boolean) {
+  const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stuck_work'").get();
+  const lease = hasWork ? `WHEN EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=q.gig_key
+    AND w.state IN ('reopened','owner-cleared') AND w.lease_until > :now) THEN 'stuck work leased'` : "";
+  // Preserve SQL order for ties. Keep excluded rows for the preview's explanations.
+  const rows = db.prepare(`
+    SELECT q.*, g.company AS employer, g.priority_level,
+      CASE
+        WHEN EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform=q.platform AND h.until > :now) THEN 'platform hold'
+        WHEN q.not_before > :now THEN 'not before ' || q.not_before
+        WHEN EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key=q.gig_key AND r.state='running') THEN 'already running'
+        ${lease}
+      END AS reason,
+      q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id=q.id
+        AND (a.status='interrupted' OR a.outcome_unknown=1) AND a.finished_at > :since) AS counted
+    FROM apply_queue q LEFT JOIN (SELECT key,company,priority_level FROM gigs) g ON g.key=q.gig_key
+    WHERE q.state IN ('queued','deferred') AND (:platform IS NULL OR q.platform=:platform)
+    ORDER BY ${DRAIN_ORDER}`).all({
+      now, platform: input.platform ?? null, since: new Date(Date.parse(now) - DAY_MS).toISOString(),
+    }) as unknown as (ApplyQueueRow & {
+      employer: string | null; priority_level: string | null; reason: string | null; counted: number;
+    })[];
+  const skipped: { gigKey: string; reason: string }[] = [];
+  const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null;
+    countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
+  const plans = new Map<string, CompanySlotPlan>();
+  // listSlotCandidates scans all open gigs. Group once for the entire claim.
+  let grouped: ReturnType<typeof listSlotCandidates> | undefined;
+  const candidates = () => (grouped ??= listSlotCandidates({ db }));
+  const config = input.config ?? {};
+  const levels = config.apply?.priorityLevels ?? [];
+  for (const row of rows) {
+    const item = toStored(row);
+    const { gigKey, needsCheck } = item;
+    const countedCheck = row.counted === 1;
+    const levelId = levels.find(l => l.id === row.priority_level)?.id ?? null;
+    const reason = row.reason ?? (input.needsCheckOnly && !countedCheck ? "platform cap reached"
+      : levels.length && !levelId && config.apply?.unleveled === "hold" ? "unleveled: held by config"
+      : input.skipReason?.(item, countedCheck));
+    if (reason) {
+      skipped.push({ gigKey, reason });
+      continue;
     }
-    if (input.needsCheckOnly) {
-      // Only an item whose own unverified attempt is inside the cap's window: that attempt is what already used the slot.
-      platformClause +=
-        " AND q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = q.id" +
-        " AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?)";
-      params.push(new Date(Date.parse(now) - 86_400_000).toISOString());
+    const company = row.employer ?? item.company;
+    const cap = evaluateCompanyCap(company, config, { db, now, excludeGigKey: gigKey });
+    if (!cap.allowed) {
+      if (claiming) deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
+      skipped.push({ gigKey, reason: cap.reason! });
+      continue;
     }
-    const candidates = db
-      .prepare(
-        `SELECT q.id, q.gig_key, q.needs_check, q.pay_top, q.has_draft, q.created_at, COALESCE(g.company,q.company) AS company
-         FROM apply_queue q LEFT JOIN (SELECT key,company FROM gigs) g ON g.key=q.gig_key
-         WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
-           AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
-           AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
-         ORDER BY ${DRAIN_ORDER}`,
-      )
-      .all(...params) as {
-        id: number;
-        gig_key: string;
-        needs_check: number;
-        pay_top: number | null;
-        has_draft: number;
-        created_at: string;
-        company: string | null;
-      }[];
-    const priority = input.priority;
-    const ordered = priority
-      ? candidates
-          .map((row) => ({
-            row,
-            rank: priority(row.gig_key, row.needs_check === 1, {
-              payTop: row.pay_top,
-              hasDraft: row.has_draft === 1,
-              createdAt: row.created_at,
-            }),
-          }))
-          .sort((a, b) => b.rank - a.rank)
-          .map(({ row }) => row)
-      : candidates;
-    // Under the same write lock as the claim. A skipped employer consumes no attempt.
-    const plans = new Map<string, CompanySlotPlan>();
-    for (const row of ordered) {
-      const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
-      if (!cap.allowed) {
-        deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+    if (!needsCheck) {
+      const slot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
+      if (!slot.allowed) {
+        skipped.push({ gigKey, reason: slot.reason! });
         continue;
       }
-      // A waitlisted or held-back role waits for its employer's best-fit siblings (#434).
-      // A row that may already have been sent is handed out to be checked, whatever its slot.
-      if (row.needs_check === 1 || checkCompanySlot(row.gig_key, row.company, input.config ?? {}, { db, now, plans }).allowed) {
-        return claimApplyItem(db, row.id, input.lane, now, leaseExpiresAt);
-      }
     }
-    return null;
-  });
+    const meta = { payTop: item.payTop, hasDraft: item.hasDraft, createdAt: item.createdAt };
+    const rankKey = input.rankKey?.(gigKey, needsCheck, meta)
+      ?? (input.priority ? [input.priority(gigKey, needsCheck, meta)] : []);
+    items.push({ item, rankKey, levelId, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
+  }
+  items.sort((a, b) => compareKeys(a.rankKey, b.rankKey));
+  return { items, skipped };
 }
 
 function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, now: string, leaseExpiresAt: string): StoredApplyQueueItem {

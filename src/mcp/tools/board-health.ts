@@ -7,6 +7,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { getDailyReport } from "../../lib/status/daily-report.js";
 import { listStuckApplications } from "../../lib/apply/stuck.js";
 import { isValidTimeZone } from "../../lib/apply/zoned-time.js";
 import { peekRawConfig } from "../../lib/config/save.js";
@@ -40,6 +41,13 @@ export function boardHealthView(args: { day?: string } = {}, now: Date = new Dat
 }
 
 export function registerBoardHealthTools(server: McpServer): void {
+  server.registerTool("get_daily_report", {
+    title: "Read a daily report",
+    description: "What happened on one local day, including applications, stuck timelines, boards and replies. For what is due next use get_daily_brief.",
+    inputSchema: { day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
+    annotations: READ_ONLY,
+  }, args => runTool(() => getDailyReport(args.day)));
+
   server.registerTool(
     "get_board_health",
     {

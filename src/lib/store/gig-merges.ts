@@ -30,6 +30,7 @@ const TABLES = [
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",
   "apply_queue", "apply_attempts", "needs_answer_gigs", "consent_log",
   "person_applications", "company_applications", "interactions", "gig_aliases", "mail_moves", "scheduling_requests",
+  "unified_inbox_threads",
 ] as const;
 
 const SNAPSHOT_TABLES = [...TABLES, "apply_cover_letter_settings", "apply_browser_reports"] as const;

@@ -9,7 +9,7 @@
       "GIGRADAR_DISABLE_NOTIFICATIONS": "1"
     }
   },
-  "apps": ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health"],
+  "apps": ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"],
   "engagementTools": [
     "list_engagements",
     "get_engagement",

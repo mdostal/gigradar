@@ -124,6 +124,8 @@ way), and archives it (`status: "archived"`,
 `runNotifyOnGreenMatch()`.
 
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
+Scans and assessed imports store the level id in `gigs.priority_level` and its source, reasons and optional unleveled cause in `priority_reasons`. Saving the apply section recalculates non-archived rule assignments. A manual `set_priority_level` choice, including null, survives both operations. Only manual decisions store a timestamp inside the JSON so generated explanations remain digit-free.
+
 An apply priority level controls application order independently of a role’s tier, its pay band against the gate floor, and its shortlist rank bucket. For example, a “Top” level could select contract roles whose upper-mid posted rate clears a private hourly threshold. The first matching level wins. Unbanded roles require explicit inclusion, and unmatched roles default to drain-last.
 
 
@@ -2638,6 +2640,15 @@ Greenhouse, is PANT-1857).
 
 ## Apply queue, result log, needs-answer and consent stores
 
+With priority levels configured, claims compare `rankKey` descending by needs-check,
+above or unknown pay floor, level rank, then pacing score. Ties keep the SQL
+drain order. Without levels the existing optional numeric priority still applies.
+Claims skip active holds, future retries, leased stuck work, employer caps and
+slot holds before ranking. Exhausted platforms allow only eligible verification
+checks. Unleveled roles drain last within their floor band or wait under
+`apply.unleveled = "hold"`. `list_apply_batch` previews the same selection without
+leases, reservations or queue maintenance.
+
 Store tables plus two small modules in `src/lib/apply/` (PANT-1863,
 PANT-1868, PANT-1864, PANT-1865, and the store half of PANT-1838). They are
 the persistence under the apply loop: nothing here opens a browser or
@@ -3244,6 +3255,25 @@ the application's stage.
   `recordApplication()`, the apply loop, `attemptSubmit()`,
   `record_application` / `mark_draft_submitted` and imports. They are what
   `checkPriorApplication()` matches a later URL on.
+- **Where it was found and where it was sent** (PANT-3110,
+  `src/lib/accounts/application-tags.ts`). `channel` is free text and is
+  never changed; three more columns read it into fixed vocabularies.
+  `discovery_board` is a platform descriptor id or `unknown`.
+  `apply_platforms` is a JSON array of `platformForUrl()` ids, entry hop
+  first (`["talenthop","greenhouse"]`). `tags_provenance` says what they
+  were read from: `recorded` (written with the application),
+  `backfill-channel`, `backfill-url`, `backfill-source` or `unknown`.
+  `recordApplication()` (and `importApplications()`, `record_application`,
+  `import_applications`) stores the caller's `discoveryBoard` /
+  `applyPlatforms` first, and otherwise what the pure
+  `deriveApplicationTags(row, gig, {aliases})` reads: the channel
+  (`tracker:<id>`, `applied-<x>`, `a>b`, `a/b`, hosts, any case), then
+  the ATS or gig URL for the apply hop and the board or gig URL for the
+  board, then the gig's source. Nothing known gives `unknown` and `[]`;
+  the record is never refused for it. A retry fills the tags of a row
+  that has none and never overwrites them. `ensureColumn()` adds the
+  columns to an older database and leaves its rows NULL; filling those is
+  the backfill's job (PANT-3111).
 - **Retries keep evidence** (#501). Recording a gig that already has an
   application never replaces a known value: `confirmation`,
   `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
@@ -3919,6 +3949,68 @@ per-mailbox setting and off unless the owner turns it on.
   filed. No error shown or stored repeats a mail server's words or a
   credential.
 
+### Unified inbox (`src/lib/store/unified-inbox.ts`, PANT-3193)
+
+One queue for email and every portal's messages, project invites and
+status changes (epic PANT-3183). The dashboard's `/inbox`, the MCP tools
+and the Daily Brief read it; nothing in it sends.
+
+- **Platform inbox adapters** (`src/lib/inbox/platform-adapter.ts`). A
+  `PlatformInboxAdapter` is `{ platformId, fetchInbox(ctx) }`: given a
+  signed-in `page` or a `storageState` and an optional cursor, it returns
+  `{ threads, invites, nextCursor?, authState }`, where `authState` is
+  `ok`, `expired` or `challenge`. It is read-only by contract: it opens
+  and reads pages and never sends, clicks submit, accepts or declines an
+  invite, or edits a profile. `registerPlatformInboxAdapter()` refuses an
+  adapter that carries any method besides `fetchInbox`. Adapters come
+  built in or from the user layer.
+- **Types** (`src/lib/types.ts`): `UnifiedInboxThread`,
+  `UnifiedInboxMessage` and `PlatformInvite`. A thread carries its
+  source (`email` or a platform id), the account, the external thread id,
+  the sender, a category (direct message, project invite,
+  interview/scheduling, status update, board listing, FYI), an urgency,
+  unread, a deep link, and an optional gig key, application id and person
+  id. Its triage state (needs action, waiting, snoozed, done) is the
+  owner's and lives in the store.
+- **Tables.** `unified_inbox_threads` is keyed (source, account, external
+  thread id). `unified_inbox_messages` is keyed (source, account,
+  external thread id, external message id), so sweeping the same portal
+  again adds nothing. `platform_inbox_cursors` holds the cursor and the
+  last auth state per platform and account; a read whose session expired
+  or met a challenge keeps the previous cursor. An invite is stored as a
+  `project-invite` thread keyed `invite:<id>`.
+- **Triage across sweeps.** A new thread starts in `needs-action` when it
+  is actionable (message, invite, interview) and its last message is
+  inbound, and in `waiting` otherwise. A sweep never changes the owner's
+  triage, with one exception: a thread marked done goes back to the queue
+  when a message from the other side arrives that is newer than any seen
+  before. A snooze that has passed reads as `needs-action`.
+- **Email.** After every mail sweep `recordInboxMessages()` calls
+  `projectMailOutcomes()`, which reads what the sweep already decided in
+  `inbox_followups` (interviews, assessments, offers, rejections,
+  closures, confirmations, mail waiting on the owner) and writes one
+  `source: 'email'` thread per mail thread. It changes nothing the sweep
+  decided, and a failure there does not fail the sweep. Pitches, scams,
+  sent and unclassified mail are not projected.
+- **Notification dedupe** (`src/lib/inbox/platform-dedupe.ts`, pure). A
+  notification email is linked to the portal thread it announces
+  (`notification_of`) and shown inside that thread, not as a second item.
+  It is linked when one of its links (through click-tracking redirects)
+  points at the thread's page or carries the thread id on the platform's
+  domain. Without such a link, it is linked when its sender is on the
+  platform's domain, it arrived within 48 hours of a message in the
+  thread, and its subject names the thread's subject or sender. When two
+  threads fit, nothing is linked. Platform domains come from the
+  platform descriptor's `home`.
+- **Secrets.** No cookie, token or storageState value is written to these
+  tables or returned by the store. Only the listed fields are stored,
+  never an adapter's raw result. Deep links lose user info and
+  credential-bearing query parameters and fragments. Email links are kept
+  as origin + path only. Text that carries a JWT or a value from the
+  session the adapter read with is replaced by `[redacted]`, and a thread
+  id that carries such a value is refused. A cursor that looks like a
+  credential is not kept.
+
 ## Accounts registry (`src/lib/accounts/`, PANT-1941)
 
 The user-layer `accounts` section of `config.json` lists every board,
@@ -3942,6 +4034,38 @@ The section is optional; ids are unique.
   A site that is not built in calls `registerPlatform()` from the user
   layer; a source id no descriptor claims gets a bare descriptor named after
   it, so a custom source still gets an account without a core edit.
+  A descriptor may list `aliases` (names a channel uses for it:
+  `angellist`, `wwr`, `linkedin-easy-apply`) and `hosts` beyond its
+  `home`. `resolveBoardId(nameOrHost, aliases?)` matches, case-insensitively,
+  an id, then an alias or source id, then a host (subdomains included),
+  then `Config.platformAliases`: `{ "<board id>": { "aliases": [...],
+  "hosts": [...] } }`, where the owner names boards no descriptor claims.
+  Nothing matched is `undefined`; the core lists no private board.
+- **Fractional and executive portal catalogue** (PANT-3192): tier 1
+  (btg, catalant, operators, shiny, braintrust, gofractional, linkedin,
+  micro1, wellfound, contra, ateam) and tier 2 (solace, bluwave, chameleon,
+  cerius, ey-gignow, toptal, dialectica, begun, interimexecs) descriptors
+  carry `tier`, `inboxPages`, `openProjectPages` and `applicationPages`
+  where the platform has them, `signInMethods` (metadata only, the
+  `ACCOUNT_SIGN_IN_METHODS` vocabulary) and `ssoIdps`, the identity
+  providers it signs in with. A page is **verified** only when it is
+  `confirmed` and has a `checkedAt` date (`pageVerification()`); a sign-in
+  address is verified when `signInCheckedAt` is set. Each platform has one
+  origin allowlist in `PLATFORM_ORIGINS` (`src/lib/sources/origins.ts`,
+  beside `SOURCE_ORIGINS`), each origin with an optional `verifiedAt`.
+  `resolveAllowedOrigins()` reads it last (after `SOURCE_ORIGINS` and the
+  source's own `settings.allowedOrigins`), so a platform that is not a scan
+  source still resolves to its allowlist and no configured scope changes.
+  Identity-provider origins live in `SSO_IDP_ORIGINS`, keyed by IdP id
+  (`google`, `microsoft`, `linkedin`), never in a platform allowlist; an
+  IdP session is its own stored entry, injected beside a platform's
+  session and never merged into it. LinkedIn is the one IdP that is also a
+  platform (`SSO_IDP_PLATFORM`): its sign-in runs on www.linkedin.com, so
+  its IdP session is the linkedin platform's own. Tests fail if two
+  platforms' allowlists overlap or an IdP origin sits in another
+  platform's allowlist. Unverified addresses and origins are allowed;
+  `unverifiedEntries()` lists them and `list_accounts` reports them. Which
+  platforms the owner has accounts on stays in their `accounts` config.
 - **Health** (`health.ts`, pure) is derived, never stored: the session of
   each linked source (`inspectSession()`: readiness and expiry), the last
   run of each linked tracker (`latestTrackerRuns()`, stale after
@@ -3964,7 +4088,9 @@ The section is optional; ids are unique.
   by default (#557), since the whole registry with every platform
   descriptor runs past 100K characters: `list_accounts` returns one row per
   account (`summarizeAccounts()`: id, platform, sign-in method, overall
-  health) plus invalid entries and offers by platform; `{id}` returns that
+  health) plus invalid entries, offers by platform, and `unverified`, the
+  catalogue addresses and origins of the owner's accounts' platforms that
+  were not seen live; `{id}` returns that
   account's entry, health signals, program states and platform descriptor
   (`accountDetail()`); `{detail: true}` returns the whole view.
   `update_account` returns only the entry it wrote, or `{id, removed}`.

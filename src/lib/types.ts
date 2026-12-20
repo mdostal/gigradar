@@ -550,6 +550,13 @@ export interface MarketForensicsConfig {
 
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
+  /**
+   * More names and hosts for platforms, keyed by platform id (PANT-3110):
+   * how this owner's application channels spell a board the registry does
+   * not know by that name. Used when tagging an application's discovery
+   * board and apply platforms; an id the registry lacks is a board too.
+   */
+  platformAliases?: Record<string, { aliases?: string[]; hosts?: string[] }>;
   marketForensics?: MarketForensicsConfig;
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
@@ -1395,6 +1402,8 @@ export interface Gig {
    * treat both identically (no bucket UI/filter state), never a guess.
    */
   rankBucket?: RankBucketAssignment;
+  /** Computed after group verification, consumed by the store on upsert. */
+  priorityAssignment?: import("./matching/priority-level.js").PriorityAssignment;
   /** Every in-scope group's OWN `RankBucketAssignment` (`Record<groupId, RankBucketAssignment>`) — mirrors `matchedGroupBands`'s own per-group shape exactly. */
   matchedRankBuckets?: Record<string, RankBucketAssignment>;
   /**
@@ -1518,4 +1527,73 @@ export interface MatchResult {
    * `tier` above.
    */
   matchedProfiles: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Unified inbox (PANT-3193, #601): email and every portal's messages, project
+// invites and application status changes in one normalized shape and one
+// store (src/lib/store/unified-inbox.ts). Nothing here carries a cookie, a
+// token or a storageState value; the store keeps only these fields.
+
+/** Where a thread came from: the owner's mail, or a platform id (`PlatformDescriptor.id`). */
+export type UnifiedInboxSource = "email" | (string & {});
+
+export type UnifiedInboxCategory =
+  | "direct-message"
+  | "project-invite"
+  | "interview-scheduling"
+  | "status-update"
+  | "board-listing"
+  | "fyi";
+
+export type UnifiedInboxUrgency = "high" | "normal" | "low";
+
+/** The owner's triage state. `snoozed` returns to `needs-action` once `snoozedUntil` passes. */
+export type UnifiedInboxTriage = "needs-action" | "waiting" | "snoozed" | "done";
+
+export interface UnifiedInboxMessage {
+  /** The platform's (or the mailbox's) own id for the message; repeated sweeps are idempotent on it. */
+  externalMessageId: string;
+  sender: string;
+  /** ISO datetime the message was sent or received. */
+  sentAt: string;
+  direction: "inbound" | "outbound";
+  /** Short text as the page or the mail shows it; never a full body. */
+  excerpt?: string;
+  deepLink?: string;
+}
+
+export interface UnifiedInboxThread {
+  source: UnifiedInboxSource;
+  /** `AccountConfig.id` for a platform, the mailbox address for email. */
+  accountId: string;
+  externalThreadId: string;
+  /** Who the thread is with (the latest inbound sender, as the page shows it). */
+  sender: string;
+  subject?: string;
+  category: UnifiedInboxCategory;
+  urgency: UnifiedInboxUrgency;
+  unread: boolean;
+  /** Where the thread opens on the platform (or in the mail client). */
+  deepLink: string;
+  messages: UnifiedInboxMessage[];
+  gigKey?: string;
+  applicationId?: string;
+  personId?: string;
+}
+
+/** A project or job invite a platform shows outside its message threads. Stored as a `project-invite` thread. */
+export interface PlatformInvite {
+  externalInviteId: string;
+  title: string;
+  company?: string;
+  sender?: string;
+  /** ISO datetime the invite arrived. */
+  receivedAt: string;
+  /** ISO datetime to respond by, when the platform says. */
+  respondBy?: string;
+  deepLink: string;
+  unread?: boolean;
+  urgency?: UnifiedInboxUrgency;
+  gigKey?: string;
 }

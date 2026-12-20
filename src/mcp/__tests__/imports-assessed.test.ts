@@ -71,6 +71,7 @@ describe("new gigs from imports are assessed", () => {
     }]);
     const gig = getGig(row!.gigKey)!;
     expect(gig).toMatchObject({ tier: "red", assessment: "title-only" });
+    expect(gig).toMatchObject({ priorityLevel: null, priorityLevelSource: "rule", unleveledCause: "title-only", priorityReasons: ["title-only import: not enough to place"] });
     expect(unassessed(gig)).toBe(false);
     const gate = parseJsonResult(await callTool("explain_gate", { key: row!.gigKey })) as { rules: { id: string; outcome: string; blocking: boolean; reason: string }[] };
     expect(gate.rules).toContainEqual(expect.objectContaining({ id: "title-only", outcome: "info", blocking: false, reason: TITLE_ONLY_ASSESSMENT_REASON }));
