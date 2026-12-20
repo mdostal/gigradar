@@ -52,6 +52,10 @@ export interface PlatformMcpConfig {
 }
 
 export interface PlatformDescriptor {
+  /** Optional visible account control for a read-only session probe. */
+  signedInSelector?: string;
+  /** Existing scan adapters refresh the session after dwelling on their projects page. */
+  refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
   id: string;
   label: string;
@@ -112,6 +116,7 @@ const page = (label: string, url: string, confirmed: boolean, checkedAt?: string
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
+    signedInSelector: ".global-nav__me",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",
@@ -146,6 +151,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "wellfound",
+    refreshAdapter: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
@@ -178,6 +184,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "gofractional",
+    refreshAdapter: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
@@ -220,6 +227,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    refreshAdapter: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
