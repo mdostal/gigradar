@@ -170,6 +170,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Platform limits seen in the browser are recorded (PANT-3120, #520).**
+  `record_platform_limit` stores a limit a platform states (per day, week
+  or month) with the notice's exact text, and `report_browser_apply`
+  stores a hit when a `rate-limited` report carries `noticeText` (with
+  optional `limit`, `window`, `resetAt`). Out-of-bounds values, resets and
+  hits with no recent attempt are kept as `rejected` and raise a warning
+  issue; rows expire after 30 days or at their reset, and
+  `clear_platform_limit` clears one with a reason. `get_apply_overview`
+  shows the latest per platform under `limits`. Nothing enforces these
+  yet: the caps and the rate-limited hold are unchanged.
 - **Survey-tool application forms: Fillout, Typeform and Tally
   (PANT-3128).** Apply drivers that read each screen's questions
   (verbatim label, kind, required flag, options, custom choice widgets),
