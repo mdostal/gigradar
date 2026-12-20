@@ -7,6 +7,7 @@
 // epic... a warning, then the error symbol for different levels of issues").
 import crypto from "node:crypto";
 import { sendDesktopNotification } from "./desktop.js";
+import { sendIssueWebhook } from "./webhook.js";
 import { getDb } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 
@@ -71,7 +72,10 @@ function toStoredIssue(row: IssueRow): StoredIssue {
  * The desktop notification is best-effort (sendDesktopNotification() never
  * throws) and only fires for a genuinely new (post-dedupe) issue -- same
  * "no per-item spam" discipline runNotifyOnGreenMatch() already
- * established for green-tier matches.
+ * established for green-tier matches. An `error` issue also POSTs
+ * `{title, kind}` to the optional `notify.webhookUrl` (webhook.ts), even
+ * when desktop notifications are disabled; it never throws and is bounded
+ * by a 5-second timeout.
  */
 export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}): Promise<string> {
   const result = persistIssue(input, opts);
@@ -107,7 +111,13 @@ export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: st
   });
 
   if (!result.changes) return { id: existing()!.id, inserted: false };
-  const notification = sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  const desktop = sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  // PANT-3099: error issues also go to the optional webhook, whatever
+  // GIGRADAR_DISABLE_NOTIFICATIONS says. Body is the title and kind only.
+  const webhook = input.severity === "error"
+    ? sendIssueWebhook({ title: input.title, kind: typeof input.context?.kind === "string" ? input.context.kind : null }).catch(() => undefined)
+    : Promise.resolve();
+  const notification = Promise.all([desktop, webhook]).then(() => undefined);
 
   return { id, inserted: true, notification };
 }
