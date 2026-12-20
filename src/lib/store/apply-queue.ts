@@ -1,6 +1,7 @@
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
+import { listSlotCandidates } from "./company-slots.js";
 import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
 // platform waiting to be applied to. The only place that writes raw SQL
@@ -306,6 +307,9 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
   const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null;
     countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
   const plans = new Map<string, CompanySlotPlan>();
+  // listSlotCandidates scans all open gigs. Group once for the entire claim.
+  let grouped: ReturnType<typeof listSlotCandidates> | undefined;
+  const candidates = () => (grouped ??= listSlotCandidates({ db }));
   const config = input.config ?? {};
   const levels = config.apply?.priorityLevels ?? [];
   for (const row of rows) {
@@ -328,7 +332,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       continue;
     }
     if (!needsCheck) {
-      const slot = checkCompanySlot(gigKey, company, config, { db, now, plans, dryRun: !claiming });
+      const slot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
       if (!slot.allowed) {
         skipped.push({ gigKey, reason: slot.reason! });
         continue;

@@ -48,7 +48,7 @@ import {
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
 import type { Config } from "../types.js";
-import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
+import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextUtcDayResetIso,
@@ -345,6 +345,18 @@ function queueRanking(config: ApplyConfigSource, opts: RankingOptions): Pick<Cla
 export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
+  // Keep budget, queue and stuck evidence consistent across concurrent lanes.
+  if (db.isTransaction) return previewBatch(config, input, { db, now });
+  db.exec("BEGIN");
+  try {
+    return previewBatch(config, input, { db, now });
+  } finally {
+    db.exec("ROLLBACK");
+  }
+}
+
+function previewBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number },
+  { db, now }: { db: NonNullable<DbOption["db"]>; now: string }) {
   const snapshot = { db, now, readOnly: true };
   const queue = listApplyQueue({ platform: input.platform }, { db });
   const platforms = new Set(input.platform ? [input.platform] : queue.map(q => q.platform));
@@ -371,6 +383,7 @@ export function listApplyBatch(config: ApplyConfigSource, input: { platform?: st
   const taken = new Map<string, number>();
   const employers = new Map<string, number>();
   const selected = new Set<string>();
+  const selectedRoles: StoredApplyQueueItem[] = [];
   const items = [];
   for (const { item, levelId, rankKey, countedCheck, companyKey, remaining } of candidates) {
     const { gigKey, platform, role: title, company, url } = item;
@@ -379,7 +392,8 @@ export function listApplyBatch(config: ApplyConfigSource, input: { platform?: st
     const left = byPlatform.get(platform)!.remaining;
     const reason = left !== null && used >= left && !countedCheck ? "platform cap reached"
       : remaining !== null && slots >= remaining ? "company cap reached"
-      : selected.has(gigKey) || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
+      : selected.has(gigKey) || selectedRoles.some(other => sameCompanyRole(item, other))
+        || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
         ? "duplicate application" : null;
     if (reason) {
       skipped.push({ gigKey, reason });
@@ -388,6 +402,7 @@ export function listApplyBatch(config: ApplyConfigSource, input: { platform?: st
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
     items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey });
     selected.add(gigKey);
+    selectedRoles.push(item);
     taken.set(platform, used + 1);
     employers.set(companyKey, slots + 1);
     if (items.length >= (input.limit ?? 20)) break;

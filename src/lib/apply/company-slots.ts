@@ -92,9 +92,9 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000;
  * Pay goes through effectiveAnnualPostedPay(), so a comp figure flagged as
  * an unverified anomaly (#432) counts as unknown, not as the top.
  */
-function scoreRoles(rows: SlotCandidateRow[], opts: DbOption) {
+function scoreRoles(rows: SlotCandidateRow[], opts: DbOption & { readOnly?: boolean }) {
   const pays = new Map(rows.map((row) => {
-    const gig = getGig(row.key, { ...opts, readOnly: true });
+    const gig = getGig(row.key, opts);
     return [row.key, gig ? effectiveAnnualPostedPay(gig) : null] as const;
   }));
   const topPay = Math.max(0, ...[...pays.values()].map((pay) => pay ?? 0));
@@ -123,7 +123,7 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   const { now } = opts;
   const settings = companySlotSettings(config);
   const budget = budgetFor(companyKey, config, { ...opts, db });
-  const scored = scoreRoles(rows, { db });
+  const scored = scoreRoles(rows, { db, readOnly: opts.dryRun });
   const previous = new Map(listCompanyRoleLocks(companyKey, { db }).map((lock) => [lock.gigKey, lock]));
   const inFlight = listInFlightSlotKeys(companyKey, { db });
   if (!budget) {
@@ -249,14 +249,17 @@ export interface CompanySlotGate {
  * spends nothing; claiming and firing do).
  */
 export function checkCompanySlot(gigKey: string, company: string | null | undefined, config: ConfigSource,
-  opts: Options & { plans?: Map<string, CompanySlotPlan>; dryRun?: boolean; allowHoldback?: boolean } = {}): CompanySlotGate {
+  opts: Options & { plans?: Map<string, CompanySlotPlan>; candidates?: () => Map<string, SlotCandidateRow[]>; dryRun?: boolean; allowHoldback?: boolean } = {}): CompanySlotGate {
   const companyKey = canonicalCompanyKey(company);
   const open = { allowed: true, companyKey, slotState: null, holdbackUntil: null, reason: null };
   if (!companyKey || !companySlotSettings(config).enabled) return open;
   const now = new Date(opts.now ?? Date.now()).toISOString();
   let slotPlan = opts.plans?.get(companyKey);
   if (!slotPlan) {
-    slotPlan = planCompanySlots(companyKey, config, { db: opts.db, now, dryRun: opts.dryRun });
+    const options = { db: opts.db, now, dryRun: opts.dryRun };
+    slotPlan = opts.candidates
+      ? plan(companyKey, opts.candidates().get(companyKey) ?? [], config, options)
+      : planCompanySlots(companyKey, config, options);
     opts.plans?.set(companyKey, slotPlan);
   }
   if (!slotPlan.budgeted) return open;
