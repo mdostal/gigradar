@@ -260,7 +260,7 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
   const now = iso(input.now);
   const leaseExpiresAt = new Date(Date.parse(now) + (input.leaseMs ?? DEFAULT_APPLY_LEASE_MS)).toISOString();
   return withTransaction(db, () => {
-    const params: string[] = [now, now];
+    const params: string[] = [now, now, now];
     let platformClause = "";
     if (input.platform !== undefined) {
       platformClause = " AND q.platform = ?";
@@ -279,6 +279,7 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
          FROM apply_queue q LEFT JOIN (SELECT key,company FROM gigs) g ON g.key=q.gig_key
          WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
            AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
+           AND NOT EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key = q.gig_key AND w.lease_until > ?)
            AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
          ORDER BY ${DRAIN_ORDER}`,
       )

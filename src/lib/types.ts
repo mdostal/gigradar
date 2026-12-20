@@ -1124,6 +1124,9 @@ export interface ApplyConfig {
   unleveled?: "drain-last" | "hold";
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
+  stuckLeaseMinutes?: number;
+  stuckAutoAbandonDays?: number;
+  stuckAbandonReasons?: string[];
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
   /** Best-fit role locking at capped employers (#434). */

@@ -864,6 +864,25 @@ CREATE TABLE IF NOT EXISTS resume_overrides (
 -- claim_seq, duplicate_of, needs_check) are also added to an existing
 -- database by ensureApplyQueueColumns() in db.ts: add any new column in
 -- both places, and never index one here (this script runs before that).
+CREATE TABLE IF NOT EXISTS stuck_work (
+  id INTEGER PRIMARY KEY,
+  gig_key TEXT NOT NULL,
+  episode_started_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('stuck','reopened','owner-cleared','refused','submitted','abandoned')),
+  holder TEXT,
+  lease_until TEXT,
+  blocker_json TEXT NOT NULL,
+  tab_url TEXT,
+  tab_url_checked_at TEXT,
+  refusal_code TEXT,
+  reason TEXT,
+  actor TEXT NOT NULL,
+  resolved_by TEXT,
+  history_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(gig_key, episode_started_at)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS apply_queue (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
   gig_key          TEXT NOT NULL,
