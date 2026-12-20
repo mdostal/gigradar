@@ -7,9 +7,7 @@ import type { ApplyConfig } from "../types.js";
 
 type Clock = string | Date | number;
 type Settings = { apply?: ApplyConfig };
-type Options = DbOption & {
-  workStateFor?: (gigKey: string, episodeStartedAt: string) => "open" | "abandoned" | null | undefined;
-};
+type Options = DbOption;
 
 export interface StuckItem {
   gigKey: string;
@@ -130,7 +128,7 @@ function episodes(now: Clock, opts: DbOption, gigKey?: string) {
       const recent = current.get(saved.gigKey);
       current.set(saved.gigKey, recent && recent.since > saved.since && recent.reason !== "timeout"
         ? { ...recent, episodeStartedAt: saved.episodeStartedAt } : saved);
-    } catch { malformed = true; }
+    } catch { malformed = true; current.delete(String(row.gig_key)); }
   }
   return { current, ignored, malformed };
 }
@@ -145,9 +143,7 @@ function detect(now: Clock, cfg: Settings, opts: Options) {
   const items = [...current.values()].filter(item => {
     if (workFor(item, opts.db)) return true;
     if (ignored.has(item.gigKey)) return false;
-    const state = opts.workStateFor?.(item.gigKey, item.episodeStartedAt);
-    if (state === "abandoned") return false;
-    return item.reason !== "timeout" || (state !== "open" && Date.parse(item.since) <= threshold);
+    return item.reason !== "timeout" || Date.parse(item.since) <= threshold;
   });
   return { items, malformed };
 }

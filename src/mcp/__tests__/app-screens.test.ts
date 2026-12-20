@@ -11,6 +11,8 @@ import { APP_URIS } from "../apps/register.js";
 
 /** A stand-in for the ext-apps App: no host, every tool call stays pending. */
 class FakeApp {
+  messages: unknown[] = [];
+  async sendMessage(message: unknown) { this.messages.push(message); }
   ontoolresult: ((result: unknown) => void) | null = null;
   /** Every tool call the view made, in order. */
   calls: { name: string; arguments: Record<string, unknown> }[] = [];
@@ -484,6 +486,20 @@ describe("Today stuck band", () => {
     expect(rows(m.root())).toHaveLength(4);
     expect(m.root().querySelector("[data-action='stuck-all']")).toBeNull();
     expect(m.app.calls).toEqual([]);
+  });
+
+  it("asks with IDs only, then refreshes without taking a lease", async () => {
+    const m = render("now-today", withStuck([stuckItem(1, { episodeId: NOON, blockerReason: "captcha", applyPlatform: "ats-a" })]));
+    const click = (id: string) => (m.root().querySelector('[data-action="' + id + '"]') as unknown as HTMLButtonElement).click();
+    click("work-together");
+    await flush();
+    expect(m.app.calls).toEqual([]);
+    expect(m.app.messages).toEqual([{ role: "user", content: [{ type: "text", text:
+      `Work on stuck application board-a:1 episode ${NOON} (captcha on ats-a) with me.` }] }]);
+    expect(rows(m.root())[0]?.getAttribute("data-state")).toBe("asked");
+    click("check-status");
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_today", arguments: {} }]);
   });
 
   it("each row has one button, Open gig, and no third-party text", () => {

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/index.js";
 import { listIssues, raiseIssue } from "../../notify/issues.js";
 import { reportBrowserApply } from "../browser-report.js";
-import { currentIssues, listStuckApplications, sweepStuck } from "../stuck.js";
+import { changeWork, currentIssues, listStuckApplications, sweepStuck } from "../stuck.js";
 
 vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn() }));
 const start = "2026-01-01T00:00:00.000Z";
@@ -46,9 +46,12 @@ it("pauses only timeout evidence while owner work is open and respects config", 
   report("started");
   attempt("d", "running");
   expect(listStuckApplications(now, { apply: { stuckAfterMinutes: 21 } })).toEqual([]);
-  expect(sweepStuck(now, { workStateFor: () => "open" }).raised).toBe(0);
+  expect(sweepStuck(now).raised).toBe(2);
+  for (const key of ["a", "d"]) changeWork(key, start, { via: "resume", state: "reopened", holder: "lane" }, {}, now);
+  expect(sweepStuck(now).raised).toBe(0);
   report("blocked", now);
-  expect(sweepStuck(now, { workStateFor: () => "open" }).raised).toBe(1);
+  expect(sweepStuck(now).raised).toBe(0);
+  expect(listStuckApplications(now).find(item => item.gigKey === "a")?.reason).toBe("captcha");
 });
 
 it("raises inside reporting, ranks first, dedupes and starts a fresh episode after submission", async () => {
@@ -81,7 +84,8 @@ it.each(["filled", "ignored", "abandoned"])("resolves on %s", end => {
     expect(sweepStuck(now).resolved).toBe(0);
     getDb().exec("UPDATE gigs SET outcome_note='Wrong role'");
   }
-  expect(sweepStuck(now, { workStateFor: () => end === "abandoned" ? "abandoned" : null }).resolved).toBe(1);
+  if (end === "abandoned") changeWork("a", start, { via: "set", state: "abandoned", reason: "Not a fit" }, {}, now);
+  expect(sweepStuck(now).resolved).toBe(end === "abandoned" ? 0 : 1);
   expect(listIssues({ open: true })).toEqual([]);
 });
 
