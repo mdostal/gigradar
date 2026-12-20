@@ -1,3 +1,4 @@
+import { platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
 // PANT-3092: renders the inlined MCP Apps view code under happy-dom and pins
 // the DOM of the four working screens with snapshots. The snapshots were taken
 // from the single-file app.js before it was split into ui/screens/*.js; the
@@ -290,6 +291,36 @@ const BOARDS = {
   warnings: [],
 };
 const BOARDS_EMPTY = { generatedAt: NOON, day: "2026-11-03", timeZone: "UTC", stuckCount: 0, stuck: [], closedToday: [], lights: { worked: 0, partial: 0, "not-worked": 0, "not-yet": 0, "no-data": 0 }, boards: [], warnings: [] };
+const unknown = { value: null, known: false };
+const reportChart = platformLevelChartModel({
+  rows: [{ submittedAt: BOARDS.day, dateKnown: true, dimensions: { platform: ["Example"] } }],
+  groupBy: "applied-on", range: { from: BOARDS.day, to: BOARDS.day },
+});
+const REPORT = {
+  day: BOARDS.day, timezone: "UTC", state: "in-progress", asOf: NOON, addedAfterClose: [],
+  summary: { applied: { value: 1, known: true }, replies: unknown, interviews: unknown, stuck: { known: true, value: BOARDS.stuckCount } },
+  applied: reportChart, target: { daily: unknown }, limits: { configured: [], active: [] },
+  boards: BOARDS, stuck: { rows: [] }, employerHolds: { rows: [] }, outcomes: { partial: true, rows: [] },
+};
+
+it("shows unknowns as words with dashes, disables Next today and reads a calendar day back", async () => {
+  const m = render("daily-report", REPORT);
+  expect(m.root().querySelectorAll(".tile-n")[2]?.textContent).toBe("— unknown");
+  const buttons = m.root().querySelectorAll<HTMLButtonElement>(".report-step button");
+  expect(buttons[1]?.disabled).toBe(true);
+  buttons[0]!.click();
+  await Promise.resolve();
+  expect(m.app.calls).toEqual([{ name: "get_daily_report", arguments: { day: "2026-11-02" } }]);
+});
+
+it("every shared metric matches Boards when all seven days' activity falls today", () => {
+  function metrics(root: HTMLElement) {
+    return [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  }
+  const expected = metrics(render("boards", { ...BOARDS, chart: reportChart }).root());
+  expect(expected.length).toBeGreaterThan(5);
+  expect(metrics(render("daily-report", REPORT).root())).toEqual(expected);
+});
 
 /** One fixture per APP_URIS key: the render-coverage test renders each. */
 const FIXTURES: Record<AppName, unknown> = {
@@ -300,6 +331,7 @@ const FIXTURES: Record<AppName, unknown> = {
   "now-today": TODAY,
   engagements: ENGAGEMENTS,
   boards: BOARDS,
+  "daily-report": REPORT,
 };
 
 describe("MCP App screens (DOM snapshots)", () => {
@@ -349,7 +381,7 @@ describe("MCP App screens (DOM snapshots)", () => {
 
   it("every registered app renders its fixture with no throw and no banner error", () => {
     const keys = Object.keys(APP_URIS) as AppName[];
-    expect(keys).toHaveLength(7);
+    expect(keys).toHaveLength(8);
     for (const key of keys) {
       const root = render(key, FIXTURES[key]).root();
       expect(root.querySelector(".banner-error"), key).toBeNull();
@@ -600,6 +632,27 @@ describe("Today stuck band", () => {
 
 // PANT-3107: the Boards app (open_board_health).
 describe("Boards", () => {
+  it("renders the platform model with matching SVG counts and accessible table cells", () => {
+    const day = "2026-03-09";
+    const chart = platformLevelChartModel({
+      groupBy: "applied-on", range: { from: day, to: day },
+      rows: [["Lever", "Indeed"], ["Lever"], []].map(platform => ({
+        submittedAt: day, dateKnown: true, dimensions: { platform },
+      })),
+    });
+    const root = render("boards", { ...BOARDS, chart }).root();
+    const image = root.querySelector('.pc-chart[role="img"]')!;
+    expect(image.getAttribute("aria-label")).toBe("Applications by platform, last 7 days: Lever 2, Indeed 1, Unknown 1.");
+    const bars = [...image.querySelectorAll(".pc-row")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("svg rect.pc-plain")?.getAttribute("data-count")]);
+    expect(bars).toEqual([["lever", "2"], ["indeed", "1"], ["unknown", "1"]]);
+    expect([...root.querySelectorAll("table.sr-only.pc-table tbody tr")].map(r =>
+      [r.getAttribute("data-row"), r.querySelector("td")?.textContent])).toEqual(bars);
+    expect(root.querySelector('[data-metric="applied-total"]')?.textContent).toBe("3");
+    expect(root.querySelector(".pc-foot")?.textContent).toBe(chart.multiTagNote);
+    expect(root.textContent).toContain("Set priority levels to break this down.");
+  });
+
   function flush(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, 0));
   }

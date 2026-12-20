@@ -59,7 +59,13 @@ it("imports both saved category pages through MCP with the same evaluated gigs a
     expect(stored).toMatchObject({
       title: gig.title, url: gig.url, company: gig.company,
       tier: gig.tier, matchedGroupIds: gig.matchedGroupIds,
+      matchBand: gig.matchBand, matchScore: gig.matchScore, assessment: gig.assessment,
     });
+  }
+  // PANT-3103: the snapshot stores real tiers, never an unassessed yellow-0 gig.
+  for (const gig of imported) {
+    expect(gig.assessment).toMatch(/^(full|title-only)$/);
+    expect(gig.matchBand).toEqual(expect.any(String));
   }
 });
 

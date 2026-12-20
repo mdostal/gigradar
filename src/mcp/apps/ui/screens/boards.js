@@ -2,7 +2,7 @@
 // Renders the open_board_health payload, in order: the red stuck band, the
 // three oldest stuck applications as full cards, "+N more" that expands the
 // rest in place, Closed today (one-line terminal cards), then one light per
-// board with its fix.
+// board with its fix and the seven-day platform chart.
 // Boards owns the full stuck cards; Today keeps the compact band and links
 // here through "All N on Boards". Both share stuckAction() from today.js.
 // Every glyph, status word, count and color comes from STATUS and the shared
@@ -47,7 +47,8 @@ function renderBoards() {
     h("section", { class: "section", "aria-label": "Board lights" },
       h("h2", null, "Board lights"),
       lightsTable({ boards: (v.boards || []).map(boardsLightModel) }, { mode: "live", onAction: boardsFixAction, busy: !!state.busy }),
-      (v.warnings || []).length ? h("ul", { class: "muted small" }, v.warnings.map(function (w) { return h("li", null, w); })) : null));
+      (v.warnings || []).length ? h("ul", { class: "muted small" }, v.warnings.map(function (w) { return h("li", null, w); })) : null),
+    v.chart ? platformLevelChart(v.chart, { label: "Applications by platform, last 7 days" }) : null);
 }
 
 /** The red band, the oldest cards in full, then "+N more" that shows the rest in place. Null with nothing stuck. */
@@ -57,7 +58,7 @@ function boardsStuck(items, count) {
   var shown = all ? items : items.slice(0, BOARDS_STUCK_CARDS);
   var rest = items.length - shown.length;
   return h("section", { class: "section stuck-band", "aria-label": "Stuck applications" },
-    h("h2", { class: "stuck-band-head" }, fmtCount(count) + (count === 1 ? " application stuck." : " applications stuck.") + " Each one needs you."),
+    h("h2", { class: "stuck-band-head" }, h("span", { "data-metric": "stuck-open" }, fmtCount(count)), (count === 1 ? " application stuck." : " applications stuck.") + " Each one needs you."),
     h("div", { class: "boards-stuck" }, shown.map(function (item) { return stuckCard(item, boardsCardOpts(item)); })),
     rest > 0
       ? h("button", {
@@ -97,9 +98,11 @@ function boardsLightModel(b) {
     label: b.label,
     light: b.light,
     cause: b.cause,
-    crawl: fmtCount(b.crawled),
-    applied: { n: b.applied, known: b.applied != null },
-    openFit: { n: b.openCoverage, known: b.openCoverage != null },
+    crawl: b.light === "no-data" ? "— unknown" : fmtCount(b.crawled),
+    crawled: b.light === "no-data" ? null : b.evidence != null,
+    fullyWorked: b.light === "no-data" ? null : b.fullyWorked,
+    applied: { n: b.applied, known: b.light !== "no-data" && b.applied != null },
+    openFit: { n: b.openCoverage, known: b.light !== "no-data" && b.openCoverage != null },
     fix: b.fix ? BOARDS_FIX[b.fix] || null : null,
   };
 }

@@ -27,7 +27,7 @@ import {
 } from "./health.js";
 import { missingAccountOffers, type AccountOffer } from "./offers.js";
 import { WORKDAY_PLATFORM } from "./ats.js";
-import { getPlatform, listPlatforms, type PlatformDescriptor } from "./platforms.js";
+import { getPlatform, listPlatforms, unverifiedEntries, type PlatformDescriptor, type UnverifiedCatalogueEntry } from "./platforms.js";
 
 export interface AccountsView {
   /** The raw account entries, exactly as stored. */
@@ -141,6 +141,11 @@ export interface AccountsSummary {
   invalid: { index: number; error: string }[];
   /** Platforms a source or tracker reads but no account covers, without the suggested entries. */
   offers: { platform: string; label: string }[];
+  /**
+   * PANT-3192: catalogue addresses and origins not seen live, for the
+   * platforms the owner has accounts on. They are allowed; this says which.
+   */
+  unverified: UnverifiedCatalogueEntry[];
 }
 
 /**
@@ -159,6 +164,10 @@ export function summarizeAccounts(view: AccountsView): AccountsSummary {
     })),
     invalid: view.invalid,
     offers: view.offers.map((o) => ({ platform: o.platform, label: o.label })),
+    unverified: [...new Set(view.accounts.map((a) => a.platform))].flatMap((id) => {
+      const p = view.platforms.find((d) => d.id === id) ?? getPlatform(id);
+      return p ? unverifiedEntries(p) : [];
+    }),
   };
 }
 

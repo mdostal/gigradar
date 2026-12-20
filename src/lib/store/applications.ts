@@ -1,5 +1,7 @@
 import { recordStuckSubmission } from "../apply/stuck.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
+import { deriveApplicationTags, type TagsProvenance } from "../accounts/application-tags.js";
+import type { PlatformAliases } from "../accounts/platforms.js";
 import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
 import { sourceForUrls, type SourceHosts } from "../sources/source-for-url.js";
@@ -9,9 +11,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
+import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
-import { ensureGig, getGig, gigKey, setOutcome, setStatus, type DbOption } from "./gigs.js";
+import { ensureGig, getGig, gigKey, setOutcome, setStatus, type AssessOption, type DbOption } from "./gigs.js";
 import {
   gigStatusForStage,
   isApplicationStage,
@@ -55,6 +58,39 @@ export interface ApplicationDetails {
    * that resume passed the grounding gate and was generated for this gig.
    */
   tailoredResumeId?: number | null;
+  /**
+   * The board it was found on (PANT-3110), a platform id. Stored as given;
+   * derived from the channel, URLs and gig source when omitted.
+   */
+  discoveryBoard?: string | null;
+  /** Where it was sent, platformForUrl() ids, entry hop first. Stored as given; derived when omitted. */
+  applyPlatforms?: readonly string[] | null;
+}
+
+/** The tag columns a record call writes: explicit values first, then derived ones; always `recorded`. */
+function recordedTags(
+  details: ApplicationDetails,
+  gig: { url: string; sourceId: string },
+  urls: { atsUrl: string | null; boardUrl: string | null },
+  aliases?: PlatformAliases,
+): { discovery_board: string; apply_platforms: string; tags_provenance: TagsProvenance } {
+  const derived = deriveApplicationTags({ channel: details.channel, ...urls }, gig, { aliases });
+  const given = (details.applyPlatforms ?? []).map((p) => p.trim()).filter(Boolean);
+  return {
+    discovery_board: details.discoveryBoard?.trim() || derived.discoveryBoard,
+    apply_platforms: JSON.stringify(given.length ? given : derived.applyPlatforms),
+    tags_provenance: "recorded",
+  };
+}
+
+function readApplyPlatforms(value: string | null): string[] | null {
+  if (value === null) return null;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === "string") : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -100,6 +136,9 @@ interface ApplicationRow {
   ats_url: string | null;
   board_url: string | null;
   tailored_resume_id: number | null;
+  discovery_board: string | null;
+  apply_platforms: string | null;
+  tags_provenance: string | null;
   title: string;
   company: string | null;
   url: string;
@@ -184,6 +223,9 @@ function toApplication(row: ApplicationRow) {
     atsUrl: row.ats_url,
     boardUrl: row.board_url,
     tailoredResumeId: row.tailored_resume_id ?? null,
+    discoveryBoard: row.discovery_board ?? null,
+    applyPlatforms: readApplyPlatforms(row.apply_platforms ?? null),
+    tagsProvenance: (row.tags_provenance ?? null) as TagsProvenance | null,
     title: row.title,
     company: row.company,
     url: row.url,
@@ -249,6 +291,8 @@ export function recordApplication(
     /** Where this application was learned, for its first history row. Defaults to `manual`. */
     learnedFrom?: StageSource;
     evidence?: string | null;
+    /** `Config.platformAliases`, for deriving the tags. */
+    platformAliases?: PlatformAliases;
     /**
      * The owner's zone (`profile.timezone`), the day a date-only `submittedAt`
      * is read in (UTC when absent). A date-only row is refined by an instant
@@ -263,6 +307,16 @@ export function recordApplication(
   const submittedAt = submitted.at;
 
   return withTransaction(db, () => {
+    const application = writeApplication();
+    // PANT-3180: a recorded submission closes the gig's queue rows on every platform.
+    closeApplyItemsForRecordedSubmission(details.gigKey, {
+      submittedAt: application.submittedAt,
+      evidence: opts.evidence ?? details.confirmation ?? `recorded application (${application.channel})`,
+    }, { db });
+    return application;
+  });
+
+  function writeApplication() {
     const gig = getGig(details.gigKey, { db });
     if (!gig) throw new Error(`No gig with key "${details.gigKey}"`);
 
@@ -290,7 +344,7 @@ export function recordApplication(
     const coverLetterUsed = details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null;
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
       // A retry never rewrites the evidence, but it may supply any of it nobody knew.
-      const fill = {
+      const evidence = {
         confirmation: existing.confirmation ?? details.confirmation,
         resume_used: existing.resume_used ?? resumeUsed,
         answers_used: existing.answers_used ?? answersUsed,
@@ -299,6 +353,15 @@ export function recordApplication(
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
         tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
+      };
+      const tags = existing.tags_provenance === null
+        ? recordedTags({ ...details, channel: existing.channel }, gig, { atsUrl: evidence.ats_url, boardUrl: evidence.board_url }, opts.platformAliases)
+        : undefined;
+      const fill = {
+        ...evidence,
+        discovery_board: tags?.discovery_board ?? existing.discovery_board,
+        apply_platforms: tags?.apply_platforms ?? existing.apply_platforms,
+        tags_provenance: tags?.tags_provenance ?? existing.tags_provenance,
       };
       const columns = Object.keys(fill) as (keyof typeof fill)[];
       if (columns.every((column) => fill[column] === existing![column])) return toApplication(existing);
@@ -318,10 +381,14 @@ export function recordApplication(
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
     recordStuckSubmission(details.gigKey, effectiveDate, details.channel, details.holder, db);
+    const tags = recordedTags(details, gig, {
+      atsUrl: urls.atsUrl ?? existing?.ats_url ?? null,
+      boardUrl: urls.boardUrl ?? existing?.board_url ?? null,
+    }, opts.platformAliases);
     const precision = !existing && !draft?.submitted_at && details.dateKnown !== false ? submitted.precision : "instant";
     // Over a row of unknown channel the sender's evidence is taken, and what it does not say is kept.
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision, discovery_board, apply_platforms, tags_provenance)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel,
         resume_used = coalesce(excluded.resume_used, applications.resume_used),
         answers_used = coalesce(excluded.answers_used, applications.answers_used),
@@ -331,7 +398,9 @@ export function recordApplication(
         sent_from = coalesce(excluded.sent_from, applications.sent_from),
         ats_url = coalesce(excluded.ats_url, applications.ats_url),
         board_url = coalesce(excluded.board_url, applications.board_url),
-        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id)`).run(
+        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id),
+        discovery_board = excluded.discovery_board, apply_platforms = excluded.apply_platforms,
+        tags_provenance = excluded.tags_provenance`).run(
         details.gigKey,
         details.channel,
         resumeUsed,
@@ -346,6 +415,9 @@ export function recordApplication(
         urls.boardUrl,
         tailoredResumeId,
         precision,
+        tags.discovery_board,
+        tags.apply_platforms,
+        tags.tags_provenance,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -360,7 +432,7 @@ export function recordApplication(
       setStatus(details.gigKey, "applied", { db });
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
-  });
+  }
 }
 
 /**
@@ -536,6 +608,8 @@ export interface ImportedApplication {
   url: string;
   title: string;
   company?: string;
+  /** The listing's description, when the history has it: a new gig is judged on it (PANT-3103), else on the title alone. */
+  description?: string;
   /** With `externalId`, names the stored gig directly. Otherwise the gig is found by URL, or created under `import`. */
   sourceId?: string;
   externalId?: string;
@@ -566,6 +640,10 @@ export interface ImportedApplication {
   stage?: ApplicationStage;
   /** When it reached that stage, when known. */
   stageAt?: string;
+  /** The board it was found on, a platform id. Derived when omitted. */
+  discoveryBoard?: string | null;
+  /** Where it was sent, platformForUrl() ids, entry hop first. Derived when omitted. */
+  applyPlatforms?: readonly string[] | null;
 }
 
 export interface ImportedApplicationResult {
@@ -587,7 +665,7 @@ export interface ImportedApplicationResult {
  */
 export function importApplications(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+  opts: DbOption & AssessOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
 ): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
@@ -598,7 +676,7 @@ export function importApplications(
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
       const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
-      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db });
+      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db, assess: opts.assess });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
       const application = recordApplication({
@@ -614,7 +692,9 @@ export function importApplications(
         sentFrom: row.sentFrom ?? null,
         atsUrl: urls.atsUrl,
         boardUrl: urls.boardUrl,
-      }, { db, learnedFrom: "import", evidence: row.url, timeZone: opts.timeZone });
+        discoveryBoard: row.discoveryBoard,
+        applyPlatforms: row.applyPlatforms,
+      }, { db, learnedFrom: "import", evidence: row.url, timeZone: opts.timeZone, platformAliases: opts.platformAliases });
       let stage = application.stage;
       if (recorded && row.stage && row.stage !== "applied") {
         stage = setApplicationStage(key, row.stage, { source: "import", at: row.stageAt, evidence: row.url }, { db }).to;
@@ -676,7 +756,7 @@ export interface LedgerReconcileResult {
  */
 export function reconcileApplicationLedger(
   rows: readonly ImportedApplication[],
-  opts: DbOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string } = {},
+  opts: DbOption & AssessOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
 ): LedgerReconcileResult {
   const db = opts.db ?? getDb();
   const dryRun = opts.dryRun === true;
@@ -688,7 +768,7 @@ export function reconcileApplicationLedger(
       { db, windowDays: opts.windowDays },
     );
     if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
-    const [imported] = importApplications([row], { db, timeZone: opts.timeZone });
+    const [imported] = importApplications([row], { db, assess: opts.assess, timeZone: opts.timeZone, platformAliases: opts.platformAliases });
     return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
   });
   const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
@@ -808,10 +888,10 @@ function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
  * and otherwise a new gig under the `import` source keyed by the URL.
  */
 function gigForListing(
-  row: { url: string; title: string; company?: string | null; sourceId?: string; externalId?: string },
+  row: { url: string; title: string; company?: string | null; description?: string | null; sourceId?: string; externalId?: string },
   byUrl: Map<string, string>,
   alsoUrls: (string | null)[],
-  opts: DbOption,
+  opts: DbOption & AssessOption,
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const identity = listingIdentity(row.url);
@@ -822,7 +902,11 @@ function gigForListing(
   if (key && getGig(key, { db })) return { key, created: false };
   const sourceId = row.sourceId ?? "import";
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
-  const made = ensureGig({ sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url }, { db });
+  const description = row.description?.trim() || undefined;
+  const made = ensureGig(
+    { sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
+    { db, assess: opts.assess },
+  );
   key = made.key;
   byUrl.set(identity, key);
   return { key, created: made.inserted };
@@ -925,7 +1009,7 @@ function newGigForApplication(
  */
 export function gigForApplicationUrls(
   input: ApplicationGigInput,
-  opts: DbOption & { sources?: readonly SourceHosts[] } = {},
+  opts: DbOption & AssessOption & { sources?: readonly SourceHosts[] } = {},
 ): ApplicationGigMatch {
   const db = opts.db ?? getDb();
   const urls = applicationUrls(input.atsUrl, input.boardUrl);
@@ -934,7 +1018,7 @@ export function gigForApplicationUrls(
     const found = findGigForApplication(db, urls, input);
     if (!("none" in found)) return { ...found, created: false };
     const { gig, reason } = newGigForApplication(urls, input, opts.sources ?? [], found.none);
-    const made = ensureGig(gig, { db });
+    const made = ensureGig(gig, { db, assess: opts.assess });
     return { key: made.key, created: made.inserted, by: made.inserted ? "new" : "url", sourceId: gig.sourceId, reason: made.inserted ? `created ${made.key}: ${reason}` : `matched stored gig ${made.key}` };
   });
 }
@@ -981,6 +1065,16 @@ export function countRecentApplications(now: string, opts: DbOption & { timeZone
     WHERE submitted_at > ? AND submitted_at <= ? AND date_known = 1 AND submitted_precision = 'day'`)
     .all(new Date(end.getTime() - 3 * 86_400_000).toISOString(), end.toISOString()) as { submitted_at: string }[];
   return row.total + days.filter((day) => localDayEnd(day.submitted_at, zone) > Date.parse(cutoff)).length;
+}
+
+/** Which of `gigKeys` have a recorded application. */
+export function gigsWithRecordedApplication(gigKeys: string[], opts: DbOption = {}): Set<string> {
+  const unique = [...new Set(gigKeys)];
+  if (unique.length === 0) return new Set();
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`SELECT gig_key FROM applications WHERE gig_key IN (${unique.map(() => "?").join(", ")})`)
+    .all(...unique) as { gig_key: string }[];
+  return new Set(rows.map((row) => row.gig_key));
 }
 
 export function listApplications(opts: DbOption = {}) {

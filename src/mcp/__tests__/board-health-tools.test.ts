@@ -1,6 +1,6 @@
 // get_board_health and record_board_worked through the real server (#506),
 // and the Boards app tool open_board_health (#507).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { getDb, listSourceRuns, recordSourceRun } from "../../lib/store/index.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
@@ -10,6 +10,37 @@ useIsolatedGigradarHome();
 type Report = { day: string; stuck: number; boards: { platformId: string; light: string; evidence: string | null; fix: string | null }[] };
 
 describe("board health tools", () => {
+  it("opens and reads the same day without saving a snapshot", async () => {
+    writeHandEditedConfig(validConfigDoc());
+    const args = { day: "2025-01-05" };
+    const report = parseJsonResult(await callTool("get_daily_report", args));
+    expect(report).toMatchObject({ ...args, reconstructed: true });
+    expect((await callTool("open_daily_report", args)).structuredContent).toEqual(report);
+    expect(getDb().prepare("SELECT * FROM daily_report_snapshots").all()).toEqual([]);
+  });
+  it("charts the selected local week without changing either analytics result", async () => {
+    writeHandEditedConfig(validConfigDoc());
+    const at = "2026-03-10T04:59:00Z";
+    getDb().prepare(`INSERT INTO gigs (key, source_id, external_id, title, company, url, status, first_seen, last_seen)
+      VALUES ('import:1', 'import', '1', 'Role', '', 'https://jobs.lever.co/example/1', 'applied', ?, ?)`).run(at, at);
+    getDb().prepare(`INSERT INTO applications (gig_key, channel, submitted_at, stage, date_known)
+      VALUES ('import:1', 'browser', ?, 'applied', 1)`).run(at);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-03-20T12:00Z"));
+      const analytics = async () => [
+        parseJsonResult(await callTool("get_analytics_scoreboard", {})),
+        parseJsonResult(await callTool("get_apply_tally", { sinceIso: "2026-03-01T00:00:00Z" })),
+      ];
+      const before = await analytics();
+      const result = await callTool("open_board_health", { day: "2026-03-09" });
+      expect(result.structuredContent).toMatchObject({ chart: { totalApplications: 1, rows: [{ label: "Lever", total: 1 }] } });
+      expect(await analytics()).toEqual(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a signed-in board read headless is partial until a T3-tab visit is recorded", async () => {
     writeHandEditedConfig(validConfigDoc({ sources: [{ id: "wellfound", enabled: true }, { id: "off", enabled: false }] }));
     const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(new Date());

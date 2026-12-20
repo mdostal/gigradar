@@ -216,3 +216,15 @@ rect.gr-level:not(.gr-level-none) { fill: var(--gr-level); }
   .pc-row { grid-template-columns: 1fr 3.5em; }
   .pc-row .pc-bar { grid-column: 1 / -1; grid-row: 2; }
 }
+
+.report-step { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.report-step strong { flex: 1; text-align: center; }
+.daily-report summary { font-size: 1.05rem; font-weight: 600; cursor: pointer; padding: 12px 0; }
+.daily-report details { scroll-margin-top: 8rem; }
+.daily-report .lights-summary { font-size: .8rem; margin: 0; }
+.daily-report .tile { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .report-step { position: sticky; top: 0; background: var(--gr-bg); z-index: 2; }
+  .report-step button { min-width: 44px; min-height: 44px; }
+  .report-step button:last-child { width: 100%; }
+}

@@ -21,6 +21,7 @@ import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from ".
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
+import { assignPriorityLevel } from "../matching/priority-level.js";
 import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
@@ -379,7 +380,7 @@ export async function runRadar(
 
       // The synchronous gate, group match and flat tier (assess.ts); the
       // async AI steps stay here, around it.
-      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations });
+      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations, deferPriority: true });
       const { gate: gateResult, matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = assessed;
       // ai-match-verification epic: a second, LLM-driven check, spent only
       // on groups the heuristic ALREADY matched and that opted in via
@@ -490,11 +491,13 @@ export async function runRadar(
         matchBand: flatMatchBand,
         matchedGroupBands: groupBands,
         matchedGroupProfileIds: groupProfileIds,
+        assessment: assessed.assessment,
         ...(Object.keys(aiFlags).length > 0 ? { aiFlags } : {}),
         ...(Object.keys(matchedRankBuckets).length > 0 ? { matchedRankBuckets } : {}),
         ...(flatRankBucket ? { rankBucket: flatRankBucket } : {}),
       };
 
+      gigWithTier.priorityAssignment = assignPriorityLevel(gigWithTier, config);
       deduped.push(gigWithTier);
       matches.push({
         ...gateResult,

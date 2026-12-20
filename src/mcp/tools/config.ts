@@ -25,6 +25,7 @@ import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
+import { recomputePriorityLevels } from "../../lib/store/gigs.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
@@ -157,12 +158,13 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
   return { update: { ...seed, ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
 }
 
-export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+export function saveConfigSection(edits: ConfigSectionEdits): { levelsRecomputed?: number; saved: string[]; schedule: string | null; scheduleDescription: string | null } {
   const { update, saved } = sectionUpdate(edits, "save_config_section");
   const result = saveConfig(update);
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
-  return { saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+  const levels = saved.includes("apply") ? recomputePriorityLevels(result.data) : undefined;
+  return { ...(levels && { levelsRecomputed: levels.updated }), saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
 }
 
 export interface ConfigChange {
@@ -378,7 +380,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Edit criteria and schedule",
       description:
-        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, LLM settings or the apply profile; the submit policy has its own tool, set_submit_policy.",
+        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), apply (recomputes rule-based priority levels), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, LLM settings or the apply profile; the submit policy has its own tool, set_submit_policy.",
       inputSchema: ConfigSectionEditsSchema,
       annotations: WRITE,
     },

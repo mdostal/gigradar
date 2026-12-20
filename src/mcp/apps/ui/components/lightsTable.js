@@ -31,12 +31,12 @@ function lightsCount(c) {
 }
 
 /** "✕ 1 Not worked ◐ 2 Partial …": one chip per light that occurs, in a fixed order. */
-function lightsSummary(boards) {
+function lightsSummary(boards, compact) {
   var counts = {};
   boards.forEach(function (b) { counts[b.light] = (counts[b.light] || 0) + 1; });
-  return h("p", { class: "lights-summary", "data-metric": "lights" },
+  return h("p", { class: "lights-summary", "data-metric": compact ? null : "lights" },
     LIGHT_ORDER.filter(function (k) { return counts[k]; }).map(function (k) {
-      return h("span", { class: "lights-count", "data-metric": "light-" + k }, statusChip(k, { prefix: fmtCount(counts[k]) }));
+      return h("span", { class: "lights-count", "data-metric": compact ? null : "light-" + k }, statusChip(k, { prefix: fmtCount(counts[k]) }));
     }));
 }
 

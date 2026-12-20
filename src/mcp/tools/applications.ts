@@ -5,6 +5,7 @@ import { RECORDABLE_STAGES, recordApplicationStage } from "../../lib/store/appli
 import { readRawConfig } from "../../lib/config/save.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { ConfigObjectSchema } from "../../lib/config/schema.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
@@ -14,9 +15,23 @@ import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { ownerTimeZone, READ_ONLY, runTool, submittedAtSchema, WRITE_IDEMPOTENT } from "../tool-kit.js";
+import { assessFromSavedConfig } from "./assess-option.js";
 
 const coverLetterUsed = z.union([z.string().trim().min(1).max(200), z.literal(false)])
   .nullable().optional().describe("Identifier of the cover letter actually sent. Use false for no letter, or omit if unknown.");
+const discoveryBoard = z.string().trim().min(1).max(100).optional()
+  .describe("The board the job was found on, a platform id such as linkedin or wellfound. Omit to derive it from the channel and URLs.");
+const applyPlatforms = z.array(z.string().trim().min(1).max(100)).min(1).max(10).optional()
+  .describe("Where it was sent, entry hop first, as apply-platform ids such as greenhouse or linkedin-easy-apply. Omit to derive it from the channel and URLs.");
+function platformAliases() {
+  // Like ownerTimeZone(), optional config must never prevent recording.
+  try {
+    return ConfigObjectSchema.shape.platformAliases.safeParse(readRawConfig().platformAliases).data;
+  } catch {
+    return undefined;
+  }
+}
+
 const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
   .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
 
@@ -54,7 +69,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
-    description: "Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
     inputSchema: {
       groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
     },
@@ -78,7 +93,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("record_application", {
     title: "Record a sent application",
-    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company: it is recorded against the stored gig a URL names, else the one stored gig with the same company and role and no application yet, else a new gig under the configured source the board or ATS URL is on (the import source when none is). The reply's gigMatch says which gig it matched or created and why. This local write never submits an application, and is never refused for an earlier application.",
+    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company: it is recorded against the stored gig a URL names, else the one stored gig with the same company and role and no application yet, else a new gig under the configured source the board or ATS URL is on (the import source when none is), judged against your criteria on its title. The reply's gigMatch says which gig it matched or created and why. This local write never submits an application, and is never refused for an earlier application.",
     inputSchema: {
       gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl, then by company and title."),
       atsUrl: z.string().url().optional().describe("The employer ATS page the form was on (Greenhouse, Lever, Ashby, Workday...)."),
@@ -94,14 +109,16 @@ export function registerApplicationTools(server: McpServer): void {
       confirmation: z.string().trim().min(1).nullable().describe("Observed confirmation text, URL or receipt reference, if available."),
       submittedAt: submittedAtSchema.optional().describe("Submission time with timezone, or just its date (YYYY-MM-DD, read as that day in the profile's timezone) when the time is unknown. Defaults to now."),
       sentFrom: z.string().trim().max(254).optional().describe("The email address the application was sent from, when known. Replies go there, so gigradar can say when no connected mailbox reads it."),
+      discoveryBoard,
+      applyPlatforms,
       aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
     },
     annotations: WRITE_IDEMPOTENT,
   }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
     const gigMatch = gigKey
       ? { key: gigKey, created: false, by: "gigKey" as const, sourceId: getGig(gigKey)?.sourceId ?? null, reason: "the gigKey given" }
-      : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: readSourceHosts() });
-    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone() });
+      : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: readSourceHosts(), assess: assessFromSavedConfig() });
+    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone(), platformAliases: platformAliases() });
     if (aliasUrls?.length) linkJobUrls([getGig(gigMatch.key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
     return { ...recorded, gigMatch };
   }));
@@ -117,7 +134,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",
-    description: "Record applications that were made outside gigradar (by hand, by another tool, a bulk run's ledger file, a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is first matched to an application on record by URL, then by company and role sent within 45 days; a matched row (a near-duplicate included) is left as it is. A missing row is recorded with its own date as imported, against the stored gig named by sourceId + externalId or its URL, or a new gig under the \"import\" source. Returns every row as matched or missing. dryRun reports the same and records nothing. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, a bulk run's ledger file, a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is first matched to an application on record by URL, then by company and role sent within 45 days; a matched row (a near-duplicate included) is left as it is. A missing row is recorded with its own date as imported, against the stored gig named by sourceId + externalId or its URL, or a new gig under the \"import\" source, judged against your criteria like a scanned one (tier, band, score; \"title-only\" when no description is given). Returns every row as matched or missing. dryRun reports the same and records nothing. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
     inputSchema: {
       applications: z.array(z.object({
         url: z.string().url().describe("The real listing or application URL, never a search page."),
@@ -125,6 +142,7 @@ export function registerApplicationTools(server: McpServer): void {
         boardUrl: z.string().url().optional().describe("The board listing it came through, when known apart from url."),
         title: z.string().trim().min(1),
         company: z.string().trim().min(1).optional(),
+        description: z.string().max(100_000).optional().describe("The listing's text, when known. A new gig is judged on it; without it the gig is judged on its title alone and labelled title-only."),
         sourceId: z.string().trim().min(1).optional().describe("With externalId, names the stored gig directly."),
         externalId: z.string().trim().min(1).optional(),
         channel: z.string().trim().min(1).max(100).describe("How it was sent: a platform id such as linkedin-easy-apply, or manual."),
@@ -135,11 +153,13 @@ export function registerApplicationTools(server: McpServer): void {
         confirmation: z.string().trim().min(1).nullable().optional(),
         stage: z.enum(APPLICATION_STAGES).optional().describe("Where it stands now, when known. Defaults to applied."),
         stageAt: z.iso.datetime({ offset: true }).optional().describe("When it reached that stage, when known."),
+        discoveryBoard,
+        applyPlatforms,
       })).min(1).max(500),
       dryRun: z.boolean().optional().describe("List which rows have no matching application without recording any. Defaults to false."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, timeZone: ownerTimeZone() })));
+  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, assess: assessFromSavedConfig(), timeZone: ownerTimeZone(), platformAliases: platformAliases() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",

@@ -8,8 +8,8 @@
 import crypto from "node:crypto";
 import { sendDesktopNotification } from "./desktop.js";
 import { sendIssueWebhook } from "./webhook.js";
-import { getDb } from "../store/index.js";
-import type { DbOption } from "../store/index.js";
+import { getDb } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
 
 export type IssueSeverity = "warning" | "error";
 

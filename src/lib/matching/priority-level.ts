@@ -26,6 +26,9 @@ export function assignPriorityLevel(
   gig: Gig,
   config: Pick<Config, "apply" | "sources" | "groups">,
 ): PriorityAssignment {
+  if (gig?.assessment === "title-only") {
+    return { levelId: null, reasons: ["title-only import: not enough to place"], cause: "title-only" };
+  }
   const levels = config.apply?.priorityLevels;
   if (!levels?.length) return { levelId: null, reasons: [], cause: "no-levels" };
   if (typeof gig?.title !== "string" || !gig.title.trim() ||
@@ -33,9 +36,6 @@ export function assignPriorityLevel(
       (gig.matchedGroupIds != null && !Array.isArray(gig.matchedGroupIds)) ||
       [gig.rate?.min, gig.rate?.max, gig.weeklyHours].some((n) => n != null && !Number.isFinite(n))) {
     return { levelId: null, reasons: ["invalid gig"], cause: "no-match" };
-  }
-  if ("assessment" in gig && gig.assessment === "title-only") {
-    return { levelId: null, reasons: ["title only"], cause: "title-only" };
   }
 
   const source = config.sources.find((entry) => entry.id === gig.sourceId);

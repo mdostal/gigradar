@@ -213,8 +213,10 @@ describe("MCP list_accounts / update_account", () => {
     try {
       const list = text(await client.callTool({ name: "list_accounts", arguments: {} }));
       expect(JSON.parse(list).accounts).toHaveLength(40);
-      // 40 rows of about 90 characters; the full view is well past 100K.
-      expect(list.length).toBeLessThan(6_000);
+      // 40 rows of about 90 characters, plus the unverified catalogue
+      // entries of each distinct platform once (PANT-3192), not per account;
+      // the full view is well past 100K.
+      expect(list.length).toBeLessThan(6_500);
       const full = text(await client.callTool({ name: "list_accounts", arguments: { detail: true } }));
       expect(full.length).toBeGreaterThan(list.length * 5);
 

@@ -421,6 +421,10 @@ var SCREENS = {
     render: function (payload, s) { s.engagements = payload; },
     view: function () { return renderEngagements(); },
   },
+  "daily-report": {
+    render: function (payload, s) { s.report = payload; },
+    view: function () { return renderDailyReport(); },
+  },
   boards: {
     render: function (payload, s) { s.boards = payload; s.boardsAll = false; },
     view: function () { return renderBoards(); },

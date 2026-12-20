@@ -2,7 +2,7 @@
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
 export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
+export { ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier } from "./gigs.js";
 export type { DbOption, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, backfillCompAnomalies, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";
@@ -161,6 +161,7 @@ export {
   importApplications,
   listApplicationLedger,
   listApplications,
+  gigsWithRecordedApplication,
   listStageHistory,
   reconcileApplicationLedger,
   recordApplication,
@@ -216,12 +217,15 @@ export {
   DEFAULT_MAX_APPLY_ATTEMPTS,
   FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
+  peekOrderedApplyItems,
   claimApplyItemForReport,
   clearPlatformHold,
   DUPLICATE_PENDING_STALE_MS,
   markApplyItemNeedsCheck,
   markApplyItemSent,
   reconcileSubmittedApplyItems,
+  reconcileRecordedApplications,
+  closeApplyItemsForRecordedSubmission,
   releaseStaleDuplicatePending,
   completeApplyItem,
   deferPlatform,

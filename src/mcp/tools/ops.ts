@@ -17,6 +17,7 @@
 // (idempotent via the ES module cache), so the handlers work when called
 // from a test or another entry point too.
 import { currentIssues } from "../../lib/apply/stuck.js";
+import { assessFromSavedConfig } from "./assess-option.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -325,7 +326,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Import a board's application rows",
       description:
-        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
+        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads config only to judge a gig first found here (its tier, band and score), and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
       inputSchema: {
         trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
@@ -345,7 +346,11 @@ export function registerOpsTools(server: McpServer): void {
         }
         return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
       }
-      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows }, { timeZone: ownerTimeZone() });
+      return importTrackerRows(
+        args.trackerId,
+        { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows },
+        { assess: assessFromSavedConfig(), timeZone: ownerTimeZone() },
+      );
     }),
   );
 

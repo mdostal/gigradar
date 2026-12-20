@@ -2,6 +2,8 @@
 // src/lib/store should ever need to write raw SQL against this database —
 // if a caller needs a new query shape, add a function here instead of
 // reaching for getDb() + prepare() elsewhere.
+import { assignPriorityLevel, type PriorityAssignment } from "../matching/priority-level.js";
+import { raiseIssue } from "../notify/issues.js";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
@@ -10,7 +12,8 @@ import { refreshQueuePay } from "./apply-queue.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
-import type { Config, CompAnomaly, Gig, RankBucketAssignment } from "../types.js";
+import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
+import type { GigAssessment } from "../apply/assess.js";
 import { getDb, withTransaction } from "./db.js";
 import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
@@ -51,6 +54,8 @@ interface GigRow {
   matched_group_profile_ids: string | null;
   matched_rank_buckets: string | null;
   rank_bucket: string | null;
+  priority_level: string | null;
+  priority_reasons: string | null;
   closes_at: string | null;
   apply_url: string | null;
   location: string | null;
@@ -58,6 +63,7 @@ interface GigRow {
   visible_browser_only: number | null;
   board_match_score: number | null;
   board_match_source: string | null;
+  assessment: string | null;
   status: string;
   outcome_reason: string | null;
   outcome_source: StoredGig["outcomeSource"];
@@ -68,8 +74,65 @@ interface GigRow {
   reappeared_at: string | null;
 }
 
-function toStoredGig(row: GigRow): StoredGig {
+type PriorityDecision = PriorityAssignment & { source: "manual" | "rule" };
+
+function readPriority(row: Pick<GigRow, "priority_reasons" | "key">, db: DatabaseSync, readOnly = false) {
+  if (row.priority_reasons == null) return;
+  try {
+    const data = JSON.parse(row.priority_reasons);
+    if ((data.source === "manual" || data.source === "rule") && Array.isArray(data.reasons)
+        && data.reasons.every((r: unknown) => typeof r === "string")) {
+      return data as Omit<PriorityDecision, "levelId">;
+    }
+  } catch {
+    // Treat invalid JSON and invalid shapes alike. Never include the raw text.
+  }
+  if (readOnly) return;
+  void raiseIssue({
+    severity: "warning", source: "priority:" + row.key, title: "Unreadable priority reasons",
+    message: "Check the gig's priority level and set it again if necessary.",
+  }, { db }).catch(() => console.warn("Unable to report unreadable priority reasons"));
+}
+
+function priorityJson({ source, reasons, cause }: PriorityDecision) {
+  // Rule JSON must be digit-free, including metadata. Only owner edits carry an ISO date.
+  return JSON.stringify(source === "manual"
+    ? { source, reasons, at: new Date().toISOString() }
+    : { source, reasons, cause });
+}
+
+export function setPriorityLevel(key: string, decision: PriorityDecision, opts: DbOption = {}): void {
+  const db = opts.db ?? getDb();
+  const result = db.prepare("UPDATE gigs SET priority_level=?, priority_reasons=? WHERE key=?")
+    .run(decision.levelId, priorityJson(decision), key);
+  if (!result.changes) throw new Error("setPriorityLevel: unknown gig key");
+}
+
+export function recomputePriorityLevels(config: Config, opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    let updated = 0, kept = 0;
+    const rows = db.prepare("SELECT * FROM gigs WHERE status != 'archived'").all() as unknown as GigRow[];
+    for (const row of rows) {
+      const gig = toStoredGig(row, db);
+      if (gig.priorityLevelSource === "manual") {
+        kept++;
+        continue;
+      }
+      setPriorityLevel(gig.key, { ...assignPriorityLevel(gig, config), source: "rule" }, { db });
+      updated++;
+    }
+    return { updated, kept };
+  });
+}
+
+function toStoredGig(row: GigRow, db: DatabaseSync, readOnly = false): StoredGig {
+  const priority = readPriority(row, db, readOnly);
   return {
+    priorityLevel: priority ? row.priority_level : null,
+    priorityReasons: priority?.reasons ?? [],
+    priorityLevelSource: priority?.source,
+    unleveledCause: priority?.cause,
     sourceId: row.source_id,
     externalId: row.external_id,
     key: row.key,
@@ -111,6 +174,7 @@ function toStoredGig(row: GigRow): StoredGig {
     ...(row.visible_browser_only === 1 && { visibleBrowserOnly: true }),
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
+    ...(row.assessment !== null && { assessment: row.assessment as GigAssessmentKind }),
     status: row.status as GigStatus,
     outcomeSource: row.outcome_source ?? null,
     outcomeReason: (row.outcome_reason as OutcomeReason | null) ?? null,
@@ -213,8 +277,8 @@ interface UpsertOneResult {
  */
 function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
   const key = gigKey(gig.sourceId, gig.externalId);
-  const existing = db.prepare("SELECT unavailable_since, comp_anomaly, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
-    | { unavailable_since: string | null; comp_anomaly: string | null; matched_rank_buckets: string | null }
+  const existing = db.prepare("SELECT key, priority_level, priority_reasons, unavailable_since, comp_anomaly, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
+    | Pick<GigRow, "key" | "priority_level" | "priority_reasons" | "unavailable_since" | "comp_anomaly" | "matched_rank_buckets">
     | undefined;
 
   const previous: CompAnomaly | undefined = existing?.comp_anomaly ? JSON.parse(existing.comp_anomaly) : undefined;
@@ -246,7 +310,11 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
       ? { ...gig.matchedRankBuckets, ...existingManualRankBuckets }
       : gig.matchedRankBuckets;
 
+  const assignment = gig.priorityAssignment;
+  const keepPriority = existing && (!assignment || readPriority(existing, db)?.source === "manual");
   const params = {
+    priority_level: keepPriority ? existing.priority_level : assignment?.levelId ?? null,
+    priority_reasons: keepPriority ? existing.priority_reasons : assignment ? priorityJson({ ...assignment, source: "rule" }) : null,
     key,
     source_id: gig.sourceId,
     external_id: gig.externalId,
@@ -284,6 +352,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     visible_browser_only: gig.visibleBrowserOnly ? 1 : null,
     board_match_score: gig.boardMatchScore ?? null,
     board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
+    assessment: gig.assessment ?? null,
     now,
   };
 
@@ -293,12 +362,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, visible_browser_only, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, priority_level, priority_reasons, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, visible_browser_only, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :visible_browser_only, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :priority_level, :priority_reasons, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :visible_browser_only, :assessment, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -330,6 +399,8 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
        matched_group_profile_ids = :matched_group_profile_ids,
        matched_rank_buckets = :matched_rank_buckets,
        rank_bucket = :rank_bucket,
+       priority_level = :priority_level,
+       priority_reasons = :priority_reasons,
        closes_at = :closes_at,
        apply_url = :apply_url,
        -- A scan whose card omits the location keeps the one a detail read found (PANT-3060).
@@ -342,6 +413,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
          THEN board_match_score ELSE :board_match_score END,
        board_match_source = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
          THEN board_match_source ELSE :board_match_source END,
+       assessment = :assessment,
        last_seen = :now,
        unavailable_since = NULL,
        reappeared_at = CASE WHEN :was_unavailable THEN :now ELSE reappeared_at END
@@ -374,6 +446,8 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     matched_group_profile_ids: params.matched_group_profile_ids,
     matched_rank_buckets: params.matched_rank_buckets,
     rank_bucket: params.rank_bucket,
+    priority_level: params.priority_level,
+    priority_reasons: params.priority_reasons,
     closes_at: params.closes_at,
     apply_url: params.apply_url,
     location: params.location,
@@ -381,6 +455,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     visible_browser_only: params.visible_browser_only,
     board_match_score: params.board_match_score,
     board_match_source: params.board_match_source,
+    assessment: params.assessment,
     now: params.now,
     key: params.key,
     was_unavailable: wasUnavailable ? 1 : 0,
@@ -504,18 +579,46 @@ function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplication
 }
 
 /**
+ * a-imports-assessed (PANT-3103): judges a gig the store is about to create.
+ * The tool layer passes `(gig) => assessGig(gig, config)`; the store never
+ * loads config itself, so without it the gig is stored unassessed.
+ */
+export interface AssessOption {
+  assess?: (gig: Gig) => GigAssessment;
+}
+
+/** `gig` stamped with its assessment, as a scan would store it before any AI step. */
+export function assessedGig(gig: Gig, a: GigAssessment): Gig {
+  return {
+    ...gig,
+    tier: a.tier,
+    matchedProfileIds: a.gate.matchedProfiles,
+    matchedGroupIds: a.matchedGroupIds,
+    matchedGroupTiers: a.groupTiers,
+    matchScore: a.score,
+    matchedGroupScores: a.groupScores,
+    matchBand: a.band,
+    matchedGroupBands: a.groupBands,
+    matchedGroupProfileIds: a.groupProfileIds,
+    assessment: a.assessment,
+    priorityAssignment: a.priorityAssignment,
+  };
+}
+
+/**
  * Stores a gig that did not come from a scan (an application made
  * elsewhere, a row found on a board's tracker) if it is not stored yet.
  * Unlike `recordScan()` this never updates an existing row, never runs
  * delisting detection and records no scan: the gig is only there so an
  * application can refer to it.
  */
-export function ensureGig(gig: Gig, opts: DbOption & { now?: string } = {}): { key: string; inserted: boolean } {
+export function ensureGig(gig: Gig, opts: DbOption & AssessOption & { now?: string } = {}): { key: string; inserted: boolean } {
   const db = opts.db ?? getDb();
   const key = gigKey(gig.sourceId, gig.externalId);
   return withTransaction(db, () => {
     if (db.prepare("SELECT 1 FROM gigs WHERE key = ?").get(key)) return { key, inserted: false };
-    const stored = upsertOne(db, gig, opts.now ?? new Date().toISOString());
+    const toStore = opts.assess ? assessedGig(gig, opts.assess(gig)) : gig;
+    const stored = upsertOne(db, toStore, opts.now ?? new Date().toISOString());
     return { key: stored.key, inserted: stored.inserted };
   });
 }
@@ -600,10 +703,10 @@ export interface DbOption {
 }
 
 /** Fetch a single stored gig by its key (`${sourceId}:${externalId}`). */
-export function getGig(key: string, opts: DbOption = {}): StoredGig | undefined {
+export function getGig(key: string, opts: DbOption & { readOnly?: boolean } = {}): StoredGig | undefined {
   const db = opts.db ?? getDb();
   const row = db.prepare("SELECT * FROM gigs WHERE key = ?").get(key) as GigRow | undefined;
-  return row ? toStoredGig(row) : undefined;
+  return row ? toStoredGig(row, db, opts.readOnly) : undefined;
 }
 
 /** List stored gigs, optionally filtered by status / source / availability. Newest-first by firstSeen. */
@@ -636,7 +739,7 @@ export function listGigs(filter: GigFilter = {}, opts: DbOption = {}): StoredGig
   const rows = db
     .prepare(`SELECT * FROM gigs ${where} ORDER BY first_seen DESC`)
     .all(params) as unknown as GigRow[];
-  return rows.map(toStoredGig);
+  return rows.map((row) => toStoredGig(row, db));
 }
 
 /**
@@ -645,14 +748,15 @@ export function listGigs(filter: GigFilter = {}, opts: DbOption = {}): StoredGig
  * by its alias rows. What the board setup check scores.
  */
 export function listBoardGigs(sourceId: string, opts: DbOption = {}): StoredGig[] {
-  const rows = (opts.db ?? getDb()).prepare(`
+  const db = opts.db ?? getDb();
+  const rows = db.prepare(`
     SELECT * FROM gigs
     WHERE unavailable_since IS NULL
       AND (source_id = :source_id OR board_match_source = :source_id
         OR key IN (SELECT gig_key FROM gig_aliases WHERE source_id = :source_id))
     ORDER BY first_seen DESC
   `).all({ source_id: sourceId }) as unknown as GigRow[];
-  return rows.map(toStoredGig);
+  return rows.map((row) => toStoredGig(row, db));
 }
 
 /**

@@ -1,0 +1,21 @@
+id: platform-descriptors-fractional-tier
+epic: unified-inbox-session-sync
+title: "Platform descriptors for the fractional and executive portals: inbox, projects and sign-in addresses, origin allowlists"
+status: planned
+epic_story_number: 2
+complexity: medium
+methodology: classic
+depends_on: []
+github_issue: "#600"
+multica: PANT-3192
+
+why: |
+  Most fractional/executive portals the owner uses have no platform descriptor. `src/lib/accounts/platforms.ts` knows LinkedIn, Wellfound, GoFractional, A.Team, Braintrust and the job boards; BTG, Catalant, Shiny and Contra exist only as custom-llm source presets (`src/lib/sources/source-presets.ts`), and Operators, micro1, Solace, BluWave, Chameleon Collective, Cerius, EY GigNow, Toptal, Dialectica, Begun and InterimExecs are absent. `SOURCE_ORIGINS` (`src/lib/sources/origins.ts`) has allowlists only for scan sources. The session importer, the health probe and every inbox adapter need one registry that says where each portal's inbox, open projects and sign-in live, and which origins its session may carry.
+
+acceptance_criteria:
+  - "Built-in platform descriptors for btg, catalant, operators, shiny, braintrust, gofractional, linkedin, micro1, wellfound, contra, ateam (tier 1) and solace, bluwave, chameleon, cerius, ey-gignow, toptal, dialectica, begun, interimexecs (tier 2): profile, inbox/messages, open-projects and applications addresses where the platform has them, sign-in method (password, magic link, Google/LinkedIn/Microsoft SSO) as metadata only"
+  - "One origin allowlist per platform, kept beside `SOURCE_ORIGINS` and read through the same `resolveAllowedOrigins()` path; platforms that are not scan sources still get an allowlist"
+  - "SSO identity-provider origins (accounts.google.com, linkedin.com sign-in, login.microsoftonline.com) live in a separate `SSO_IDP_ORIGINS` map keyed by IdP id, never inside a platform's own allowlist; a descriptor names the IdP it signs in with"
+  - "Each address and origin is marked `verified` (seen live, with date) or `unverified`; unverified entries are allowed but reported by `list_accounts`"
+  - "Which platforms the owner actually has accounts on stays in the user-layer `accounts` config; core holds the catalogue only (CLAUDE.md core/user boundary)"
+  - "Tests use invented accounts only; a test fails if any two platforms' allowlists overlap or if an IdP origin appears in a platform allowlist"
