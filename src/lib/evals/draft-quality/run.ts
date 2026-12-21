@@ -1,3 +1,4 @@
+import { hasClosingAsk } from "../../apply/cover-letter.js";
 import { generateDraft, type DraftDependencies } from "../../apply/draft.js";
 import { hasVerbatimReuse, styleProfile } from "../../content/retrieval.js";
 import { reviewSentences, UNVERIFIED_CLAIM_REASONS } from "../../content/review.js";
@@ -40,6 +41,7 @@ export function scoreDraft(fixture: Fixture, draft: DraftContent, baseline: Draf
       (citation) => expectedLine(fixture, citation) === expected && citation.ids.includes(evidenceId),
     ));
   const checks = {
+    closing: hasClosingAsk(draft.coverText),
     grounded,
     voice: adaptedDistance !== null && baselineDistance !== null && adaptedDistance < baselineDistance,
     reuse: fields(draft).every((text) => fixture.library.every((item) =>
