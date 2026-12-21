@@ -151,8 +151,8 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   ateam: "https://platform.a.team/{handle}",
   // Checked live 2026-12-14.
   wellfound: "https://wellfound.com/profile/edit",
-  // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
-  ladders: "https://www.theladders.com/member/profile",
+  // Keep generic profile assistance away from the private account form.
+  ladders: "https://www.theladders.com/my-resume",
   // PANT-1961: the resume and preferences pages the setup check reads;
   // guesses, NOT live-verified.
   talenthop: "https://talenthop.com/profile/preferences",

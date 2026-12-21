@@ -16,7 +16,7 @@ export interface Profile {
   /** Where you can work from (timezone the sources are matched against). */
   timezone: string; // IANA, e.g. "America/Chicago"
   /** Home location, optional — used only if a source scores distance. */
-  homeBase?: { city: string; lat: number; lng: number };
+  homeBase?: { zip?: string; city: string; lat: number; lng: number };
 }
 
 /**
