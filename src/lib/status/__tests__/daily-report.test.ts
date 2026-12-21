@@ -1,3 +1,5 @@
+import { recordHoldEvent } from "../../store/apply-hold-events.js";
+import { recordPlatformLimitObservation } from "../../store/platform-limits.js";
 import { expect, it } from "vitest";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { applyTally, listApplicationLedger, listGigs, recordApplication, recordScan, recordSourceRun } from "../../store/index.js";
@@ -74,4 +76,51 @@ it("uses half-open local midnights across DST and keeps legacy tally cursors exc
   send("later", "2026-03-09T06:00:00.000Z");
   expect(applyTally({ sinceIso: start, untilIso: end }, { db })).toMatchObject([{ count: 2 }]);
   expect(applyTally({ sinceIso: start }, { db })).toMatchObject([{ count: 3 }]);
+});
+
+it("freezes pacing from a local day's submissions, refusals and evidence", () => {
+  const db = t.db();
+  const at = now.toISOString();
+  const priorityLevels = ["a", "b", "c"].map(id => ({ id, label: id.toUpperCase() }));
+  const config = { ...raw, apply: { priorityLevels, pacing: { dailyTarget: 2 },
+    rateLimits: { ...raw.apply.rateLimits, demo: { perDay: 8 } } } };
+  for (const { id } of priorityLevels) {
+    send(id, at);
+    db.prepare("UPDATE gigs SET priority_level=? WHERE key=?").run(id, "src:" + id);
+    recordHoldEvent({ at, limitType: "employer-cap", clock: "rolling", windowStart: at,
+      reasonCode: "cap", detail: "held: reason " + id, employerKey: "example", gigKey: "src:" + id }, { db });
+  }
+  const observed = { platform: "demo", kind: "discovered", window: "day", value: 4,
+    noticeText: "<b>sample</b>", feeder: "agent-record" } as const;
+  recordPlatformLimitObservation(observed, { db, now: at });
+  recordHoldEvent({ at: "2026-03-09T04:59:00.000Z", limitType: "platform-hit", clock: "platform-reset",
+    platform: "demo", reasonCode: "hit", detail: "Observed stop", windowStart: at }, { db });
+  db.prepare(`INSERT INTO apply_reservations(gig_key,platform,local_day,lane,created_at,expires_at,state)
+    VALUES ('reserved','demo',?,'test',?,?,'live')`).run(day, at, "2026-03-08T20:30:00.000Z");
+  const live = getDailyReport(day, { raw: config, now, db });
+  expect(live.target.stoppedBy).toBeNull();
+  expect(live.platformLimits.find(p => p.platform === "demo")?.left.value).toBe(3);
+  const opts = { ...close, raw: config, db };
+  const before = performance.now();
+  const r = getDailyReport(day, opts);
+  console.info("Pacing fixture ms", performance.now() - before);
+  expect(r.target).toMatchObject({ target: 2, applied: { value: 3 }, overBy: { value: 1 },
+    stoppedBy: { limitType: "platform-hit", platform: "demo", detail: "Observed stop" } });
+  expect(r.target.byLevel.map(l => l.count.value)).toEqual([1, 1, 1, 0]);
+  expect(r.platformLimits.find(p => p.platform === "demo")).toMatchObject({
+    budgetFrom: "learned (lower than yours)", left: { value: 4 }, evidence: { thirdPartyText: { text: observed.noticeText } },
+  });
+  expect(r.platformLimits.find(p => p.platform === "example")).not.toHaveProperty("evidence");
+  expect(r.employerHolds).toHaveLength(1);
+  expect(r.employerHolds[0]!.roles.map(role => role.reason)).toEqual(["held: reason a", "held: reason b", "held: reason c"]);
+  closePreviousDay(opts);
+  const saved = getDailyReport(day, opts);
+  expect(saved.reconstructed).toBe(false);
+  recordPlatformLimitObservation({ ...observed, value: 1 }, { db, now: close.now.toISOString() });
+  db.prepare("DELETE FROM daily_report_snapshots WHERE day=?").run(day);
+  const rebuilt = getDailyReport(day, opts);
+  expect(rebuilt.reconstructed).toBe(true);
+  for (const field of ["target", "platformLimits", "employerHolds"] as const) {
+    expect(rebuilt[field]).toStrictEqual(saved[field]);
+  }
 });

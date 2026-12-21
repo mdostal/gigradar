@@ -778,3 +778,37 @@ it("matches leveled bars, table, application totals, causes and daily metrics", 
     expect([...root.querySelectorAll(".pc details li")].map(el => el.textContent)).toEqual(["No rate listed: 2", "Title only: 1"]);
   }
 });
+
+it("renders pacing with matching counts, literal collapsed notices and grouped roles", () => {
+  const n = (value: number) => ({ value, known: true });
+  const notice = "<img src=x onerror=alert(1)>";
+  const row = { platform: "demo", state: "open", budget: n(3), used: n(1), left: n(2), budgetFrom: "your setting" };
+  const root = render("daily-report", { ...REPORT,
+    applied: { ...reportChart, levels: testLevels, totals: [0, 0, 0, 1] },
+    target: { target: 1, applied: n(1), overBy: n(0), byLevel: [0, 0, 0, 1].map(value => ({ count: n(value) })),
+      stoppedBy: { platform: "sample", detail: "window full" } },
+    platformLimits: [row, { ...row, platform: "sample", budgetFrom: "learned (lower than yours)",
+      evidence: { kind: "discovered", thirdPartyText: { text: notice } } },
+      { platform: "other", state: "unknown", budget: unknown, left: unknown, used: unknown }],
+    employerHolds: [{ employerLabel: "Demo Works", roles: [
+      { title: "One", state: "held", levelId: "alpha", levelLabel: "Alpha", reason: "cap full" },
+      { title: "Two", state: "skipped", reason: "higher sibling" }] }],
+  }).root();
+  expect([...root.querySelectorAll('[data-metric="daily-applied"]')].map(el => el.textContent)).toEqual(["1", "1"]);
+  expect(root.querySelector('rect[fill="url(#daily-target-hatch)"]')).toBeTruthy();
+  expect(root.textContent).toContain("Stopped by sample · window full");
+  expect(root.querySelectorAll(".limit-evidence")).toHaveLength(1);
+  expect(root.querySelector<HTMLDetailsElement>(".limit-evidence details")?.open).toBe(false);
+  expect(root.querySelector(".quoted")?.textContent).toContain(notice);
+  expect(root.querySelector(".quoted img")).toBeNull();
+  expect(root.querySelector('[data-platform="other"]')?.textContent).toContain("————? Limit unknown");
+  for (const text of ["your setting", "learned (lower than yours)", "Demo Works", "cap full", "higher sibling"])
+    expect(root.textContent).toContain(text);
+});
+
+it("renders empty pacing sections with an agent request", () => {
+  const root = render("daily-report", { ...REPORT, summary: { ...REPORT.summary, applied: { known: true, value: 0 } },
+    target: { target: null }, platformLimits: [], employerHolds: [] }).root();
+  for (const text of ["No daily target set. Ask me to set one.", "— Limit unknown", "No employer holds recorded."])
+    expect(root.textContent).toContain(text);
+});
