@@ -1,3 +1,4 @@
+import { ensureIntroSchema, saveIntro, reconcileIntro } from "./intro-evidence.js";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import { ensurePeopleSchema, upsertPerson, type UpsertPersonInput } from "./people.js";
@@ -11,6 +12,7 @@ type Status = (typeof NETWORKING_STATUSES)[number];
 type Outcome = (typeof NETWORKING_OUTCOMES)[number];
 
 export interface NetworkingInput {
+  platformLabel?: string;
   sourceRef: string;
   kind: Kind;
   platform: string;
@@ -62,6 +64,7 @@ function open(opts: DbOption) {
       PRIMARY KEY (week, opportunity_id)
     );
   `);
+  ensureIntroSchema(db);
   initialized.add(db);
   return db;
 }
@@ -75,10 +78,16 @@ function withPeople(db: ReturnType<typeof open>, row: Omit<NetworkingOpportunity
   return { ...row, people };
 }
 
-export function listNetworkingOpportunities(opts: DbOption = {}): NetworkingOpportunity[] {
+function review(db: ReturnType<typeof open>, row: Omit<NetworkingOpportunity, "people">, now: number) {
+  const item = withPeople(db, row);
+  const reconciliation = item.kind === "intro" ? reconcileIntro(db, item, now) : undefined;
+  return { ...item, reconciliation };
+}
+
+export function listNetworkingOpportunities(opts: DbOption = {}) {
   const db = open(opts);
   const rows = db.prepare(`${select} ORDER BY date, id`).all() as unknown as Omit<NetworkingOpportunity, "people">[];
-  return rows.map((row) => withPeople(db, row));
+  return rows.map((row) => review(db, row, Date.now()));
 }
 
 export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity {
@@ -98,9 +107,10 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
       input.sourceRef, input.kind, input.platform, input.title, date, url?.href ?? null, followUpAt,
     );
     const row = db.prepare(`${select} WHERE source_ref = ?`).get(input.sourceRef) as unknown as Omit<NetworkingOpportunity, "people">;
+    if (row.kind === "intro" && input.kind === "intro") saveIntro(db, row.id, input.platformLabel, input.people);
     if (inserted.changes) {
       const link = db.prepare("INSERT OR IGNORE INTO networking_people (opportunity_id, person_id) VALUES (?, ?)");
-      for (const person of input.people ?? []) link.run(row.id, upsertPerson(person, { db }).id);
+      for (const person of input.people ?? []) link.run(row.id, upsertPerson(person, { db, skipNameMatch: input.kind === "intro" && !!person.handles?.length }).id);
     }
     return withPeople(db, row);
   });
@@ -141,23 +151,42 @@ export function weeklyNetworkingSuggestions(now = new Date(), opts: DbOption = {
   const week = new Date(monday.getTime() - ((monday.getUTCDay() + 6) % 7) * DAY).toISOString();
   return withTransaction(db, () => {
     const { used } = db.prepare("SELECT count(*) AS used FROM networking_suggestions WHERE week = ?").get(week) as { used: number };
-    db.prepare(`INSERT INTO networking_suggestions (week, opportunity_id)
-      SELECT ?, id FROM networking_opportunities o WHERE status = 'open' AND url IS NOT NULL
+    const rows = db.prepare(`${select} WHERE status = 'open' AND url IS NOT NULL
       AND (kind IN ('intro', 'community-post') OR date >= ?)
-      AND NOT EXISTS (SELECT 1 FROM networking_suggestions s WHERE s.week = ? AND s.opportunity_id = o.id)
-      ORDER BY coalesce(follow_up_at, date), id LIMIT ?`)
-      .run(week, week, week, NETWORKING_WEEKLY_LIMIT - used);
-    const rows = db.prepare(`${select} WHERE status = 'open' AND id IN (
-      SELECT opportunity_id FROM networking_suggestions WHERE week = ?
-    ) AND (kind IN ('intro', 'community-post') OR date >= ?)
-    ORDER BY coalesce(follow_up_at, date), id`).all(week, week) as unknown as Omit<NetworkingOpportunity, "people">[];
-    return rows.map((row) => ({ ...withPeople(db, row), action: row.kind === "community-post" && /\bnew (?:community )?member\b/i.test(row.title)
-      ? "Welcome the new member" : actions[row.kind] }));
+      ORDER BY coalesce(follow_up_at, date), id`).all(week) as unknown as Omit<NetworkingOpportunity, "people">[];
+    const reserved = new Set(db.prepare("SELECT opportunity_id FROM networking_suggestions WHERE week=?").all(week)
+      .map(row => row.opportunity_id));
+    let remaining = NETWORKING_WEEKLY_LIMIT - used;
+    const suggestions = [];
+    for (const row of rows) {
+      if (!reserved.has(row.id) && remaining <= 0) continue;
+      const item = review(db, row, now.getTime());
+      const action = item.reconciliation ? item.reconciliation.action
+        : row.kind === "community-post" && /\bnew (?:community )?member\b/i.test(row.title)
+          ? "Welcome the new member" : actions[row.kind];
+      if (!action) continue;
+      if (!reserved.has(row.id)) {
+        db.prepare("INSERT INTO networking_suggestions VALUES (?, ?)").run(week, row.id);
+        remaining--;
+      }
+      suggestions.push({ ...item, action });
+    }
+    return suggestions;
   });
 }
 
-export function listNetworkingFollowUps(opts: DbOption = {}) {
+export function listNetworkingFollowUps(opts: DbOption = {}, now = Date.now()) {
   const db = open(opts);
-  return db.prepare(`${select} WHERE status = 'open' AND follow_up_at IS NOT NULL ORDER BY follow_up_at, id`)
+  const rows = db.prepare(`${select} WHERE status = 'open' AND follow_up_at IS NOT NULL ORDER BY follow_up_at, id`)
     .all() as unknown as Array<Omit<NetworkingOpportunity, "people"> & { followUpAt: string }>;
+  return rows.flatMap(row => {
+    const { reconciliation } = review(db, row, now);
+    if (reconciliation?.action === null) return [];
+    return [{ ...row, title: reconciliation?.action && reconciliation.action !== actions.intro
+      ? `${reconciliation.action}: ${row.title}` : row.title }];
+  });
+}
+
+export function networkingDb(opts: DbOption) {
+  return open(opts);
 }

@@ -65,6 +65,9 @@ function t3TabMessage(target) {
     var boardId = t3TabId(target.platformId, "platformId");
     return boardId ? "Open the " + boardId + " board in a T3 side tab, work it, then call record_board_worked." : null;
   }
+  if (target.kind === "review-setup" && ["schedule", "accounts", "captures"].includes(target.section)) {
+    return "Open the get_weekly_review summary.setup." + target.section + " documentation in a T3 side tab. Leave settings unchanged.";
+  }
   if (target.kind === "review-page") {
     var week = t3TabId(target.week, "week");
     var ref = t3TabId(target.ref, "ref");
@@ -82,7 +85,7 @@ function t3TabFailure(detail) {
 /**
  * Asks the agent, through a chat message, to open the target in a T3 side tab.
  * target: {kind: "job", gigKey} | {kind: "stuck", gigKey, episodeId, reason, platformId}
- *       | {kind: "review-page", week, ref} | {kind: "board", platformId}.
+ *       | {kind: "review-setup", section} | {kind: "review-page", week, ref} | {kind: "board", platformId}.
  * On a refusal or a failed send only the banner changes; the screen state stays as it was.
  * Resolves true when the host accepted the message.
  */

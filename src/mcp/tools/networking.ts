@@ -12,7 +12,7 @@ const text = z.string().trim().min(1);
 export function registerNetworkingTools(server: McpServer): void {
   server.registerTool("list_networking_opportunities", {
     title: "List networking opportunities",
-    description: `List local networking opportunities, linked people, follow-up dates and recorded outcomes. Returns { opportunities, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+    description: `List local networking opportunities, linked people, follow-up dates and recorded outcomes. Intro reconciliation includes the platform label, timestamped evidence, remaining action and manual correction guidance. Returns { opportunities, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
     inputSchema: {
       limit: listLimitSchema,
       cursor: listCursorSchema,
@@ -32,6 +32,7 @@ export function registerNetworkingTools(server: McpServer): void {
       kind: z.enum(NETWORKING_KINDS),
       platform: text.describe("Platform id from list_accounts, or email for a direct introduction."),
       title: text,
+      platform_label: text.optional().describe("Observed intro status on the community. Supply one counterpart with their email handle for local reconciliation."),
       date,
       url: z.url().optional(),
       follow_up_at: date.nullable().optional(),
@@ -42,8 +43,8 @@ export function registerNetworkingTools(server: McpServer): void {
       })).optional(),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ source_ref, follow_up_at, ...input }) => runTool(() =>
-    recordNetworkingOpportunity({ ...input, sourceRef: source_ref, followUpAt: follow_up_at })));
+  }, ({ source_ref, platform_label, follow_up_at, ...input }) => runTool(() =>
+    recordNetworkingOpportunity({ ...input, sourceRef: source_ref, platformLabel: platform_label, followUpAt: follow_up_at })));
 
   server.registerTool("update_networking_opportunity", {
     title: "Update a networking opportunity",

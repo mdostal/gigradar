@@ -56,7 +56,7 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
   return template;
 }
 
-function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
+export function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
   if (account.platform !== "ladders" && account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
@@ -308,7 +308,11 @@ export async function runWeeklyReview(input: {
       entry.suggestions.push(suggestion({
         accountId, title: `${item.action}: ${item.title}`, url, rank: 30,
         proposedText: `${item.action}: ${item.title}.`,
-        prep: `Check the details for ${item.date} and prepare your response before taking action.`,
+        ...(item.reconciliation ? { introId: item.id, introAction: item.action } : {}),
+        prep: item.reconciliation?.evidence.length
+          ? [item.reconciliation.platformLabel, ...item.reconciliation.evidence.map(e => `${e.kind} (${e.source}, ${e.at})`),
+            item.reconciliation.manualCorrection].filter(Boolean).join(" · ")
+          : `Check the details for ${item.date} and prepare your response before taking action.`,
       }, [item.id, item.title, item.date, item.people]));
     }
     entry.suggestions = [...new Map(entry.suggestions.map((action) => [action.id, action])).values()]

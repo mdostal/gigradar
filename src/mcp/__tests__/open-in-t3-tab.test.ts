@@ -176,6 +176,23 @@ describe("openInT3Tab from the screens", () => {
     expect(m.app.sent.map((p) => p.content[0]?.text)).toEqual(["Open the job page for gig boarda:job-42 in a T3 side tab and leave it open."]);
   });
 
+  it("shows setup before the first review and only requests documentation on click", async () => {
+    const m = mount("weekly-review", { history: [], review: null, summary: {
+      schedule: { state: "never configured" }, status: "never reviewed", coverage: [], disabledSources: [],
+      platforms: [{ platform: "boarda", sourceIds: ["feed"], state: "missing account", missingTenants: [],
+        pages: [{ label: "Profile", kind: "profile", url: URL }] }],
+    } });
+    expect(m.root().textContent).toContain("never configured");
+    expect(m.root().textContent).toContain("missing account");
+    expect(m.root().textContent).toContain(URL);
+    expect(m.app.sent).toHaveLength(0);
+    await m.clickButton("Setup guide · accounts");
+    expect(m.app.sent).toHaveLength(1);
+    const text = m.app.sent[0]?.content[0]?.text;
+    expect(text).toContain("summary.setup.accounts");
+    expectIdsOnly(text);
+  });
+
   it("Weekly review links send the week and the item ref", async () => {
     const m = mount("weekly-review", WEEKLY);
     await m.clickButton(COMPANY + " headline changed");
