@@ -61,7 +61,7 @@ it("maps Himalayas text to the same identity as the feed and stops on empty page
   const filters = { country: "Canada", salary_min: 50000, type: "Contractor" };
   const { result, fallback } = scan("himalayas", filters);
   const [feed] = parseHimalayasFeed(JSON.stringify({ jobs: [{ title: "Writer", guid: himUrl }] }));
-  expect(await result).toMatchObject([{ url: himUrl, externalId: feed!.externalId, company: "Example", remote: true }]);
+  expect(await result).toMatchObject([{ url: himUrl, externalId: feed!.externalId, company: "Example", remote: true, visibleBrowserOnly: true }]);
   expect(calls).toEqual([1, 2].map(page => ({ name: "search_jobs", arguments: { ...filters, keyword: "python", page } })));
   expect(fallback).not.toHaveBeenCalled();
 });

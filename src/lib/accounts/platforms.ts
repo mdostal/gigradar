@@ -44,13 +44,10 @@ export const PUBLIC_SEARCH_ENDPOINTS = {
   himalayas: "https://mcp.himalayas.app/mcp",
 } as const;
 
+/** OAuth treats unlisted tools as writes. Public mode denies them entirely. */
 export type PlatformMcpConfig = {
   /** Official MCP server endpoint URL (HTTPS). */
   endpoint: string;
-  /**
-   * Tool names known to be read-only on this board's MCP server.
-   * Any tool not in this list — including new or unknown tools — is classed as write.
-   */
 } & (
   | { mode?: "oauth"; oauth: PlatformMcpOAuthConfig; readOnlyTools: readonly string[] }
   | { mode: "public"; oauth?: never; readOnlyTools: readonly ["search_jobs"] }

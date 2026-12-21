@@ -57,7 +57,7 @@ function readHimalayas(value: unknown, seen: number) {
     const link = card.match(/^🔗 \*\*Apply on Himalayas:\*\* (https:\/\/\S+)/mu)?.[1];
     if (!title || !link) continue;
     const gig = listingGig("himalayas", link, title, company);
-    if (gig) gigs.push({ ...gig, remote: true });
+    if (gig) gigs.push({ ...gig, remote: true, visibleBrowserOnly: true });
   }
   if (!gigs.length) throw new Error("Unsupported Himalayas listings");
   return { gigs, more: !total || seen + cards.length < Number(total[1]) };
