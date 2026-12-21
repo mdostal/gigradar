@@ -263,7 +263,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      if (tracker.identityOnly && !hasIdentity) {
+      if (tracker.identityOnly && !row.jobId && !row.applicationUrl) {
         result.unmatched.push({ ...row, reason: "ambiguous" });
         reportUnknown(null);
         return;

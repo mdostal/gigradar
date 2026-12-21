@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
 import { expect, it, vi } from "vitest";
 import { listApplicationLedger } from "../../store/index.js";
+import type { TrackerRow } from "../tracker.js";
 import { axialTracker } from "../axialsearch.js";
 import { importTrackerRows } from "../import.js";
 import { historyOf, useTrackerDb } from "./tracker-test-helpers.js";
@@ -11,7 +12,7 @@ const first = readFileSync(new URL("./fixtures/axial-applications.html", import.
 const pages = [1, 2, 3].map(n => first.replaceAll("-1", "-"+n).replace("Page 1", "Page "+n)
   .replace("Submitted", ["Submitted", "Interview", "Rejected"][n - 1]!));
 const extract = new Function("document", "return " + axialTracker.extractorScript);
-const rows = pages.flatMap(html => extract(parseHTML(html).document));
+const rows: TrackerRow[] = pages.flatMap(html => extract(parseHTML(html).document));
 const session = vi.hoisted(() => vi.fn());
 vi.mock("../../auth/browser-session.js", () => ({ withBrowserSession: session }));
 
@@ -41,10 +42,10 @@ it("reports ambiguous rows and distinguishes signed out, preferences, incomplete
 
 it("advances the signed-in tab and refuses a skipped page", async () => {
   let index = 0;
-  const next = { click: async () => index++, or: () => next };
+  const next = { evaluate: async () => true, click: async () => index++, or: () => next };
   const page = {
     url: () => axialTracker.listUrl, waitForLoadState: async () => {},
-    getByRole: () => ({ click: async () => {} }), locator: () => ({ getByRole: () => next }),
+    getByRole: () => ({ evaluate: async () => true, click: async () => {} }), locator: () => ({ getByRole: () => next }),
     content: async () => pages[index],
   };
   session.mockImplementation((_options, run) => run(page));
@@ -53,4 +54,12 @@ it("advances the signed-in tab and refuses a skipped page", async () => {
   index = 0;
   next.click = async () => index += 2;
   await expect(fetch()).rejects.toThrow(/incomplete/);
+});
+
+it("derives identity from job links on JSON imports and leaves an ambiguous withdrawal for review", () => {
+  const linked = rows.map(({ jobUrl, title, appliedAt }) => ({ jobUrl, title, appliedAt, stageLabel: "Submitted" }));
+  expect(importTrackerRows("axialsearch", { rows: linked }).found).toHaveLength(3);
+  const result = importTrackerRows("axialsearch", { rows: [{ title: "Director", stageLabel: "Withdrawn" }] });
+  expect(result.unmatched[0]?.reason).toBe("ambiguous");
+  expect(listApplicationLedger().map(row => row.stage)).toEqual(["applied", "applied", "applied"]);
 });

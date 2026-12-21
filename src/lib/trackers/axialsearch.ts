@@ -1,3 +1,4 @@
+import type { Locator } from "playwright";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { cdpUrlFrom, pageExtractor } from "./extract.js";
@@ -25,7 +26,7 @@ function readApplications(doc: Document): TrackerRow[] {
     .map(el => Number(el.textContent?.trim())).filter(Number.isSafeInteger);
   const pageNumber = Number(pager?.[1] ?? current?.textContent ?? 1);
   const pageCount = Number(pager?.[2] ?? Math.max(1, ...pages));
-  if (!pageNumber || pageNumber > pageCount || pageCount > 100 || (!pager && !current && pageCount > 1) ||
+  if (!Number.isSafeInteger(pageNumber) || pageNumber < 1 || pageNumber > pageCount || pageCount > 100 || (!pager && !current && pageCount > 1) ||
       (pageNumber === pageCount && panel.querySelector('a[rel=next], button[aria-label="Next"]:not([disabled]):not([aria-disabled=true])'))) {
     throw new Error("Axial Search incomplete pagination.");
   }
@@ -58,6 +59,19 @@ function readApplications(doc: Document): TrackerRow[] {
 
 const extractor = pageExtractor(readApplications);
 
+// A similarly named form submit or off-portal link must never be used as navigation.
+async function navigate(control: Locator) {
+  const safe = await control.evaluate(el => {
+    if (el.closest("form") || el.hasAttribute("form")) return false;
+    const href = el.getAttribute("href");
+    if (!href) return el.tagName === "BUTTON" || el.getAttribute("role") === "tab";
+    const target = new URL(href, document.baseURI);
+    return target.origin === "https://axialsearch.com" && target.pathname === "/profile";
+  }, undefined, { timeout: 5000 });
+  if (!safe) throw new Error("Axial Search unexpected navigation control.");
+  await control.click({ timeout: 5000 });
+}
+
 export const axialTracker: StatusTracker = {
   id: "axialsearch",
   label: "Axial Search",
@@ -73,6 +87,14 @@ export const axialTracker: StatusTracker = {
   parseEmptyList: true,
   parse: extractor.parse,
   extractorScript: extractor.script,
+  normalizeRow(row) {
+    // JSON imports may carry a listing link without the public feed's slug.
+    const job = row.jobUrl && URL.parse(row.jobUrl);
+    const jobId = job && job.origin === "https://axialsearch.com"
+      ? /^\/jobs\/([^/]+)\/?$/.exec(job.pathname)?.[1] : undefined;
+    if (jobId && !row.jobId) return { ...row, jobId };
+    return row;
+  },
   validateCapture(rows) {
     if (!rows.length) return;
     const total = rows[0]?.pageCount ?? 1;
@@ -91,7 +113,7 @@ export const axialTracker: StatusTracker = {
       isAuthenticated: async page => page.url().split(/[?#]/)[0] === profile && !(await page.locator("input[type=password]:visible").count()),
     }, async page => {
       const tab = page.getByRole("tab", { name: /^Applications\b/i });
-      await tab.click({ timeout: 8000 });
+      await navigate(tab);
       const rows: TrackerRow[] = [];
       for (let n = 1; n <= 100; n++) {
         await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
@@ -101,8 +123,10 @@ export const axialTracker: StatusTracker = {
         if (batch[0]?.pageNumber !== n || (rows.length && batch[0].pageCount !== rows[0]?.pageCount)) break;
         rows.push(...batch);
         if (n === batch[0].pageCount) return rows;
-        const next = page.locator('[role=tabpanel]:not([hidden]), [aria-label*="agination"], [data-applications]').getByRole("button", { name: /^Next(?: page)?$/i }).or(page.getByRole("link", { name: /^Next(?: page)?$/i }));
-        await next.click({ timeout: 5000 });
+        const controls = page.locator('[role=tabpanel]:not([hidden]), [aria-label*="agination"], [data-applications]');
+        const name = /^Next(?: page)?$/i;
+        const next = controls.getByRole("button", { name }).or(controls.getByRole("link", { name }));
+        await navigate(next);
       }
       throw new Error("Axial Search incomplete capture. Pagination changed or skipped a page.");
     });
