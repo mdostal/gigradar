@@ -317,7 +317,7 @@ describe("multi-page profile merging and layout-changed rejection", () => {
     const preferencesHtml = `
       <main>
         <label for="r">Hourly rate</label><input id="r" value="$260/hr" />
-        <label for="a">Availability</label><input id="a" value="15 hrs/week" />
+        <input name="hoursPerWeekAvailable" value="15" max="40" />40
       </main>
     `;
 
@@ -326,15 +326,16 @@ describe("multi-page profile merging and layout-changed rejection", () => {
       pages: [
         { url: "https://app.gofractional.com/profile", html: overviewHtml },
         { url: "https://app.gofractional.com/profile/experience", html: experienceHtml },
-        { url: "https://app.gofractional.com/profile/preferences", html: preferencesHtml },
+        { url: "https://app.gofractional.com/settings/work", html: preferencesHtml },
       ],
     }, { raw });
 
+    expect(JSON.stringify(result)).not.toContain("$260");
     expect(result.latestViews).toHaveLength(1);
     expect(result.latestViews[0]!.fields).toMatchObject({
       headline: "Fractional CTO",
       location: "Portland, OR",
-      rate: "$260/hr",
+
       availability: "15 hrs/week",
       employment: [{ employer: "Timberline Data", title: "Fractional CTO", start: "2024-01", end: null }],
     });
