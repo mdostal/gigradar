@@ -680,6 +680,12 @@ describe("priority claim and batch", () => {
     return item;
   }
 
+  function lease(gigKey: string, state: "reopened" | "owner-cleared") {
+    db.prepare(`INSERT INTO stuck_work
+      (gig_key, episode_started_at, state, holder, lease_until, blocker_json, actor, history_json, updated_at)
+      VALUES (?, ?, ?, 'thread-1', ?, '{}', 'owner', '[]', ?)`).run(gigKey, now, state, at(1), now);
+  }
+
   it("serializes four independent reserving lanes on one database", async () => {
     for (let i = 0; i < 8; i++) add(String(i), "oak");
     const script = `
@@ -747,8 +753,8 @@ describe("priority claim and batch", () => {
   it("keeps the platform budget binding for work together and releases abandoned slots", () => {
     const config = cfg({ pacing: { dailyTarget: 1 }, rateLimits: { greenhouse: { perDay: 2 } } });
     const gigKeys = ["x", "y", "z"].map(id => add(id, "ash").gigKey);
-    db.exec(`CREATE TABLE stuck_work(gig_key TEXT, state TEXT, lease_until TEXT);
-      INSERT INTO stuck_work VALUES ('src:y','reopened',NULL),('src:z','owner-cleared',NULL)`);
+    lease("src:y", "reopened");
+    lease("src:z", "owner-cleared");
     const result = reserveApplySlots({ platform, lane: "browser", gigKeys }, { db, config, now });
     expect(result.reserved).toHaveLength(2);
     expect(result.refused[0]?.limitType).toBe("platform-day");
@@ -803,8 +809,7 @@ describe("priority claim and batch", () => {
     add("none", null);
     add("second", "elm");
     add("first", "ash");
-    db.exec("CREATE TABLE IF NOT EXISTS stuck_work(gig_key TEXT, state TEXT, lease_until TEXT)");
-    db.prepare("INSERT INTO stuck_work(gig_key,state,lease_until) VALUES ('src:leased','owner-cleared',?)").run(at(1));
+    lease("src:leased", "owner-cleared");
     db.prepare("UPDATE apply_queue SET not_before=? WHERE gig_key='src:later'").run(at(1));
     const rankKey = vi.fn(() => [1]);
     peekOrderedApplyItems({ config, now, rankKey }, { db });

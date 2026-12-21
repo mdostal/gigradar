@@ -1152,6 +1152,9 @@ export interface ApplyConfig {
   unleveled?: "drain-last" | "hold";
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
+  stuckLeaseMinutes?: number;
+  stuckAutoAbandonDays?: number;
+  stuckAbandonReasons?: string[];
   defaultCompanyCap?: CompanyApplyCap;
   stuckSlotHoldHours?: number;
   companyCaps?: Record<string, CompanyApplyCap>;

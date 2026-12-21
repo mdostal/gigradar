@@ -20,7 +20,7 @@ var T3_TAB_NOT_SENT = "Not sent.";
 var T3_TAB_REFUSED = "This link can't be sent to the agent: one of its ids isn't valid.";
 
 // The blocked-reason enum of report_browser_apply (structured outline, a-stuck-report-statuses).
-var T3_TAB_REASONS = ["captcha", "sign-in", "verification", "assessment", "form-tool-failure", "page-error", "other"];
+var T3_TAB_REASONS = ["captcha", "sign-in", "verification", "assessment", "form-tool-failure", "page-error", "other", "needs-answer", "timeout", "needs-human", "relay-stopped"];
 
 // Weekly review link surfaces, the middle part of a review-page ref.
 var T3_TAB_REVIEW_SURFACES = ["page", "change", "observed", "expected", "suggestion", "idea"];

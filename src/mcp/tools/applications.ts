@@ -108,6 +108,7 @@ export function registerApplicationTools(server: McpServer): void {
       boardUrl: z.string().url().optional().describe("The board listing the job came through (LinkedIn, Ladders, Jobgether...), when it was not the ATS itself."),
       title: z.string().trim().min(1).max(300).optional().describe("The job title, needed when no stored gig matches the URLs."),
       company: z.string().trim().min(1).max(200).optional().describe("The employer, when no stored gig matches the URLs."),
+      holder: z.string().trim().min(1).optional().describe("Work-together holder that submitted this application"),
       channel: z.string().trim().min(1).max(100),
       resumeUsed: z.string().trim().min(1).nullable().describe("Resume ID or filename actually used, or null if unknown or none."),
       coverLetterUsed,

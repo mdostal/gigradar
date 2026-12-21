@@ -1,14 +1,13 @@
+import { postingClosed, transition, workFor } from "../store/stuck-work.js";
 // The evidence is authoritative. Issues are notifications, never work state.
-import { getDb, withTransaction, type DbOption } from "../store/index.js";
+import { getDb, withTransaction } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
 import { listIssues, persistIssue, resolveIssue, type StoredIssue } from "../notify/issues.js";
 import { BLOCKED_REASONS, OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
 import type { ApplyConfig } from "../types.js";
 
 type Clock = string | Date | number;
 type Settings = { apply?: ApplyConfig };
-type Options = DbOption & {
-  workStateFor?: (gigKey: string, episodeStartedAt: string) => "open" | "abandoned" | null | undefined;
-};
 
 export interface StuckItem {
   gigKey: string;
@@ -81,8 +80,10 @@ function episodes(now: Clock, opts: DbOption, gigKey?: string) {
       (g.status = 'ignored' AND length(trim(g.outcome_note)) > 0) AS ignored
     FROM evidence e LEFT JOIN gigs g ON g.key = e.gig
     WHERE (? IS NULL OR e.gig = ?)
+      AND NOT EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=e.gig AND w.state='abandoned' AND w.updated_at<=?
+        AND julianday(e.at)<=julianday(w.updated_at))
     ORDER BY julianday(at), e.status IN ('filled','submitted'), e.source = 'report'
-  `).all(gigKey ?? null, gigKey ?? null) as unknown as Evidence[];
+  `).all(gigKey ?? null, gigKey ?? null, new Date(now).toISOString()) as unknown as Evidence[];
   const current = new Map<string, StuckItem>();
   const ignored = new Set<string>();
   let malformed = false;
@@ -113,6 +114,22 @@ function episodes(now: Clock, opts: DbOption, gigKey?: string) {
       ...(row.board ? { discoveryBoard: row.board } : {}),
     });
   }
+  // The queue may have been the sole evidence before Undo, or a form
+  // may now be filled but still awaiting the work-together submit.
+  for (const row of db.prepare(`SELECT * FROM stuck_work WHERE state NOT IN ('submitted','abandoned')
+    AND (? IS NULL OR gig_key=?) AND episode_started_at<=?
+    AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key=stuck_work.gig_key
+      AND julianday(a.submitted_at)>=julianday(stuck_work.episode_started_at))`)
+    .all(gigKey ?? null, gigKey ?? null, new Date(now).toISOString())) {
+    try {
+      const saved: StuckItem = JSON.parse(String(row.blocker_json));
+      if (saved.gigKey !== row.gig_key || saved.episodeStartedAt !== row.episode_started_at ||
+          !Array.isArray(JSON.parse(String(row.history_json)))) throw new Error("Invalid work");
+      const recent = current.get(saved.gigKey);
+      current.set(saved.gigKey, recent && recent.since > saved.since && recent.reason !== "timeout"
+        ? { ...recent, episodeStartedAt: saved.episodeStartedAt } : saved);
+    } catch { malformed = true; current.delete(String(row.gig_key)); }
+  }
   return { current, ignored, malformed };
 }
 
@@ -120,14 +137,13 @@ export function episodeStartedAt(gigKey: string, at: string, opts: DbOption = {}
   return episodes(at, opts, gigKey).current.get(gigKey)?.episodeStartedAt ?? at;
 }
 
-function detect(now: Clock, cfg: Settings, opts: Options) {
+function detect(now: Clock, cfg: Settings, opts: DbOption) {
   const { current, ignored, malformed } = episodes(now, opts);
   const threshold = new Date(now).getTime() - (cfg.apply?.stuckAfterMinutes ?? 20) * 60_000;
   const items = [...current.values()].filter(item => {
+    if (workFor(item, opts.db)) return true;
     if (ignored.has(item.gigKey)) return false;
-    const state = opts.workStateFor?.(item.gigKey, item.episodeStartedAt);
-    if (state === "abandoned") return false;
-    return item.reason !== "timeout" || (state !== "open" && Date.parse(item.since) <= threshold);
+    return item.reason !== "timeout" || Date.parse(item.since) <= threshold;
   });
   return { items, malformed };
 }
@@ -137,7 +153,7 @@ export function stuckMessage(reason: StuckItem["reason"]): string {
   return messages[reason];
 }
 
-export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: Options = {}): StuckItem[] {
+export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: DbOption = {}): StuckItem[] {
   return detect(now, cfg, opts).items;
 }
 
@@ -149,12 +165,32 @@ function issueFor(item: StuckItem) {
   };
 }
 
-export function sweepStuck(now: Clock, opts: Options & { config?: Settings } = {}) {
+export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings; reporting?: boolean } = {}) {
   const db = opts.db ?? getDb();
   const stamp = { db, now: new Date(now).toISOString() };
   return withTransaction(db, () => {
     const { items, malformed } = detect(now, opts.config ?? {}, { ...opts, db });
-    const issues = items.map(issueFor);
+    const issues = items.filter(item => {
+      const work = workFor(item, db);
+      const age = Date.parse(stamp.now) - Date.parse(work?.updated_at ?? item.since);
+      const closed = postingClosed(item.gigKey, stamp.now, db);
+      // A late browser observation must be replayable. Reporting raises
+      // flags and reopens work, but never finishes queue items itself.
+      if (!opts.reporting && (closed || age >= (opts.config?.apply?.stuckAutoAbandonDays ?? 7) * 86400000)) {
+        const reason = closed ? "posting-closed" : "unattended";
+        transition(item, { via: "sweep", state: "abandoned", reason }, stamp);
+        persistIssue({ source: "apply", severity: "warning", title: "Application automatically abandoned",
+          dedupeKey: "auto:" + issueFor(item).dedupeKey, message: item.gigKey + " (" + reason + ")" }, stamp);
+        return false;
+      }
+      if (work?.lease_until && work.lease_until <= stamp.now) {
+        transition(item, { via: "sweep", state: "stuck", reason: "lease-lapsed" }, stamp);
+      } else if (work?.state === "owner-cleared" && item.source === "report" &&
+                 item.reason !== "timeout" && item.since > work.updated_at) {
+        transition(item, { via: "report", state: "reopened" }, stamp);
+      }
+      return true;
+    }).map(issueFor);
     const active = new Set(issues.map(i => i.dedupeKey));
     let raised = 0, resolved = 0;
     for (const row of db.prepare("SELECT id, dedupe_key FROM issues WHERE resolved_at IS NULL AND dedupe_key GLOB 'stuck:*'").all()) {
@@ -176,7 +212,7 @@ export function sweepStuck(now: Clock, opts: Options & { config?: Settings } = {
 
 // A derived issue has no persistent id yet. Keep real ids on matches and
 // suppress stale open notifications until the next sweep resolves them.
-export function currentIssues(now: Clock, cfg: Settings, open = true, opts: Options = {}): StoredIssue[] {
+export function currentIssues(now: Clock, cfg: Settings, open = true, opts: DbOption = {}): StoredIssue[] {
   const stored = listIssues(open ? { open: true } : {}, opts);
   const existing = new Map(stored.filter(i => !i.resolvedAt).map(i => [i.dedupeKey, i]));
   const stuck = listStuckApplications(now, cfg, opts).map(item => {
@@ -188,4 +224,37 @@ export function currentIssues(now: Clock, cfg: Settings, open = true, opts: Opti
     ...stuck.sort((a, b) => b.raisedAt.localeCompare(a.raisedAt)),
     ...stored.filter(i => i.resolvedAt || !i.dedupeKey?.startsWith("stuck:")),
   ];
+}
+
+export function recordStuckSubmission(gigKey: string, now: string, channel: string, holder: string | undefined, db = getDb()) {
+  const item = episodes(now, { db }, gigKey).current.get(gigKey);
+  if (!item) return;
+  // A normal start immediately followed by success is not a stuck episode.
+  if (item.reason === "timeout" && !workFor(item, db) &&
+      !db.prepare("SELECT 1 FROM issues WHERE dedupe_key=? AND resolved_at IS NULL").get(issueFor(item).dedupeKey) &&
+      Date.parse(now) - Date.parse(item.since) < 20 * 60000) return;
+  transition(item, { via: "record", state: "submitted", holder, channel }, { db, now });
+}
+
+export function changeWork(gigKey: string, episodeId: string, move: Parameters<typeof transition>[1], cfg: Settings, now = new Date().toISOString()) {
+  const db = getDb();
+  return withTransaction(db, () => {
+    const current = listStuckApplications(now, cfg, { db }).find(i => i.gigKey === gigKey);
+    let item = current;
+    if (move.state === "stuck" && move.reason === "undo") {
+      const row = db.prepare(`SELECT blocker_json FROM stuck_work WHERE gig_key=? AND episode_started_at=?
+        AND state='abandoned' AND NOT EXISTS (SELECT 1 FROM applications WHERE gig_key=? AND submitted_at>=?)
+        AND NOT EXISTS (SELECT 1 FROM stuck_work WHERE gig_key=? AND episode_started_at>?)`)
+        .get(gigKey, episodeId, gigKey, episodeId, gigKey, episodeId);
+      if (current || !row) throw new Error("Cannot undo this episode");
+      item = JSON.parse(String(row.blocker_json)) as StuckItem;
+    }
+    if (!item || item.episodeStartedAt !== episodeId) throw new Error("No matching open stuck episode");
+    const old = workFor(item, db);
+    if (move.via === "resume" && old?.lease_until && old.lease_until <= now)
+      transition(item, { via: "sweep", state: "stuck", reason: "lease-lapsed" }, { db, now });
+    const work = transition(item, move, { db, now, minutes: cfg.apply?.stuckLeaseMinutes });
+    if (work.state === "stuck") persistIssue(issueFor(item), { db, now });
+    return { item, work };
+  });
 }

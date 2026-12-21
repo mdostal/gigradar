@@ -1,3 +1,4 @@
+import { recordStuckSubmission } from "../apply/stuck.js";
 import { finishReservation } from "./apply-reservations.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { deriveApplicationTags, type TagsProvenance } from "../accounts/application-tags.js";
@@ -30,6 +31,7 @@ import {
 
 export interface ApplicationDetails {
   gigKey: string;
+  holder?: string;
   channel: string;
   resumeUsed: string | null;
   /** Identifier of the letter actually sent, false if explicitly skipped, or null if unknown. */
@@ -380,6 +382,7 @@ export function recordApplication(
     }
 
     const effectiveDate = existing?.submitted_at ?? draft?.submitted_at ?? submittedAt;
+    recordStuckSubmission(details.gigKey, effectiveDate, details.channel, details.holder, db);
     const tags = recordedTags(details, gig, {
       atsUrl: urls.atsUrl ?? existing?.ats_url ?? null,
       boardUrl: urls.boardUrl ?? existing?.board_url ?? null,

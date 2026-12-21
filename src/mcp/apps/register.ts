@@ -205,7 +205,7 @@ export function registerApps(server: McpServer): void {
         const now = new Date();
         // Read-only: derives the stuck episodes, never calls sweepStuck.
         const allIssues = currentIssues(now.getTime(), peekRawConfig());
-        const stuck = todayStuck(allIssues, now.getTime());
+        const stuck = todayStuck(allIssues, now.getTime(), peekRawConfig());
         // Each stuck application shows once, in the band, not again under Needs you (PANT-3098).
         const openIssues = allIssues.filter((i) => i.context?.kind !== "stuck-application");
         const engagements = listEngagements();

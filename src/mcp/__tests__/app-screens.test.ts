@@ -12,6 +12,8 @@ import { APP_URIS } from "../apps/register.js";
 
 /** A stand-in for the ext-apps App: no host, every tool call stays pending. */
 class FakeApp {
+  messages: unknown[] = [];
+  async sendMessage(message: unknown) { this.messages.push(message); }
   ontoolresult: ((result: unknown) => void) | null = null;
   /** Every tool call the view made, in order. */
   calls: { name: string; arguments: Record<string, unknown> }[] = [];
@@ -553,6 +555,20 @@ describe("Today stuck band", () => {
     expect(m.app.calls).toEqual([]);
   });
 
+  it("asks with IDs only, then refreshes without taking a lease", async () => {
+    const m = render("now-today", withStuck([stuckItem(1, { episodeId: NOON, blockerReason: "captcha", applyPlatform: "ats-a" })]));
+    const click = (id: string) => (m.root().querySelector('[data-action="' + id + '"]') as unknown as HTMLButtonElement).click();
+    click("work-together");
+    await flush();
+    expect(m.app.calls).toEqual([]);
+    expect(m.app.messages).toEqual([{ role: "user", content: [{ type: "text", text:
+      `Work on stuck application board-a:1 episode ${NOON} (captcha on ats-a) with me.` }] }]);
+    expect(rows(m.root())[0]?.getAttribute("data-state")).toBe("asked");
+    click("check-status");
+    await flush();
+    expect(m.app.calls).toEqual([{ name: "open_today", arguments: {} }]);
+  });
+
   it("'All N on Boards' switches to Boards in place through read-only open_board_health, with no openLink", async () => {
     const m = render("now-today", withStuck(FOUR));
     (band(m.root())!.querySelector("[data-action='open-boards']") as unknown as HTMLButtonElement).click();
@@ -606,11 +622,11 @@ describe("Today stuck band", () => {
     expect(twice).toEqual([]);
   });
 
-  it("today.js calls no write tool and never app.openLink", () => {
+  it("today.js limits writes to state and optional ignore and never calls resume or app.openLink", () => {
     const src = viewScript("now-today").split("// ---- ui/screens/today.js ----")[1]!.split("// ---- ui/")[0]!;
     expect(src).not.toMatch(/openLink|openExternal|window\.open|location\./);
     const tools = [...src.matchAll(/callTool\(\s*"([^"]+)"/g)].map((x) => x[1]);
-    expect(tools).toEqual([]);
+    expect(tools).toEqual(["open_today", "set_stuck_application_state", "update_gig_status"]);
   });
 });
 

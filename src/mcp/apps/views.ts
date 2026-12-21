@@ -1,3 +1,7 @@
+import { stuckAssessment } from "../../lib/apply/stuck-assessment.js";
+import { getDb } from "../../lib/store/db.js";
+import { workFor, type WorkState } from "../../lib/store/stuck-work.js";
+import type { Config } from "../../lib/types.js";
 // Data the three MCP Apps render (PANT-1557, story 4 of the T3 epic; see
 // docs/t3-integration.md's "MCP Apps" section). Each open_* tool returns one
 // of these views as structuredContent, and the app re-calls the same tool
@@ -292,7 +296,11 @@ export interface TodayStuckItem {
   issueId: string;
   kind: "stuck-application";
   gigKey: string;
-  state: "stuck";
+  state: WorkState;
+  episodeId: string;
+  blockerReason: string;
+  declineAssessment?: boolean;
+  action: string;
   reason: string;
   applyPlatform: string | null;
   foundOn: string | null;
@@ -314,17 +322,50 @@ const STUCK_REASON_FOR: Record<string, string> = {
  * listStuckApplications() episodes, so `count` equals open_today's
  * stuckCount). Read-only: never sweeps or writes.
  */
-export function todayStuck(issues: StoredIssue[], now: number): { count: number; items: TodayStuckItem[] } {
+export function todayStuck(issues: StoredIssue[], now: number, config: Partial<Config> = {}) {
   const items = issues
     .filter((i) => i.context?.kind === "stuck-application")
-    .map((issue): TodayStuckItem => ({ issueId: issue.id, ...stuckCardItem(issue.context as Record<string, unknown>, now) }));
-  return { count: items.length, items };
+    .map((issue): TodayStuckItem => {
+      const c = issue.context as Record<string, unknown>;
+      const gigKey = String(c.gigKey ?? "");
+      const gig = gigKey ? getGig(gigKey) : undefined;
+      const reason = String(c.reason ?? "");
+      const work = workFor({ gigKey, episodeStartedAt: String(c.episodeStartedAt) });
+      const state = work?.state ?? "stuck";
+      const action = {
+        stuck: "Ask the agent to reopen the form and fill in what it can.",
+        reopened: "Clear the " + reason + " in the T3 tab, then press I cleared it.",
+        "owner-cleared": "The agent is finishing the application.",
+        refused: "Submission paused (" + work?.refusal_code + "). Ask the agent to recheck when it clears.",
+        abandoned: "Abandoned", submitted: "Submitted",
+      }[state];
+      return {
+        issueId: issue.id,
+        ...stuckCardItem(c, now, gig),
+        ...(reason === "assessment" && gig ? {
+          declineAssessment: stuckAssessment(c as unknown as StuckItem, gig, config).verdict === "decline",
+        } : {}),
+        state, action, episodeId: String(c.episodeStartedAt), blockerReason: reason,
+      };
+    });
+  const day = new Intl.DateTimeFormat("en-CA", { timeZone: config.profile?.timezone || "UTC" });
+  const closed = getDb().prepare(`SELECT gig_key,episode_started_at,state,reason,updated_at FROM stuck_work
+    WHERE state IN ('submitted','abandoned') AND updated_at BETWEEN ? AND ? ORDER BY updated_at DESC`)
+    .all(new Date(now - 2*86400000).toISOString(), new Date(now).toISOString())
+    .filter(row => day.format(Date.parse(String(row.updated_at))) === day.format(now))
+    .map(row => ({
+      gigKey: row.gig_key, episodeId: row.episode_started_at, state: row.state,
+      role: getGig(String(row.gig_key))?.title,
+      action: row.state === "submitted" ? "Submitted" : "Abandoned (" + row.reason + ")",
+    }));
+  return { count: items.length, items, closed, abandonReasons: config.apply?.stuckAbandonReasons ?? [] };
 }
 
+type StuckCardItem = Omit<TodayStuckItem, "issueId" | "episodeId" | "blockerReason" | "action" | "declineAssessment">;
+
 /** One stuck episode (a StuckItem, or a stuck issue's context) as the stuckCard model, joined with its gig. */
-function stuckCardItem(c: Record<string, unknown>, now: number): Omit<TodayStuckItem, "issueId"> {
+function stuckCardItem(c: Record<string, unknown>, now: number, gig = c.gigKey ? getGig(String(c.gigKey)) : undefined): StuckCardItem {
   const gigKey = String(c.gigKey ?? "");
-  const gig = gigKey ? getGig(gigKey) : undefined;
   const started = Date.parse(String(c.episodeStartedAt ?? c.since ?? ""));
   const reason = String(c.reason ?? "");
   return {
@@ -342,7 +383,7 @@ function stuckCardItem(c: Record<string, unknown>, now: number): Omit<TodayStuck
 }
 
 /** A Boards stuck card: the stuckCard model plus the episode it belongs to. */
-export interface BoardsStuckItem extends Omit<TodayStuckItem, "issueId"> {
+export interface BoardsStuckItem extends StuckCardItem {
   episodeStartedAt: string;
 }
 

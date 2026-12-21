@@ -1,3 +1,4 @@
+import { activeLease } from "../../lib/store/stuck-work.js";
 import { platformForUrl } from "../../lib/apply/platform-url.js";
 import { reservationPlan } from "../../lib/store/apply-reservations.js";
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
@@ -250,6 +251,7 @@ function advisoryPacing(config: Config, key: string, url: string) {
 }
 
 export interface CheckSubmitResult {
+  workTogether?: ReturnType<typeof activeLease>;
   pacing: ReturnType<typeof advisoryPacing>;
   companyCap?: ReturnType<typeof evaluateCompanyCap>;
   /** policy.allowed && fit.allowed: the agent may send it now. */
@@ -341,7 +343,9 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }
     key = resolved.key;
   }
-  return judgeSubmit(requireGig("check_submit", key!), config, check, reasons, dryRun, route);
+  const verdict = judgeSubmit(requireGig("check_submit", key!), config, check, reasons, dryRun, route);
+  const workTogether = activeLease(key!, new Date().toISOString());
+  return workTogether ? { ...verdict, workTogether } : verdict;
 }
 
 function priorRefusals(reasons: string[]): SubmitRefusal[] {

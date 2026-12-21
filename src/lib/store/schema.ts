@@ -317,6 +317,10 @@ CREATE TABLE IF NOT EXISTS application_drafts (
   submitted_at TEXT                -- ISO datetime, set when status -> 'submitted'
 ) STRICT;
 
+-- submitted_precision: how precise a known submitted_at is (#501): 'instant', or 'day' for a
+-- date-only value stored as the start of that day in profile.timezone.
+-- date_known still says whether any date is known. Also added by db.ts's
+-- ensureColumn(); rows from before it read as 'instant'.
 -- Where it was found and where it was sent (PANT-3110): a platform id or
 -- 'unknown', and a JSON array of platformForUrl() ids, entry hop first.
 -- tags_provenance says what they were read from ('recorded' when set at
@@ -359,10 +363,6 @@ CREATE TABLE IF NOT EXISTS applications (
   -- the resume was a stored file or is unknown. Also added by db.ts's
   -- ensureColumn().
   tailored_resume_id INTEGER,
-  -- How precise a known submitted_at is (#501): 'instant', or 'day' for a
-  -- date-only value stored as the start of that day in profile.timezone.
-  -- date_known still says whether any date is known. Also added by db.ts's
-  -- ensureColumn(); rows from before it read as 'instant'.
   submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day')),
   discovery_board TEXT,
   apply_platforms TEXT,
@@ -870,6 +870,25 @@ CREATE INDEX IF NOT EXISTS idx_apply_eval_runs_ran_at ON apply_eval_runs(ran_at)
 CREATE TABLE IF NOT EXISTS resume_overrides (
   gig_key TEXT PRIMARY KEY REFERENCES gigs(key),
   resume_id TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS stuck_work (
+  id INTEGER PRIMARY KEY,
+  gig_key TEXT NOT NULL,
+  episode_started_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('stuck','reopened','owner-cleared','refused','submitted','abandoned')),
+  holder TEXT,
+  lease_until TEXT,
+  blocker_json TEXT NOT NULL,
+  tab_url TEXT,
+  tab_url_checked_at TEXT,
+  refusal_code TEXT,
+  reason TEXT,
+  actor TEXT NOT NULL,
+  resolved_by TEXT,
+  history_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(gig_key, episode_started_at)
 ) STRICT;
 
 -- Apply queue (PANT-1863). One row per gig per platform waiting to be

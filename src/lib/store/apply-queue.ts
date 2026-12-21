@@ -522,7 +522,7 @@ function hasSubmittedAttempt(db: DatabaseSync, id: number): boolean {
 }
 
 /** Finishes an item as submitted and settles the items waiting on it. */
-function finishAsSubmitted(db: DatabaseSync, id: number, now: string, note: string): StoredApplyQueueItem {
+export function finishAsSubmitted(db: DatabaseSync, id: number, now: string, note: string): StoredApplyQueueItem {
   db.prepare(
     `UPDATE apply_queue SET state = 'done', last_status = 'submitted', needs_check = 0, not_before = NULL, duplicate_of = NULL,
        last_note = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
