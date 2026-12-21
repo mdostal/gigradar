@@ -156,10 +156,18 @@ export function effectivePlatformLimit(
 ): EffectivePlatformLimit | null {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
+  const observations = listPlatformLimitObservations({ platform }, { db, now });
+  return resolveObservedLimit(platform, config, observations, { db, now, readOnly: opts.readOnly });
+}
+
+export function resolveObservedLimit(platform: string, config: ApplyConfigSource,
+  observations: PlatformLimitObservation[],
+  opts: { db: NonNullable<DbOption["db"]>; now: string; readOnly?: boolean; through?: string },
+): EffectivePlatformLimit | null {
+  const { db, now } = opts;
   const rateLimits = config.apply?.rateLimits;
   const ownerSet = Boolean(rateLimits && Object.hasOwn(rateLimits, platform));
   const base = resolvePlatformRateLimit(platform, config);
-  const observations = listPlatformLimitObservations({ platform }, { db, now });
   const valued = (window: "day" | "week" | "month") => {
     for (const o of observations) {
       if (o.window !== window) continue;
@@ -203,7 +211,7 @@ export function effectivePlatformLimit(
     const o = valued(window);
     if (!o) continue;
     const since = new Date(Date.parse(now) - WINDOW_DAYS[window] * DAY_MS).toISOString();
-    windows[window] = { limit: o.value!, used: platformSubmissionTimes(platform, since, { db }).length, observationId: o.id };
+    windows[window] = { limit: o.value!, used: platformSubmissionTimes(platform, since, opts).length, observationId: o.id };
   }
   const hit = observations.find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
 

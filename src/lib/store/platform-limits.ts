@@ -227,6 +227,14 @@ export function clearPlatformLimitObservation(
   });
 }
 
+export function reportObservations(db: NonNullable<DbOption["db"]>, asOf: string) {
+  const rows = db.prepare(`SELECT * FROM platform_limit_observations
+    WHERE found_at <= ? AND (status='valid' OR (status='cleared' AND status_changed_at > ?))
+    ORDER BY found_at DESC, id DESC`).all(asOf, asOf) as unknown as Row[];
+  return rows.filter(row => expiresAt(row) > Date.parse(asOf))
+    .map(row => toObservation({ ...row, status: "valid" }, asOf));
+}
+
 /**
  * Observations newest first. By default only those still in force
  * (effectiveStatus valid); `includeInactive` adds rejected, cleared and
