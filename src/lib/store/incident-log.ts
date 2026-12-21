@@ -109,3 +109,25 @@ export function incidentCounts(rows: Incident[]) {
   }
   return { type, channel, week, exposure };
 }
+
+// Expand links only for prevention. A company with multiple contacts or
+// applications still counts as one incident in the dashboard.
+export function incidentMarks(opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  const marks = incidents({ db }).filter(row => row.verdict === "scam");
+  if (!marks.length) return [];
+  return db.prepare(`
+    SELECT DISTINCT coalesce(p.name,m.value->>'claimedPerson') AS person,
+      coalesce(c.name,m.value->>'claimedOrg',g.company) AS company,
+      c.domain, h.handle, coalesce(a.gig_key,m.value->>'gigKey') AS gigKey
+    FROM json_each(?) m
+    LEFT JOIN gigs g ON g.key=m.value->>'gigKey'
+    LEFT JOIN people p ON p.id=m.value->>'personId'
+    LEFT JOIN companies c ON c.id=coalesce(m.value->>'companyId',p.company_id)
+    LEFT JOIN people contacts ON contacts.company_id=c.id OR contacts.id=p.id
+    LEFT JOIN person_handles h ON h.person_id=contacts.id
+    LEFT JOIN person_applications a ON a.person_id=p.id
+  `).all(JSON.stringify(marks)) as {
+    person: string|null; company: string|null; domain: string|null; handle: string|null; gigKey: string|null;
+  }[];
+}

@@ -1,24 +1,11 @@
+import { incidentMarks as scamMarks } from "../store/incident-log.js";
 import { canonicalCompanyKey } from "../apply/dedupe.js";
 import { ScamScreenSchema } from "../config/scam-screen.js";
 import { getDb } from "../store/db.js";
 import { getGig, type DbOption } from "../store/gigs.js";
 import type { Config, Gig } from "../types.js";
 
-// A fact is an explicit owner mark. A model verdict or a message mentioning
-// scams must never become a permanent block.
-export function scamMarks(opts: DbOption = {}) {
-  const db = opts.db ?? getDb();
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name='interactions'").get()) return [];
-  return db.prepare(
-    "SELECT DISTINCT p.name AS person, c.name AS company, c.domain, h.handle, a.gig_key AS gigKey " +
-    "FROM interactions i LEFT JOIN people p ON p.id=i.person_id " +
-    "LEFT JOIN companies c ON c.id=coalesce(i.company_id,p.company_id) " +
-    "LEFT JOIN people contacts ON contacts.company_id=c.id OR contacts.id=p.id " +
-    "LEFT JOIN person_handles h ON h.person_id=contacts.id " +
-    "LEFT JOIN person_applications a ON a.person_id=p.id " +
-    "WHERE i.kind='fact' AND lower(trim(i.summary))='scam'"
-  ).all() as {person:string|null; company:string|null; domain:string|null; handle:string|null; gigKey:string|null}[];
-}
+export { scamMarks };
 
 export function knownScam(opts: DbOption, company?: string, sender = "", gigKey?: string | null) {
   const key = canonicalCompanyKey(company);
