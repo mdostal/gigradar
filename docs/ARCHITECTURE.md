@@ -3984,6 +3984,15 @@ and the Daily Brief read it; nothing in it sends.
   requested visible browser or surface the returned request to the owner.
   List previews never open threads. Signed-in selectors and addresses remain
   tentative until the platform descriptor records live verification.
+- **Daily sweep** (PANT-3199). The daily mail job also checks stored
+  platform sessions, even without a mailbox. Two workers share the inbox
+  adapter registry. A local-day claim in `platform_inbox_runs` prevents
+  duplicate reads and preserves cooldowns across restarts. Deferred reads
+  resume on the first eligible minute. Expired or challenged sessions use
+  the session health alerts. The daily report records counts and outcomes,
+  including incomplete reads that need a browser handoff. The MCP brief
+  and 9 a.m. follow-up notification use live needs-action threads in the
+  same category, urgency and recency order as the dashboard.
 - **Types** (`src/lib/types.ts`): `UnifiedInboxThread`,
   `UnifiedInboxMessage` and `PlatformInvite`. A thread carries its
   source (`email` or a platform id), the account, the external thread id,
