@@ -8,7 +8,7 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
-import { refreshQueuePay } from "./apply-queue.js";
+import { refreshQueuePay } from "./queue-pay.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";

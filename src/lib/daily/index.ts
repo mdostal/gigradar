@@ -1,3 +1,4 @@
+import { scamMarks } from "../forensics/screen.js";
 // The daily brief (PANT-1910): per line of work, the best new opportunities
 // of the day, the actions due from the owner, and what happened since
 // yesterday. The dashboard's Today page and the MCP `get_daily_brief` tool
@@ -36,6 +37,7 @@ export interface DailyPickView extends DailyPick {
 }
 
 export interface DailyBriefView {
+  doNotContact?: string[];
   line: WorkLine;
   localDay: string;
   timezone: string;
@@ -80,11 +82,13 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
   const byKey = new Map(gigs.map((g) => [g.key, g]));
   const stored = getDailyBrief<DailyPick[]>(c.day, groupId, db);
   const picks = stored?.content ?? buildPicks(gigs, groupId, c, now, db);
+  const doNotContact = [...new Set(scamMarks(db).map(m => [m.person, m.company].filter(Boolean).join(" at ")).filter(Boolean))];
   const linesOf = lineResolver(gigs, c.lines);
 
   const raw = config as Pick<import("../types.js").Config, "schedulingPolicy" | "autoFire"> | null | undefined;
   return {
     line,
+    ...(doNotContact.length ? { doNotContact } : {}),
     localDay: c.day,
     timezone: c.timezone,
     builtAt: stored?.builtAt ?? now.toISOString(),

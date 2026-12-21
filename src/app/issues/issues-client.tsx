@@ -257,7 +257,7 @@ function RetryNowButton({ sourceId }: { sourceId: string }) {
  * "spawn a real headed browser, wait for the user, then finish/cancel"
  * mechanism, same as every other Capture Login entry point in this app.
  */
-function CaptureLoginAction({ sourceId }: { sourceId: string }) {
+export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
   const [isPending, startTransition] = useTransition();
   const [state, setState] = useState<
     | { status: "idle" }

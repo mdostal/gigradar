@@ -1,3 +1,5 @@
+import { queueRanking, type ApplyConfigSource } from "../apply/queue-ranking.js";
+import { findDuplicateApplication } from "../apply/dedupe.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
@@ -39,14 +41,10 @@ export const DEFAULT_APPLY_LEASE_MS = 15 * 60_000;
 export const FAILED_RETRY_BACKOFF_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 
-/** The order a platform's queue is drained in: a draft first, then highest pay, then oldest. */
+/** Stable tie-break order within a platform: a draft first, then highest pay, then oldest. */
 const DRAIN_ORDER = "has_draft DESC, pay_top DESC NULLS LAST, created_at ASC, id ASC";
 
-/** Refresh the pay sort key without changing a claim, lease or retry time. */
-export function refreshQueuePay(db: DatabaseSync, key: string, annualPay: number | null) {
-  db.prepare("UPDATE apply_queue SET pay_top = ? WHERE gig_key = ? AND state <> 'done' AND pay_top IS NOT ?")
-    .run(annualPay, key, annualPay);
-}
+export { refreshQueuePay } from "./queue-pay.js";
 
 interface ApplyQueueRow {
   id: number;
@@ -249,7 +247,7 @@ export interface ClaimApplyItemInput {
  * nothing is claimable. Candidates are `queued` items, and `deferred`
  * items whose hold has passed, with `not_before` null or not in the
  * future, on a platform with no active hold (deferPlatform()), whose gig
- * is not already running on another platform. The pick is a draft first,
+ * is not already running on another platform. Rank ties prefer a draft first,
  * then highest pay, then oldest. The item becomes `running`, its attempt
  * is counted and it carries a lease: keep it alive with extendApplyLease()
  * for work that may outlast `leaseMs`.
@@ -275,7 +273,18 @@ export function peekOrderedApplyItems(input: ClaimApplyItemInput = {}, opts: DbO
   return orderedCandidates(input, opts.db ?? getDb(), iso(input.now), false);
 }
 
-function compareKeys(a: readonly number[], b: readonly number[]) {
+/** Preview the first non-duplicate using the same ranking as nextApplyItem. */
+export function peekNextApplyItem(input: { platform: string; config: ApplyConfigSource; now: string }, opts: DbOption = {}) {
+  const snapshot = { db: opts.db ?? getDb(), now: input.now, readOnly: true };
+  const { items } = peekOrderedApplyItems({ ...input, ...queueRanking(input.config, snapshot) }, snapshot);
+  for (const { item, rankKey } of items) {
+    const { gigKey, company, role, id: queueId } = item;
+    if (!findDuplicateApplication({ gigKey, company, role, queueId }, snapshot)) return { item, rankKey };
+  }
+  return null;
+}
+
+export function compareApplyRankKeys(a: readonly number[], b: readonly number[]) {
   for (let i = 0; i < Math.min(a.length, b.length); i++) {
     if (a[i] !== b[i]) return b[i]! - a[i]!;
   }
@@ -347,7 +356,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       ?? (input.priority ? [input.priority(gigKey, needsCheck, meta)] : []);
     items.push({ item, rankKey, levelId, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
   }
-  items.sort((a, b) => compareKeys(a.rankKey, b.rankKey));
+  items.sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey));
   return { items, skipped };
 }
 

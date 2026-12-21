@@ -175,6 +175,7 @@ describe("secrets", () => {
   it("never writes or returns a cookie, token or storage value", () => {
     sweep(result([{
       ...thread("conv-1", [["m1", "2026-11-03T14:00:00Z", "inbound"]]),
+      gigKey: COOKIE, applicationId: STORAGE, personId: JWT,
       subject: `Re: your session ${JWT}`,
       deepLink: `https://app.exampleboard.test/messages/conv-1?token=abc123secret&tab=chat&x=${COOKIE}#access_token=${JWT}`,
       messages: [{

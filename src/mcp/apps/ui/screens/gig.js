@@ -16,6 +16,11 @@ function renderGig() {
     h("h1", null, gig.title),
     h("p", { class: "muted" }, [gig.company, gig.sourceId, "first seen " + fmtDate(gig.firstSeen)].filter(Boolean).join(" · ")),
     h("div", { class: "badges" },
+      gigLevelPill(v, gig),
+      levelFilter(v, "", function (id) {
+        state.filters = { view: "all", levelId: id };
+        return act("Filtering", function () { return loadShortlist().then(function () { go("shortlist"); }); });
+      }),
       v.tier ? badge(v.tier, v.tier) : badge("untiered"),
       badge(v.band, v.band === "in-band" ? null : "muted"),
       gig.rate ? badge(fmtRate(gig.rate)) : null,

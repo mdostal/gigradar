@@ -1,3 +1,4 @@
+import { recentMailLabels } from "../../lib/forensics/recruiter.js";
 import { currentIssues } from "../../lib/apply/stuck.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
@@ -414,6 +415,7 @@ export function inboxMail(limit = 50, unmatchedOnly = false) {
       match: outcome.gigKey ? "matched" : "unmatched",
     })),
     outcomesTotal: outcomes.length,
+    recruiterLabels: recentMailLabels(limit, unmatchedOnly),
     leads: leads.slice(0, limit).map(({ gmailUrl: _gmailUrl, mailbox: _mailbox, ...lead }) => lead),
     leadsTotal: leads.length,
   };

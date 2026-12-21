@@ -1,3 +1,4 @@
+import { configuredBoards, getBoardHealth } from "../board-health.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -86,6 +87,17 @@ describe("storeBoardHealthReaders", () => {
     db.prepare(`INSERT INTO applications (gig_key, channel, submitted_at) VALUES ('wellfound:5', 'manual', '2026-12-10T12:00:00Z')`).run();
     const readers = storeBoardHealthReaders({ db, now: "2026-12-10T20:00:00Z" });
     expect(readers.openCoverage(["wellfound"])).toBe(1);
+    db.exec("UPDATE gigs SET priority_level = 'alpha' WHERE external_id != '1'");
+    recordBoardWorked({ ...valid, at: "2026-12-10T09:00:00Z" }, { db });
+    const now = "2026-12-10T20:00:00Z";
+    const levels = [{ id: "alpha", label: "Alpha" }];
+    const report = getBoardHealth("2026-12-10", { now, timeZone: "UTC",
+      boards: configuredBoards([{ id: "wellfound", enabled: true }], () => undefined),
+      readers: storeBoardHealthReaders({ db, now, levels }),
+    });
+    expect(report.boards[0]).toMatchObject({ fullyWorked: false, openCoverage: 1, cause: "Open · Alpha: 1" });
+    db.exec("UPDATE gigs SET priority_level = NULL");
+    expect(storeBoardHealthReaders({ db, levels }).openCoverage(["wellfound"])).toEqual([{ label: "Alpha", count: 0 }]);
     expect(readers.applied(["wellfound"], "2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")).toBe(1);
   });
 });

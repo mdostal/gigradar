@@ -71,6 +71,7 @@ interface LinkedInListItem {
   url: string;
   title: string;
   company: string | null;
+  companyPage?: string;
   location: string | null;
   /** ISO date (YYYY-MM-DD) — read directly from the card's own `<time datetime="...">` attribute, never parsed from relative text like "2 months ago". */
   postedAt: string | null;
@@ -112,6 +113,7 @@ function parseCard(card: string): LinkedInListItem | null {
   const title = matchText(card, /<h3 class="base-search-card__title">\s*([\s\S]*?)\s*<\/h3>/);
   if (!id || !hrefRaw || !title) return null; // can't build a valid Gig without a stable id, url, and title
 
+  const companyPage = matchText(card, /<h4 class="base-search-card__subtitle">\s*<a[^>]*href="(https:\/\/www\.linkedin\.com\/company\/[^"?]+)/);
   const company = matchText(card, /<h4 class="base-search-card__subtitle">[\s\S]*?<a[^>]*>\s*([\s\S]*?)\s*<\/a>/);
   const location = matchText(card, /<span class="job-search-card__location">\s*([\s\S]*?)\s*<\/span>/);
   const postedAt = matchText(card, /<time class="job-search-card__listdate"\s+datetime="([^"]+)"/);
@@ -125,6 +127,7 @@ function parseCard(card: string): LinkedInListItem | null {
     url: decodeEntities(hrefRaw).split("?")[0]!,
     title,
     company: company ?? null,
+    ...(companyPage ? { companyPage } : {}),
     location: location ?? null,
     postedAt: postedAt ?? null,
   };

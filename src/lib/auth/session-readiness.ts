@@ -15,7 +15,7 @@ import { openSessionBackend } from "./session-store.js";
 // `settings.sessionExpiryCookieNames` (other cookies are ignored, since
 // tracking and preference cookies expire on unrelated schedules). Neither
 // proves the session still works: a site can revoke it at any time.
-import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS } from "../sources/origins.js";
+import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS, platformAllowlist } from "../sources/origins.js";
 import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
 import { filterStorageStateToAllowlist } from "./browser-session.js";
@@ -31,7 +31,7 @@ export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
  * since that's a "use client" module and this runs in a Server Component.
  */
 function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
-  if (cfg.id in SOURCE_ORIGINS) return true;
+  if (cfg.id in SOURCE_ORIGINS || (platformAllowlist(cfg.id) && (cfg.settings?.sessionBackend || cfg.settings?.sessionStatePath))) return true;
   return cfg.settings?.customAuth === "browser-session" ||
     (cfg.kind !== "gmail-digest" && cfg.kind !== "imap-mailbox" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
 }

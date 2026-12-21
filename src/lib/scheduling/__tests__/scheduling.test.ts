@@ -1,3 +1,4 @@
+import { recordInteraction, upsertCompany } from "../../store/people.js";
 import { describe, expect, it, vi } from "vitest";
 import { listDailyActions } from "../../daily/actions.js";
 import { recordApplication } from "../../store/applications.js";
@@ -57,6 +58,16 @@ function fakeMail(replied = false) {
 const now = Date.parse(at(10));
 
 describe("scheduling review", () => {
+  it("stops an approved reply after the company is marked scam", async () => {
+    const db = seedMail();
+    const mail = fakeMail();
+    await runSchedulingReview(config, mail, now);
+    const request = listSchedulingRequests({ db })[0]!;
+    const company = upsertCompany({ name: "Northwind Robotics" }, { db });
+    recordInteraction({ companyId: company.id, kind: "fact", summary: "scam", source: "owner" }, { db });
+    expect(await sendSchedulingReply(request.id, { mode: "on-approval", approvedDraft: request.draft! }, mail)).toBe("policy");
+    expect(mail.deliver).not.toHaveBeenCalled();
+  });
   it("queues a type-specific draft on Today with no delivery by default", async () => {
     const db = seedMail();
     const mail = fakeMail();
