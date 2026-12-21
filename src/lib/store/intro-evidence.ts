@@ -30,7 +30,7 @@ export function saveIntro(db: DatabaseSync, id: number, label?: string, people: 
     /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null);
 }
 
-export function linkEvidence(text: string): Kind | undefined {
+export function linkEvidence(text: string): "promised-link" | "delivered-link" | undefined {
   if (/\b(?:will|i['’]ll|promised to|to do|action item)\b.{0,50}\b(?:send|share|forward)\b.{0,50}\blink\b/i.test(text)
     || /^\s*[-*]?\s*(?:send|share)\b.{0,50}\blink\b/im.test(text)) return "promised-link";
   if (/\b(?:here(?:['’]s| is)|as promised|link|sharing)\b[^\n]{0,80}https?:\/\/[^\s]+/i.test(text)
