@@ -58,6 +58,8 @@ export const APP_URIS: Record<AppName, string> = {
   "daily-report": "ui://gigradar/daily-report.html",
 };
 
+const chartGrouping = z.enum(["applied-on", "found-on"]).optional();
+
 const APP_DESCRIPTIONS: Record<AppName, string> = {
   shortlist: "GigRadar shortlist: glance header, Sweep button, filterable gig table, today preset, bulk status.",
   "gig-detail": "GigRadar gig detail: job description, per-rule gate reasons, rank bucket, draft and prep packet.",
@@ -245,12 +247,16 @@ export function registerApps(server: McpServer): void {
     {
       title: "Open daily report",
       description: "Show what happened on one local day. Use open_today or get_daily_brief for what is due next.",
-      inputSchema: { day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
+      inputSchema: { groupBy: chartGrouping, day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
       annotations: READ_ONLY,
       _meta: { ui: { resourceUri: APP_URIS["daily-report"] } },
     },
     args => runAppTool(() => {
       const report = getDailyReport(args.day);
+      // Older snapshots contain only the original applied-on chart.
+      if (args.groupBy === "found-on" && report.applied.foundRows) {
+        report.applied = { ...report.applied, groupBy: args.groupBy, rows: report.applied.foundRows };
+      }
       return appResult(`Daily report for ${report.day} (${report.timezone}, ${report.state}).`, report);
     }),
   );
@@ -263,6 +269,7 @@ export function registerApps(server: McpServer): void {
       description:
         "Show the GigRadar Boards app in T3 Code: every stuck application as a full card (oldest first), the ones closed today, and one light per job board for the day (worked, partial, not worked, not yet, no data) with its fix. Use it for \"are the boards worked?\" or \"work on the stuck ones\". Read-only.",
       inputSchema: {
+        groupBy: chartGrouping,
         day: z.string().regex(DAY).optional().describe("Local day YYYY-MM-DD in the schedule's time zone. Defaults to today."),
       },
       annotations: READ_ONLY,
@@ -276,7 +283,7 @@ export function registerApps(server: McpServer): void {
         const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
         const chart = platformLevelChartModel({
           levels: displayLevels(peekRawConfig()), rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
-          groupBy: "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
+          groupBy: args.groupBy ?? "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
         });
         const l = view.lights;
         return appResult(

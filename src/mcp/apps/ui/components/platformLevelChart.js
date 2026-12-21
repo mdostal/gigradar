@@ -23,6 +23,28 @@
 
 var chartSeq = 0;
 
+function chartToggle(groupBy, onGroup) {
+  function button(value, label) {
+    return h("button", { type: "button", class: "seg-btn" + (groupBy === value ? " active" : ""), "aria-pressed": String(groupBy === value),
+      disabled: !!state.busy, onclick: function () {
+        if (value !== groupBy) return act("Grouping applications", function () { return onGroup(value); });
+      } }, label);
+  }
+  return h("div", { class: "seg", role: "group", "aria-label": "Group applications" },
+    button("applied-on", "Applied on"), button("found-on", "Found on"));
+}
+
+function chartPairs(pairs) {
+  return h("details", null, h("summary", null, "Found by applied"),
+    h("table", null,
+      h("thead", null, h("tr", null, ["Found on", "Applied on", "Applications"].map(function (name) {
+        return h("th", { scope: "col" }, name);
+      }))),
+      h("tbody", null, pairs.map(function (pair) {
+        return h("tr", null, h("td", null, pair.found), h("td", null, pair.applied), h("td", null, fmtCount(pair.count)));
+      }))));
+}
+
 function chartRowTotal(row) {
   if (row.total !== undefined && row.total !== null) return Number(row.total) || 0;
   return (row.segments || []).reduce(function (sum, s) { return sum + (Number(s.n) || 0); }, 0);
@@ -111,6 +133,8 @@ function platformLevelChart(model, opts) {
   opts = opts || {};
   model = model || {};
   var label = opts.label || "Applied by platform and level";
+  var grouping = model.groupBy === "found-on" ? "Found on" : "Applied on";
+  if (model.groupBy) label = grouping + " · " + (opts.label || "Applications by platform");
   var rows = chartRows(model);
   var levels = (model.levels || []).map(function (l) {
     return Object.assign({ short: l.label, count: model.levels.length }, l);
@@ -145,9 +169,13 @@ function platformLevelChart(model, opts) {
       h("span", null, label),
       " ",
       h("span", { class: "muted", "data-metric": "applied-total" }, fmtCount(total, allKnown ? true : false))),
+    model.groupBy && opts.onGroup ? chartToggle(model.groupBy, opts.onGroup) : null,
     rows.length ? chart : h("p", { class: "empty", role: "img", "aria-label": chartSentence(label, rows) }, statusChip("no-data")),
     rows.length ? chartTable(rows, levels, leveled) : null,
     rows.length ? legend : null,
     leveled ? chartCauses(model.causes) : null,
-    note ? h("p", { class: "muted small pc-foot" }, note) : null);
+    note ? h("p", { class: "muted small pc-foot" }, note) : null,
+    model.recordedBeforeTagging > 0 ? h("p", { class: "muted small" },
+      model.recordedBeforeTagging + " applications were recorded before tagging; their platform is inferred.") : null,
+    model.foundByApplied && model.foundByApplied.length ? chartPairs(model.foundByApplied) : null);
 }

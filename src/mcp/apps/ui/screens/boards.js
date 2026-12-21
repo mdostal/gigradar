@@ -29,8 +29,10 @@ function openBoards() {
   return act("Opening Boards", loadBoards);
 }
 
-function loadBoards() {
-  return callTool("open_board_health", {}).then(function (view) { state.boards = view; });
+function loadBoards(groupBy) {
+  var v = state.boards;
+  var args = v && v.chart ? { day: v.day, groupBy: groupBy || v.chart.groupBy } : {};
+  return callTool("open_board_health", args).then(function (view) { state.boards = view; });
 }
 
 function renderBoards() {
@@ -48,7 +50,7 @@ function renderBoards() {
       h("h2", null, "Board lights"),
       lightsTable({ boards: (v.boards || []).map(boardsLightModel) }, { mode: "live", onAction: boardsFixAction, busy: !!state.busy }),
       (v.warnings || []).length ? h("ul", { class: "muted small" }, v.warnings.map(function (w) { return h("li", null, w); })) : null),
-    v.chart ? platformLevelChart(v.chart, { label: "Applications by platform, last 7 days" }) : null);
+    v.chart ? platformLevelChart(v.chart, { label: "Applications by platform, last 7 days", onGroup: loadBoards }) : null);
 }
 
 /** The red band, the oldest cards in full, then "+N more" that shows the rest in place. Null with nothing stuck. */

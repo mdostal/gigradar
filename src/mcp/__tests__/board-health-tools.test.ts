@@ -35,6 +35,12 @@ describe("board health tools", () => {
       const before = await analytics();
       const result = await callTool("open_board_health", { day: "2026-03-09" });
       expect(result.structuredContent).toMatchObject({ chart: { totalApplications: 1, rows: [{ label: "Lever", total: 1 }] } });
+      expect(result.structuredContent).toMatchObject({ chart: { recordedBeforeTagging: 1 } });
+      getDb().exec(`UPDATE applications SET discovery_board='wellfound', apply_platforms='["ashby","lever"]'`);
+      const args = { day: "2026-03-09", groupBy: "found-on" };
+      const found = { groupBy: "found-on", recordedBeforeTagging: 0, rows: [{ label: "Wellfound", total: 1 }] };
+      expect((await callTool("open_board_health", args)).structuredContent).toMatchObject({ chart: found });
+      expect((await callTool("open_daily_report", args)).structuredContent).toMatchObject({ applied: found });
       expect(await analytics()).toEqual(before);
     } finally {
       vi.useRealTimers();
