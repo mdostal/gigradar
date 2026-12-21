@@ -148,6 +148,11 @@ CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterpart
 `;
 
 export const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS private_incidents (
+  id TEXT PRIMARY KEY,
+  payload TEXT NOT NULL CHECK(json_valid(payload))
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS session_health (
   backend TEXT NOT NULL,
   source_id TEXT PRIMARY KEY,
