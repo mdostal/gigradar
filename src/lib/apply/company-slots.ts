@@ -16,6 +16,7 @@ import { getGig, type DbOption } from "../store/gigs.js";
 import {
   clearAutoCompanyRoleLocks,
   countOpenApplications,
+  recordEmployerHold,
   getCompanyRoleLock,
   listActiveCompanyRoleLocks,
   listCompanyRoleLocks,
@@ -30,6 +31,7 @@ import {
   type SlotState,
 } from "../store/company-slots.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
+import { companyOccupancy } from "../store/company-occupancy.js";
 import { evaluateCompanyCap } from "./company-caps.js";
 import { canonicalCompanyKey } from "./dedupe.js";
 
@@ -59,6 +61,8 @@ export function companySlotSettings(config: ConfigSource) {
 export interface SlotRole {
   gigKey: string;
   title: string;
+  levelId: string | null;
+  levelLabel: string | null;
   slotState: SlotState;
   lockSource: "auto" | "manual";
   slotRank: number;
@@ -92,7 +96,9 @@ const round = (n: number) => Math.round(n * 10_000) / 10_000;
  * Pay goes through effectiveAnnualPostedPay(), so a comp figure flagged as
  * an unverified anomaly (#432) counts as unknown, not as the top.
  */
-function scoreRoles(rows: SlotCandidateRow[], opts: DbOption & { readOnly?: boolean }) {
+function scoreRoles(rows: SlotCandidateRow[], config: ConfigSource, opts: DbOption & { readOnly?: boolean }) {
+  const levels = config.apply?.priorityLevels ?? [];
+  const ranks = new Map(levels.map((level, i) => [level.id, { levelId: level.id, levelLabel: level.label, rank: levels.length - i }]));
   const pays = new Map(rows.map((row) => {
     const gig = getGig(row.key, opts);
     return [row.key, gig ? effectiveAnnualPostedPay(gig) : null] as const;
@@ -105,42 +111,45 @@ function scoreRoles(rows: SlotCandidateRow[], opts: DbOption & { readOnly?: bool
       tier: row.tier ? TIER_SCORE[row.tier] ?? 0.25 : 0.25,
       pay: topPay > 0 && annualPay ? annualPay / topPay : 0,
     };
-    return { row, annualPay, fit, fitScore: round(0.6 * fit.match + 0.2 * fit.tier + 0.2 * fit.pay) };
-  }).sort((a, b) => b.fitScore - a.fitScore || a.row.firstSeen.localeCompare(b.row.firstSeen) || a.row.key.localeCompare(b.row.key));
-}
-
-function budgetFor(companyKey: string, config: ConfigSource, opts: Options & { now: string }) {
-  const settings = companySlotSettings(config);
-  if (!settings.enabled) return null;
-  const cap = evaluateCompanyCap(companyKey, config, opts);
-  if (cap.cap) return { source: "cap" as const, remaining: cap.remaining ?? 0 };
-  if (settings.defaultMaxOpenPerCompany === undefined) return null;
-  return { source: "default-max-open" as const, remaining: Math.max(0, settings.defaultMaxOpenPerCompany - countOpenApplications(companyKey, opts)) };
+    const level = ranks.get(row.levelId ?? "") ?? { levelId: null, levelLabel: null, rank: 0 };
+    return { row, ...level, annualPay, fit, fitScore: round(0.6 * fit.match + 0.2 * fit.tier + 0.2 * fit.pay) };
+  }).sort((a, b) => b.rank - a.rank || b.fitScore - a.fitScore || a.row.firstSeen.localeCompare(b.row.firstSeen) || a.row.key.localeCompare(b.row.key));
 }
 
 function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource, opts: Options & { now: string; dryRun?: boolean }): CompanySlotPlan {
   const db = opts.db ?? getDb();
   const { now } = opts;
   const settings = companySlotSettings(config);
-  const budget = budgetFor(companyKey, config, { ...opts, db });
-  const scored = scoreRoles(rows, { db, readOnly: opts.dryRun });
+  const occupancy = companyOccupancy(db, companyKey, now, config.apply?.stuckSlotHoldHours);
+  const cap = evaluateCompanyCap(companyKey, config, { db, now, occupancy });
   const previous = new Map(listCompanyRoleLocks(companyKey, { db }).map((lock) => [lock.gigKey, lock]));
-  const inFlight = listInFlightSlotKeys(companyKey, { db });
+  const inFlight = [...new Set([...listInFlightSlotKeys(companyKey, { db }), ...occupancy.held])]
+    .filter(key => !occupancy.released.has(key));
+  const maxOpen = settings.defaultMaxOpenPerCompany;
+  const openLeft = maxOpen == null ? Infinity : Math.max(0, maxOpen - countOpenApplications(companyKey, {
+    db, now, pending: inFlight,
+    since: cap.cap ? new Date(Date.parse(now) - cap.cap.windowDays * 86_400_000).toISOString() : undefined,
+  }));
+  const budget = !settings.enabled || cap.exemption ? null
+    : cap.remaining != null && cap.remaining <= openLeft ? { source: "cap" as const, remaining: cap.remaining }
+    : maxOpen != null ? { source: "default-max-open" as const, remaining: openLeft } : null;
+  const candidates = budget ? rows.filter(row => !occupancy.held.has(row.key) && !occupancy.released.has(row.key)) : rows;
+  const scored = scoreRoles(candidates, config, { db, readOnly: opts.dryRun });
   if (!budget) {
     if (!opts.dryRun) {
       clearAutoCompanyRoleLocks(db, companyKey);
       for (const { row } of scored) syncQueueForSlot(db, row.key, null, now);
     }
     return { companyKey, budgeted: false, budgetSource: null, remainingSlots: null, reservedSlots: 0, inFlightGigKeys: inFlight,
-      roles: scored.map(({ row, annualPay, fit, fitScore }, i) => ({
-        gigKey: row.key, title: row.title, slotState: "locked", lockSource: previous.get(row.key)?.lockSource ?? "auto",
-        slotRank: i + 1, fitScore, fit, annualPay, holdbackUntil: null, rationale: "Employer has no budget: every role may go",
+      roles: scored.map(({ row, annualPay, fit, fitScore, levelId, levelLabel }, i) => ({
+        gigKey: row.key, title: row.title, levelId, levelLabel, slotState: "locked", lockSource: previous.get(row.key)?.lockSource ?? "auto",
+        slotRank: i + 1, fitScore, fit, annualPay, holdbackUntil: null, rationale: cap.exemption ?? "Employer has no budget: every role may go",
       })) };
   }
 
   const isPinned = (key: string) => {
     const lock = previous.get(key);
-    return lock?.lockSource === "manual" && lock.slotState === "locked";
+    return lock?.lockSource === "manual" && lock.slotState !== "released";
   };
   const pinned = scored.filter(({ row }) => isPinned(row.key));
   const rest = scored.filter(({ row }) => !isPinned(row.key));
@@ -157,10 +166,17 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
   let reserveUsed = 0;
   // Better-fitting roles still inside their holdback: each keeps a reserved slot from the roles ranked below it.
   let reserveWaiting = 0;
+  const exhausted = cap.capReason ?? "held: open-at-once limit reached";
   for (const entry of pinned) {
-    roles.push({ gigKey: entry.row.key, title: entry.row.title, slotState: "locked", lockSource: "manual", slotRank: 0,
-      fitScore: entry.fitScore, fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: null, rationale: "Locked by the owner" });
+    // Preserve the pin while capacity is exhausted. It takes precedence again on release.
+    const full = budget.remaining === 0;
+    roles.push({ levelId: entry.levelId, levelLabel: entry.levelLabel, gigKey: entry.row.key, title: entry.row.title,
+      slotState: full ? "waitlisted" : "locked", lockSource: "manual", slotRank: 0,
+      fitScore: entry.fitScore, fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: null, rationale: full ? exhausted : "Locked by the owner" });
   }
+  const released = [...occupancy.released].find(([key]) => previous.get(key)?.slotState === "locked");
+  let promoted = false;
+  let blocker: typeof scored[number] | undefined;
   for (const entry of rest) {
     const { row } = entry;
     const until = holdbackEnd(row.firstSeen);
@@ -168,7 +184,9 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
     const frozen = !settings.autoPromoteWaitlisted && previous.get(row.key)?.slotState === "waitlisted";
     let slotState: SlotState = "waitlisted";
     let rationale: string;
-    if (frozen) {
+    if (budget.remaining === 0) {
+      rationale = exhausted;
+    } else if (frozen) {
       rationale = "Waitlisted; automatic promotion is off";
     } else if (locked < free) {
       locked += 1;
@@ -178,19 +196,29 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
       reserveUsed += 1;
       slotState = "locked";
       rationale = entry.fitScore >= settings.immediateReleaseFitScore
-        ? `Fit ${entry.fitScore} clears ${settings.immediateReleaseFitScore}: uses a reserved slot`
+        ? config.apply?.priorityLevels?.length ? "Strong fit uses a reserved slot"
+          : `Fit ${entry.fitScore} clears ${settings.immediateReleaseFitScore}: uses a reserved slot`
         : "Reserved slot released: no better-fitting sibling arrived within the holdback window";
     } else if (reserveUsed + reserveWaiting < reserved) {
       reserveWaiting += 1;
+      blocker ??= entry;
       rationale = `Next for a reserved slot once its holdback ends at ${until}, if no better-fitting sibling arrives`;
     } else {
       rationale = pinCount > 0 ? "The owner locked other roles at this employer"
-        : budget.remaining === 0 ? "No slots remaining at this employer"
         : reserveUsed < reserved ? "Slot reserved for a better-fitting sibling during the holdback window"
         : "A better-fitting sibling holds the slot";
     }
-    roles.push({ gigKey: row.key, title: row.title, slotState, lockSource: "auto", slotRank: 0, fitScore: entry.fitScore,
-      fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: slotState === "locked" && budget.source === "cap" ? until : null, rationale });
+    if (slotState === "locked") {
+      if (released && !promoted && previous.get(row.key)?.slotState !== "locked") {
+        rationale = `released: the top role here is stuck (${released[1]})`;
+        promoted = true;
+      }
+      blocker ??= entry;
+    } else if (!frozen && blocker && blocker.rank > entry.rank) {
+      rationale = `held: a higher-level role at this employer is open (${blocker.levelLabel})`;
+    }
+    roles.push({ levelId: entry.levelId, levelLabel: entry.levelLabel, gigKey: row.key, title: row.title, slotState, lockSource: "auto", slotRank: 0, fitScore: entry.fitScore,
+      fit: entry.fit, annualPay: entry.annualPay, holdbackUntil: slotState === "locked" && cap.cap ? until : null, rationale });
   }
   roles.forEach((role, i) => { role.slotRank = i + 1; });
 
@@ -200,6 +228,13 @@ function plan(companyKey: string, rows: SlotCandidateRow[], config: ConfigSource
     for (const role of roles) {
       writeCompanyRoleLock(db, { gigKey: role.gigKey, companyKey, slotState: role.slotState, lockSource: role.lockSource,
         slotRank: role.slotRank, fitScore: role.fitScore, holdbackUntil: role.holdbackUntil, rationale: role.rationale }, now);
+      const holding = role.holdbackUntil && role.holdbackUntil > now;
+      if (role.slotState === "waitlisted" || holding) {
+        const limit = budget.remaining > 0 ? "employer-sibling"
+          : budget.source === "cap" ? "employer-cap" : "employer-open-at-once";
+        recordEmployerHold(db, companyKey, role.gigKey, now, limit,
+          holding ? "held: sibling holdback until " + role.holdbackUntil : role.rationale);
+      }
       syncQueueForSlot(db, role.gigKey, { state: role.slotState, holdbackUntil: role.holdbackUntil }, now);
     }
   }
@@ -252,7 +287,8 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
   opts: Options & { plans?: Map<string, CompanySlotPlan>; candidates?: () => Map<string, SlotCandidateRow[]>; dryRun?: boolean; allowHoldback?: boolean } = {}): CompanySlotGate {
   const companyKey = canonicalCompanyKey(company);
   const open = { allowed: true, companyKey, slotState: null, holdbackUntil: null, reason: null };
-  if (!companyKey || !companySlotSettings(config).enabled) return open;
+  if (!companyKey) return open;
+  if (!companySlotSettings(config).enabled) return open;
   const now = new Date(opts.now ?? Date.now()).toISOString();
   let slotPlan = opts.plans?.get(companyKey);
   if (!slotPlan) {
@@ -262,8 +298,8 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
       : planCompanySlots(companyKey, config, options);
     opts.plans?.set(companyKey, slotPlan);
   }
-  if (!slotPlan.budgeted) return open;
   const role = slotPlan.roles.find((r) => r.gigKey === gigKey);
+  if (!slotPlan.budgeted) return open;
   if (!role) {
     // Claimed already: the cap counts it as reserved, so the slot it was claimed with is its own.
     if (slotPlan.inFlightGigKeys.includes(gigKey)) return { ...open, slotState: "locked" };
@@ -271,6 +307,7 @@ export function checkCompanySlot(gigKey: string, company: string | null | undefi
   }
   const base = { companyKey, slotState: role.slotState, holdbackUntil: role.holdbackUntil };
   if (role.slotState !== "locked") {
+    if (role.rationale.startsWith("held:")) return { ...base, allowed: false, reason: role.rationale };
     const waiting = slotPlan.roles.filter((r) => r.slotState === "locked").length;
     return { ...base, allowed: false, reason: `Waitlisted behind ${waiting} better-fitting role(s) at ${companyKey}: ${role.rationale}` };
   }

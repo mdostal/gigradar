@@ -3,7 +3,7 @@ import { findDuplicateApplication } from "../apply/dedupe.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
-import { listSlotCandidates } from "./company-slots.js";
+import { listSlotCandidates, recordEmployerHold } from "./company-slots.js";
 import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
 // platform waiting to be applied to. The only place that writes raw SQL
@@ -337,7 +337,10 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
     const company = row.employer ?? item.company;
     const cap = evaluateCompanyCap(company, config, { db, now, excludeGigKey: gigKey });
     if (!cap.allowed) {
-      if (claiming) deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
+      if (claiming) {
+        if (cap.capReason && !cap.activeHold) recordEmployerHold(db, cap.companyKey, gigKey, now, "employer-cap", cap.capReason);
+        deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
+      }
       skipped.push({ gigKey, reason: cap.reason! });
       continue;
     }

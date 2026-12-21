@@ -2640,8 +2640,17 @@ Greenhouse, is PANT-1857).
 
 ## Apply queue, result log, needs-answer and consent stores
 
-With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissions and live slots on the owner’s local day under BEGIN IMMEDIATE. Optional `levelCeilings` limit each level. The ranked queue fills remaining slots from lower levels. Reopened and owner-cleared work bypasses the goal and level ceilings while respecting platform limits. Slots expire after 30 minutes. Submissions consume them, and blocked, needs-answer or abandoned work releases them. Recording a send always counts even without a slot. Submit policy caps remain independent.
+Employer slots share a rolling cap across all priority levels. An explicit
+policy or preset takes precedence over the optional `apply.defaultCompanyCap`
+(`maxApplications`, `windowDays`). Without either, only a configured
+`apply.companySlots.defaultMaxOpenPerCompany` limits concurrency. Agency
+postings and unknown employers are exempt. Owner pins take precedence, then
+configured levels in order, then fit, first seen and gig key. Unleveled roles
+come last. Without levels the fit order is unchanged. An abandoned role
+releases its slot immediately. Other stuck roles release after
+`apply.stuckSlotHoldHours` (default 24) once no valid lease remains.
 
+With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissions and live slots on the owner’s local day under BEGIN IMMEDIATE. Optional `levelCeilings` limit each level. The ranked queue fills remaining slots from lower levels. Reopened and owner-cleared work bypasses the goal and level ceilings while respecting platform limits. Slots expire after 30 minutes. Submissions consume them, and blocked, needs-answer or abandoned work releases them. Recording a send always counts even without a slot. Submit policy caps remain independent.
 
 With priority levels configured, claims compare `rankKey` descending by needs-check,
 above or unknown pay floor, level rank, then pacing score. Ties keep the SQL

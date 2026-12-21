@@ -1056,7 +1056,7 @@ export interface CompanySlotBudgetConfig {
   reserveBestFitSlots?: number;
   /** A role at or above this fit (0-1) may use a reserved slot straight away. Default 0.85. */
   immediateReleaseFitScore?: number;
-  /** A budget of open applications for employers with no cap. Omitted => uncapped employers are not budgeted. */
+  /** Concurrent open applications per employer, independent of the rolling cap. */
   defaultMaxOpenPerCompany?: number;
   /** Lock the next best waitlisted sibling when a locked role closes or is ignored. Default true. */
   autoPromoteWaitlisted?: boolean;
@@ -1152,6 +1152,8 @@ export interface ApplyConfig {
   unleveled?: "drain-last" | "hold";
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
+  defaultCompanyCap?: CompanyApplyCap;
+  stuckSlotHoldHours?: number;
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
   /** Best-fit role locking at capped employers (#434). */

@@ -1,10 +1,11 @@
+import { companyOccupancy, employerKind } from "../store/company-occupancy.js";
 import type { CompanyApplyCap, Config } from "../types.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { activeCompanyHolds, countCompanyRollingApplications, DAY_MS } from "../store/company-policies.js";
 import { canonicalCompanyKey } from "./dedupe.js";
 
-type Cap = CompanyApplyCap & { source: "preset" | "config" | "manual" | "research" | "email-detected" };
+type Cap = CompanyApplyCap & { source: "default" | "preset" | "config" | "manual" | "research" | "email-detected" };
 type ConfigSource = Pick<Config, "apply">;
 const reported = "Suggested budget from #433. Confirm the current limit with the employer.";
 export const DEFAULT_COMPANY_APPLY_CAPS: Record<string, Cap> = {
@@ -32,12 +33,19 @@ export function listCompanyCaps(config: ConfigSource, opts: DbOption = {}) {
 }
 
 export function evaluateCompanyCap(company: string | null | undefined, config: ConfigSource,
-  opts: DbOption & { now?: string; excludeGigKey?: string } = {}) {
+  opts: DbOption & { now?: string; excludeGigKey?: string; occupancy?: ReturnType<typeof companyOccupancy> } = {}) {
   const companyKey = canonicalCompanyKey(company);
   const now = new Date(opts.now ?? Date.now()).toISOString();
-  const cap = companyKey ? listCompanyCaps(config, opts).get(companyKey) ?? null : null;
+  const db = opts.db ?? getDb();
+  const exemption = !companyKey ? "not capped: employer unknown"
+    : employerKind(db, companyKey) === "agency" ? "not capped: agency posting, client unknown" : null;
+  const fallback = config.apply?.defaultCompanyCap;
+  const cap: Cap | null = exemption ? null : listCompanyCaps(config, opts).get(companyKey)
+    ?? (fallback ? { ...fallback, source: "default", note: "your default" } : null);
   const activeHold = companyKey ? activeCompanyHolds({ ...opts, now }, companyKey)[0] ?? null : null;
-  const count = cap ? countCompanyRollingApplications(companyKey, cap.windowDays, now, opts) : null;
+  const count = cap ? countCompanyRollingApplications(companyKey, cap.windowDays, now, {
+    ...opts, occupancy: opts.occupancy ?? companyOccupancy(db, companyKey, now, config.apply?.stuckSlotHoldHours),
+  }) : null;
   const used = count?.used ?? 0;
   const remaining = cap ? Math.max(0, cap.maxApplications - used) : null;
   let nextAvailableAt = activeHold?.holdUntil ?? null;
@@ -48,7 +56,12 @@ export function evaluateCompanyCap(company: string | null | undefined, config: C
     const retry = release && !count.inFlight ? Date.parse(release) + cap.windowDays * DAY_MS : Date.parse(now) + 60_000;
     nextAvailableAt = new Date(Math.max(retry, nextAvailableAt ? Date.parse(nextAvailableAt) : 0)).toISOString();
   }
+  const sent = cap && count ? count.timestamps[count.timestamps.length - cap.maxApplications] : undefined;
+  const capReason = sent && cap
+    ? `held: this employer's cap is used by an application sent ${sent.slice(0, 10)}; frees ${new Date(Date.parse(sent) + cap.windowDays * DAY_MS).toISOString().slice(0, 10)}`
+    : "held: this employer's remaining slots are reserved";
   const reason = activeHold ? `Company hold for ${companyKey}: ${activeHold.reason}`
-    : remaining === 0 ? `Company cap reached for ${companyKey} (${used} used in ${cap?.windowDays} days)` : null;
-  return { allowed: !reason, companyKey, cap, used, remaining, activeHold, nextAvailableAt, reason };
+    : remaining === 0 ? capReason : null;
+  return { allowed: !reason, companyKey, cap, used, remaining, activeHold, nextAvailableAt, reason, exemption,
+    capReason: remaining === 0 ? capReason : null };
 }
