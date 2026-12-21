@@ -157,7 +157,10 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_daily_brief` | read-only | The daily brief per line of work (config group), or one line with `groupId`: the top new opportunities ranked by pay, fit and closing date, the actions due from the owner, and what happened since yesterday. Stores nothing; the scheduler builds the top list. |
 | `get_daily_report` | read-only | What happened on a local day (`day` as YYYY-MM-DD). The brief covers what is due next. |
 | `get_apply_tally` | read-only | Count applications by UTC day, platform and status, optionally after a timestamp. `submitted` counts each gig once a day, from the attempt log and the recorded applications together, so one recorded without an attempt counts too. |
-| `list_company_caps` | read-only | Show effective employer limits and their sources. |
+| `list_company_caps` | read-only | Show policy caps and their sources. Check employer notices separately with `list_employer_limits`. |
+| `record_employer_limit` | write | Save a notice from the employer’s own page with `company`, `maxApplications` (1–1000), `windowDays` (1–3650) and verbatim `noticeText`. Replaces the previous notice for that employer and window. Policy caps and other windows still apply. |
+| `list_employer_limits` | read-only | Read employer notices and evidence. Set `includeInactive` to include replaced and cleared notices. |
+| `clear_employer_limit` | write | Retire a notice with `observationId` and `reason`. The queue rechecks the employer on the next claim. |
 | `set_company_cap` | write, idempotent | Save an employer rolling limit below explicit config in priority. |
 | `clear_company_hold` | write, idempotent | Release the employer freeze while preserving rolling limits. |
 | `get_company_slot_plan` | read-only | Show how an employer's remaining slots are spent: locked, waitlisted and held-back roles with `levelId`, `levelLabel`, fit scores and reasons. |
