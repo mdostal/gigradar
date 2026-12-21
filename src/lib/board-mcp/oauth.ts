@@ -21,7 +21,7 @@ import type { SessionBackendId } from "../auth/session-backend.js";
 import type { SourceConfig } from "../types.js";
 
 export function oauthProviderForPlatform(platform: PlatformDescriptor): OAuthProvider | undefined {
-  if (!platform.mcp) return undefined;
+  if (!platform.mcp?.oauth) return undefined;
   const { authorizeUrl, tokenUrl, scope, clientIdSetting, clientSecretSetting } = platform.mcp.oauth;
   return {
     id: `board-mcp-${platform.id}`,
@@ -35,8 +35,8 @@ export function oauthProviderForPlatform(platform: PlatformDescriptor): OAuthPro
 
 function requirePlatformMcpProvider(platformId: string): { platform: PlatformDescriptor; provider: OAuthProvider } {
   const platform = getPlatform(platformId);
-  if (!platform?.mcp) {
-    throw new Error(`gigradar board-mcp: platform "${platformId}" has no official MCP endpoint configured.`);
+  if (!platform?.mcp?.oauth) {
+    throw new Error(`gigradar board-mcp: platform "${platformId}" has no MCP OAuth provider configured.`);
   }
   const provider = oauthProviderForPlatform(platform)!;
   return { platform, provider };
@@ -85,7 +85,7 @@ export async function isBoardMcpConnected(
   backend: SessionBackendId,
 ): Promise<boolean> {
   const platform = getPlatform(platformId);
-  if (!platform?.mcp) return false;
+  if (!platform?.mcp?.oauth) return false;
   const provider = oauthProviderForPlatform(platform)!;
   try {
     const tokenSet = await loadTokenSet(provider, sourceId, backend);

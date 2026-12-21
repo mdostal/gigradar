@@ -418,6 +418,7 @@ it("reports corrected decisions and advanced platform pulls in both MCP reports"
   const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" }));
   expect(metrics).toMatchObject({ stagesReached: { rejected: 1 } });
   const weekly = parseJsonResult(await callTool("get_weekly_review", { week: "2026-11-02" }));
+  expect(weekly).toHaveProperty("summary.schedule.state");
   for (const report of [metrics, weekly]) {
     expect(report).toMatchObject({
       outcomeCounts: { rejected: 1, client_pulled: 1, scope_removed: 1, archived_inactive: 1, filled: 1, withdrawn: 0 },
