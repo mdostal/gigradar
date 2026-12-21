@@ -54,8 +54,10 @@ export const DEFAULT_LINKEDIN_EASY_APPLY_LIMIT: Readonly<Required<PlatformRateLi
   resetWindow: "utc-day",
 };
 
+type SlotSchedule = Required<Omit<ApplyPacingConfig, "dailyTarget" | "levelCeilings">>;
+
 /** Default 4x/day paced schedule spanning the US workday prior to LinkedIn's 00:00 UTC reset. */
-export const DEFAULT_APPLY_PACING: Readonly<Required<ApplyPacingConfig>> = {
+export const DEFAULT_APPLY_PACING: Readonly<SlotSchedule> = {
   runsPerDay: 4,
   spreadAcrossRuns: true,
   carryoverUnused: true,
@@ -141,7 +143,7 @@ function sortedUniqueSlotTimes(times: readonly string[] | undefined): string[] {
   return [...new Set(source)].sort();
 }
 
-export function resolveApplyPacing(config: ApplyPolicyConfig | undefined): Required<ApplyPacingConfig> {
+export function resolveApplyPacing(config: ApplyPolicyConfig | undefined): SlotSchedule {
   const configured = config?.apply?.pacing;
   const slotTimes = sortedUniqueSlotTimes(configured?.slotTimes);
   const runsPerDay = Math.min(12, Math.max(1, Math.floor(configured?.runsPerDay ?? (configured?.slotTimes ? slotTimes.length : DEFAULT_APPLY_PACING.runsPerDay))));
@@ -241,7 +243,7 @@ function localTimeHHmm(nowIso: string, timezone: string): string {
  * `timezone`. Before slot 1 starts, returns `1` so an early run still gets a
  * slot-1 paced slice rather than 0.
  */
-export function resolveSlotIndex(nowIso: string, timezone: string, pacing: Required<ApplyPacingConfig>): number {
+export function resolveSlotIndex(nowIso: string, timezone: string, pacing: SlotSchedule): number {
   const { runsPerDay, slotTimes } = pacing;
   if (runsPerDay <= 1) return 1;
   const hhmm = localTimeHHmm(nowIso, timezone);

@@ -1006,6 +1006,21 @@ CREATE TABLE IF NOT EXISTS platform_limit_observations (
 CREATE INDEX IF NOT EXISTS idx_platform_limit_observations
   ON platform_limit_observations(platform, kind, found_at DESC);
 
+-- PANT-3122: one live slot per gig across all lanes and platforms.
+CREATE TABLE IF NOT EXISTS apply_reservations (
+  id INTEGER PRIMARY KEY,
+  gig_key TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  level_id TEXT,
+  local_day TEXT NOT NULL,
+  lane TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('live','consumed','released','expired'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_live_gig ON apply_reservations(gig_key) WHERE state='live';
+CREATE INDEX IF NOT EXISTS idx_apply_live_expiry ON apply_reservations(expires_at) WHERE state='live';
+
 -- PANT-3121: each time a claim was refused because a limit was reached, so
 -- the daily report can say which limit stopped the day without
 -- recomputing it. One row per limit type, platform, gig and window

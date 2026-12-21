@@ -73,7 +73,7 @@ export function readDailyConfig(config: unknown): {
   };
 }
 
-function validTimezone(value: unknown): string {
+export function validTimezone(value: unknown): string {
   if (typeof value !== "string" || value.length === 0) return "UTC";
   try {
     new Intl.DateTimeFormat("en", { timeZone: value });

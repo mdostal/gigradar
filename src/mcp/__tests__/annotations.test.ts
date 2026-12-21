@@ -139,6 +139,7 @@ const EXPECTED = {
   get_research_dossier: READ_ONLY,
   bypass_research_gate: WRITE_IDEMPOTENT,
   report_browser_apply: WRITE_IDEMPOTENT,
+  reserve_apply_slots: WRITE,
   record_platform_limit: WRITE,
   clear_platform_limit: WRITE,
   t3_apply_start: WRITE_OPEN_WORLD,
