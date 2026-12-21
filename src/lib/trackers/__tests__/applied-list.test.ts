@@ -9,7 +9,7 @@ import { importTrackerRows } from "../import.js";
 import { shouldMoveStage } from "../reconcile.js";
 import { registerAllTrackers } from "../register-all.js";
 import { getTracker } from "../tracker.js";
-import { stageOf, useTrackerDb } from "./tracker-test-helpers.js";
+import { historyOf, seedApplication, seedGig, stageOf, useTrackerDb } from "./tracker-test-helpers.js";
 
 useTrackerDb();
 registerAllTrackers();
@@ -120,5 +120,63 @@ describe("Braintrust tracker (PANT-2528)", () => {
       pageUrl: "https://app.usebraintrust.com/my-work/applications",
       jobRows: 1,
     });
+  });
+});
+
+describe("A.Team fast-apply (PANT-3246)", () => {
+  const html = fixture("ateam-fast.html");
+  const tracker = getTracker("ateam")!;
+  const live = "ateam:application-live";
+
+  it("reads the same four cards in a browser and snapshot and replays in reverse without moving stages", () => {
+    const rows = tracker.parse!(html);
+    const run = new Function("document", `return ${tracker.extractorScript};`);
+    const document = parseHTML(html).document;
+    expect(run(document)).toEqual(rows);
+    expect(document.querySelectorAll("article")).toHaveLength(4);
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({ title: "Atlas", role: "Architect", company: "Blue Finch", stageLabel: "Proposed" });
+    expect(rows[1]).toMatchObject({ title: "Orchard", company: "Pear Labs", role: "Designer" });
+    expect(rows[3]).toMatchObject({ role: "Designer", statusReason: "Role canceled", stageLabel: "Concluded" });
+    expect(importTrackerRows("ateam", { rows: [...rows].reverse() }).found).toHaveLength(4);
+    const before = historyOf(live);
+    expect(importTrackerRows("ateam", { html })).toMatchObject({ found: [], moved: [], unmatched: [], events: [] });
+    expect(stageOf(live)).toBe("proposed");
+    expect(historyOf(live)).toEqual(before);
+    expect(stageOf("ateam:application-past")).toBe("expired");
+    expect(stageOf("ateam:application-short")).toBe("screen");
+    expect(historyOf("ateam:application-hold")).toContainEqual(["event", "on-hold"]);
+    expect(listGigs()).toHaveLength(4);
+  });
+
+  it("reports unreadable cards in the page script and the importer", () => {
+    const partial = html.replace("<span>Designer</span>", "");
+    const run = new Function("document", `return ${tracker.extractorScript};`);
+    expect(() => run(parseHTML(partial).document)).toThrow("read 3 of 4");
+    expect(importTrackerRows("ateam", { html: partial })).toMatchObject({ outcome: "partial", rows: 3, reportedRows: 4 });
+    expect(listGigs()).toEqual([]);
+  });
+
+  it("uses historical edit evidence, never closes a missing sibling and rejects count gaps", () => {
+    const key = seedGig({ sourceId: "ateam", externalId: "shared", title: "Atlas", company: "Blue Finch",
+      url: "https://platform.a.team/mission/shared/apply/architect/edit/live" });
+    seedApplication(key);
+    const rows = tracker.parse!(html);
+    expect(importTrackerRows("ateam", { rows: [rows[0]] }).moved[0]?.gigKey).toBe(key);
+    importTrackerRows("ateam", { rows: [rows[3]] });
+    expect(stageOf(key)).toBe("proposed");
+    expect(listGigs()).toHaveLength(2);
+    const partial = html.replace("Active (2)", "Active (3)").replace("Proposed", "Role canceled");
+    expect(importTrackerRows("ateam", { html: partial })).toMatchObject({ outcome: "partial", rows: 4, reportedRows: 5 });
+    expect(stageOf(key)).toBe("proposed");
+  });
+
+  it("sends old name matches to review without creating or closing an application", () => {
+    const keys = ["a", "b"].map((externalId) => seedGig({ sourceId: "ateam", externalId, title: "Atlas", company: "Blue Finch" }));
+    keys.forEach((key) => seedApplication(key));
+    const result = importTrackerRows("ateam", { rows: [tracker.parse!(html)[3]] });
+    expect(result.unmatched[0]).toMatchObject({ reason: "ambiguous", candidateGigKeys: keys });
+    expect(listGigs()).toHaveLength(2);
+    expect(keys.map(stageOf)).toEqual(["applied", "applied"]);
   });
 });

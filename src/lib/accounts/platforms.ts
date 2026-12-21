@@ -1,3 +1,4 @@
+import { talenthopOrigin, talenthopPages } from "../sources/talenthop-pages.js";
 import { PLATFORM_ORIGINS, SSO_IDP_ORIGINS, type SsoIdpId } from "../sources/origins.js";
 import type { AccountSignInMethod } from "../types.js";
 import { PROFILE_LAYOUT_CHECKED_AT, PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
@@ -353,13 +354,14 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "talenthop",
     label: "TalentHop",
-    home: "https://talenthop.com/",
+    home: talenthopOrigin + "/",
     sourceIds: ["talenthop"],
-    trackerIds: [],
-    profilePages: [page("Resume and preferences", "https://talenthop.com/profile/preferences", false)],
-    programPages: [page("Matches", "https://talenthop.com/matches", false)],
-    notificationPages: [],
-    signInUrl: "https://talenthop.com/login",
+    trackerIds: ["talenthop"],
+    profilePages: [page("Job alerts", talenthopPages.alerts, true), page("Resumes", talenthopPages.resumes, true)],
+    programPages: [page("Matches", talenthopPages.dashboard, true), page("Job tracker", talenthopPages.tracker, true)],
+    applicationPages: [page("Job tracker", talenthopPages.tracker, true)],
+    notificationPages: [page("Job alerts", talenthopPages.alerts, true)],
+    signInUrl: talenthopOrigin + "/login",
   },
   {
     id: "jobgether",
