@@ -112,6 +112,50 @@ function boardExternalId(row: TrackerRow): string {
 
 type Match = { gig: StoredGig } | { ambiguous: string[] } | undefined;
 
+// A.Team's fast-apply id identifies a submission, even when several
+// submissions share the same mission. Older edit URLs carry both ids.
+function applicationId(value?: string | null): string | undefined {
+  if (!value) return;
+  const url = URL.parse(value);
+  if (!url || url.username || url.password || !["https://platform-v2.a.team", "https://platform.a.team"].includes(url.origin)) return;
+  return /^\/(?:mission-applications\/fast-apply|mission\/[\w-]+\/(?:apply\/[\w-]+\/edit|application))\/([\w-]+)\/?$/.exec(url.pathname)?.[1];
+}
+
+function matchFastApply(row: TrackerRow, id: string, gigs: readonly StoredGig[], db: ReturnType<typeof getDb>): Match {
+  const ids = new Map<string, Set<string>>();
+  const add = (key: string, value?: string | null) => {
+    const app = applicationId(value);
+    if (!app) return;
+    if (!ids.has(key)) ids.set(key, new Set());
+    ids.get(key)!.add(app);
+  };
+  for (const gig of gigs) {
+    add(gig.key, gig.url);
+    add(gig.key, gig.applyUrl);
+  }
+  for (const alias of listGigAliases({ db })) add(alias.gig_key, alias.url);
+  const applied = new Set<string>();
+  for (const app of db.prepare("SELECT gig_key, board_url, confirmation FROM applications").all()) {
+    const key = String(app.gig_key);
+    applied.add(key);
+    add(key, String(app.board_url));
+    add(key, String(app.confirmation));
+  }
+  for (const entry of db.prepare("SELECT gig_key, evidence FROM application_stage_history WHERE evidence LIKE '%a.team/%'").all()) {
+    for (const url of String(entry.evidence).match(/https:\/\/[^\s)]+/g) ?? []) add(String(entry.gig_key), url);
+  }
+  const exact = gigs.filter((g) => ids.get(g.key)?.has(id) || g.key === `ateam:application-${id}`);
+  if (exact.length === 1 && (ids.get(exact[0]!.key)?.size ?? 0) <= 1) return { gig: exact[0]! };
+  // Even one old mission-only application could be a different role.
+  const candidates = exact.length ? exact : gigs.filter((g) => {
+    if (ids.has(g.key) || !applied.has(g.key)) return false;
+    if (row.jobId && g.sourceId === "ateam" && row.jobId === g.externalId) return true;
+    if (!g.company || !row.company) return g.sourceId === "ateam" && normalizeTitle(g.title) === normalizeTitle(row.title);
+    return sameCompanyRole({ company: g.company, role: g.title }, { company: row.company, role: row.title });
+  });
+  if (candidates.length) return { ambiguous: candidates.map((g) => g.key).sort() };
+}
+
 function pick(candidates: StoredGig[]): Match {
   if (candidates.length === 0) return undefined;
   if (candidates.length === 1) return { gig: candidates[0]! };
@@ -247,7 +291,10 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       });
       continue;
     }
-    const labels = [row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
+    const fastId = tracker.id === "ateam" && row.applicationUrl?.includes("/mission-applications/fast-apply/")
+      ? applicationId(row.applicationUrl) : undefined;
+    const reason = fastId && /^(concluded|closed)$/i.test(row.stageLabel) ? row.statusReason : undefined;
+    const labels = [reason && meaning(reason) ? reason : row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
     const unknown = labels.filter((label) => !meaning(label));
     const reportUnknown = (gigKey: string | null) => {
       for (const label of unknown) {
@@ -263,7 +310,9 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), untitled);
+      const gigs = listGigs({}, { db });
+      const match = fastId ? matchFastApply(row, fastId, gigs, db)
+        : matchRow(tracker, row, gigs, listGigAliases({ db }), untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
@@ -287,11 +336,11 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       } else {
         const made = ensureGig({
           sourceId: trackerGigSourceId(tracker),
-          externalId: externalIdFor(tracker, row),
-          title: row.title.trim(),
+          externalId: fastId ? `application-${fastId}` : externalIdFor(tracker, row),
+          title: fastId && row.role ? `${row.title.trim()} — ${row.role}` : row.title.trim(),
           company: row.company.trim() || undefined,
-          url: row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
-        }, { db, now, assess: opts.assess });
+          url: fastId ? row.applicationUrl! : row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
+        }, { db, now, assess: opts.assess, distinctApplication: !!fastId });
         gigKey = made.key;
         gigCreated = made.inserted;
         outcomeReason = null;
@@ -328,7 +377,8 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       reportUnknown(gigKey);
       for (const label of labels) {
         const means = meaning(label);
-        const labelEvidence = `${label.trim()} (${evidence})`;
+        const detail = fastId && row.statusReason && row.statusReason !== label ? ` — ${row.statusReason}` : "";
+        const labelEvidence = `${label.trim()}${detail} (${evidence})`;
         if (!means) {
           // Kept verbatim on the application, and reported; never guessed at.
           recordApplicationEvent(gigKey, `label: ${label}`, meta, { db, preserveEventText: true });
