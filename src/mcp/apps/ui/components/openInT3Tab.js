@@ -87,13 +87,20 @@ function t3TabFailure(detail) {
  * Resolves true when the host accepted the message.
  */
 function openInT3Tab(target) {
+  return sendAgentRequest(t3TabMessage(target), "Asked the agent to open it in a T3 side tab.");
+}
+
+function askDailyTarget() {
+  return sendAgentRequest("Help me set a daily application target.", "Asked the agent to help set a daily target.");
+}
+
+function sendAgentRequest(text, success) {
   var fail = function (banner) {
     state.notice = null;
     state.error = banner;
     render();
     return false;
   };
-  var text = t3TabMessage(target);
   if (!text) return Promise.resolve(fail(T3_TAB_REFUSED));
   var sent;
   try {
@@ -104,7 +111,7 @@ function openInT3Tab(target) {
   return Promise.resolve(sent).then(function (result) {
     if (result && result.isError) return fail(t3TabFailure(result));
     state.error = null;
-    state.notice = "Asked the agent to open it in a T3 side tab.";
+    state.notice = success;
     render();
     return true;
   }, function (e) { return fail(t3TabFailure(e)); });

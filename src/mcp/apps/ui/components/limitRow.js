@@ -22,6 +22,10 @@ function limitNumber(c) {
 }
 
 function limitBudgetFrom(m) {
+  if (m.budgetFrom === "your setting" || m.budgetFrom === "default" || m.budgetFrom === "learned (lower than yours)") {
+    return m.budgetFrom + (m.learnedHigherIgnored && m.learnedHigherIgnored.known
+      ? " (learned " + fmtCount(m.learnedHigherIgnored.value) + " is higher, not used)" : "");
+  }
   if (m.budgetFrom === "config") return "your setting";
   if (m.budgetFrom === "learned") return "learned";
   if (m.budgetFrom === "learned-lower") return "learned (lower than yours)";
@@ -32,6 +36,7 @@ function limitBudgetFrom(m) {
 function limitEvidence(m) {
   var e = m.evidence;
   if (!e) return null;
+  var notice = e.thirdPartyText ? e.thirdPartyText.text : e.text;
   var facts = [
     e.foundAt ? "found " + e.foundAt : null,
     e.kind ? "kind: " + e.kind : null,
@@ -41,7 +46,7 @@ function limitEvidence(m) {
     h("td", { colspan: String(LIMIT_HEAD.length) },
       h("details", null,
         h("summary", { class: "muted small" }, "Evidence" + (facts ? ": " + facts : "")),
-        e.text ? quotedText(m.platform, e.text) : null)));
+        notice ? quotedText(m.platform, notice) : null)));
 }
 
 /** limitRow(model) => <tbody class="limit-row">: the platform row and its evidence row. */
@@ -53,7 +58,7 @@ function limitRow(m) {
     h("tr", null,
       h("td", { "data-label": "Platform" }, m.platform || "Unknown"),
       h("td", { "data-label": "Used", "data-metric": "limit-used-" + (m.platform || "unknown") }, unknown ? "—" : limitNumber(m.used)),
-      h("td", { "data-label": "Budget" }, limitNumber(m.budget)),
+      h("td", { "data-label": "Budget" }, limitNumber(m.budget), m.window && m.window !== "day" ? " / " + m.window : null),
       h("td", { "data-label": "Budget from" }, limitBudgetFrom(m)),
       h("td", { "data-label": "Left" }, unknown ? "—" : limitNumber(m.left)),
       h("td", { "data-label": "State" }, statusChip(key, { vars: { reset: m.resetAt } }))),
