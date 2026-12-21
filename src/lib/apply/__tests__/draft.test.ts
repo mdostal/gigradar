@@ -110,7 +110,7 @@ describe("generateDraft: structured output", () => {
     const result = await generateDraft(REAL_GIG, REAL_PROFILE, REAL_APPLY_PROFILE, { kind: "api-key", provider: "anthropic", value: "fake-api-key" });
 
     expect(result).toEqual({
-      coverText: "Dear Acme team, I'm excited to apply...",
+      coverText: "Dear Acme team, I'm excited to apply...\n\nCould we schedule a short call to scope the first month?",
       answers: { "Why this role?": "Great fit for my background." },
       format: "cover-letter",
     });
@@ -135,7 +135,7 @@ describe("generateDraft: claude-code-harness credential routes to generateHarnes
 
     const result = await generateDraft(REAL_GIG, REAL_PROFILE, REAL_APPLY_PROFILE, { kind: "claude-code-harness" });
 
-    expect(result).toEqual({ coverText: "Dear harness team...", answers: {}, format: "cover-letter" });
+    expect(result).toEqual({ coverText: "Dear harness team...\n\nCould we schedule a short call to scope the first month?", answers: {}, format: "cover-letter" });
     expect(mockGenerateHarnessObject).toHaveBeenCalledTimes(1);
     expect(mockCreateAnthropic).not.toHaveBeenCalled();
     expect(mockGenerateText).not.toHaveBeenCalled();
@@ -469,8 +469,9 @@ it("uses retrieved material during generation and validates cover and free-text 
       answers: { "Project?": "I documented startup interfaces.", "Metric?": "I moved 50 petabytes." },
     } }).mockResolvedValueOnce({ output: { assessments: [
       { index: 0, status: "supported", sources: [{ id: item.id, quote: "mapped startup data flows" }] },
-      { index: 1, status: "supported", sources: [{ id: item.id, quote: "documented startup interfaces" }] },
-      { index: 2, status: "unsupported", sources: [] },
+      { index: 1, status: "no-claim", sources: [] },
+      { index: 2, status: "supported", sources: [{ id: item.id, quote: "documented startup interfaces" }] },
+      { index: 3, status: "unsupported", sources: [] },
     ] } });
     const draft = await generateDraft(REAL_GIG, REAL_PROFILE, REAL_APPLY_PROFILE,
       { kind: "api-key", provider: "anthropic", value: "fake-api-key" }, "cover-letter", undefined, undefined, {},

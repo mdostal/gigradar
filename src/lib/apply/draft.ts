@@ -35,6 +35,7 @@ import { createHash } from "node:crypto";
 import type { ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
+import { closeCoverText } from "./cover-letter.js";
 import { applicationPayUnit, postedAsk, type DraftPayTerms } from "./pay.js";
 import { getSource } from "../sources/source.js";
 import { loadResume, pickResume } from "../documents/resume-store.js";
@@ -368,6 +369,7 @@ export async function generateDraft(
             "one relevant piece of the applicant's history, and what they would do first (as a proposal). " +
             "Use bracketed blanks for missing details. Do not include contact details, pay, or private information."
           : FORMAT_INSTRUCTIONS[format]) +
+        " For any nonempty coverText, end with exactly one question proposing a concrete next step and its purpose specific to this role or engagement. No generic closer, other requests or sign-off." +
         " Do not invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below or the confirmed answers and evidence excerpts furnished. " +
         "If something isn't stated, do not claim it. " +
@@ -445,6 +447,9 @@ export async function generateDraft(
     throw e;
   }
 
+  if (result.coverText.trim() || format !== "form-fields" || coverOnly) {
+    result = { ...result, coverText: closeCoverText(result.coverText, format === "proposal", applyProfile.genericClosers) };
+  }
   const draft = checkApplication({ ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance }, gig, outbound);
   if (!context) return draft;
   const sentences = reviewSentences(draft);

@@ -11,7 +11,7 @@ it("scores both fixed prompts deterministically through the real generator witho
     expect(report.results.map(({ id }) => id)).toEqual(["lake-survey", "archive-catalog"]);
     expect(report.passed).toBe(2);
     for (const result of report.results) {
-      expect(result.checks).toEqual({ grounded: true, voice: true, reuse: true });
+      expect(result.checks).toEqual({ grounded: true, voice: true, reuse: true, closing: true });
       expect(result.adaptedDistance).toBeLessThan(result.baselineDistance!);
     }
     expect(fetch).not.toHaveBeenCalled();
@@ -35,6 +35,9 @@ it("rejects invented claims, missing citations, a voice tie, and reuse at the th
     },
   };
   expect(scoreDraft(fixture, draft, fixture.baseline).pass).toBe(true);
+  const generic = scoreDraft(fixture, { ...draft, coverText: "Thanks for reading. Happy to talk." }, fixture.baseline);
+  expect(generic.checks.closing).toBe(false);
+  expect(generic.pass).toBe(false);
   const invented = { ...draft, answers: { [question]: "I mapped thirty coves." } };
   expect(scoreDraft(fixture, invented, fixture.baseline).checks.grounded).toBe(false);
   expect(scoreDraft(fixture, { ...draft, grounding: undefined }, fixture.baseline).checks.grounded).toBe(false);
