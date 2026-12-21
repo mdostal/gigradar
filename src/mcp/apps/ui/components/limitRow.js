@@ -36,6 +36,7 @@ function limitBudgetFrom(m) {
 function limitEvidence(m) {
   var e = m.evidence;
   if (!e) return null;
+  var notice = e.thirdPartyText ? e.thirdPartyText.text : e.text;
   var facts = [
     e.foundAt ? "found " + e.foundAt : null,
     e.kind ? "kind: " + e.kind : null,
@@ -45,7 +46,7 @@ function limitEvidence(m) {
     h("td", { colspan: String(LIMIT_HEAD.length) },
       h("details", null,
         h("summary", { class: "muted small" }, "Evidence" + (facts ? ": " + facts : "")),
-        e.text ? quotedText(m.platform, e.text) : null)));
+        notice ? quotedText(m.platform, notice) : null)));
 }
 
 /** limitRow(model) => <tbody class="limit-row">: the platform row and its evidence row. */

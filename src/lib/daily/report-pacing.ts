@@ -1,3 +1,4 @@
+import { listCompanyCaps } from "../apply/company-caps.js";
 import { platformDayWindow, resolveObservedLimit } from "../apply/queue.js";
 import type { platformLevelChartModel } from "../metrics/platform-level-chart.js";
 import { platformSubmissionTimes } from "../store/apply-attempts.js";
@@ -9,7 +10,7 @@ type Chart = ReturnType<typeof platformLevelChartModel>;
 type Count = ReturnType<typeof measurement>;
 const count = (n?: number | null) => measurement(n ?? 0, n != null);
 
-function employerGroups(events: StoredHoldEvent[], gigs: ReportWindow["gigs"], levels: Chart["levels"]) {
+function employerGroups(events: StoredHoldEvent[], { gigs, db, apply }: ReportWindow, levels: Chart["levels"]) {
   const byKey = new Map(gigs.map(g => [g.key, g]));
   const employers = new Map<string, Map<string, StoredHoldEvent>>();
   for (const e of events) {
@@ -18,6 +19,8 @@ function employerGroups(events: StoredHoldEvent[], gigs: ReportWindow["gigs"], l
     roles.set(e.gigKey, e);
     employers.set(e.employerKey, roles);
   }
+  if (!employers.size) return [];
+  const caps = listCompanyCaps({ apply }, { db });
   return Array.from(employers, ([employerKey, holds]) => {
     const rows = [...holds.values()].sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
     const roles = rows.map(e => {
@@ -27,14 +30,25 @@ function employerGroups(events: StoredHoldEvent[], gigs: ReportWindow["gigs"], l
       return { gigKey, title: gig?.title ?? gigKey, levelLabel: level?.label ?? null, levelId: level?.id ?? null,
         state: e.detail?.startsWith("skipped:") ? "skipped" : "held", reason: e.detail || e.reasonCode };
     });
+    const kind = rows.at(-1)!.limitType;
+    const policy = caps.get(employerKey);
+    const value = kind === "employer-cap" ? policy?.maxApplications ?? apply?.defaultCompanyCap?.maxApplications
+      : kind === "employer-open-at-once" ? apply?.companySlots?.defaultMaxOpenPerCompany : null;
+    const source = value == null ? null : kind === "employer-cap" ? policy?.source ?? "default" : "config";
     return { employerKey, employerLabel: byKey.get(roles[0]!.gigKey)?.company || employerKey,
-      cap: { kind: rows.at(-1)!.limitType, value: count(), source: "apply_hold_events" }, roles };
+      cap: { kind, value: count(value), source,
+        days: count(kind === "employer-cap" ? policy?.windowDays ?? apply?.defaultCompanyCap?.windowDays : null) }, roles };
   });
 }
 
 function platformRows(w: ReportWindow, platforms: Set<string>, closed: boolean) {
   const { db, apply, asOf } = w;
-  const observations = reportObservations(db, asOf);
+  const observations = new Map<string, ReturnType<typeof reportObservations>>();
+  for (const entry of reportObservations(db, asOf)) {
+    const rows = observations.get(entry.platform) ?? [];
+    rows.push(entry);
+    observations.set(entry.platform, rows);
+  }
   const holds = new Map(db.prepare("SELECT platform, until FROM apply_platform_holds WHERE updated_at <= ? AND until > ?")
     .all(asOf, asOf).map(r => [String(r.platform), String(r.until)]));
   const reserved = new Map<string, number>();
@@ -45,10 +59,10 @@ function platformRows(w: ReportWindow, platforms: Set<string>, closed: boolean) 
       reserved.set(String(row.platform), Number(row.n));
     }
   }
-  for (const key of [...holds.keys(), ...reserved.keys(), ...observations.map(o => o.platform)]) platforms.add(key);
+  for (const key of [...holds.keys(), ...reserved.keys(), ...observations.keys()]) platforms.add(key);
   const opts = { db, now: asOf, through: asOf, readOnly: true };
   return [...platforms].sort().map(platform => {
-    const entries = observations.filter(o => o.platform === platform);
+    const entries = observations.get(platform) ?? [];
     const limit = resolveObservedLimit(platform, { apply }, entries, opts);
     const windows = [];
     if (limit && limit.effectivePerDay !== null) {
@@ -86,12 +100,17 @@ export function dayPacing(w: ReportWindow, day: string, timezone: string, closed
   const target = w.apply?.pacing?.dailyTarget ?? null;
   const byLevel = chart.totals.map((n, i) => ({ levelId: chart.levels[i]?.id ?? null,
     levelLabel: chart.levels[i]?.label ?? "No level", count: measurement(n, applied.known) }));
-  const platforms = new Set([...sources, ...Object.keys(w.apply?.rateLimits ?? {}), ...events.flatMap(e => e.platform ? [e.platform] : [])]);
+  const platforms = new Set([...sources, ...Object.keys(w.apply?.rateLimits ?? {}),
+    ...events.flatMap(e => e.platform ? [e.platform] : [])]);
+  for (const app of w.applications) {
+    if (!app.dateKnown || app.submittedAt < w.start || app.submittedAt > w.asOf) continue;
+    if (!["", "manual", "browser", "unknown"].includes(app.channel)) platforms.add(app.channel);
+  }
   return {
     target: { target, known: target !== null, applied, byLevel,
       overBy: count(target !== null && applied.value !== null ? Math.max(0, applied.value - target) : null),
       stoppedBy: stop ? { limitType: stop.limitType, platform: stop.platform, detail: stop.detail || stop.reasonCode } : null },
     platformLimits: platformRows(w, platforms, closed),
-    employerHolds: employerGroups(events, w.gigs, chart.levels),
+    employerHolds: employerGroups(events, w, chart.levels),
   };
 }

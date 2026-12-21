@@ -75,11 +75,13 @@ function renderDailyReport() {
     ]);
     section("Platform limits", v.platformLimits.length ? limitTable(v.platformLimits.map(reportLimit)) : h("p", null, "— Limit unknown"));
     section("Employer holds", v.employerHolds.length ? v.employerHolds.map(function (group) {
-      return h("div", null, h("strong", null, group.employerLabel), group.roles.map(function (role) {
-        return h("p", null, gigLevelPill(v.applied, Object.assign({}, role, {
-          levelIndex: v.applied.levels.findIndex(function (l) { return l.id === role.levelId; })
-        })), " ", role.title, " · ", role.state, " · ", role.reason);
-      }));
+      return h("div", null, h("strong", null, group.employerLabel),
+        group.cap && group.cap.value.known ? " · " + reportNumber(group.cap.value) + (group.cap.kind === "employer-cap" ? " per " + reportNumber(group.cap.days) + " days" : " open at once") : null,
+        group.roles.map(function (role) {
+          return h("p", null, gigLevelPill(v.applied, Object.assign({}, role, {
+            levelIndex: v.applied.levels.findIndex(function (l) { return l.id === role.levelId; })
+          })), " ", role.title, " · ", role.state, " · ", role.reason);
+        }));
     }) : h("p", null, "No employer holds recorded."));
   }
   section("Stuck", v.stuck.rows.length ? v.stuck.rows.map(function (item) {
@@ -111,7 +113,6 @@ function reportLimit(row) {
   return Object.assign({}, row, {
     state: "limit-" + row.state, resetAt: row.closedUntil,
     used: metric(row.used), budget: metric(row.budget), left: metric(row.left),
-    evidence: row.evidence && Object.assign({}, row.evidence, { text: row.evidence.thirdPartyText.text })
   });
 }
 

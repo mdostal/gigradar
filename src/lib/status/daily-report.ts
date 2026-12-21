@@ -56,7 +56,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   return {
     day, timezone, start, end, asOf, state: closed ? "closed" as const : "in-progress" as const,
     reconstructed: closed, addedAfterClose: [] as string[], summary, applied, boards, stuck, outcomes,
-    tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayPacing(w, day, timezone, closed, sources.map(s => s.id), applied, summary.applied),
+    tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayPacing(w, day, timezone, closed, boards.boards.map(b => b.platformId), applied, summary.applied),
   };
 }
 
