@@ -63,16 +63,21 @@ export function deferForCompany(id: number, until: string, opts: Options = {}) {
     .run(until, now, id, now, until);
 }
 
+// Re-evaluate on the next claim. Inbox freezes remain in company_apply_holds.
+export function resetCompanyDeferrals(db: NonNullable<DbOption["db"]>, key: string) {
+  const release = db.prepare("UPDATE apply_queue SET state='queued',not_before=NULL,last_status=NULL WHERE id=?");
+  for (const row of db.prepare(`SELECT q.id,COALESCE(g.company,q.company) AS company FROM apply_queue q
+    LEFT JOIN gigs g ON g.key=q.gig_key WHERE q.state='deferred' AND q.last_status='company-cap-hold'`).all()) {
+    if (canonicalCompanyKey(String(row.company ?? "")) === key) release.run(row.id!);
+  }
+}
+
 export function clearCompanyHold(company: string, opts: Options = {}) {
   const db = opts.db ?? getDb();
   const key = canonicalCompanyKey(company);
   return withTransaction(db, () => {
     db.prepare("DELETE FROM company_apply_holds WHERE company_key=?").run(key);
-    const release = db.prepare("UPDATE apply_queue SET state='queued',not_before=NULL,last_status=NULL WHERE id=?");
-    for (const row of db.prepare(`SELECT q.id,COALESCE(g.company,q.company) AS company FROM apply_queue q
-      LEFT JOIN gigs g ON g.key=q.gig_key WHERE q.state='deferred' AND q.last_status='company-cap-hold'`).all()) {
-      if (canonicalCompanyKey(String(row.company ?? "")) === key) release.run(row.id!);
-    }
+    resetCompanyDeferrals(db, key);
     return { companyKey: key };
   });
 }
