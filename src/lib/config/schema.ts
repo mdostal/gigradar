@@ -205,6 +205,7 @@ export const ResumeRuleSchema = z
 const bookingUrl = z.url({ protocol: /^https?$/ }).max(2000);
 
 export const ApplyProfileConfigSchema = z.object({
+  genericClosers: z.array(z.string().trim().min(1)).optional(),
   bookingUrl: bookingUrl.optional(),
   meetingBookingUrls: z.record(z.string(), bookingUrl).optional(),
   proposedMeetingTimes: z.array(z.iso.datetime({ offset: true })).max(10).optional(),

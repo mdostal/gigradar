@@ -269,6 +269,7 @@ export interface AssessmentPolicy {
 }
 
 export interface ApplyProfileConfig {
+  genericClosers?: string[];
   bookingUrl?: string;
   meetingBookingUrls?: Record<string, string>;
   proposedMeetingTimes?: string[];
