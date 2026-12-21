@@ -173,7 +173,8 @@ export async function importProfileSnapshot(
         if (rendered) throw new ProfileLayoutChangedError(account.platform, url);
         throw new Error("No profile fields were found. Check that the saved page shows the profile.");
       }
-      const resolvedView = view ?? args.view ?? "public";
+      const resolvedView = html && capture.views.length === 1 && account.platform === "gofractional" && args.view === "client"
+        ? "client" : view ?? args.view ?? "public";
       const existing = existingByView.get(resolvedView);
       const fields = existing ? mergeProfileFields(existing.fields, cleaned) : cleaned;
       return { accountId: account.id, platform: account.platform, takenAt, view: resolvedView, url, fields };
