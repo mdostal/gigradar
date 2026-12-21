@@ -281,11 +281,11 @@ it.each(["expired", "abandoned"])("releases a stuck lock when %s and counts a li
   const config = { apply: { ...one.apply, stuckSlotHoldHours: 2 } };
   const now = "2030-01-01T03:00:00.000Z";
   planCompanySlots(employer, config, { now });
-  db.exec(`CREATE TABLE IF NOT EXISTS stuck_work(gig_key TEXT,state TEXT,episode_started_at TEXT,lease_until TEXT);
-    CREATE TABLE IF NOT EXISTS apply_reservations(gig_key TEXT,state TEXT,expires_at TEXT)`);
+  db.exec(`CREATE TABLE IF NOT EXISTS stuck_work(gig_key TEXT,state TEXT,episode_started_at TEXT,lease_until TEXT)`);
   db.prepare("INSERT INTO stuck_work(gig_key,state,episode_started_at,lease_until) VALUES (?, 'reopened', ?, ?)")
     .run(top, mode === "expired" ? "2030-01-01T00:00:00.000Z" : now, "2030-01-01T04:00:00.000Z");
-  db.prepare("INSERT INTO apply_reservations(gig_key,state,expires_at) VALUES (?, 'live', ?)").run(top, "2030-01-01T04:00:00.000Z");
+  db.prepare("INSERT INTO apply_reservations(gig_key,platform,local_day,lane,created_at,expires_at,state) VALUES (?,?,?,?,?,?,'live')")
+    .run(top, "greenhouse", "2030-01-01", "test", now, "2030-01-01T04:00:00.000Z");
   expect(evaluateCompanyCap(employer, config, { now }).used).toBe(1);
   db.exec("UPDATE apply_reservations SET state='expired'");
   expect(states(planCompanySlots(employer, config, { now }))[next]).toBe("waitlisted");
