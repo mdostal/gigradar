@@ -1208,7 +1208,7 @@ export interface AutoFireDecision {
 
 /** The rules a submit decision can refuse on (PANT-3141). */
 export type SubmitRule =
-  | "gig" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "gig" | "parked" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
   | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert";
 

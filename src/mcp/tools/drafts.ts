@@ -246,7 +246,7 @@ function advisoryPacing(config: Config, key: string, url: string) {
   const refusal = hasLiveReservation ? null : plan.refusal(key, remaining);
   return {
     target: { remaining: plan.summary?.remaining ?? null }, platform: { remaining },
-    hasLiveReservation, workTogetherExempt: plan.exempt(key), reasons: refusal ? [refusal.reason] : [],
+    hasLiveReservation, workTogetherExempt: false, reasons: refusal ? [refusal.reason] : [],
   };
 }
 
