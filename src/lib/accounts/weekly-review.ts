@@ -230,6 +230,23 @@ export async function runWeeklyReview(input: {
         });
       }
     }
+    if (account.platform === "gofractional") {
+      // View as client may require a UI action on the editor URL. Ask for
+      // the rendered view when it was not embedded in this week's capture.
+      const fresh = latestProfileViews(account.id, account.platform, opts)
+        .filter(({ takenAt: time }) => time > since && time <= takenAt);
+      if (!fresh.some(({ view }) => view === "client")) {
+        const client = manualPage(account.id, {
+          kind: "profile", label: "View as client", url: "https://app.gofractional.com/profile",
+        });
+        client.arguments.view = "client";
+        manual.push(client);
+      }
+      if (!fresh.some(({ view }) => view === "public") && (!account.profileUrl ||
+          new URL(account.profileUrl).hostname === "app.gofractional.com")) {
+        review.improvementIdeas.push({ accountId: account.id, description: "Configure the public member URL as profileUrl." });
+      }
+    }
     if (manual.length || missing.length) entry.needsHuman = { pages: manual, missing };
     const revisions = profileViewRevisions(account.id, account.platform, takenAt, opts);
     profiles.set(account.id, revisions);

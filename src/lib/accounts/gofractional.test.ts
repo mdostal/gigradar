@@ -7,6 +7,7 @@ import { ConfigSchema } from "../config/schema.js";
 import { diffWatchItems } from "../store/platform-watch.js";
 import { latestProfileViews } from "../store/profile-snapshots.js";
 import { getWeeklyReview } from "../store/weekly-reviews.js";
+import { importProfileSnapshot } from "./import-profile.js";
 import { getPlatform } from "./platforms.js";
 import { watchPageExtractor } from "./platform-watch-page.js";
 import { runWeeklyReview } from "./weekly-review.js";
@@ -89,4 +90,16 @@ it("preserves snapshot IDs and permits new views when upgrading a three-view dat
   expect(db.prepare("SELECT id, view FROM profile_snapshots ORDER BY id").all()).toEqual([
     { id: 42, view: "public" }, { id: 43, view: "pro" },
   ]);
+});
+
+it("requests an unrendered client view and accepts a same-URL manual capture", async () => {
+  const raw = validConfigDoc({ accounts: [{ id: "gf", platform: "gofractional" }] });
+  await runWeeklyReview({ raw, config: ConfigSchema.parse(raw), now: new Date("2026-12-21"), slot: "manual" });
+  const pages = getWeeklyReview().review!.accounts[0]!.needsHuman!.pages;
+  const client = pages.find(page => page.label === "View as client")!;
+  expect(client.arguments.view).toBe("client");
+  const result = await importProfileSnapshot({
+    ...client.arguments, accountId: "gf", html: '<span itemprop="headline">Old client copy</span>',
+  }, { raw });
+  expect(result.latestViews[0]?.view).toBe("client");
 });
