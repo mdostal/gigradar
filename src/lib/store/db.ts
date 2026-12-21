@@ -273,6 +273,7 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
  * it is still verified before it is filled again.
  */
 function ensureApplyQueueColumns(db: DatabaseSyncType): void {
+  ensureColumn(db, "stuck_work", "checkpoint_json", "TEXT");
   ensureColumn(db, "apply_queue", "claimed_at", "TEXT");
   ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");

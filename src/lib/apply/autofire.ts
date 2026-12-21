@@ -499,6 +499,20 @@ export function evaluateAutoFire(
     return stop([refusal("kill-switch", "autoFire.killSwitch", "kill switch enabled")]);
   }
 
+  const db = opts.db ?? getDb();
+  const work = db.prepare(`SELECT state, lease_until, checkpoint_json FROM stuck_work
+    WHERE gig_key=? AND state NOT IN ('submitted','abandoned') ORDER BY id DESC LIMIT 1`).get(gigKey);
+  if (work) {
+    if (work.state !== "owner-cleared" || String(work.lease_until ?? "") <= now ||
+        (work.checkpoint_json && route !== "browser")) {
+      return stop([refusal("parked", null, "Application parked for the owner in the visible tab")]);
+    }
+    if (config.apply?.pacing?.dailyTarget && !db.prepare(`SELECT 1 FROM apply_reservations
+        WHERE gig_key=? AND state='live' AND expires_at>?`).get(gigKey, now)) {
+      return stop([refusal("parked", "apply.pacing.dailyTarget", "Reserve a slot before resuming")]);
+    }
+  }
+
   const hold = postingHold(gig, config, opts);
   if (hold) return stop([refusal("scam-alert", "scamScreen", hold)]);
 

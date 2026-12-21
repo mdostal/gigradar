@@ -885,6 +885,7 @@ CREATE TABLE IF NOT EXISTS stuck_work (
   holder TEXT,
   lease_until TEXT,
   blocker_json TEXT NOT NULL,
+  checkpoint_json TEXT,
   tab_url TEXT,
   tab_url_checked_at TEXT,
   refusal_code TEXT,

@@ -1,3 +1,4 @@
+import { parkedApplication } from "../../../plugins/minerva/index.js";
 import { beforeEach, expect, it, vi } from "vitest";
 import { changeWork, listStuckApplications, sweepStuck } from "../../lib/apply/stuck.js";
 import { reportBrowserApply } from "../../lib/apply/browser-report.js";
@@ -120,4 +121,60 @@ it("rolls back the work row and queue if issue resolution fails", () => {
   expect(row()).toBeUndefined();
   expect(queue()?.state).toBe("queued");
   expect(issues()).toEqual(original);
+});
+
+const checkpoint = {
+  holder, tabId: "tab-42", page: "https://user:SENTINEL@example.com/form?code=SENTINEL#token",
+  step: "Employment history", filledFields: ["company", "role"],
+};
+function park(reportId: string, reason: "sign-in" | "captcha" | "verification" = "sign-in") {
+  return callTool("report_browser_apply", {
+    reportId, observedAt: at(0), platform: "example-board", result: { gigKey, status: "blocked", reason, checkpoint },
+  });
+}
+const checkBrowser = async () => parseJsonResult(await callTool("check_submit", { key: gigKey, route: "browser" }));
+
+it("parks once, forbids account recovery and continues only in the same tab on a matching human answer", async () => {
+  const result = parseJsonResult(await park("q1")) as { ownerAction: NonNullable<ReturnType<typeof reportBrowserApply>["ownerAction"]> };
+  expect(result.ownerAction.message).toContain("Never reset a password or create another account");
+  expect(parseJsonResult(await park("q1"))).toMatchObject({ replayed: true });
+  expect(row()?.checkpoint_json).not.toContain("SENTINEL");
+  expect(await checkBrowser()).toMatchObject({ allowed: false, refusals: [{ rule: "parked" }] });
+  expect(claimNextApplyItem()).toBeNull();
+  expect(getDb().prepare("SELECT * FROM applications").all()).toEqual([]);
+  const run = parkedApplication(holder, "q1", result.ownerAction);
+  expect(run.questions.pending).toMatchObject([{ id: "q1", channel: "human", status: "pending" }]);
+  const call = async (tool: string, args: Record<string, string>) => parseJsonResult(await callTool(tool, args));
+  const event = { run_id: holder, id: "q1", channel: "human", answer: "done" };
+  await expect(run.answer({ ...event, id: "other" }, call)).rejects.toThrow();
+  const bundle = await run.answer(event, call);
+  expect(bundle).toMatchObject({ tabId: "tab-42", tabUrl: "https://example.com/form", next: "continue-in-place",
+    thirdPartyText: expect.arrayContaining([{ source: "step", text: checkpoint.step }, { source: "filled-field", text: "role" }]) });
+  expect(await checkBrowser()).toMatchObject({ allowed: true });
+  parseJsonResult(await park("q2", "verification"));
+  expect(await callTool("set_stuck_application_state", { gigKey, episodeId, state: "owner-cleared", questionId: "q1" })).toMatchObject({ isError: true });
+  expect(await checkBrowser()).toMatchObject({ allowed: false });
+});
+
+it("keeps a CAPTCHA parked across lease expiry and discards its checkpoint on abandonment", async () => {
+  parseJsonResult(await park("captcha", "captcha"));
+  sweepStuck(at(31));
+  expect(row()).toMatchObject({ state: "stuck", holder: null });
+  expect(claimNextApplyItem({ now: at(32) })).toBeNull();
+  expect(() => move("owner-cleared", { questionId: "captcha" })).toThrow();
+  sweepStuck(at(8 * 1440));
+  expect(row()).toMatchObject({ state: "abandoned", checkpoint_json: null });
+  expect(await callTool("resume_stuck_application", { gigKey, episodeId, holder })).toMatchObject({ isError: true });
+});
+
+it("parks an owner answer and requires a fresh slot after clearance", async () => {
+  saveConfig(validConfigDoc({ sources: [{ id: "example-board", enabled: true }], applyProfile: { email: "a@example.com" },
+    submitPolicy: { default: "auto" }, apply: { pacing: { dailyTarget: 1 } } }));
+  const response = parseJsonResult(await callTool("report_browser_apply", { reportId: "answer", observedAt: at(0),
+    platform: "example-board", result: { gigKey, status: "needs-answer", checkpoint, questions: [{ kind: "text", label: "Start date?" }] } }));
+  expect(response).toMatchObject({ ownerAction: { reason: "needs-answer" } });
+  move("owner-cleared", { questionId: "answer" });
+  expect(await checkBrowser()).toMatchObject({ allowed: false, pacing: { workTogetherExempt: false } });
+  parseJsonResult(await callTool("reserve_apply_slots", { platform: "example-board", gigKeys: [gigKey] }));
+  expect(await checkBrowser()).toMatchObject({ allowed: true, pacing: { hasLiveReservation: true } });
 });

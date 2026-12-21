@@ -4,7 +4,16 @@ import type { DbOption } from "./gigs.js";
 import type { StuckItem } from "../apply/stuck.js";
 
 export type WorkState = "stuck" | "reopened" | "owner-cleared" | "refused" | "submitted" | "abandoned";
+export interface Checkpoint {
+  questionId: string;
+  tabId: string;
+  page: string;
+  step: string;
+  filledFields: string[];
+}
+
 export interface WorkRow {
+  checkpoint_json: string | null;
   state: WorkState;
   holder: string | null;
   lease_until: string | null;
@@ -42,7 +51,8 @@ type Move = {
   reason?: string;
   refusalCode?: string;
   note?: string;
-  via: "resume" | "set" | "report" | "sweep" | "record";
+  questionId?: string;
+  via: "park" | "resume" | "set" | "report" | "sweep" | "record";
   channel?: string;
 };
 
@@ -56,8 +66,12 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
     const { via, holder, reason, refusalCode } = move;
     const to = via === "resume" && from === "owner-cleared" ? from : move.state;
     const live = !!old?.lease_until && old.lease_until > now;
+    if (to === "owner-cleared" && via === "set" && old?.checkpoint_json &&
+        move.questionId !== JSON.parse(old.checkpoint_json).questionId) {
+      throw new Error("Answer the current parked question");
+    }
     const owner = via === "set" && !holder;
-    const system = via !== "resume" && via !== "set";
+    const system = via !== "park" && via !== "resume" && via !== "set";
     const lease = activeLease(item.gigKey, now, db);
     if (!system && holder && lease && lease.holder !== holder) throw new Error("Lease held by " + lease.holder);
     const renew = live && holder === old?.holder;
@@ -68,7 +82,8 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
       if (postingClosed(item.gigKey, now, db)) throw new Error("Posting closed");
       allowed = true;
     } else if (from !== "submitted" && from !== "abandoned") {
-      if (via === "record") allowed = to === "submitted" && !!move.channel && now >= item.episodeStartedAt;
+      if (via === "park") allowed = holder ? to === "reopened" : !live && to === "stuck";
+      else if (via === "record") allowed = to === "submitted" && !!move.channel && now >= item.episodeStartedAt;
       else if (to === "abandoned") {
         if (!reason?.trim()) throw new Error("Abandon requires a reason");
         allowed = owner || via === "sweep";
@@ -102,6 +117,8 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
       .run(item.gigKey,item.episodeStartedAt,to,leased ? holder ?? old!.holder : null,until,JSON.stringify(item),
         report?.tab_url ?? old?.tab_url ?? null,report?.observed_at ?? null,to === "refused" ? refusalCode! : null,
         reason ?? null,actor,resolved,JSON.stringify(history),now);
+    if (terminal) db.prepare("UPDATE stuck_work SET checkpoint_json=NULL WHERE gig_key=? AND episode_started_at=?")
+      .run(item.gigKey, item.episodeStartedAt);
     if (terminal || undo) {
       if (to === "submitted") {
         const rows = db.prepare("SELECT id FROM apply_queue WHERE gig_key=? AND state!='done'").all(item.gigKey);

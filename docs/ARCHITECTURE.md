@@ -4401,8 +4401,8 @@ fixtures, not a live site.
 
 The first work-together action creates one `stuck_work` row per gig and
 episode start. The holder renews a lease (`apply.stuckLeaseMinutes`, default
-30). Queue claims skip leased gigs. `check_submit` reports `workTogether`
-without changing its verdict. Read work state first, then queue, then
+30). Queue claims skip leased gigs and parked checkpoints. See
+[park and resume](park-resume.md). Submit policy holds parked work until clearance. Read work state first, then queue, then
 needs_answer for questions and issues for display. Explicit new blocks
 reopen cleared work. Expiry releases the holder without another alert.
 Closure or inactivity (`apply.stuckAutoAbandonDays`, default 7) abandons

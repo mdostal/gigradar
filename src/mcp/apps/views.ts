@@ -293,6 +293,7 @@ export function draftReviewView(key: string): DraftReviewView {
  * fields only: no page text, so the row density carries no third-party text.
  */
 export interface TodayStuckItem {
+  questionId?: string;
   issueId: string;
   kind: "stuck-application";
   gigKey: string;
@@ -345,6 +346,7 @@ export function todayStuck(issues: StoredIssue[], now: number, config: Partial<C
         ...(reason === "assessment" && gig ? {
           declineAssessment: stuckAssessment(c as unknown as StuckItem, gig, config).verdict === "decline",
         } : {}),
+        ...(work?.checkpoint_json ? { questionId: JSON.parse(work.checkpoint_json).questionId } : {}),
         state, action, episodeId: String(c.episodeStartedAt), blockerReason: reason,
       };
     });

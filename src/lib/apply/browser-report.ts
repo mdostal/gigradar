@@ -13,7 +13,8 @@ import {
   type DbOption,
 } from "../store/index.js";
 import type { ApplyConfig } from "../types.js";
-import { episodeStartedAt, sweepStuck } from "./stuck.js";
+import { transition, workFor, type Checkpoint } from "../store/stuck-work.js";
+import { episodeStartedAt, sweepStuck, listStuckApplications } from "./stuck.js";
 import {
   NOTICE_TEXT_REQUIRED,
   recordPlatformLimitObservation,
@@ -40,11 +41,13 @@ interface Posting {
   postingUrl?: string;
 }
 
+type Park = { checkpoint?: Omit<Checkpoint, "questionId"> & { holder: string } };
+
 type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "filled" })
-  | (Posting & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
+  | (Posting & Park & { status: "needs-answer"; questions: { label: string; kind: string; options?: string[] }[] })
   | (Posting & { status: "started" })
-  | (Posting & { status: "blocked"; reason: BlockedReason; detail?: string; tabUrl?: string })
+  | (Posting & Park & { status: "blocked"; reason: BlockedReason; detail?: string; tabUrl?: string })
   | (RateLimitEvidence & { status: "rate-limited" })
   | { status: "budget"; reserveSlots: number }
 );
@@ -161,7 +164,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       }
     }
 
-    // started and blocked only leave this row: they never claim, park or change the queue item.
+    // A blocked report releases capacity without claiming the queue item.
     if (input.status === "blocked") finishReservation(db, input.gigKey, "released");
     const blocked = input.status === "blocked" ? input : undefined;
     db.prepare(
@@ -171,13 +174,40 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     ).run(
       input.reportId, input.platform, observed, input.reserveSlots ?? null, queueId,
       "gigKey" in input ? input.gigKey : null, input.status,
-      blocked?.reason ?? null, blocked?.detail ?? null, blocked?.tabUrl ?? null,
+      blocked?.reason ?? null, blocked?.detail ?? null, blocked?.checkpoint ? null : blocked?.tabUrl ?? null,
     );
     const action = input.status === "blocked" || input.status === "needs-answer"
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
     if (input.status === "blocked" || input.status === "needs-answer" || input.status === "filled") {
       sweepStuck(now, { db, config: opts.config, reporting: true });
+    }
+    if (input.status === "blocked" || input.status === "needs-answer") {
+      const cp = input.checkpoint;
+      const auth = input.status === "blocked" && ["sign-in", "verification"].includes(input.reason);
+      if (cp || auth) {
+        const item = listStuckApplications(now, opts.config, { db }).find(i => i.gigKey === input.gigKey);
+        // Historical evidence must never replace a newer page or revive a completed run.
+        // For needs-answer the queue adds its own evidence at receipt time.
+        const current = item && (item.since === observed || (input.status === "needs-answer" &&
+          item.since === now && item.reason === "needs-answer" && !db.prepare(`SELECT 1 FROM apply_browser_reports
+            WHERE gig_key=? AND status IN ('blocked','needs-answer','filled') AND observed_at>?`).get(input.gigKey, observed)));
+        if (current) {
+          const old = workFor(item, db);
+          const holder = cp?.holder ?? (old?.lease_until && old.lease_until > now ? old.holder : undefined);
+          transition(item, { via: "park", state: holder ? "reopened" : "stuck", holder: holder ?? undefined },
+            { db, now, minutes: opts.config?.apply?.stuckLeaseMinutes });
+          if (cp) {
+            const page = new URL(cp.page);
+            if (!["http:", "https:"].includes(page.protocol)) throw new Error("Invalid checkpoint page");
+            const snapshot: Checkpoint = { questionId: input.reportId, page: page.origin + page.pathname, tabId: cp.tabId,
+              step: cp.step, filledFields: cp.filledFields };
+            db.prepare("UPDATE stuck_work SET checkpoint_json=? WHERE gig_key=? AND episode_started_at=?")
+              .run(JSON.stringify(snapshot), item.gigKey, item.episodeStartedAt);
+          }
+          if (input.status === "needs-answer") finishReservation(db, item.gigKey, "released");
+        } else if (cp) throw new Error("Cannot park a stale browser observation");
+      }
     }
     return { queueId, replayed: false, ...action, ...(limitObservation ? { limitObservation } : {}) };
   });

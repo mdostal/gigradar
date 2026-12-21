@@ -65,12 +65,6 @@ export function reservationPlan(config: Settings, db: DatabaseSync, now: string)
     target, used, reserved, remaining: Math.max(0, target - used),
     byLevel: Array.from(levels, ([levelId, used]) => ({ levelId, used, ceiling: pacing?.levelCeilings?.[levelId] })),
   };
-  const work = db.prepare("SELECT 1 FROM sqlite_master WHERE name='stuck_work'").get()
-    ? db.prepare("SELECT state FROM stuck_work WHERE gig_key=? ORDER BY rowid DESC LIMIT 1") : null;
-  function exempt(key: string) {
-    const state = work?.get(key)?.state;
-    return state === "reopened" || state === "owner-cleared";
-  }
   const lookup = db.prepare("SELECT priority_level FROM gigs WHERE key=?");
   const cache = new Map<string, string | null | undefined>();
   function levelOf(key: string) {
@@ -80,7 +74,7 @@ export function reservationPlan(config: Settings, db: DatabaseSync, now: string)
   function refusal(gigKey: string, remaining: number | null): Refusal | null {
     const level = levelOf(gigKey);
     if (live.has(gigKey)) return { gigKey, limitType: "daily-target", reason: "already reserved" };
-    if (!exempt(gigKey) && target !== undefined) {
+    if (target !== undefined) {
       if (used >= target) return { gigKey, limitType: "daily-target", reason: "daily target reached" };
       const ceiling = level ? pacing?.levelCeilings?.[level] : undefined;
       if (level && ceiling !== undefined && (levels.get(level) ?? 0) >= ceiling)
@@ -112,7 +106,7 @@ export function reservationPlan(config: Settings, db: DatabaseSync, now: string)
     const left = remainingToday(platform, config, { db, now, readOnly: true });
     return left === null ? null : Math.max(0, left - platformLive(platform));
   }
-  return { summary, live, exempt, refusal, take, insert, hold, budget, platformLive, levelOf };
+  return { summary, live, refusal, take, insert, hold, budget, platformLive, levelOf };
 }
 
 export function reserveApplySlots(input: { platform: string; gigKeys: string[]; lane: string }, opts: Options) {

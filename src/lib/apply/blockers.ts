@@ -9,7 +9,7 @@ export type BlockedReason = typeof BLOCKED_REASONS[number];
  */
 export const OWNER_MESSAGES: Record<BlockedReason | "needs-answer", string> = {
   captcha: "The application stopped at a CAPTCHA. Leave the tab open and ask the owner to solve it.",
-  "sign-in": "The application needs a sign-in. Leave the tab open and ask the owner to sign in.",
+  "sign-in": "The application needs a sign-in. Leave the tab open and ask the owner to sign in. Never reset a password or create another account.",
   verification: "The application needs a verification step, such as an email or phone code. Leave the tab open and ask the owner to complete it.",
   assessment: "The application asks for an assessment. Leave the tab open and ask the owner whether to take it.",
   "form-tool-failure": "The form could not be filled with the browser tools. Leave the tab open and ask the owner to finish or skip it.",

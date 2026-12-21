@@ -106,7 +106,12 @@ function refreshStuck() {
 
 function saveWork(item, move, ignore) {
   return act("Updating application", async function () {
+    if (item.questionId && move.state === "owner-cleared") move.questionId = item.questionId;
     await callTool("set_stuck_application_state", Object.assign({ gigKey: item.gigKey, episodeId: item.episodeId }, move));
+    if (move.questionId) {
+      await openInT3Tab({ kind: "stuck", gigKey: item.gigKey, episodeId: item.episodeId,
+        platformId: item.applyPlatform, reason: item.blockerReason });
+    }
     state.abandon = null;
     try {
       if (ignore) await callTool("update_gig_status", { key: item.gigKey, status: "ignored", reason: move.reason });

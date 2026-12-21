@@ -756,8 +756,12 @@ describe("priority claim and batch", () => {
     lease("src:y", "reopened");
     lease("src:z", "owner-cleared");
     const result = reserveApplySlots({ platform, lane: "browser", gigKeys }, { db, config, now });
-    expect(result.reserved).toHaveLength(2);
-    expect(result.refused[0]?.limitType).toBe("platform-day");
+    expect(result.reserved).toHaveLength(1);
+    expect(result.refused.map(r => r.limitType)).toEqual(["daily-target", "daily-target"]);
+    const higher = cfg({ pacing: { dailyTarget: 3 }, rateLimits: { greenhouse: { perDay: 2 } } });
+    const retry = reserveApplySlots({ platform, lane: "browser", gigKeys: gigKeys.slice(1) }, { db, config: higher, now });
+    expect(retry.reserved).toHaveLength(1);
+    expect(retry.refused[0]?.limitType).toBe("platform-day");
     db.exec("UPDATE stuck_work SET state='abandoned' WHERE gig_key='src:y'");
     expect(db.prepare("SELECT state FROM apply_reservations WHERE gig_key='src:y'").get()?.state).toBe("released");
   });
