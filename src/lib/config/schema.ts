@@ -450,6 +450,8 @@ export const ApplyConfigSchema = z
     stuckLeaseMinutes: z.number().int().positive().optional(),
     stuckAutoAbandonDays: z.number().int().positive().optional(),
     stuckAbandonReasons: z.array(z.string().trim().min(1)).optional(),
+    defaultCompanyCap: CompanyApplyCapSchema.optional(),
+    stuckSlotHoldHours: z.number().int().positive().optional(),
     companyCaps: z.record(z.string().trim().min(1), CompanyApplyCapSchema).optional(),
     useBuiltInCompanyCaps: z.boolean().optional(),
     companySlots: CompanySlotBudgetConfigSchema.optional(),

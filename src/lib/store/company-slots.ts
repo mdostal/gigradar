@@ -3,6 +3,9 @@
 // is policy and lives in src/lib/apply/company-slots.ts.
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalCompanyKey } from "../apply/dedupe.js";
+import { raiseIssue } from "../notify/issues.js";
+import { recordHoldEvent } from "./apply-hold-events.js";
+import { hasTable } from "./company-occupancy.js";
 import { getDb } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
@@ -31,10 +34,18 @@ export interface SlotCandidateRow {
   matchScore: number | null;
   rankBucket: string | null;
   firstSeen: string;
+  levelId: string | null;
   queued: boolean;
 }
 
-function toLock(row: Record<string, unknown>): CompanyRoleLock {
+function toLock(row: Record<string, unknown>, opts: DbOption): CompanyRoleLock | undefined {
+  if (!["locked", "released", "waitlisted"].includes(String(row.slot_state))
+    || !["manual", "auto"].includes(String(row.lock_source)) || Number(row.slot_rank) < 0
+    || !Number.isFinite(row.fit_score) || (row.holdback_until != null && !Number.isFinite(Date.parse(String(row.holdback_until))))) {
+    void raiseIssue({ severity: "warning", source: "company-slots:" + row.gig_key, title: "Malformed company lock",
+      message: "Review this role and lock it again if needed." }, opts).catch(() => console.warn("Unable to report malformed lock"));
+    return;
+  }
   return {
     gigKey: String(row.gig_key), companyKey: String(row.company_key), slotState: row.slot_state as SlotState,
     lockSource: row.lock_source as LockSource, slotRank: Number(row.slot_rank), fitScore: Number(row.fit_score),
@@ -45,18 +56,18 @@ function toLock(row: Record<string, unknown>): CompanyRoleLock {
 
 export function listCompanyRoleLocks(companyKey: string, opts: DbOption = {}): CompanyRoleLock[] {
   return (opts.db ?? getDb()).prepare("SELECT * FROM company_role_locks WHERE company_key = ? ORDER BY slot_rank, gig_key")
-    .all(companyKey).map(toLock);
+    .all(companyKey).map(row => toLock(row, opts)).filter(lock => lock !== undefined);
 }
 
 /** Every lock row still in the running (locked or waitlisted), across employers. */
 export function listActiveCompanyRoleLocks(opts: DbOption = {}): CompanyRoleLock[] {
   return (opts.db ?? getDb()).prepare("SELECT * FROM company_role_locks WHERE slot_state <> 'released' ORDER BY company_key, slot_rank")
-    .all().map(toLock);
+    .all().map(row => toLock(row, opts)).filter(lock => lock !== undefined);
 }
 
 export function getCompanyRoleLock(gigKey: string, opts: DbOption = {}): CompanyRoleLock | undefined {
   const row = (opts.db ?? getDb()).prepare("SELECT * FROM company_role_locks WHERE gig_key = ?").get(gigKey);
-  return row ? toLock(row) : undefined;
+  return row ? toLock(row, opts) : undefined;
 }
 
 /**
@@ -68,10 +79,10 @@ export function getCompanyRoleLock(gigKey: string, opts: DbOption = {}): Company
 export function listSlotCandidates(opts: DbOption & { companyKeys?: ReadonlySet<string> } = {}): Map<string, SlotCandidateRow[]> {
   const db = opts.db ?? getDb();
   const rows = db.prepare(
-    `SELECT g.key, g.company, g.title, g.tier, g.match_score, g.rank_bucket, g.first_seen,
+    `SELECT g.key, g.company, g.title, g.tier, g.match_score, g.rank_bucket, g.first_seen, g.priority_level,
        EXISTS (SELECT 1 FROM apply_queue q WHERE q.gig_key = g.key AND q.state IN ('queued', 'deferred')) AS queued
      FROM gigs g
-     WHERE g.status = 'new' AND g.unavailable_since IS NULL AND g.company IS NOT NULL
+     WHERE g.status = 'new' AND g.unavailable_since IS NULL
        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = g.key)
        AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = g.key AND (r.state = 'running' OR r.needs_check = 1 OR (r.state = 'done' AND r.last_status IS 'submitted')))`,
   ).all();
@@ -79,12 +90,13 @@ export function listSlotCandidates(opts: DbOption & { companyKeys?: ReadonlySet<
   for (const row of rows) {
     const queued = Number(row.queued) === 1;
     if (!queued && row.tier === "red") continue;
-    const companyKey = canonicalCompanyKey(String(row.company));
-    if (!companyKey || (opts.companyKeys && !opts.companyKeys.has(companyKey))) continue;
+    const companyKey = canonicalCompanyKey(String(row.company ?? ""));
+    if (opts.companyKeys && !opts.companyKeys.has(companyKey)) continue;
     const list = byCompany.get(companyKey) ?? [];
     list.push({
-      key: String(row.key), company: String(row.company), title: String(row.title),
+      key: String(row.key), company: String(row.company ?? ""), title: String(row.title),
       tier: row.tier == null ? null : String(row.tier), matchScore: row.match_score == null ? null : Number(row.match_score),
+      levelId: row.priority_level == null ? null : String(row.priority_level),
       rankBucket: row.rank_bucket == null ? null : String(row.rank_bucket), firstSeen: String(row.first_seen), queued,
     });
     byCompany.set(companyKey, list);
@@ -103,14 +115,29 @@ export function listInFlightSlotKeys(companyKey: string, opts: DbOption = {}): s
     `SELECT DISTINCT g.key, g.company FROM gigs g JOIN apply_queue r ON r.gig_key = g.key
      WHERE (r.state = 'running' OR r.needs_check = 1) AND g.company IS NOT NULL
        AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = g.key)`,
-  ).all().filter((row) => canonicalCompanyKey(String(row.company)) === companyKey).map((row) => String(row.key));
+  ).all().filter((row) => canonicalCompanyKey(String(row.company ?? "")) === companyKey).map((row) => String(row.key));
 }
 
-/** Applications still open (applied or interviewing, listing up) at one employer; the budget for uncapped employers. */
-export function countOpenApplications(companyKey: string, opts: DbOption = {}): number {
-  return (opts.db ?? getDb()).prepare(
-    "SELECT company FROM gigs WHERE status IN ('applied', 'interview') AND unavailable_since IS NULL AND company IS NOT NULL",
-  ).all().filter((row) => canonicalCompanyKey(String(row.company)) === companyKey).length;
+/** Count distinct open gigs, including work already in progress. */
+export function countOpenApplications(companyKey: string, opts: DbOption & {
+  since?: string; now?: string; pending?: string[];
+} = {}): number {
+  const db = opts.db ?? getDb();
+  const keys = new Set(opts.pending);
+  const rows = db.prepare(`SELECT g.key,g.company FROM gigs g JOIN applications a ON a.gig_key=g.key
+    WHERE a.stage IN ('applied','screen','interview') AND a.submitted_at > ? AND a.submitted_at <= ?`)
+    .all(opts.since ?? "", opts.now ?? new Date().toISOString());
+  for (const row of rows) {
+    if (canonicalCompanyKey(String(row.company ?? "")) === companyKey) keys.add(String(row.key));
+  }
+  return keys.size;
+}
+
+export function recordEmployerHold(db: DatabaseSync, employerKey: string, gigKey: string, at: string,
+  limitType: "employer-cap" | "employer-open-at-once" | "employer-sibling", detail: string) {
+  if (!hasTable(db, "apply_hold_events")) return;
+  recordHoldEvent({ employerKey, gigKey, at, limitType, detail, reasonCode: limitType,
+    clock: "utc-day", windowStart: at.slice(0, 10) }, { db });
 }
 
 /** Every employer key with a lock row, for a rebalance that must also release employers with no candidates left. */
