@@ -18,7 +18,7 @@ export function pageExtractor<Row, Args extends unknown[]>(
 }
 
 /** Reject error pages before reading stale cards or prefilled sign-in controls. */
-function checkBoardPage(doc: Document): void {
+const checkBoardPage = (doc: Document): void => {
   const text = (doc.documentElement?.innerText ?? "").replace(/\s+/g, " ").trim();
   const headings = [doc.title, ...Array.from(doc.querySelectorAll("h1,h2,[role=alert],[role=dialog]"),
     (node) => node.textContent?.trim() ?? "")];
@@ -29,7 +29,7 @@ function checkBoardPage(doc: Document): void {
     || /^(?:404|not found|sign in|log in|login)$/i.test(text)) {
     throw new Error("Board unavailable: missing page or sign-in required");
   }
-}
+};
 
 export function checkedBoardExtractor<Row, Args extends unknown[]>(
   extract: (doc: Document, ...args: Args) => Row[],

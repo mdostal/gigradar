@@ -87,7 +87,7 @@ function extractBoardApplied(doc: Document, list: BoardList): TrackerRow[] {
   if (list.requireStatus && !rows.length) {
     const content = (doc.querySelector("main") ?? doc.body).cloneNode(true) as Element;
     for (const el of content.querySelectorAll("script,style,nav,[hidden],[aria-hidden=true]")) el.remove();
-    if (listings.some((item) => item.visible) || !/\b(?:no (?:tracked jobs|applications|applied jobs|jobs tracked|jobs yet)|you (?:haven[’']t|have not) applied)\b/i.test(content.textContent ?? "")) {
+    if (listings.some((item) => item.visible) || !/\b(?:no (?:tracked jobs|applications|applied jobs|jobs tracked|jobs yet)|you (?:haven[’']t|have not) applied)\b/i.test((content as HTMLElement).innerText.replace(/\s+/g, " "))) {
       throw new Error("Tracker unavailable: no application statuses or explicit empty list");
     }
   }
