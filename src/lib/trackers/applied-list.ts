@@ -1,6 +1,6 @@
 // Snapshot readers for the candidate-facing A.Team and Braintrust lists.
 import { parseHTML } from "linkedom";
-import { TrackerParseFailed } from "./count-gap.js";
+import { TrackerCountGap, TrackerParseFailed } from "./count-gap.js";
 import type { StatusTracker, TrackerRow } from "./tracker.js";
 
 interface AppliedList {
@@ -68,6 +68,80 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
   const base = new URL(list.listUrl);
   const jobPath = new RegExp(list.jobPath);
   const applicationPath = new RegExp(list.applicationPath);
+
+  const rows: TrackerRow[] = [];
+  let cardCount = 0;
+  let reported = 0;
+  if (list.id === "ateam") {
+    // Work on a copy. The script also runs in the applicant's live tab.
+    let sectionTotal = 0;
+    const root = (doc.querySelector("main") ?? doc).cloneNode(true) as Element | Document;
+    scope = root;
+    for (const el of root.querySelectorAll('aside, nav, [hidden], [aria-hidden=true], [class*="notification" i], [class*="recommended" i], [data-testid*="notification" i], [aria-label*="notification" i]')) el.remove();
+    for (const el of root.querySelectorAll("h1,h2,h3,h4,[role=heading],div,span")) {
+      if (el.children.length && el.matches("div,span")) continue;
+      const text = el.textContent?.trim() ?? "";
+      if (/^notifications?( history)?$/i.test(text)) {
+        const section = el.closest("section, [role=region]") ?? el.parentElement;
+        if (section && section !== root) section?.remove();
+      }
+      const count = /^(active|on[ -]hold|concluded|applied|applications)\s*(?:applications)?\s*\(?(\d+)\)?$/i.exec(text);
+      if (count) {
+        if (/^applied|^applications/i.test(text)) reported = Math.max(reported, Number(count[2]));
+        else sectionTotal += Number(count[2]);
+      }
+    }
+    reported = Math.max(reported, sectionTotal);
+    const links = new Map<Element, URL>();
+    for (const link of root.querySelectorAll('a[href*="/mission-applications/fast-apply/"]')) {
+      const url = URL.parse(link.getAttribute("href")!, base);
+      if (!url || url.username || url.password || ![base.origin, "https://platform-v2.a.team"].includes(url.origin)) continue;
+      if (/^\/mission-applications\/fast-apply\/[\w-]+\/?$/.test(url.pathname)) links.set(link, url);
+    }
+    for (const [link, url] of links) {
+      if (!root.contains(link)) continue;
+      let card = link;
+      while (card.parentElement && card.parentElement !== root && !card.matches('article, li, [role=listitem], [class*="mission-card"], [class*="application-card"], [data-testid*="card"]')) {
+        const parent = card.parentElement;
+        if (parent.matches("section,main,ul,ol,body") || [...links].some(([other, u]) => parent.contains(other) && u.pathname !== url.pathname)) break;
+        card = parent;
+      }
+      card.remove();
+      cardCount++;
+      const applicationUrl = url.origin + url.pathname;
+      const mission = card.querySelector('a[href*="/mission/"]')?.getAttribute("href");
+      const job = mission && URL.parse(mission, base);
+      for (const action of card.querySelectorAll('button, [role=button], time, svg, [class*="actions"]')) action.remove();
+      const fields = [...card.querySelectorAll("h2,h3,h4,span,div,p,strong,small,a,dt,dd,b")]
+        .filter((el) => !el.children.length)
+        .map((el) => el.textContent?.trim() ?? "")
+        .filter((s) => s && !actionText.test(s) && !/^(view|withdraw|edit|invite|apply|updated|applied on|show more)\b/i.test(s));
+      const values: Record<string, string> = {};
+      const plain: string[] = [];
+      for (let i = 0; i < fields.length; i++) {
+        const value = fields[i]!;
+        const field = /^(client|company|role|your role|reason|status|mission|title)(?:\s*:\s*(.*))?$/i.exec(value);
+        if (field) values[field[1]!.toLowerCase()] = field[2] || fields[++i] || "";
+        else if (!knownStatuses.includes(value.toLowerCase())) plain.push(value);
+      }
+      const stageLabel = card.querySelector('[data-role=status],.status,[role=status]')?.textContent?.trim()
+        || values.status || fields.find((s) => knownStatuses.includes(s.toLowerCase())) || "";
+      const statusReason = card.querySelector('[data-role=reason],.reason,.status-reason')?.textContent?.trim()
+        || values.reason || fields.find((s) => /^(role cancelled|role canceled|skills mismatch|not selected)$/i.test(s) && s !== stageLabel);
+      let title = card.querySelector('[data-role=title],.mission-title,h2,h3,h4')?.textContent?.trim() || values.title || values.mission;
+      let company = card.querySelector('[data-role=company],[data-role=client],.company,.client,.client-name')?.textContent?.trim() || values.client || values.company;
+      let role = card.querySelector('[data-role=role],.role,.role-name')?.textContent?.trim() || values.role || values["your role"];
+      const remaining = plain.filter((s) => ![title, company, role, stageLabel, statusReason].includes(s));
+      title ||= remaining.shift();
+      company ||= remaining.shift();
+      role ||= remaining.shift();
+      if (!title || !company || !role || !stageLabel || actionText.test(title)) continue;
+      const row: TrackerRow = { title, company, role, stageLabel, applicationUrl };
+      if (statusReason) row.statusReason = statusReason;
+      if (job && job.origin === base.origin && jobPath.test(job.pathname)) row.jobUrl = job.href;
+      rows.push(row);
+    }
+  }
 
   // Identify any excluded section containers (e.g. "Recommended missions", "Saved Jobs").
   const excludedContainers: Element[] = [];
@@ -140,8 +214,7 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
     cardSet.add(candidate);
   }
 
-  const rows: TrackerRow[] = [];
-  let cardCount = 0;
+
 
   for (const item of cardSet) {
     let job: URL | undefined;
@@ -234,6 +307,10 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
     rows.push(row);
   }
 
+  cardCount = Math.max(cardCount, reported);
+  if (checked && list.id === "ateam" && rows.length && rows.length < cardCount) {
+    throw new Error(`partial: read ${rows.length} of ${cardCount} A.Team applications. Nothing imported.`);
+  }
   if (checked && cardCount > 0 && rows.length === 0) {
     const where = address || list.listUrl;
     throw new Error(`parse-failed: ${where} shows ${cardCount} application cards and none could be read. The page layout changed; nothing was imported.`);
@@ -269,6 +346,9 @@ function snapshotTracker(
         const where = page.address || list.listUrl;
         throw new TrackerParseFailed(where, page.cardCount, `${tracker.id} tracker: ${where} shows ${page.cardCount} application cards and none could be read. The page layout changed.`);
       }
+      if (list.id === "ateam" && page.rows.length < page.cardCount) {
+        throw new TrackerCountGap(page.rows.length, page.cardCount, `A.Team read ${page.rows.length} of ${page.cardCount} applications.`);
+      }
       return page.rows;
     },
     extractorScript,
@@ -288,6 +368,8 @@ export const ateamTracker = snapshotTracker({
     "in review": { stage: "applied" },
     "under review": { stage: "applied" },
     shortlisted: { stage: "screen" },
+    concluded: { event: "concluded" },
+    closed: { stage: "expired" },
     proposed: { stage: "proposed" },
     interview: { stage: "interview" },
     "on hold": { event: "on-hold" },
@@ -306,6 +388,7 @@ export const ateamTracker = snapshotTracker({
   jobPath: "^/mission/([a-zA-Z0-9-]+)(?:/apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+)?/?$",
   applicationPath: "^/mission/([a-zA-Z0-9-]+)/(?:apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+|application(?:/[a-zA-Z0-9-]+)?)/?$",
   knownStatuses: [
+    "concluded", "closed",
     "proposed",
     "shortlisted",
     "in review",
