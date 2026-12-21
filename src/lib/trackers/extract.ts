@@ -41,6 +41,8 @@ export const TrackerRowSchema = z.object({
   appliedAt: z.iso.datetime({ offset: true }).optional(),
   signals: z.array(text(200)).max(20).optional(),
   list: text(100).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  pageCount: z.number().int().positive().optional(),
   thread: z.object({ lastInboundAt: z.iso.datetime({ offset: true }), replied: z.boolean(), inboundText: text(5000).optional(), sender: text(250).optional() }).optional(),
 });
 
