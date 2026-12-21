@@ -244,6 +244,7 @@ describe("tool annotations", () => {
     if (!body) throw new Error("Missing MCP tools table in docs/mcp-setup.md");
     const rows = body.trimEnd().split(/\r?\n/).map((line) => {
       const [, name = "", label = ""] = line.split("|").map((cell) => cell.trim());
+      expect(line.split("|").slice(3, -1).join("|").trim(), name).not.toBe("");
       expect(name, line).toMatch(/^`[a-z_][a-z_0-9]*`$/);
       expect(label, name).toMatch(/^(read-only|write(?:, (?:idempotent|open-world))?(?:, destructive)?)$/);
       return { name: name.slice(1, -1), readOnly: label === "read-only", destructive: label.endsWith(", destructive") };
