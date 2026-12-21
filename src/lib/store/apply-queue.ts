@@ -294,8 +294,9 @@ export function compareApplyRankKeys(a: readonly number[], b: readonly number[])
 function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: string, claiming: boolean) {
   const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stuck_work'").get();
   const lease = hasWork ? `WHEN EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=q.gig_key
-    AND (w.state NOT IN ('submitted','abandoned') AND (w.checkpoint_json IS NOT NULL
-      OR w.lease_until > :now OR json_extract(w.blocker_json,'$.reason') IN ('sign-in','verification')) )) THEN 'stuck work leased'` : "";
+    AND w.state NOT IN ('submitted','abandoned') AND (w.checkpoint_json IS NOT NULL
+      OR w.lease_until > :now OR CASE WHEN json_valid(w.blocker_json)
+        THEN json_extract(w.blocker_json,'$.reason') IN ('sign-in','verification') END)) THEN 'stuck work leased'` : "";
   // Preserve SQL order for ties. Keep excluded rows for the preview's explanations.
   const rows = db.prepare(`
     SELECT q.*, g.company AS employer, g.priority_level,

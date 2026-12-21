@@ -17,7 +17,7 @@ class FakeApp {
   ontoolresult: ((result: unknown) => void) | null = null;
   /** Every tool call the view made, in order. */
   calls: { name: string; arguments: Record<string, unknown> }[] = [];
-  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<never> {
+  callServerTool(req: { name: string; arguments: Record<string, unknown> }): Promise<unknown> {
     this.calls.push(req);
     return new Promise(() => {});
   }
@@ -553,6 +553,22 @@ describe("Today stuck band", () => {
     expect(rows(m.root()).map((r) => r.getAttribute("data-gig"))).toEqual(["board-a:1", "board-a:2", "board-a:3"]);
     expect((b.querySelector("[data-action='open-boards']") as unknown as HTMLButtonElement).textContent).toBe("All 4 on Boards");
     expect(m.app.calls).toEqual([]);
+  });
+
+  it("clears the displayed question before sending only episode IDs to T3", async () => {
+    const m = render("now-today", withStuck([stuckItem(1, {
+      state: "reopened", episodeId: NOON, blockerReason: "captcha", questionId: "private-question",
+    })]));
+    m.app.callServerTool = async req => {
+      m.app.calls.push(req);
+      return { structuredContent: req.name === "open_today" ? withStuck([]) : { state: "owner-cleared" } };
+    };
+    (m.root().querySelector("[data-action='cleared']") as unknown as HTMLButtonElement).click();
+    await flush();
+    expect(m.app.calls[0]).toEqual({ name: "set_stuck_application_state",
+      arguments: { gigKey: "board-a:1", episodeId: NOON, questionId: "private-question", state: "owner-cleared" } });
+    expect(m.app.messages).toEqual([{ role: "user", content: [{ type: "text", text:
+      `Work on stuck application board-a:1 episode ${NOON} (captcha on ats-a) with me.` }] }]);
   });
 
   it("asks with IDs only, then refreshes without taking a lease", async () => {
