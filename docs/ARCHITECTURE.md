@@ -21,7 +21,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
-- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. "Fractional/contract" at $250/hr with a weekly-hours cap, or "Full-time (700k+)" at $700,000/yr with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
+- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. a contract profile with a weekly-hours cap, or a salaried profile with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
 - **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
@@ -1659,8 +1659,7 @@ three paths make one gig, not three.
   `/jobs/search-jobs` with a captured session (`settings.sessionStatePath`
   or the Portunus backend). The card reader is a `pageExtractor`, so the
   `source-browser-snapshot` path can run it too. Each card gives the title,
-  employer, pay range (`parseLaddersPay`: "$150K - $200K", "$180K+",
-  "$95/hr"), location and remote flag, and the Ladders job id from the
+  employer, pay range (`parseLaddersPay`: ranges, minimums and hourly rates), location and remote flag, and the Ladders job id from the
   `/job/<slug>_<digits>` link. Links to paid services do not match that path
   and are never read as listings. A scan with zero cards throws, so a markup
   change shows up as a scan error, never as an empty result.
@@ -2387,8 +2386,8 @@ Greenhouse, is PANT-1857).
   - A choice is made by option text, never by position. An answer that is not
     one of the options leaves the question unanswered.
   - Digits-only and number fields get plain digits only when the saved answer
-    is plainly one number: `$185,000` and `$185k` both become `185000`. An
-    answer with a unit or a range (`2 weeks`, `$250/hr`, `150-200`) is left
+    is plainly one number, including an unambiguous currency amount. An
+    answer with a unit or a range (`2 weeks`, an hourly rate, `150-200`) is left
     out. An answer over `maxLength` is left out, never truncated.
   - Long free text and consents need an exact saved answer. A legal
     commitment (typed-name signature, NDA, non-compete, arbitration) is never
@@ -2487,7 +2486,7 @@ Greenhouse, is PANT-1857).
     engine checks the selected value after the fill.
   - An emailed security-code prompt after submit is `human-verification`
     (`security-code`), which the run reports as `needs-human`.
-  - Field errors (`[id$="-error"]`, `.helper-text--error`, `[role=alert]`)
+  - Field errors (IDs ending in `-error`, `.helper-text--error`, `[role=alert]`)
     are read with their field's label.
 - **Ladders** (`drivers/ladders.ts`, PANT-1960) matches https
   `theladders.com` job and apply paths. On a posting page with no form, it
@@ -2660,6 +2659,13 @@ slot holds before ranking. Exhausted platforms allow only eligible verification
 checks. Unleveled roles drain last within their floor band or wait under
 `apply.unleveled = "hold"`. `list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
+
+Browser lanes reserve in that order before opening forms. The advisory
+`check_submit.pacing` counts free slots after reservations. A live slot
+can account for the last place. Check the reservation against the lane's
+own grant before proceeding. See [Stuck applications](#stuck-applications)
+for handoffs and [Rate limits](#rate-limits-srclibapplyqueuets-configapply)
+for independent platform clocks.
 
 Store tables plus two small modules in `src/lib/apply/` (PANT-1863,
 PANT-1868, PANT-1864, PANT-1865, and the store half of PANT-1838). They are
@@ -3173,6 +3179,11 @@ Callers: MCP `check_submit` (given `url`), `npm run apply:check <url>`
 submit when an application under another gig key names the same job.
 
 ### Needs-answer inbox and consent log
+
+A browser `needs-answer` report flags [stuck work](#stuck-applications)
+immediately and releases the slot. The episode belongs to the gig even
+when several gigs share the same answer. Open owner work pauses the stall
+timer. Reopened and owner-cleared work still respects platform limits.
 
 `raiseNeedsAnswer()` keys a question on `needsAnswerKey()`, which is built
 from: the kind class (a choice question and a free-text one with the same
