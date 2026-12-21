@@ -276,12 +276,11 @@ export async function runWeeklyReview(input: {
     const current = profiles.get(accountId)?.get("preview")?.snapshot;
     const himalayas = current?.fields.himalayas;
     const stale = platform === "himalayas" && current && current.takenAt <= since;
-    if (stale) continue;
-    if (himalayas) entry.controls = himalayas.controls;
-    entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
+    if (!stale && himalayas) entry.controls = himalayas.controls;
+    entry.findings = stale ? [] : audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
     const ranked = new Map<string, typeof audit.suggestions[number]>();
-    for (const item of audit.suggestions.filter((item) => item.accountId === accountId)) {
+    for (const item of audit.suggestions.filter((item) => !stale && item.accountId === accountId)) {
       ranked.set(`${item.view}:${item.field}`, item);
     }
     for (const item of ranked.values()) {
@@ -289,7 +288,9 @@ export async function runWeeklyReview(input: {
       entry.suggestions.push(suggestion({
         accountId, title: himalayas ? item.proposedText : `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
         proposedText: item.proposedText, prep: himalayas ? "Review privately before making any changes." : "Check the profile finding and confirm this wording before editing.",
-      }, observed?.id));
+      }, himalayas ? [himalayas.overview.talentUrl, entry.findings
+        .filter(finding => finding.field === item.field)
+        .map(finding => [finding.observed.value, finding.expected?.value])] : observed?.id));
     }
     const primaryForPlatform = review.accounts.find((account) => account.platform === platform)?.accountId === accountId;
     for (const item of networking.filter((item) => primaryForPlatform && item.platform === platform)) {

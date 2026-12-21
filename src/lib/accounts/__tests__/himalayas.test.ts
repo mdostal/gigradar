@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { useIsolatedGigradarHome, validConfigDoc } from "../../../mcp/__tests__/mcp-test-helpers.js";
 import { ConfigSchema } from "../../config/schema.js";
 import { latestProfileViews } from "../../store/profile-snapshots.js";
-import { getWeeklyReview } from "../../store/weekly-reviews.js";
+import { getWeeklyReview, setReviewActionStatus } from "../../store/weekly-reviews.js";
 import { experience, overview, preferences, privacy, readHimalayas } from "../himalayas.js";
 import { runWeeklyReview } from "../weekly-review.js";
 
@@ -73,4 +73,13 @@ it("rejects unrelated or ambiguous talent links", () => {
   for (const html of ['<a href="https://elsewhere.invalid/@invented">View</a>', home + '<a href="/@other">Other</a>']) {
     expect(readHimalayas([{ url: overview, html }]).overview.talentUrl).toBeUndefined();
   }
+});
+
+it("keeps a compensation review dismissed when only the visibility label changes", async () => {
+  const first = await review("public");
+  const action = first.account.suggestions.find(item => item.url === privacy)!;
+  setReviewActionStatus(action.id, "dismissed");
+  const second = await review("unlisted", 8);
+  expect(second.account.suggestions.some(item => item.url === privacy)).toBe(false);
+  expect(second.account.findings.some(item => item.kind === "exposure")).toBe(true);
 });
