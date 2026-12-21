@@ -1378,6 +1378,19 @@ CREATE TABLE IF NOT EXISTS unified_inbox_messages (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_unified_inbox_messages_thread ON unified_inbox_messages(thread_id, sent_at);
 
+-- Claim each platform before browser work, retaining counts for the daily report.
+CREATE TABLE IF NOT EXISTS platform_inbox_runs (
+  day TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  retry_at INTEGER NOT NULL,
+  outcome TEXT NOT NULL,
+  auth_state TEXT,
+  threads INTEGER NOT NULL DEFAULT 0,
+  invites INTEGER NOT NULL DEFAULT 0,
+  new_messages INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (platform, day)
+) STRICT;
+
 -- Where the next read of a platform's inbox resumes, and whether the last
 -- read was still signed in. \`cursor\` is the adapter's opaque paging
 -- position, never a token (the store refuses one that looks like a secret).

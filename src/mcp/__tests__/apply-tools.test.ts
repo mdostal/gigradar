@@ -187,6 +187,7 @@ describe("get_daily_brief (PANT-1910)", () => {
     const { client, close } = await connectedClient();
     try {
       const all = parseJsonResult(await client.callTool({ name: "get_daily_brief", arguments: {} })) as { lines: { localDay: string }[] };
+      expect(all).toMatchObject({ platformInboxes: { title: "Platform inboxes & action required", actions: [], runs: [] } });
       expect(all).toMatchObject({ sessionAlerts: [{ sourceId: "contra", status: "expiring", resyncUrl: "/issues#session-contra" }] });
       expect(all.lines).toMatchObject([{
         line: { id: "g1", label: "Group 1" },

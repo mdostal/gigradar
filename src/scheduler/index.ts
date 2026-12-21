@@ -48,7 +48,7 @@ import { readDailyConfig } from "../lib/daily/settings.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runSchedulingReview } from "../lib/scheduling/send.js";
 import { runAssessmentReplies } from "../lib/assessments/replies.js";
-import { runDailyMailSweep } from "./daily-mail.js";
+import { runDailyInboxes, type runDailyMailSweep } from "./daily-mail.js";
 import { runDailyEpisodeIntake } from "./episodes.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
@@ -936,6 +936,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   function activateDailyMail(): void {
     if (dailyMailJob) return;
     let completedDay: string | undefined;
+    let resumeAt = 0;
     dailyMailJob = new Cron(
       "* * * * *",
       { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: daily mail sweep failed:", error) },
@@ -946,13 +947,16 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         const instant = new Date(nowFn());
         const timezone = config.profile.timezone;
         const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(instant);
-        if (day === completedDay) return;
-        const summary = await (options.runDailyMailSweepFn ?? runDailyMailSweep)({
+        if (day === completedDay && instant.getTime() < resumeAt) return;
+        const summary = await (options.runDailyMailSweepFn ?? runDailyInboxes)({
           config,
           timezone,
           now: instant.toISOString(),
         });
-        if (summary) completedDay = day;
+        if (summary !== undefined) {
+          completedDay = day;
+          resumeAt = typeof summary === "number" ? summary : Infinity;
+        }
       },
     );
   }

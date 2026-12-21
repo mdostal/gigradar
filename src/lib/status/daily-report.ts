@@ -1,3 +1,4 @@
+import { platformRuns } from "../store/platform-runs.js";
 import { isValidTimeZone, zonedTimeToUtc } from "../apply/zoned-time.js";
 import { displayLevels } from "../config/raw-config-views.js";
 import { peekRawConfig } from "../config/save.js";
@@ -55,6 +56,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   };
   return {
     day, timezone, start, end, asOf, state: closed ? "closed" as const : "in-progress" as const,
+    platformInboxes: platformRuns(day, { db }),
     reconstructed: closed, addedAfterClose: [] as string[], summary, applied, boards, stuck, outcomes,
     tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayPacing(w, day, timezone, closed, boards.boards.map(b => b.platformId), applied, summary.applied),
   };
