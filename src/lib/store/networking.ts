@@ -107,10 +107,10 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
       input.sourceRef, input.kind, input.platform, input.title, date, url?.href ?? null, followUpAt,
     );
     const row = db.prepare(`${select} WHERE source_ref = ?`).get(input.sourceRef) as unknown as Omit<NetworkingOpportunity, "people">;
+    if (row.kind === "intro" && input.kind === "intro") saveIntro(db, row.id, input.platformLabel, input.people);
     if (inserted.changes) {
-      if (input.kind === "intro") saveIntro(db, row.id, input.platformLabel, input.people);
       const link = db.prepare("INSERT OR IGNORE INTO networking_people (opportunity_id, person_id) VALUES (?, ?)");
-      for (const person of input.people ?? []) link.run(row.id, upsertPerson(person, { db }).id);
+      for (const person of input.people ?? []) link.run(row.id, upsertPerson(person, { db, skipNameMatch: input.kind === "intro" && !!person.handles?.length }).id);
     }
     return withPeople(db, row);
   });

@@ -26,7 +26,9 @@ export function saveIntro(db: DatabaseSync, id: number, label?: string, people: 
   const handles = person?.handles ?? (person?.id ? getPerson(person.id, { db })?.handles : []);
   const emails = handles?.filter(h => h.channel.toLowerCase() === "email");
   const email = emails?.length === 1 ? emails[0]!.handle.trim().toLowerCase() : "";
-  db.prepare("INSERT INTO intro_context VALUES (?, ?, ?)").run(id, label ?? null,
+  db.prepare(`INSERT INTO intro_context VALUES (?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET label=excluded.label
+    WHERE excluded.label IS NOT NULL AND label IS NOT excluded.label`).run(id, label ?? null,
     /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ? email : null);
 }
 
@@ -46,7 +48,7 @@ export function captureIntroMail(db: DatabaseSync, email: string, ref: string, t
 
 export function reconcileIntro(db: DatabaseSync, intro: { id: number; date: string; status: string; people: { id: number }[] }, now: number) {
   const context = db.prepare("SELECT label, email FROM intro_context WHERE id=?").get(intro.id);
-  const platformLabel = context?.label ?? null;
+  const platformLabel = typeof context?.label === "string" ? context.label : null;
   const email = context?.email;
   const person = intro.people.length === 1 && getPerson(intro.people[0]!.id, { db });
   const evidence: Evidence[] = [];
@@ -65,7 +67,17 @@ export function reconcileIntro(db: DatabaseSync, intro: { id: number; date: stri
   for (const row of db.prepare("SELECT kind, at FROM intro_mail WHERE intro=?").all(intro.id)) {
     add(row.kind as Kind, String(row.at), "mail");
   }
-  for (const episode of listEpisodes({ source: "circleback", since: intro.date, through: new Date(end).toISOString() }, { db })) {
+  const dates = { since: intro.date, through: new Date(end).toISOString() };
+  for (const episode of listEpisodes({ source: "mail", ...dates }, { db })) {
+    if (!episode.participants.some(p => !p.owner && p.email?.trim().toLowerCase() === email)) continue;
+    if (episode.metadata.fromOwner === false) add("received", episode.occurredAt, "mail");
+    if (episode.metadata.fromOwner === true) {
+      add("sent", episode.occurredAt, "mail");
+      const link = linkEvidence(episode.body);
+      if (link) add(link, episode.occurredAt, "mail");
+    }
+  }
+  for (const episode of listEpisodes({ source: "circleback", ...dates }, { db })) {
     if (!episode.participants.some(p => !p.owner && p.email?.trim().toLowerCase() === email)) continue;
     add("attended", episode.occurredAt, "circleback");
     if (linkEvidence(episode.body) === "promised-link") add("promised-link", episode.occurredAt, "circleback");
@@ -73,7 +85,7 @@ export function reconcileIntro(db: DatabaseSync, intro: { id: number; date: stri
   if (person.handles.filter(h => h.channel === "email").length === 1) {
     for (const item of listInteractions({ personIds: [person.id] }, { db })) {
       const { summary, occurredAt, kind } = item;
-      if (/\b(?:booked|scheduled|invitation|invite)\b/i.test(summary)) {
+      if (item.source === "calendar" || /\b(?:booked|scheduled|invitation|invite)\b/i.test(summary)) {
         add("booked", occurredAt, "interaction");
       } else if (kind === "call-note" || kind === "interview") {
         if (/\b(?:cancelled|canceled|no.show|missed)\b/i.test(summary)) continue;
@@ -93,9 +105,9 @@ export function reconcileIntro(db: DatabaseSync, intro: { id: number; date: stri
   const latest = (kind: Kind) => evidence.filter(e => e.kind === kind).at(-1)?.at ?? "";
   const pending = latest("promised-link") && latest("promised-link") >= latest("delivered-link");
   const met = Boolean(latest("attended"));
-  const answered = met || latest("sent");
+  const answered = met || latest("delivered-link") || (latest("sent") && latest("received"));
   const action = pending ? "Send the promised link" : answered ? null : "Reply to the introduction";
-  const manualCorrection = answered && intro.status === "open"
+  const manualCorrection = answered && intro.status === "open" && (!platformLabel || !/^(?:met|answered|completed|done)$/i.test(platformLabel))
     ? "Review the platform label and mark the introduction " + (met ? "met" : "answered") + " manually."
     : undefined;
   return { platformLabel, evidence, unresolved: false, action, manualCorrection };

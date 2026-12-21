@@ -68,8 +68,8 @@ it("suppresses completed asks after delivery and reply without changing status o
 });
 
 it("does not join namesakes, earlier or late meetings, or name-only intros", () => {
-  intro();
-  intro("other@example.test");
+  const first = intro();
+  expect(intro("other@example.test").people[0]!.id).not.toBe(first.people[0]!.id);
   meeting("other@example.test");
   meeting(email, -1);
   meeting(email, 31 * 1440);
