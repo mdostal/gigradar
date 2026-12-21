@@ -43,7 +43,7 @@ function values(document: Document, name: string, label: RegExp) {
 }
 
 function work(document: Document) {
-  const jobTypes = values(document, "jobTypes", /^job types?|^employment types?$/i)
+  const jobTypes = values(document, "jobTypes", /^(job|employment) types?$/i)
     .flatMap(value => value.split(/[,·/]/)).map(value => value.trim())
     .filter(value => /^[\p{L} -]{1,40}$/u.test(value));
   const availability = values(document, "availability", /^(availability|job search status)$/i)
@@ -53,7 +53,7 @@ function work(document: Document) {
 
 function jobs(document: Document, url: string) {
   const rows = readProfile(document, url, { employmentItem: "main article, [data-experience]" }).views[0]?.employment;
-  return rows?.filter(row => !/[$€£]|\d{4,}/.test([row.title, row.employer].join(" ")));
+  return rows?.filter(row => !/[$€£]|\d{4,}|salary|compensation/i.test([row.title, row.employer].join(" ")));
 }
 
 export function readHimalayas(pages: Page[]): Evidence {
@@ -74,7 +74,8 @@ export function readHimalayas(pages: Page[]): Evidence {
     const doc = documents.get(url);
     if (!doc) continue;
     const status = (label: Evidence["controls"][number]["label"], name: string, title: RegExp, allowed: RegExp) => {
-      const value = values(doc, name, title).find(v => allowed.test(v));
+      const matches = [...new Set(values(doc, name, title).filter(v => allowed.test(v)))];
+      const value = matches.length === 1 ? matches[0] : undefined;
       if (value) evidence.controls.push({ label, value, url });
       return value?.toLowerCase();
     };

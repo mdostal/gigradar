@@ -19,7 +19,7 @@ import { diffProfileFields } from "./profile-snapshot.js";
 import type { ProfileFinding } from "./profile-audit-rules.js";
 
 type CapturePage = { kind: "profile" | WatchPageKind; url: string; label: string };
-type ManualPage = CapturePage & { tool: string; arguments: Record<string, string> };
+type ManualPage = CapturePage & { tool: string; arguments: Record<string, string | { url: string; html: string }[]> };
 type CaptureContext = { account: AccountConfig; cdpUrl: string };
 type CaptureHtml = (page: CapturePage, context: CaptureContext) => Promise<string>;
 
@@ -227,6 +227,13 @@ export async function runWeeklyReview(input: {
         });
       }
     }
+    if (account.platform === "himalayas" && manual.some(page => page.kind === "profile")) {
+      // A single-tab retry would lose the overview binding and the other controls.
+      const pages = plan.filter(page => page.kind === "profile").map(({ url }) => ({ url, html: "<saved page HTML>" }));
+      for (const item of manual) {
+        if (item.kind === "profile") item.arguments = { accountId: account.id, pages };
+      }
+    }
     if (manual.length || missing.length) entry.needsHuman = { pages: manual, missing };
     const revisions = profileViewRevisions(account.id, account.platform, takenAt, opts);
     profiles.set(account.id, revisions);
@@ -268,7 +275,8 @@ export async function runWeeklyReview(input: {
     const { accountId, platform } = entry;
     const current = profiles.get(accountId)?.get("preview")?.snapshot;
     const himalayas = current?.fields.himalayas;
-    if (platform === "himalayas" && (!current || current.takenAt <= since)) continue;
+    const stale = platform === "himalayas" && current && current.takenAt <= since;
+    if (stale) continue;
     if (himalayas) entry.controls = himalayas.controls;
     entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
