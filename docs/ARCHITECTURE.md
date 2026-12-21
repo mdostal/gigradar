@@ -1740,7 +1740,7 @@ the employer's own ATS, which is where the application happens.
   - From each card it reads the title, employer, pay, location / remote
     flag, the board's match score ("92% match", `data-match-score`,
     "4.5/5", "0.92"), the closed notice and the out-link.
-  - A listing id must contain a digit, so menu routes such as `/jobs/saved`
+  - A legacy job or offer id must contain a digit, so menu routes such as `/jobs/saved`
     are never read as listings.
   - Zero cards throws, so a markup change shows up as a scan error.
 - **The board's score** is stored as `Gig.boardMatchScore` (0-100, column
@@ -1788,9 +1788,15 @@ the employer's own ATS, which is where the application happens.
   the settings to change, and resolve it once the board is set up right.
   Config is resolved (`loadConfig()`) only for a live page read; otherwise
   the raw document is used.
-- **Not live-verified.** No TalentHop or Jobgether account was available
-  while this was built. The page URLs, the TalentHop job path and all the
-  card and preferences markup are written against invented fixtures
+- **TalentHop (PANT-3247, #638).** Under `https://www.talenthop.com/candidates-dashboard`,
+  read matches from `dashboard`, selected preferences from `job-alerts` and
+  resume information from `job-settings/resumes`. Read `/apply-with-ai/<id>`
+  links without activating Apply. Keep the page overrides above. Only
+  `job-tracker` supplies application status. Require application statuses or
+  explicit empty-list text there so a dashboard redirect cannot imply an
+  empty tracker. Reject missing pages and sign-in prompts on every read.
+- **Not live-verified.** Check these boundaries with synthetic rendered pages,
+  including both obsolete routes. Card and preferences markup use invented fixtures
   (`src/lib/sources/__tests__/fixtures/talenthop-*.html`,
   `jobgether-*.html`). Confirm them against live pages before relying on
   them.
