@@ -32,7 +32,7 @@ it("composes today's actual source models, including a stuck timeline and config
   const r = getDailyReport(undefined, { raw, now, db });
   console.info("Daily report fixture ms", performance.now() - before);
   expect(r).toMatchObject({ day, state: "in-progress", asOf: now.toISOString(), reconstructed: false,
-    limits: { configured: [{ perDay: { value: 7 } }] }, stuck: { rows: [{ timeline: [{ state: "stuck" }] }] } });
+    platformLimits: expect.arrayContaining([expect.objectContaining({ platform: "example", budgetFrom: "your setting" })]), stuck: { rows: [{ timeline: [{ state: "stuck" }] }] } });
   expect(r.applied).toEqual(platformLevelChartModel({ day, timeZone, groupBy: "applied-on", range: { from: day, to: day },
     rows: withApplicationDimensions(listApplicationLedger({ db }), listGigs({}, { db })) }));
   expect(r.boards).toEqual(getBoardHealth(day, { now, timeZone, readers: storeBoardHealthReaders({ db, now: now.toISOString() }),

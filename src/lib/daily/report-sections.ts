@@ -7,7 +7,7 @@ import { listStuckApplications, type StuckItem } from "../apply/stuck.js";
 
 import type { ApplyConfig } from "../types.js";
 
-type Window = {
+export type ReportWindow = {
   start: string; end: string; asOf: string; db: ReturnType<typeof getDb>;
   gigs: StoredGig[]; applications: ApplicationLedgerEntry[]; apply?: ApplyConfig;
 };
@@ -15,7 +15,7 @@ export function measurement(value: number, known = true) {
   return known ? { value, known } : { value: null, known };
 }
 
-export function dayOutcomes(w: Window) {
+export function dayOutcomes(w: ReportWindow) {
   const { db, start, end, gigs } = w;
   const activity = listDailyActivity({ sinceMs: Date.parse(start), gigs, inLine: () => true }, { db });
   const applications = new Map(w.applications.map(a => [a.gigKey, a]));
@@ -46,7 +46,7 @@ export function dayOutcomes(w: Window) {
   return { partial, rows, replies: count("Reply"), interviews: count("Interview"), rejections: count("Rejection") };
 }
 
-export function dayStuck({ db, asOf, start, gigs, apply }: Window) {
+export function dayStuck({ db, asOf, start, gigs, apply }: ReportWindow) {
   const key = (i: StuckItem) => JSON.stringify([i.gigKey, i.episodeStartedAt]);
   const live = listStuckApplications(asOf, { apply }, { db });
   const items = new Map(live.map(i => [key(i), { item: i, open: true }]));
@@ -81,15 +81,4 @@ export function dayStuck({ db, asOf, start, gigs, apply }: Window) {
       applyPlatform: item.platformId, reason: item.reason, open, timeline };
   });
   return { rows, open: measurement(live.length) };
-}
-
-export function dayHolds({ db, start, end, apply, asOf }: Window) {
-  const note = "Learned limits arrive with pacing.";
-  const configured = Object.entries(apply?.rateLimits ?? {}).flatMap(([platform, rate]) =>
-    Number.isInteger(rate?.perDay) ? [{ platform, perDay: measurement(rate.perDay) }] : []);
-  const active = db.prepare("SELECT platform, until FROM apply_platform_holds WHERE updated_at < ? AND until > ? ORDER BY platform")
-    .all(end, asOf);
-  const rows = db.prepare(`SELECT company, role, not_before AS until FROM apply_queue
-    WHERE last_status='company-cap-hold' AND updated_at < ? AND (not_before IS NULL OR not_before > ?) ORDER BY company, role`).all(end, start);
-  return { target: { daily: measurement(0, false), note }, limits: { configured, active, note }, employerHolds: { rows, note } };
 }

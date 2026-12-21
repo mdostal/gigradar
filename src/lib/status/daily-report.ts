@@ -1,7 +1,8 @@
 import { isValidTimeZone, zonedTimeToUtc } from "../apply/zoned-time.js";
 import { displayLevels } from "../config/raw-config-views.js";
 import { peekRawConfig } from "../config/save.js";
-import { dayHolds, dayOutcomes, dayStuck, measurement } from "../daily/report-sections.js";
+import { dayPacing } from "../daily/report-pacing.js";
+import { dayOutcomes, dayStuck, measurement } from "../daily/report-sections.js";
 import { withApplicationDimensions } from "../metrics/application-dimensions.js";
 import { platformLevelChartModel } from "../metrics/platform-level-chart.js";
 import { getSource } from "../sources/source.js";
@@ -55,7 +56,7 @@ function compose(day: string, { raw, timezone, now, today, db }: ReturnType<type
   return {
     day, timezone, start, end, asOf, state: closed ? "closed" as const : "in-progress" as const,
     reconstructed: closed, addedAfterClose: [] as string[], summary, applied, boards, stuck, outcomes,
-    tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayHolds(w),
+    tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayPacing(w, day, timezone, closed, sources.map(s => s.id), applied, summary.applied),
   };
 }
 
