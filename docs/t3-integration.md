@@ -199,7 +199,7 @@ PANT-3095).** In T3 desktop `app.openLink` reaches `shell.openExternal`
 and opens the owner's desktop browser, outside the signed-in T3 side tab
 where boards are worked. So no app calls `app.openLink`, `window.open` or
 navigates its frame. Every link button ("Open job page" in Gig detail and
-Draft review, the Weekly review links, and later "Work on this with me" on
+Draft review, the Weekly review links, and supported actions on
 stuck applications) calls `openInT3Tab()`
 (`src/mcp/apps/ui/components/openInT3Tab.js`). It sends the agent a chat
 message (`app.sendMessage`) built from a fixed template and ids only: the
@@ -211,6 +211,18 @@ its pattern, or nothing is sent. There is no Copy link. With no agent
 session the app shows "The agent session isn't running. Start it, then
 press again."; a declined consent shows "Not sent." T3 asks for consent
 once per click.
+
+### Work together on a stuck application
+
+From Today choose **All N on Boards**, or use `open_board_health` to see
+the full stuck cards and board lights. If only **Open gig** is available,
+inspect the gig and ask the agent to resume in the visible T3 side tab.
+Reuse the tab without reloading. Stop if another lane holds the gig.
+Pre-fill verified fields, bring the tab forward and ask the owner to
+clear the blocker. After handoff check for an existing send, then run
+`check_submit` before submitting under the owner's policy. Respect pacing
+and record the confirmed send with `record_application` before closing.
+Use `open_daily_report` for the day's totals by level and platform.
 
 ## Back-and-forth setup in the thread (story 5, PANT-1558)
 

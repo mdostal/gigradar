@@ -27,10 +27,23 @@ human-approved assisted apply. Single-user, local install.
   under the owner's submit policy (`Config.submitPolicy`: manual, on-approval,
   graduated or auto). The policy is the owner's setting; "never auto-submit"
   is not a project rule.
-- **Role-area tier (legacy term, not yet ported)** — green/yellow/red
-  classification of a listing by title/keyword match (word-boundary), used by
-  the legacy tool to surface "unknown, worth a look" instead of hard-rejecting.
-  See `project-profile.yaml → legacy_source`.
+- **Level** — the first matching apply priority rule, unless manually set.
+  A gig can have no level.
+- **Queue priority** — the order core uses to claim eligible work. With levels,
+  `rankKey` compares verification needs, pay-floor eligibility, level rank
+  and pacing score. Without levels the existing numeric priority applies.
+- **Tier** — green, yellow or red role-area fit from title and keyword rules.
+- **Band** — how the rate compares with the applicable profile floor
+  (in-band, near-band or out-of-band).
+- **Rank bucket** — the first matching owner-defined group for shortlisting.
+- **Daily target** — optional owner-local goal shared across lanes. Submitted
+  applications and live slots count toward it.
+- **Reservation** — a temporary slot for one gig on one platform. A send
+  consumes it. Blocking, unanswered questions or expiry free it.
+- **Platform limit observation** — a dated notice seen in the visible browser
+  stating a cap or a hit. Valid observations can tighten the budget.
+- **Stuck work** — an application needing intervention after a blocker,
+  missing answer or stalled attempt. The episode tracks one gig until resolved.
 - **4-check auto-apply gate (legacy term, not yet ported)** — FIT (tier=green) +
   ECONOMICS (clears rate floor) + LIVE & NEW (not already applied/stale) +
   FILLABLE (a human-reviewed draft exists). All four must pass before a channel
