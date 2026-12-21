@@ -14,6 +14,8 @@ export interface TrackerRow {
   stageLabel: string;
   /** The board's "updated" text, verbatim ("2 months ago"). */
   updatedText?: string;
+  role?: string;
+  statusReason?: string;
   /** The row's own page on the board (absolute). */
   applicationUrl?: string;
   /** The job listing's page, when the row links to it (absolute). */
@@ -34,6 +36,8 @@ export interface TrackerRow {
   hours?: string;
   /** Which of the board's lists the row came from ("ongoing", "archived"). */
   list?: string;
+  pageNumber?: number;
+  pageCount?: number;
   /**
    * The application's message thread on the board, when it has one: when
    * the company last wrote (ISO), and whether the applicant has written
@@ -141,6 +145,11 @@ export interface StatusTracker {
    * No browser, no network. A page with no rows gives [].
    */
   parse?(html: string, list?: string): TrackerRow[];
+  /** Parser rejects every zero-row page except a confirmed empty list. */
+  parseEmptyList?: boolean;
+  /** Require a stable identity even when only one stored title matches. */
+  identityOnly?: boolean;
+  validateCapture?(rows: readonly TrackerRow[]): void;
   /**
    * The page-side extractor: a JavaScript expression that, evaluated in
    * one of the board's applications pages in any signed-in browser,

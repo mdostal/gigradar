@@ -54,8 +54,15 @@ function renderWeeklyReview() {
             h("summary", {}, "Needs human capture"),
             account.needsHuman.missing.map(function (surface) { return h("p", {}, "Configure the " + surface + " page address."); }),
             account.needsHuman.pages.map(function (page, i) {
+              if (page.tool === "manual") return h("p", {}, reviewLink(page.url, page.label, week, ref("page", i)), " · Check while signed in. Keep the form private.");
               return h("div", {}, reviewLink(page.url, page.label, week, ref("page", i)), h("code", {}, page.tool + "(" + JSON.stringify(page.arguments) + ")"));
             })) : null,
+          account.ladders && account.ladders.homeZip ? h("p", {}, "Home ZIP · ", account.ladders.homeZip) : null,
+          account.ladders && account.ladders.resumes ? h("section", {},
+            h("h3", {}, "Uploaded resumes"),
+            account.ladders.resumes.length ? account.ladders.resumes.map(function (resume) {
+              return h("p", {}, resume.name, " · ", resume.uploaded);
+            }) : h("p", {}, "No resumes uploaded.")) : null,
           h("p", {}, account.changes.length + " changes · " + account.findings.length + " profile findings"),
           account.changes.map(function (change, i) { return h("p", {}, reviewLink(change.url, change.description, week, ref("change", i))); }),
           account.findings.length ? h("details", {},

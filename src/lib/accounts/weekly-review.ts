@@ -1,3 +1,4 @@
+import { readLaddersSettings } from "./ladders-settings.js";
 import { createHash } from "node:crypto";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { readRawConfig } from "../config/save.js";
@@ -31,6 +32,7 @@ export interface WeeklyReview {
     accountId: string;
     label: string;
     platform: string;
+    ladders?: { homeZip?: "match" | "mismatch" | "unconfirmed"; resumes?: { name: string; uploaded: string }[] };
     changes: { description: string; url: string }[];
     findings: ProfileFinding[];
     controls?: ReturnType<typeof readHimalayas>["controls"];
@@ -59,7 +61,7 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
 export function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
-  if (account.profileUrl && account.platform !== "himalayas") profileCandidates.push({ url: account.profileUrl, label: "Profile" });
+  if (account.profileUrl && account.platform !== "himalayas" && account.platform !== "ladders") profileCandidates.push({ url: account.profileUrl, label: "Profile" });
   for (const p of platform?.profilePages ?? []) {
     const resolved = resolvePageUrl(p.url, account);
     if (resolved) profileCandidates.push({ url: resolved, label: p.label });
@@ -87,38 +89,46 @@ export function capturePlan(account: AccountConfig, raw: Record<string, unknown>
   });
 }
 
-const readAttachedPage: CaptureHtml = (target, { account, cdpUrl }) => withBrowserSession({
-  sourceId: account.platform,
-  url: target.url,
-  cdpUrl,
-  attended: false,
-  allowedOrigins: [new URL(target.url).hostname],
-  isAuthenticated: async (page) => {
-    const current = new URL(page.url());
-    if (account.platform === "himalayas" && target.kind === "profile" &&
-        current.origin + current.pathname.replace(/\/$/, "") !== target.url) return false;
-    const login = getPlatform(account.platform)?.signInUrl;
-    const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
-    return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
-      && await page.locator('input[type="password"]').count() === 0;
-  },
-}, async (page) => {
-  if (account.platform !== "gofractional" || !target.url.includes("/settings/")) return page.content();
-  // page.content() alone can return initial attributes after hydration. Copy
-  // live values into a detached clone, never interacting with the live controls.
-  return page.evaluate(() => {
-    const copy = document.documentElement.cloneNode(true) as HTMLElement;
-    const inputs = document.querySelectorAll("input");
-    copy.querySelectorAll("input").forEach((el, index) => {
-      const source = inputs[index]!;
-      el.removeAttribute("value");
-      if (source.name === "hoursPerWeekAvailable" || source.id === "hoursPerWeekAvailable") el.setAttribute("value", source.value);
-      if (source.type === "checkbox") el.toggleAttribute("checked", source.checked);
+function sessionOptions(target: CapturePage, { account, cdpUrl }: CaptureContext): import("../auth/browser-session.js").BrowserSessionOptions {
+  return {
+    sourceId: account.platform,
+    url: target.url,
+    cdpUrl,
+    attended: false,
+    allowedOrigins: [new URL(target.url).hostname],
+    isAuthenticated: async (page) => {
+      const current = new URL(page.url());
+      if (account.platform === "himalayas" && target.kind === "profile" &&
+          current.origin + current.pathname.replace(/\/$/, "") !== target.url) return false;
+      if (account.platform === "ladders" && current.origin + current.pathname !== target.url) return false;
+      const login = getPlatform(account.platform)?.signInUrl;
+      const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
+      return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
+        && await page.locator('input[type="password"]').count() === 0;
+    },
+  };
+}
+
+const readAttachedPage: CaptureHtml = (target, context) => withBrowserSession(
+  sessionOptions(target, context),
+  async (page) => {
+    if (context.account.platform !== "gofractional" || !target.url.includes("/settings/")) return page.content();
+    // page.content() alone can return initial attributes after hydration. Copy
+    // live values into a detached clone, never interacting with the live controls.
+    return page.evaluate(() => {
+      const copy = document.documentElement.cloneNode(true) as HTMLElement;
+      const inputs = document.querySelectorAll("input");
+      copy.querySelectorAll("input").forEach((el, index) => {
+        const source = inputs[index]!;
+        el.removeAttribute("value");
+        if (source.name === "hoursPerWeekAvailable" || source.id === "hoursPerWeekAvailable") el.setAttribute("value", source.value);
+        if (source.type === "checkbox") el.toggleAttribute("checked", source.checked);
+      });
+      copy.querySelectorAll("script, style").forEach((el) => el.remove());
+      return copy.outerHTML;
     });
-    copy.querySelectorAll("script, style").forEach((el) => el.remove());
-    return copy.outerHTML;
-  });
-});
+  },
+);
 
 function manualPage(accountId: string, page: CapturePage): ManualPage {
   const { kind, url } = page;
@@ -173,6 +183,32 @@ export async function runWeeklyReview(input: {
     const capturedProfilePages: { page: CapturePage; html: string }[] = [];
     for (const page of plan) {
       const profile = page.kind === "profile";
+      if (profile && account.platform === "ladders") {
+        const { url } = page;
+        try {
+          const result = cdpUrl && await withBrowserSession(sessionOptions(page, { account, cdpUrl }),
+            browserPage => browserPage.evaluate(readLaddersSettings, url));
+          if (!result) throw new Error("Unavailable settings");
+          entry.ladders ??= {};
+          let title: string | undefined;
+          if (result.zip) {
+            const expected = config.profile.homeBase?.zip?.slice(0, 5);
+            entry.ladders.homeZip = !expected ? "unconfirmed" : expected === result.zip ? "match" : "mismatch";
+            if (entry.ladders.homeZip === "mismatch") title = "Check the Ladders home ZIP against your confirmed ZIP";
+          } else if (result.resumes) {
+            entry.ladders.resumes = result.resumes;
+            if (!result.resumes.length) title = "Review the empty Ladders resume list";
+          }
+          if (title) entry.suggestions.push(suggestion({
+            accountId: account.id, title, url, rank: 10, proposedText: title,
+            prep: "Verify the current settings before making any changes.",
+          }, null));
+        } catch {
+          // Never fall back to asking for an export of the account form.
+          manual.push({ ...page, tool: "manual", arguments: { url } });
+        }
+        continue;
+      }
       const imported = profile
         ? previousProfiles.some((view) => view.url === page.url && view.takenAt > since && view.takenAt <= takenAt)
         : watchHistory.some((capture) => capture.kind === page.kind && capture.url === page.url && capture.takenAt > since && capture.takenAt <= takenAt);

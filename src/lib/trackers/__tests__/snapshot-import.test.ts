@@ -175,8 +175,10 @@ describe("page extractors", () => {
   it("ship a script for every built-in tracker that stands alone and returns what parse() returns", () => {
     const pages: Record<string, string[]> = {
       ateam: ["ateam-applied.html"],
+      axialsearch: ["axial-applications.html"],
       braintrust: ["braintrust-open-applications.html", "braintrust-closed-applications.html"],
       indeed: ["indeed-applied.html"],
+      talenthop: ["talenthop-applied.html"],
       ziprecruiter: ["ziprecruiter-applied.html"],
       dice: ["dice-applied.html"],
       glassdoor: ["glassdoor-applied.html"],

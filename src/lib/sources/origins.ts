@@ -1,3 +1,4 @@
+import { talenthopOrigin, talenthopPages } from "./talenthop-pages.js";
 /**
  * Shared per-source origin allowlist registry. Both the browser-session
  * adapters (gofractional.ts, ateam.ts) and the session-capture mechanism /
@@ -32,7 +33,7 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   // PANT-1961: aggregator boards with their own resume matching
   // (match-board.ts). Their own domains only; the employer ATS a listing
   // links to is opened by the apply engine, never by the scan session.
-  talenthop: ["talenthop.com"],
+  talenthop: ["www.talenthop.com", "talenthop.com"],
   jobgether: ["jobgether.com"],
   // PANT-1963: the major job boards' own domains only (subdomains match).
   // NOT LIVE-VERIFIED: a board whose sign-in lives on another domain needs
@@ -95,7 +96,7 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   // account was available while ladders.ts was built).
   ladders: "https://www.theladders.com/login",
   // PANT-1961: guesses, NOT live-verified (no accounts were available).
-  talenthop: "https://talenthop.com/login",
+  talenthop: talenthopOrigin + "/login",
   jobgether: "https://jobgether.com/login",
   // PANT-1963: sign-in routes, guesses NOT live-verified.
   indeed: "https://secure.indeed.com/auth",
@@ -151,11 +152,11 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   ateam: "https://platform.a.team/{handle}",
   // Checked live 2026-12-14.
   wellfound: "https://wellfound.com/profile/edit",
-  // PANT-1960: a guess, NOT live-verified (no Ladders account was available).
-  ladders: "https://www.theladders.com/member/profile",
+  // Keep generic profile assistance away from the private account form.
+  ladders: "https://www.theladders.com/my-resume",
   // PANT-1961: the resume and preferences pages the setup check reads;
   // guesses, NOT live-verified.
-  talenthop: "https://talenthop.com/profile/preferences",
+  talenthop: talenthopPages.alerts,
   jobgether: "https://jobgether.com/dashboard/preferences",
   // PANT-1963: guesses, NOT live-verified.
   indeed: "https://profile.indeed.com/",

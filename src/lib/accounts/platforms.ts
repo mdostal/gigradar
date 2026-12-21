@@ -1,3 +1,4 @@
+import { talenthopOrigin, talenthopPages } from "../sources/talenthop-pages.js";
 import { PLATFORM_ORIGINS, SSO_IDP_ORIGINS, type SsoIdpId } from "../sources/origins.js";
 import type { AccountSignInMethod } from "../types.js";
 import { PROFILE_LAYOUT_CHECKED_AT, PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
@@ -332,8 +333,6 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
   },
   {
-    // PANT-1960: every Ladders address here is unconfirmed (no Ladders
-    // account was available when the source was built).
     id: "ladders",
     label: "Ladders",
     home: "https://www.theladders.com/",
@@ -341,7 +340,10 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     hosts: ["theladders.com"],
     sourceIds: ["ladders"],
     trackerIds: [],
-    profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
+    profilePages: [
+      page("Account settings", "https://www.theladders.com/account-info", true),
+      page("Uploaded resumes", "https://www.theladders.com/my-resume", true),
+    ],
     programPages: [page("Matches", "https://www.theladders.com/jobs/matches", false)],
     notificationPages: [],
     signInUrl: "https://www.theladders.com/login",
@@ -352,13 +354,14 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "talenthop",
     label: "TalentHop",
-    home: "https://talenthop.com/",
+    home: talenthopOrigin + "/",
     sourceIds: ["talenthop"],
-    trackerIds: [],
-    profilePages: [page("Resume and preferences", "https://talenthop.com/profile/preferences", false)],
-    programPages: [page("Matches", "https://talenthop.com/matches", false)],
-    notificationPages: [],
-    signInUrl: "https://talenthop.com/login",
+    trackerIds: ["talenthop"],
+    profilePages: [page("Job alerts", talenthopPages.alerts, true), page("Resumes", talenthopPages.resumes, true)],
+    programPages: [page("Matches", talenthopPages.dashboard, true), page("Job tracker", talenthopPages.tracker, true)],
+    applicationPages: [page("Job tracker", talenthopPages.tracker, true)],
+    notificationPages: [page("Job alerts", talenthopPages.alerts, true)],
+    signInUrl: talenthopOrigin + "/login",
   },
   {
     id: "jobgether",
@@ -376,9 +379,9 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     label: "Axial Search",
     home: "https://axialsearch.com/jobs",
     sourceIds: ["axialsearch"],
-    trackerIds: [],
-    profilePages: [],
-    programPages: [],
+    trackerIds: ["axialsearch"],
+    profilePages: [page("Candidate portal", "https://axialsearch.com/profile", false), page("Settings", "https://axialsearch.com/profile/settings", false)],
+    programPages: [page("Applications", "https://axialsearch.com/profile", false)],
     notificationPages: [],
   },
   {
