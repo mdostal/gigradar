@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
-import { ensurePeopleSchema } from "./people.js";
+// check_submit rolls back its savepoint. Creating the optional people schema
+// there would leave its connection-level readiness cache out of sync.
+function hasPeople(db: NonNullable<DbOption["db"]>) {
+  return !!db.prepare("SELECT 1 FROM sqlite_master WHERE name='interactions'").get();
+}
 
 const label = z.string().trim().min(1);
 const tags = z.array(label).default([]);
@@ -21,7 +25,6 @@ const withdrawal = z.object({
 // includes older marks and respects deletion of an erroneous people fact.
 export function incidents(opts: DbOption = {}): Incident[] {
   const db = opts.db ?? getDb();
-  ensurePeopleSchema(db);
   const rows = new Map<string, Incident>();
   for (const { payload } of db.prepare("SELECT payload FROM private_incidents").all()) {
     const record: Incident = JSON.parse(String(payload));
@@ -34,13 +37,14 @@ export function incidents(opts: DbOption = {}): Incident[] {
       ...prior, ...fields, id, verdict: "scam",
     });
   }
-  for (const r of db.prepare(`
+  const facts = hasPeople(db) ? db.prepare(`
     SELECT i.person_id, coalesce(i.company_id,p.company_id) AS company_id,
       i.gig_key, i.occurred_at, i.source, p.name, c.name AS org
     FROM interactions i LEFT JOIN people p ON p.id=i.person_id
     LEFT JOIN companies c ON c.id=coalesce(i.company_id,p.company_id)
     WHERE i.kind='fact' AND lower(trim(i.summary))='scam'
-    ORDER BY i.id`).all()) {
+    ORDER BY i.id`).all() : [];
+  for (const r of facts) {
     if (!r.person_id && !r.company_id && !r.gig_key) continue;
     const id = r.gig_key ? "gig:"+r.gig_key : r.person_id ? "person:"+r.person_id : "company:"+r.company_id;
     mark(id, {
@@ -118,6 +122,14 @@ export function incidentMarks(opts: DbOption = {}) {
   const db = opts.db ?? getDb();
   const marks = incidents({ db }).filter(row => row.verdict === "scam");
   if (!marks.length) return [];
+  if (!hasPeople(db)) {
+    const gig = db.prepare("SELECT company FROM gigs WHERE key=?");
+    return marks.map(row => ({
+      person: row.claimedPerson ?? null, gigKey: row.gigKey ?? null,
+      company: row.claimedOrg ?? (row.gigKey ? gig.get(row.gigKey)?.company as string | null : null) ?? null,
+      domain: null, handle: null,
+    }));
+  }
   // Include the explicit gig even if this contact also has other applications.
   const links = marks.flatMap(({ personId, companyId, claimedOrg, claimedPerson, gigKey }) => {
     const contact = { personId, companyId, claimedOrg, claimedPerson };
