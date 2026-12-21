@@ -177,6 +177,7 @@ describe("page extractors", () => {
       ateam: ["ateam-applied.html"],
       braintrust: ["braintrust-open-applications.html", "braintrust-closed-applications.html"],
       indeed: ["indeed-applied.html"],
+      talenthop: ["talenthop-applied.html"],
       ziprecruiter: ["ziprecruiter-applied.html"],
       dice: ["dice-applied.html"],
       glassdoor: ["glassdoor-applied.html"],

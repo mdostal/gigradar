@@ -8,7 +8,7 @@ import { localTrackerRecipes } from "./local-recipes.js";
 import { ateamTracker, braintrustTracker } from "./applied-list.js";
 import { myGreenhouseTracker, workdayTracker } from "./ats-portals.js";
 import { gofractionalTracker } from "./gofractional.js";
-import { builtinTracker, diceTracker, glassdoorTracker, indeedTracker, zipRecruiterTracker } from "./job-boards.js";
+import { builtinTracker, diceTracker, glassdoorTracker, indeedTracker, talenthopTracker, zipRecruiterTracker } from "./job-boards.js";
 import { linkedinTracker } from "./linkedin.js";
 import { getTracker, registerTracker, listTrackers, trackerSourceId, type StatusTracker } from "./tracker.js";
 import { wellfoundTracker } from "./wellfound.js";
@@ -33,6 +33,7 @@ export const BUILTIN_TRACKERS: readonly StatusTracker[] = [
   indeedTracker,
   linkedinTracker,
   myGreenhouseTracker,
+  talenthopTracker,
   wellfoundTracker,
   workdayTracker,
   zipRecruiterTracker,
