@@ -1,3 +1,5 @@
+import { talenthopListing } from "../sources/talenthop-pages.js";
+
 /**
  * What makes two URLs the same listing: a LinkedIn job id, otherwise the
  * URL without its fragment and `utm_*` parameters. Undefined for anything
@@ -49,7 +51,7 @@ export function boardListingId(value: string): string | undefined {
     if (id) return `jobgether:${id.toLowerCase()}`;
   }
   if (/^(?:www\.)?talenthop\.com$/.test(url.hostname)) {
-    const id = url.pathname.match(/^\/jobs?\/((?=[a-z0-9-]*\d)[a-z0-9][a-z0-9-]{3,})(?:\/|$)/i)?.[1];
+    const id = url.pathname.replace(/^(\/jobs?\/[^/]+)\/.*$/i, "$1").match(talenthopListing)?.[1];
     if (id) return `talenthop:${id.toLowerCase()}`;
   }
   return jobBoardListing(url.href)?.key ?? atsListingId(url.href);
