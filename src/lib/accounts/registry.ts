@@ -63,7 +63,7 @@ export function parseAccounts(raw: Record<string, unknown>): { accounts: Account
   return { accounts, invalid };
 }
 
-function rawSources(raw: Record<string, unknown>): SourceConfig[] {
+export function rawSources(raw: Record<string, unknown>): SourceConfig[] {
   const list = Array.isArray(raw.sources) ? raw.sources : [];
   return list.filter((s): s is SourceConfig =>
     typeof s === "object" && s !== null && typeof (s as SourceConfig).id === "string")

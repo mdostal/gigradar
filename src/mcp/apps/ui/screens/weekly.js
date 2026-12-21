@@ -38,6 +38,7 @@ function renderWeeklyReview() {
   }));
   return h("section", {},
     h("h1", {}, "Weekly account review"),
+    data.summary ? renderReviewSummary(data.summary) : null,
     data.history.length ? picker : null,
     !review ? h("p", { class: "muted" }, "No review available.") : h("div", {},
       h("p", {}, "Captured ", review.takenAt.slice(0, 10)),
@@ -70,4 +71,40 @@ function renderWeeklyReview() {
         review.improvementIdeas.map(function (idea, i) {
           return h("p", {}, idea.accountId, " · ", reviewLink(idea.url, idea.description, review.slot, idea.accountId + ":idea:" + i));
         })) : null));
+}
+
+function renderReviewSummary(summary) {
+  var schedule = summary.schedule;
+  var trackers = summary.platforms.filter(function (p) { return p.state === "tracker only"; });
+  var complete = summary.coverage.filter(function (a) { return a.complete; }).length;
+  function preview(row) {
+    return row.pages.map(function (p) { return h("p", {}, p.kind, " · ", p.label, " · ", p.url); });
+  }
+  return h("article", { class: "card" },
+    h("h2", {}, "Current coverage · ", summary.status),
+    h("p", {}, "Schedule · ", schedule.state,
+      schedule.nextDue ? " · Due " + schedule.nextDue.replace("T", " ") + " " + schedule.timeZone : ""),
+    h("p", {}, "Last review · ", summary.lastReview ? summary.lastReview.takenAt : "none",
+      " · ", complete + "/" + summary.coverage.length + " accounts complete"),
+    summary.invalidAccountCount ? h("p", {}, summary.invalidAccountCount + " invalid account entries") : null,
+    summary.coverage.map(function (a) {
+      return h("div", {}, h("strong", {}, a.accountId), a.reviewed ? " · " + a.profileFields + " profile fields" : " · Not reviewed",
+        a.complete ? " · Complete" : " · Incomplete",
+        h("p", { class: "muted" }, "Latest profile capture · ", a.lastCapture.profile || "none",
+          " · Latest platform capture · ", a.lastCapture.platform || "none"),
+        a.missing.map(function (kind) { return h("p", {}, "Add a " + kind + " page address."); }),
+        preview(a));
+    }),
+    summary.platforms.filter(function (p) { return p.sourceIds.length; }).map(function (p) {
+      return h("div", {}, h("strong", {}, p.platform), " · ", p.state, " · ", p.sourceIds.join(", "),
+        p.missingTenants.length ? h("p", {}, "Missing tenants · ", p.missingTenants.join(", ")) : null, preview(p));
+    }),
+    trackers.length ? h("details", {}, h("summary", {}, "Tracker support only · " + trackers.length),
+      trackers.map(function (p) { return h("p", {}, p.platform, " · ", p.trackerIds.join(", ")); })) : null,
+    summary.disabledSources.length ? h("p", {}, "Disabled sources · ", summary.disabledSources.join(", ")) : null,
+    ["schedule", "accounts", "captures"].map(function (section) {
+      return button("Setup guide · " + section, function () {
+        openInT3Tab({ kind: "review-setup", section: section });
+      }, { kind: "ghost" });
+    }));
 }
