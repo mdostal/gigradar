@@ -67,9 +67,13 @@ function sentences(text: string) {
   return text.trim().split(/(?<=[.!?])(?=\s)|(?<!\s)(?=\n)/).filter(part => part.trim());
 }
 
+function normalize(line: string) {
+  return line.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
+}
+
 function generic(line: string, extra: readonly string[]) {
-  const normalized = line.toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
-  return [...genericClosers, ...extra].some(phrase => normalized.includes(phrase.trim().toLowerCase()));
+  const normalized = normalize(line);
+  return [...genericClosers, ...extra].some(phrase => normalize(phrase) && normalized.includes(normalize(phrase)));
 }
 
 const invitation = /^(?:please |let['’]s |can we |could we |would you |can you |could you |shall we |reach out |contact me )/i;
@@ -84,12 +88,15 @@ export function hasClosingAsk(text: string, extra: readonly string[] = []) {
 }
 
 export function closeCoverText(text: string, proposal: boolean, extra: readonly string[] = []) {
+  const parts = sentences(text);
   if (hasClosingAsk(text, extra)) return text.trim();
-  const body = sentences(text).filter(part =>
+  const specific = [...parts].reverse().find(part => hasClosingAsk(part, extra));
+  const body = parts.filter(part =>
     !part.includes("?") && !generic(part, extra) && !invitation.test(part.trim()),
   ).join("").trim();
   const ask = proposal
     ? "Could we schedule a short call to agree on the first deliverable?"
     : "Could we schedule a short call to scope the first month?";
-  return [body, ask].filter(Boolean).join("\n\n");
+  const fallback = generic(ask, extra) ? "Can we meet to define the first milestone?" : ask;
+  return [body, specific?.trim() ?? fallback].filter(Boolean).join("\n\n");
 }
