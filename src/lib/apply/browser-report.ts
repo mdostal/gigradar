@@ -41,7 +41,7 @@ interface Posting {
   postingUrl?: string;
 }
 
-type Park = { checkpoint?: Checkpoint & { holder: string } };
+type Park = { checkpoint?: Omit<Checkpoint, "questionId"> & { holder: string } };
 
 type BrowserReport = BrowserReportBase & (
   | (Posting & { status: "filled" })
@@ -196,7 +196,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
           if (cp) {
             const page = new URL(cp.page);
             if (!["http:", "https:"].includes(page.protocol)) throw new Error("Invalid checkpoint page");
-            const snapshot: Checkpoint = { page: page.origin + page.pathname, tabId: cp.tabId,
+            const snapshot: Checkpoint = { questionId: input.reportId, page: page.origin + page.pathname, tabId: cp.tabId,
               step: cp.step, filledFields: cp.filledFields };
             db.prepare("UPDATE stuck_work SET checkpoint_json=? WHERE gig_key=? AND episode_started_at=?")
               .run(JSON.stringify(snapshot), item.gigKey, item.episodeStartedAt);

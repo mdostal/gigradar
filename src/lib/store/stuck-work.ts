@@ -5,6 +5,7 @@ import type { StuckItem } from "../apply/stuck.js";
 
 export type WorkState = "stuck" | "reopened" | "owner-cleared" | "refused" | "submitted" | "abandoned";
 export interface Checkpoint {
+  questionId: string;
   tabId: string;
   page: string;
   step: string;
@@ -50,6 +51,7 @@ type Move = {
   reason?: string;
   refusalCode?: string;
   note?: string;
+  questionId?: string;
   via: "park" | "resume" | "set" | "report" | "sweep" | "record";
   channel?: string;
 };
@@ -64,6 +66,10 @@ export function transition(item: StuckItem, move: Move, opts: DbOption & { now: 
     const { via, holder, reason, refusalCode } = move;
     const to = via === "resume" && from === "owner-cleared" ? from : move.state;
     const live = !!old?.lease_until && old.lease_until > now;
+    if (to === "owner-cleared" && via === "set" && old?.checkpoint_json &&
+        move.questionId !== JSON.parse(old.checkpoint_json).questionId) {
+      throw new Error("Answer the current parked question");
+    }
     const owner = via === "set" && !holder;
     const system = via !== "park" && via !== "resume" && via !== "set";
     const lease = activeLease(item.gigKey, now, db);
