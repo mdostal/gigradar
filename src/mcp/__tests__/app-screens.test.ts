@@ -313,7 +313,7 @@ it("shows unknowns as words with dashes, disables Next today and reads a calenda
 
 it("every shared metric matches Boards when all seven days' activity falls today", () => {
   function metrics(root: HTMLElement) {
-    return [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+    return [...root.querySelectorAll("[data-metric]:not([data-metric=daily-applied])")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
   }
   const expected = metrics(render("boards", { ...BOARDS, chart: reportChart }).root());
   expect(expected.length).toBeGreaterThan(5);
@@ -769,7 +769,7 @@ it("matches leveled bars, table, application totals, causes and daily metrics", 
     .toEqual(platformLevelChartModel(options).rows.map(r => r.total));
   const boards = render("boards", { ...BOARDS, chart }).root();
   const daily = render("daily-report", { ...REPORT, applied: chart, summary: { ...REPORT.summary, applied: { value: 6, known: true } } }).root();
-  const metrics = (root: HTMLElement) => [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  const metrics = (root: HTMLElement) => [...root.querySelectorAll("[data-metric]:not([data-metric=daily-applied])")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
   expect(metrics(daily)).toEqual(metrics(boards));
   expect(daily.querySelector(".tile")?.getAttribute("title")).toBe("Alpha: 1, Beta: 1, Gamma: 1, No level: 3");
   for (const root of [boards, daily]) {

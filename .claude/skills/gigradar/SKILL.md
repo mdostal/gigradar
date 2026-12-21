@@ -47,6 +47,7 @@ gigs.
 | Numbers and charts | `get_metrics`, drawn as a T3 visual reply |
 | What is stuck, or what they need to do now | `open_today` (stuck applications first, with count and rows, then the other open issues; read only) |
 | How did today or yesterday go? | `open_daily_report` for the local day, or `get_daily_report` for data |
+| Why did today stop? | Read `get_daily_report` and quote `target.stoppedBy`. If absent, say no stop was recorded. |
 | What is due next? | `get_daily_brief` or `open_today` |
 | Are the boards worked, or to work on the stuck ones | `open_board_health` (every stuck application as a full card, closed today, one light per board with its fix; read only) |
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |

@@ -126,5 +126,7 @@ function quotedText(platform, text, max) {
   var cap = max || 280;
   var t = String(text || "").replace(/\s+/g, " ").trim();
   if (t.length > cap) t = t.slice(0, cap - 1) + "…";
-  return h("p", { class: "muted small quoted" }, "Text from " + (platform || "the page") + ": “" + t + "”");
+  var quote = h("p", { class: "muted small quoted" });
+  quote.textContent = "Text from " + (platform || "the page") + ": “" + t + "”";
+  return quote;
 }

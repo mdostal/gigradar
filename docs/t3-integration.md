@@ -486,6 +486,8 @@ independently of either deadline.
 
 ### Daily report
 
+The target bar counts each application once. “Stopped by” shows the latest recorded pacing refusal. Platform rows show the binding budget, its source and remaining slots. Expand Evidence to read the quoted notice. Employer holds list each role and its recorded reason. A dash means the value is unknown.
+
 | Question | Read-only tool |
 | --- | --- |
 | How did the day go? | `open_daily_report` or `get_daily_report` with optional local `day` (YYYY-MM-DD) |
