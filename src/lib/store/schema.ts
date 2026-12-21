@@ -147,6 +147,19 @@ CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_domain ON counterparty
 CREATE INDEX IF NOT EXISTS idx_counterparty_verifications_verdict ON counterparty_verifications(verdict);
 `;
 
+export const PROFILE_SNAPSHOTS_SQL = `
+CREATE TABLE IF NOT EXISTS profile_snapshots (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  platform TEXT NOT NULL,
+  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client', 'editor', 'pro')),
+  taken_at TEXT NOT NULL,
+  snapshot TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
+  ON profile_snapshots(account_id, platform, view, taken_at, id);
+`;
+
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS private_incidents (
   id TEXT PRIMARY KEY,
@@ -436,16 +449,7 @@ CREATE TABLE IF NOT EXISTS weekly_review_actions (
   action TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS profile_snapshots (
-  id INTEGER PRIMARY KEY,
-  account_id TEXT NOT NULL,
-  platform TEXT NOT NULL,
-  view TEXT NOT NULL CHECK (view IN ('public', 'preview', 'client')),
-  taken_at TEXT NOT NULL,
-  snapshot TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_profile_snapshots_account
-  ON profile_snapshots(account_id, platform, view, taken_at, id);
+${PROFILE_SNAPSHOTS_SQL}
 
 CREATE TABLE IF NOT EXISTS tracker_snapshots (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -18,7 +18,7 @@ import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { braintrustCompany } from "../sources/braintrust-company.js";
 import { getDefaultDbPath } from "./path.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
-import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
+import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, PROFILE_SNAPSHOTS_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -175,6 +175,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   backfillBraintrustCompanies(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
+  ensureProfileViews(db);
   ensureMarketForensicsTables(db, busyTimeoutMs);
   return db;
 }
@@ -208,6 +209,22 @@ function backfillBraintrustCompanies(db: DatabaseSyncType): void {
 /** Ensures Market Forensics tables and indexes exist idempotently on pre-existing DBs. */
 function ensureMarketForensicsTables(db: DatabaseSyncType, busyTimeoutMs: number): void {
   execWithBusyRetry(db, MARKET_FORENSICS_SCHEMA_SQL, busyTimeoutMs);
+}
+
+function ensureProfileViews(db: DatabaseSyncType): void {
+  const expanded = () => String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'profile_snapshots'").get()?.sql).includes("'pro'");
+  if (expanded()) return;
+  withTransaction(db, () => {
+    if (expanded()) return;
+    db.exec(`
+      ALTER TABLE profile_snapshots RENAME TO profile_snapshots_old;
+      DROP INDEX IF EXISTS idx_profile_snapshots_account;
+      ${PROFILE_SNAPSHOTS_SQL}
+      INSERT INTO profile_snapshots (id, account_id, platform, view, taken_at, snapshot)
+        SELECT id, account_id, platform, view, taken_at, snapshot FROM profile_snapshots_old;
+      DROP TABLE profile_snapshots_old;
+    `);
+  });
 }
 
 /** Expand the CHECK constraint on databases that predate partial or parse-failed runs (the newest outcome). */
