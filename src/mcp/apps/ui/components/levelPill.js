@@ -48,3 +48,18 @@ function levelPill(level, opts) {
     text,
     opts.long && has && level.label ? h("span", { class: "lvl-label" }, level.label) : null);
 }
+
+function gigLevelPill(view, gig) {
+  if (!view.levels || !view.levels.length) return null;
+  return levelPill(gig.levelId ? {
+    id: gig.levelId, short: gig.levelLabel, label: gig.levelLabel,
+    index: gig.levelIndex, count: view.levels.length,
+  } : null);
+}
+
+function levelFilter(view, value, change) {
+  if (!view.levels || !view.levels.length) return null;
+  var options = view.levels.map(function (l) { return { value: l.id, label: l.label }; });
+  return select([{ value: "", label: "All levels" }].concat(options, [{ value: "_none", label: "No level" }]),
+    value || "", change, "Priority level");
+}

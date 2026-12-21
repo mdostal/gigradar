@@ -22,6 +22,7 @@ import { withApplicationDimensions } from "../../lib/metrics/application-dimensi
 import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
 import { getDailyReport } from "../../lib/status/daily-report.js";
 import { DAY, boardHealthReport } from "../tools/board-health.js";
+import { displayLevels } from "../../lib/config/raw-config-views.js";
 import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -129,6 +130,7 @@ export function registerApps(server: McpServer): void {
       inputSchema: {
         view: z.enum(["today", "all"]).optional().describe("\"today\" (default): today's picks first, the group's hide-out-of-band default. \"all\": every gig."),
         groupId: z.string().optional().describe("Scope to this GroupConfig.id. Omit for every group."),
+        levelId: z.string().optional().describe("Configured priority level id, or _none for No level."),
         tier: z.enum(GIG_TIER_VALUES).optional().describe("Start filtered to this tier."),
         status: z.enum(GIG_STATUS_VALUES).optional().describe("Start filtered to this pipeline status."),
         search: z.string().optional().describe("Start filtered by this title/company text."),
@@ -280,7 +282,7 @@ export function registerApps(server: McpServer): void {
         const stuck = listStuckApplications(now, peekRawConfig());
         const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
         const chart = platformLevelChartModel({
-          rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
+          levels: displayLevels(peekRawConfig()), rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
           groupBy: args.groupBy ?? "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
         });
         const l = view.lights;

@@ -1,3 +1,4 @@
+import { postingHold } from "../forensics/screen.js";
 import { applicationProblems } from "../outbound/application.js";
 import { requireSafeOutbound } from "../outbound/sanitize.js";
 // Carries out one submission through a SubmitAdapter, after asking
@@ -126,7 +127,10 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);
     if (problem) throw new Error(problem);
     const resume = stored.find((record) => record.id === choice.resumeId);
-    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null);
+    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null, () => {
+      const hold = postingHold(getGig(key) ?? gig, config);
+      if (hold) throw new Error(hold);
+    });
     submitted = true;
     recordApplication(
       {

@@ -13,6 +13,7 @@ import type { IssuesBadgeInfo } from "./issues-badge";
 /** Exported so it's directly assertable in tests without rendering. */
 export const NAV_LINKS = [
   { href: "/", label: "Today" },
+  { href: "/inbox", label: "Inbox" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/engagements", label: "Engagements" },
   { href: "/avenues", label: "Other Avenues" },

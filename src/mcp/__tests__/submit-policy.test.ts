@@ -312,3 +312,22 @@ it("does not treat the free-form source of an agent-saved answer as owner confir
   expect(parseJsonResult(await callTool("remember_answer", answer))).toMatchObject({ savedBy: "agent" });
   expect(listConfirmedDraftAnswers()).toEqual([]);
 });
+
+it("warns on both saves and keeps pacing advisory even at the target", async () => {
+  const key = seed("paced", BROWSER_SOURCE, { submitPolicy: { default: "auto", dailyCap: 1 } });
+  const before = parseJsonResult(await callTool("check_submit", { key })) as { allowed: boolean };
+  const apply = { pacing: { dailyTarget: 2 } };
+  const warning = "daily target is above the submit-policy daily cap under auto; the day will stop at the cap";
+  expect(parseJsonResult(await callTool("save_config_section", { apply }))).toMatchObject({ warnings: [warning] });
+  expect(parseJsonResult(await callTool("set_submit_policy", { policy: { default: "auto", dailyCap: 1 } })))
+    .toMatchObject({ warnings: [warning] });
+  expect(parseJsonResult(await callTool("check_submit", { key }))).toMatchObject({
+    allowed: before.allowed, pacing: { target: { remaining: 2 }, hasLiveReservation: false },
+  });
+  expect(parseJsonResult(await callTool("reserve_apply_slots", { platform: "greenhouse", gigKeys: [key] })))
+    .toMatchObject({ reserved: [{ gigKey: key }], refused: [] });
+  parseJsonResult(await callTool("save_config_section", { apply: { pacing: { dailyTarget: 1 } } }));
+  expect(parseJsonResult(await callTool("check_submit", { key }))).toMatchObject({
+    allowed: before.allowed, pacing: { target: { remaining: 0 }, hasLiveReservation: true, workTogetherExempt: false },
+  });
+});

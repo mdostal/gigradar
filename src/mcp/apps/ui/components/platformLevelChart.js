@@ -106,6 +106,28 @@ function chartTable(rows, levels, leveled) {
     })));
 }
 
+var causeLabels = new Map([
+  ["no-levels", "Levels were not configured"], ["title-only", "Title only"],
+  ["no-rate", "No rate listed"], ["not-comparable", "Rate cannot be compared"],
+  ["unknown-type", "Unknown engagement type"], ["below-floors", "Below minimums"],
+  ["no-match", "No matching rule"],
+]);
+
+function chartCauses(causes) {
+  if (!causes || !causes.length) return null;
+  return h("details", null, h("summary", null, "No level by cause"),
+    h("ul", null, causes.map(function (entry) {
+      return h("li", null, causeLabels.get(entry.cause) || "No recorded cause", ": ", fmtCount(entry.count));
+    })));
+}
+
+function appliedLevelTitle(model) {
+  if (!model.levels || !model.levels.length || !model.totals) return null;
+  return model.levels.concat([null]).map(function (level, i) {
+    return chartLevelName(level) + ": " + fmtCount(model.totals[i]);
+  }).join(", ");
+}
+
 /** platformLevelChart(model, { label }) => <figure class="pc"> */
 function platformLevelChart(model, opts) {
   opts = opts || {};
@@ -114,7 +136,15 @@ function platformLevelChart(model, opts) {
   var grouping = model.groupBy === "found-on" ? "Found on" : "Applied on";
   if (model.groupBy) label = grouping + " · " + (opts.label || "Applications by platform");
   var rows = chartRows(model);
-  var levels = model.levels || [];
+  var levels = (model.levels || []).map(function (l) {
+    return Object.assign({ short: l.label, count: model.levels.length }, l);
+  });
+  var byId = new Map(levels.map(function (l) { return [l.id, l]; }));
+  rows = rows.map(function (r) {
+    return Object.assign({}, r, { segments: (r.segments || []).map(function (s) {
+      return s.count == null ? s : { level: byId.get(s.levelId) || null, n: s.count };
+    }) });
+  });
   var leveled = levels.length > 0;
   var max = rows.reduce(function (m, r) { return Math.max(m, chartRowTotal(r)); }, 0);
   var allKnown = rows.every(function (r) { return r.known !== false; });
@@ -143,6 +173,7 @@ function platformLevelChart(model, opts) {
     rows.length ? chart : h("p", { class: "empty", role: "img", "aria-label": chartSentence(label, rows) }, statusChip("no-data")),
     rows.length ? chartTable(rows, levels, leveled) : null,
     rows.length ? legend : null,
+    leveled ? chartCauses(model.causes) : null,
     note ? h("p", { class: "muted small pc-foot" }, note) : null,
     model.recordedBeforeTagging > 0 ? h("p", { class: "muted small" },
       model.recordedBeforeTagging + " applications were recorded before tagging; their platform is inferred.") : null,

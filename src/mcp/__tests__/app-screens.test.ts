@@ -769,3 +769,50 @@ describe("Boards", () => {
     expect(labels.some((l) => /copy link/i.test(l))).toBe(false);
   });
 });
+
+const testLevels = ["Alpha", "Beta", "Gamma"].map((label, index) => ({ id: label.toLowerCase(), label, index }));
+
+it("shows only configured labels or No level on both gig surfaces and forwards the selected id", async () => {
+  for (const fields of [{ levelId: "alpha", levelLabel: "Alpha", levelIndex: 0 }, { levelId: null, levelLabel: null, levelIndex: null }]) {
+    const shortlist = render("shortlist", { ...SHORTLIST, levels: testLevels, rows: [{ ...SHORTLIST.rows[0], ...fields }] });
+    const detail = render("gig-detail", { ...GIG, levels: testLevels, gig: { ...GIG.gig, ...fields } });
+    for (const m of [shortlist, detail]) {
+      expect(m.root().querySelector(".lvl-pill")?.textContent).toBe(fields.levelLabel ?? "No level");
+      expect(m.root().querySelectorAll('[aria-label="Priority level"] option')).toHaveLength(5);
+    }
+    const filter = shortlist.root().querySelector<HTMLSelectElement>('[aria-label="Priority level"]')!;
+    filter.value = "beta";
+    filter.dispatchEvent(new (filter.ownerDocument.defaultView!.Event)("change"));
+    await Promise.resolve();
+    expect(shortlist.app.calls[0]).toMatchObject({ name: "open_shortlist", arguments: { levelId: "beta" } });
+  }
+  for (const m of [render("shortlist", SHORTLIST), render("gig-detail", GIG)]) {
+    expect(m.root().querySelector('.lvl-pill, [aria-label="Priority level"]')).toBeNull();
+  }
+});
+
+it.each(["applied-on", "found-on"] as const)("matches %s leveled bars, table, application totals, causes and daily metrics", groupBy => {
+  const options = { groupBy, range: { from: BOARDS.day, to: BOARDS.day },
+    rows: ["alpha", "beta", "gamma", null, null, null].map((levelId, i) => ({
+      levelId, dateKnown: true, submittedAt: BOARDS.day, dimensions: { platform: ["Ignored"] },
+      discoveryBoard: "wellfound", applyPlatforms: i ? ["lever"] : ["lever", "ashby"],
+      unleveledCause: i === 5 ? "title-only" as const : "no-rate" as const,
+    })) };
+  const chart = platformLevelChartModel({ ...options, levels: testLevels });
+  expect(chart.rows.map(r => r.segments.reduce((n, s) => n + s.count, 0)))
+    .toEqual(platformLevelChartModel(options).rows.map(r => r.total));
+  const key = groupBy === "found-on" ? "wellfound" : "lever";
+  expect(chart.rows.map(r => r.key)).toEqual(groupBy === "found-on" ? [key] : [key, "ashby"]);
+  expect(chart.totals).toEqual([1, 1, 1, 3]);
+  expect(chart.foundRows[0]?.segments).toEqual(chart.rows[0]?.segments);
+  const boards = render("boards", { ...BOARDS, chart }).root();
+  const daily = render("daily-report", { ...REPORT, applied: chart, summary: { ...REPORT.summary, applied: { value: 6, known: true } } }).root();
+  const metrics = (root: HTMLElement) => [...root.querySelectorAll("[data-metric]")].map(el => [el.getAttribute("data-metric"), el.textContent]).sort();
+  expect(metrics(daily)).toEqual(metrics(boards));
+  expect(daily.querySelector(".tile")?.getAttribute("title")).toBe("Alpha: 1, Beta: 1, Gamma: 1, No level: 3");
+  for (const root of [boards, daily]) {
+    expect([...root.querySelectorAll(`.pc-row[data-row="${key}"] rect[data-count]`)].map(el => el.getAttribute("data-count"))).toEqual(["1","1","1","3"]);
+    expect([...root.querySelectorAll(`.pc-table [data-row="${key}"] td`)].map(el => el.textContent)).toEqual(["1","1","1","3","6"]);
+    expect([...root.querySelectorAll(".pc details li")].map(el => el.textContent)).toEqual(["No rate listed: 2", "Title only: 1"]);
+  }
+});

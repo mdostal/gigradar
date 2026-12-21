@@ -735,6 +735,7 @@ export interface Config {
    * Advisory by default (`mode: "warn"`): never blocks applying unless the user
    * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
    */
+  scamScreen?: import("./config/scam-screen.js").ScamScreen;
   scamAlerts?: ScamAlertsConfig;
   /**
    * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
@@ -991,6 +992,8 @@ export interface PlatformRateLimit {
 
 /** Multi-run daily pacing settings (`Config.apply.pacing`). Every field is optional with 4x/day paced defaults. */
 export interface ApplyPacingConfig {
+  dailyTarget?: number;
+  levelCeilings?: Record<string, number>;
   /** How many daily slices to spread each platform's effective daily budget across (1-12). Default 4. */
   runsPerDay?: number;
   /** Spread each platform's daily budget across runs instead of draining the whole day in one batch. Default true. */

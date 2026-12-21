@@ -38,8 +38,8 @@ function renderDailyReport() {
     sections.push(h("details", { class: "section", open: n === 5 || window.innerWidth > 600 },
       h("summary", null, n + " " + label), content, note ? h("p", { class: "muted small" }, note) : null));
   }
-  function jump(label, value, index) {
-    return h("button", { type: "button", class: "tile", onclick: function () {
+  function jump(label, value, index, title) {
+    return h("button", { type: "button", class: "tile", title: title, onclick: function () {
       var target = sections[index - 1];
       target.open = true;
       target.scrollIntoView({ block: "start" });
@@ -85,7 +85,7 @@ function renderDailyReport() {
     h("div", { class: "report-step" }, step("Prev", -1), h("strong", null, v.day + " · " + v.timezone), step("Next", 1), step("Today", 0)),
     h("p", null, live ? "Day in progress · as of " + clock.format(new Date(v.asOf)) : "Day closed" + (v.reconstructed ? " · reconstructed" : "")),
     v.addedAfterClose.length ? h("p", null, "Records added after close · " + v.addedAfterClose.join(", ") + ". Saved totals unchanged.") : null,
-    h("div", { class: "tiles" }, jump("Applied", applied, 1), jump("Stuck open", h("span", { "data-metric": "stuck-open" }, reportNumber(v.summary.stuck)), 5),
+    h("div", { class: "tiles" }, jump("Applied", applied, 1, v.summary.applied.known ? appliedLevelTitle(v.applied) : null), jump("Stuck open", h("span", { "data-metric": "stuck-open" }, reportNumber(v.summary.stuck)), 5),
       jump("Replies", reportNumber(v.summary.replies), 7), jump("Interviews", reportNumber(v.summary.interviews), 7),
       jump("Boards", lightsSummary(boards, true), 6)), sections);
 }

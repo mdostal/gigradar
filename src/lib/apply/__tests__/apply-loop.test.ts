@@ -170,6 +170,14 @@ describe("enqueueGigForApply", () => {
 });
 
 describe("runNextApplication", () => {
+  it("parks a scam before opening a form", async () => {
+    const key = seedGig("4000001", { company: "Example Holdings", title: "Director of Engineering", description: "No experience required" });
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const { openActuator, opts } = loop(config({ default: "auto" }));
+    await runNextApplication(opts);
+    expect(openActuator).not.toHaveBeenCalled();
+    expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastNote: expect.stringContaining("scam") });
+  });
   describe("resume choice per role (PANT-1840)", () => {
     // Two stored resumes; "Leadership" is first, so a loop that took the
     // first stored resume would send it for a platform role.

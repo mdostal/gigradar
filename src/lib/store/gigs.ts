@@ -8,7 +8,7 @@ import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
 import type { DatabaseSync } from "node:sqlite";
-import { refreshQueuePay } from "./apply-queue.js";
+import { refreshQueuePay } from "./queue-pay.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
@@ -76,7 +76,7 @@ interface GigRow {
 
 type PriorityDecision = PriorityAssignment & { source: "manual" | "rule" };
 
-function readPriority(row: Pick<GigRow, "priority_reasons" | "key">, db: DatabaseSync) {
+function readPriority(row: Pick<GigRow, "priority_reasons" | "key">, db: DatabaseSync, readOnly = false) {
   if (row.priority_reasons == null) return;
   try {
     const data = JSON.parse(row.priority_reasons);
@@ -87,6 +87,7 @@ function readPriority(row: Pick<GigRow, "priority_reasons" | "key">, db: Databas
   } catch {
     // Treat invalid JSON and invalid shapes alike. Never include the raw text.
   }
+  if (readOnly) return;
   void raiseIssue({
     severity: "warning", source: "priority:" + row.key, title: "Unreadable priority reasons",
     message: "Check the gig's priority level and set it again if necessary.",
@@ -125,8 +126,8 @@ export function recomputePriorityLevels(config: Config, opts: DbOption = {}) {
   });
 }
 
-function toStoredGig(row: GigRow, db: DatabaseSync): StoredGig {
-  const priority = readPriority(row, db);
+function toStoredGig(row: GigRow, db: DatabaseSync, readOnly = false): StoredGig {
+  const priority = readPriority(row, db, readOnly);
   return {
     priorityLevel: priority ? row.priority_level : null,
     priorityReasons: priority?.reasons ?? [],
@@ -702,10 +703,10 @@ export interface DbOption {
 }
 
 /** Fetch a single stored gig by its key (`${sourceId}:${externalId}`). */
-export function getGig(key: string, opts: DbOption = {}): StoredGig | undefined {
+export function getGig(key: string, opts: DbOption & { readOnly?: boolean } = {}): StoredGig | undefined {
   const db = opts.db ?? getDb();
   const row = db.prepare("SELECT * FROM gigs WHERE key = ?").get(key) as GigRow | undefined;
-  return row ? toStoredGig(row, db) : undefined;
+  return row ? toStoredGig(row, db, opts.readOnly) : undefined;
 }
 
 /** List stored gigs, optionally filtered by status / source / availability. Newest-first by firstSeen. */

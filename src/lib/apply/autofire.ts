@@ -1,3 +1,4 @@
+import { postingHold } from "../forensics/screen.js";
 import { checkApplicationResearchGate } from "../research/public-info.js";
 import { evaluateCompanyCap } from "./company-caps.js";
 import { checkCompanySlot } from "./company-slots.js";
@@ -497,6 +498,9 @@ export function evaluateAutoFire(
   if (config.autoFire?.killSwitch === true) {
     return stop([refusal("kill-switch", "autoFire.killSwitch", "kill switch enabled")]);
   }
+
+  const hold = postingHold(gig, config, opts);
+  if (hold) return stop([refusal("scam-alert", "scamScreen", hold)]);
 
   // Step 1: which mode does the owner's policy give this gig?
   const resolved = resolveSubmitMode(gig, config);

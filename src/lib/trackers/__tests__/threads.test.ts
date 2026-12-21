@@ -26,7 +26,7 @@ it("syncs an inbound thread, links it and keeps its excerpt out of exports", asy
   };
   const unplaced: TrackerThread = {
     ...inbound, id: "thread-9", counterpart: "Taylor Gray", company: "Arbor Systems",
-    jobUrl: undefined, url: `${origin}/messages/thread-9`,
+    jobUrl: undefined, url: `${origin}/messages/thread-9`, excerpt: "Message on WhatsApp",
   };
   const outbound: TrackerThread = {
     ...inbound, direction: "outbound", jobUrl: undefined,
@@ -51,7 +51,7 @@ it("syncs an inbound thread, links it and keeps its excerpt out of exports", asy
 
   await syncTracker(trackerId, config, { now: "2026-12-01T09:01:00Z" });
   expect(dueReplies()).toMatchObject([
-    { gigKey: null, title: "Taylor Gray", company: "Arbor Systems" },
+    { gigKey: null, title: "Taylor Gray", company: "Arbor Systems", recruiterLabel: "likely-scam" },
     { gigKey: key, title: "Head of Platform", evidence: inbound.url },
   ]);
   expect(listInteractions()).toEqual(expect.arrayContaining([

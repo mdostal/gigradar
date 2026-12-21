@@ -51,6 +51,7 @@ import { registerBoardHealthTools } from "./tools/board-health.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
+import { registerInboxTools } from "./tools/inbox.js";
 import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
@@ -126,6 +127,7 @@ export function createServer(): McpServer {
   registerMemoryTools(server);
   registerPeopleTools(server);
   registerNetworkingTools(server);
+  registerInboxTools(server);
   registerWarmLeadTools(server);
   registerProfileTools(server);
   registerCareerGraphTools(server);

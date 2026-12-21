@@ -2,6 +2,10 @@
 // caps counted from the result log, deferral on a rate limit, crash
 // recovery, and one transaction per recorded result. Real temp SQLite db,
 // same setup as submit-policy.test.ts.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { reserveApplySlots } from "../../store/apply-reservations.js";
+import { reportBrowserApply } from "../browser-report.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,7 +13,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordApplication } from "../../store/applications.js";
 import { closeDb, getDb } from "../../store/db.js";
-import { recordScan } from "../../store/gigs.js";
+import { recordScan, setPriorityLevel } from "../../store/gigs.js";
 import {
   enqueueApplication,
   extendApplyLease,
@@ -17,6 +21,8 @@ import {
   getApplyAttempt,
   getApplyItem,
   getPlatformHold,
+  markApplyItemNeedsCheck,
+  peekOrderedApplyItems,
   listApplyAttempts,
   listApplyQueue,
   startApplyAttempt,
@@ -30,6 +36,7 @@ import { findDuplicateApplication } from "../dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
   nextApplyItem,
+  listApplyBatch,
   platformDailyCap,
   platformForUrl,
   recordApplyResult,
@@ -657,5 +664,156 @@ describe("platformForUrl", () => {
     ["not a url", "unknown"],
   ])("%s -> %s", (url, platform) => {
     expect(platformForUrl(url)).toBe(platform);
+  });
+});
+
+describe("priority claim and batch", () => {
+  const priorityLevels = ["oak", "ash", "elm"].map(id => ({ id, label: id.toUpperCase() }));
+  const now = at(0);
+  const platform = "greenhouse";
+  function add(id: string, levelId: string | null, draft = false, pay = 100000) {
+    const gig = { employmentType: "full-time" as const, sourceId: "src", externalId: id, company: "Firm " + id, title: id,
+      url: "https://example.test/jobs/" + id, rate: { unit: "year" as const, max: pay } };
+    recordScan([{ sourceId: "src", gigs: [gig] }], { db, now });
+    const item = enqueue(id, platform, { hasDraft: draft, payTop: pay });
+    setPriorityLevel(item.gigKey, { source: "manual", levelId, reasons: [] }, { db });
+    return item;
+  }
+
+  it("serializes four independent reserving lanes on one database", async () => {
+    for (let i = 0; i < 8; i++) add(String(i), "oak");
+    const script = `
+      import { DatabaseSync } from "node:sqlite";
+      import { reserveApplySlots } from "./src/lib/store/apply-reservations.ts";
+      const db = new DatabaseSync(process.env.GIGRADAR_DB_PATH);
+      db.exec("PRAGMA busy_timeout=15000");
+      const i = Number(process.argv[1]);
+      const result = reserveApplySlots({
+        platform: "greenhouse", lane: String(i), gigKeys: ["src:"+i, "src:"+(i+1)]
+      }, { db, now: "${now}", config: { apply: { pacing: { dailyTarget: 2 } } } });
+      console.log(JSON.stringify(result));
+      db.close();
+    `;
+    const lanes = await Promise.all([0, 2, 4, 6].map(async i => {
+      const { stdout } = await promisify(execFile)(process.execPath,
+        ["--import", "tsx", "--input-type=module", "-e", script, String(i)], { timeout: 60000 });
+      return JSON.parse(stdout) as ReturnType<typeof reserveApplySlots>;
+    }));
+    expect(lanes.flatMap(l => l.reserved)).toHaveLength(2);
+    expect(lanes.flatMap(l => l.refused.map(r => r.limitType))).toEqual(Array(6).fill("daily-target"));
+    expect(db.prepare("SELECT id FROM apply_reservations WHERE state='live'").all()).toHaveLength(2);
+    expect(db.prepare("SELECT id FROM apply_hold_events WHERE limit_type='daily-target'").all()).toHaveLength(6);
+  }, 75000);
+
+  it("spills into the next level, skips a full level and counts core sends", () => {
+    const config = cfg({ priorityLevels, pacing: { dailyTarget: 3, levelCeilings: { elm: 1 } } });
+    add("last", "elm");
+    add("other", "elm");
+    add("first", "oak");
+    add("next", "ash");
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.levelId)).toEqual(["oak", "ash", "elm"]);
+    expect(batch.target).toMatchObject({ used: 0, reserved: 0, remaining: 3 });
+    expect([0, 1, 2].map(m => runOne(platform, config, m))).toEqual(batch.items.map(i => i.gigKey));
+    expect(runOne(platform, config, 3)).toBe("cap-reached");
+    expect(db.prepare("SELECT id FROM apply_reservations WHERE state='consumed'").all()).toHaveLength(3);
+    expect(listApplyBatch(config, {}, { db, now: at(4) }).target).toMatchObject({ used: 3, reserved: 0, remaining: 0 });
+  });
+
+  it("shares one platform budget across browser reservations and core claims", () => {
+    const config = cfg({ pacing: { dailyTarget: 4 }, rateLimits: { greenhouse: { perDay: 2 } } });
+    const gigKeys = ["x", "y", "z"].map(id => add(id, "oak").gigKey);
+    const reserve = (key: string) => reserveApplySlots({ platform, lane: "browser", gigKeys: [key] }, { db, config, now });
+    expect(reserve(gigKeys[0]!).reserved).toHaveLength(1);
+    const preview = listApplyBatch(config, {}, { db, now });
+    expect(preview.items).toHaveLength(1);
+    expect(nextApplyItem({ platform, now, config }, { db }).item?.gigKey).toBe(preview.items[0]!.gigKey);
+    expect(nextApplyItem({ platform, now, config }, { db }).reason).toBe("cap-reached");
+    expect(reserve(gigKeys.find(key => key !== gigKeys[0] && key !== preview.items[0]!.gigKey)!).refused[0]?.limitType).toBe("platform-day");
+  });
+
+  it("sweeps expired slots and enforces ceilings across browser and core", () => {
+    const config = cfg({ priorityLevels, pacing: { dailyTarget: 3, levelCeilings: { elm: 1 } } });
+    const a = add("a", "elm").gigKey;
+    const b = add("b", "elm").gigKey;
+    const input = { platform, lane: "browser", gigKeys: ["unknown", a, b] };
+    const first = reserveApplySlots(input, { db, config, now });
+    expect(first.refused.map(r => r.reason)).toEqual(["unknown gig", "level ceiling reached"]);
+    expect(runOne(platform, config, 10)).toBe("cap-reached");
+    expect(reserveApplySlots({ ...input, gigKeys: [b] }, { db, config, now: at(31) }).reserved).toHaveLength(1);
+    expect(db.prepare("SELECT state FROM apply_reservations WHERE gig_key=?").get(a)?.state).toBe("expired");
+  });
+
+  it("keeps the platform budget binding for work together and releases abandoned slots", () => {
+    const config = cfg({ pacing: { dailyTarget: 1 }, rateLimits: { greenhouse: { perDay: 2 } } });
+    const gigKeys = ["x", "y", "z"].map(id => add(id, "ash").gigKey);
+    db.exec(`CREATE TABLE stuck_work(gig_key TEXT, state TEXT, lease_until TEXT);
+      INSERT INTO stuck_work VALUES ('src:y','reopened',NULL),('src:z','owner-cleared',NULL)`);
+    const result = reserveApplySlots({ platform, lane: "browser", gigKeys }, { db, config, now });
+    expect(result.reserved).toHaveLength(2);
+    expect(result.refused[0]?.limitType).toBe("platform-day");
+    db.exec("UPDATE stuck_work SET state='abandoned' WHERE gig_key='src:y'");
+    expect(db.prepare("SELECT state FROM apply_reservations WHERE gig_key='src:y'").get()?.state).toBe("released");
+  });
+
+  it("releases blocked and needs-answer reports and counts manual local-day submissions", () => {
+    const config = { ...cfg({ pacing: { dailyTarget: 1 } }), profile: { name: "Example", roles: [], skills: [], timezone: "America/Chicago" } };
+    const [a, b, c, d] = ["a", "b", "c", "d"].map(id => add(id, "ash").gigKey) as [string,string,string,string];
+    function reserve(gigKey: string) {
+      expect(reserveApplySlots({ platform, lane: "browser", gigKeys: [gigKey] }, { db, config, now }).reserved).toHaveLength(1);
+    }
+    reserve(a);
+    reportBrowserApply({ reportId: "stop", observedAt: now, platform, gigKey: a, status: "blocked", reason: "captcha" }, { db, now });
+    reserve(b);
+    reportBrowserApply({ reportId: "ask", observedAt: now, platform, gigKey: b, status: "needs-answer", questions: [{ label: "Start date?", kind: "date" }] }, { db, now });
+    reserve(c);
+    for (const gigKey of [c, d]) recordApplication({ gigKey, channel: platform, resumeUsed: null, answersUsed: null,
+      confirmation: null, submittedAt: "2026-03-02" }, { db, timeZone: config.profile.timezone });
+    expect(db.prepare("SELECT state FROM apply_reservations ORDER BY id").all().map(r => r.state)).toEqual(["released", "released", "consumed"]);
+    expect(listApplyBatch(config, {}, { db, now: at(17 * HOUR) }).target?.used).toBe(2);
+    expect(listApplyBatch(config, {}, { db, now: at(22 * HOUR) }).target?.used).toBe(0);
+  });
+
+  it("matches successive claims across checks, floor, levels, pacing and missing gigs", () => {
+    const config = {
+      ...cfg({ priorityLevels }),
+      groups: [{ id: "demo", label: "Demo", needs: { freshStageOnly: false, remoteOnly: false,
+        engagementProfiles: [{ id: "demo", label: "Demo", types: ["full-time" as const], rateUnit: "year" as const,
+          minRate: 90000, highRate: 150000, maxHours: 40, maxHoursAtHighRate: 40, privateFloor: 80000 }] } }],
+    };
+    add("low", "elm", true, 200000);
+    add("high", "oak");
+    add("plain", "ash");
+    add("draft", "ash", true);
+    add("below", "oak", true, 30000);
+    enqueue("missing");
+    markApplyItemNeedsCheck(add("check", null).id, { db });
+    const expected = ["check", "high", "draft", "plain", "low", "missing", "below"].map(id => "src:" + id);
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.gigKey)).toEqual(expected);
+    expect(batch.items[1]).toMatchObject({ levelId: "oak", levelLabel: "OAK" });
+    expect(expected.map(() => nextApplyItem({ platform, config, now }, { db }).item?.gigKey)).toEqual(expected);
+    expect(db.prepare("SELECT id FROM apply_reservations").all()).toHaveLength(0);
+  });
+
+  it("skips live leases, retries and unleveled holds before ranking, then stops at budget", () => {
+    const config = cfg({ priorityLevels, unleveled: "hold", rateLimits: { greenhouse: { perDay: 1 } } });
+    add("leased", "oak");
+    add("later", "oak");
+    add("none", null);
+    add("second", "elm");
+    add("first", "ash");
+    db.exec("CREATE TABLE IF NOT EXISTS stuck_work(gig_key TEXT, state TEXT, lease_until TEXT)");
+    db.prepare("INSERT INTO stuck_work(gig_key,state,lease_until) VALUES ('src:leased','owner-cleared',?)").run(at(1));
+    db.prepare("UPDATE apply_queue SET not_before=? WHERE gig_key='src:later'").run(at(1));
+    const rankKey = vi.fn(() => [1]);
+    peekOrderedApplyItems({ config, now, rankKey }, { db });
+    expect(rankKey).toHaveBeenCalledTimes(2);
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.gigKey)).toEqual(["src:first"]);
+    expect(batch.skipped).toContainEqual({ gigKey: "src:none", reason: "unleveled: held by config" });
+    expect(batch.budgets).toEqual([{ platform, cap: 1, remaining: 1, holdUntil: null }]);
+    expect(nextApplyItem({ platform, config, now }, { db }).item?.gigKey).toBe("src:first");
+    expect(nextApplyItem({ platform, config, now }, { db }).item).toBeNull();
   });
 });
