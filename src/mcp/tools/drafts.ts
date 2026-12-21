@@ -1,4 +1,6 @@
 import { activeLease } from "../../lib/store/stuck-work.js";
+import { platformForUrl } from "../../lib/apply/platform-url.js";
+import { reservationPlan } from "../../lib/store/apply-reservations.js";
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../../lib/types.js";
@@ -234,8 +236,23 @@ export interface SubmitPolicyVerdict {
   reasons: string[];
 }
 
+function advisoryPacing(config: Config, key: string, url: string) {
+  const db = getDb();
+  const plan = reservationPlan(config, db, new Date().toISOString());
+  const queued = db.prepare("SELECT platform FROM apply_queue WHERE gig_key=? ORDER BY id DESC LIMIT 1").get(key);
+  const platform = plan.live.get(key) ?? String(queued?.platform ?? platformForUrl(url));
+  const remaining = plan.budget(platform);
+  const hasLiveReservation = plan.live.has(key);
+  const refusal = hasLiveReservation ? null : plan.refusal(key, remaining);
+  return {
+    target: { remaining: plan.summary?.remaining ?? null }, platform: { remaining },
+    hasLiveReservation, workTogetherExempt: plan.exempt(key), reasons: refusal ? [refusal.reason] : [],
+  };
+}
+
 export interface CheckSubmitResult {
   workTogether?: ReturnType<typeof activeLease>;
+  pacing: ReturnType<typeof advisoryPacing>;
   companyCap?: ReturnType<typeof evaluateCompanyCap>;
   /** policy.allowed && fit.allowed: the agent may send it now. */
   allowed: boolean;
@@ -297,6 +314,7 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
       const missing = "gigradar has no gig for this URL: give the job title and company so it can judge the job, then ask again";
       const missingRefusal: SubmitRefusal = { rule: "gig", configKey: null, reason: missing };
       return {
+        pacing: advisoryPacing(config, "", url!),
         allowed: false, mode: null, dryRun, hasSubmitAdapter: false, key: null,
         policy: { allowed: false, reasons: [...reasons, missing] },
         fit: { allowed: false, reasons: [missing], refusals: [missingRefusal] },
@@ -375,6 +393,7 @@ function judgeSubmit(
     (decision.fired || (decision.reasons.length > 0 && decision.reasons.every((r) => fit.reasons.includes(r))));
   const policy: SubmitPolicyVerdict = { allowed: policyAllowed, reasons: policyReasons };
   return {
+    pacing: advisoryPacing(config, gig.key, gig.url),
     companyCap,
     allowed: companyCap.allowed && decision.fired && !check.alreadyApplied && !scamGate.blocked,
     policy,

@@ -1,3 +1,4 @@
+import { blockedReply } from "../forensics/screen.js";
 // Sending the drafted reply to a declined assessment invite (PANT-1966).
 // Gated exactly like a scheduling reply: the reply approval policy
 // (`Config.schedulingPolicy`) and the kill switch decide, the owner approves
@@ -67,6 +68,7 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   const source = config().sources.find((s) => s.id === sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
   const allowed = () => {
+    if (blockedReply({ db }, request.sender ?? "", request.gigKey, to)) return false;
     const latest = config();
     const current = findRequest(requestId, latest, { db });
     return Boolean(current && current.draft === to.draft && !current.replyState && policyAllows(latest, intent, current, sourceId));

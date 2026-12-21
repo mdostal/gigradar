@@ -81,7 +81,7 @@ export function sanitizeDeepLink(link: string | undefined, secrets: readonly str
   }
   if (url.hash.includes("=") || carriesSecret(url.hash, secrets)) url.hash = "";
   const out = url.toString();
-  return carriesSecret(out, secrets) ? `${url.origin}${url.pathname}`.replace(/\/$/, "") || undefined : out;
+  return carriesSecret(out, secrets) ? undefined : out;
 }
 
 /** A cursor that could be a credential (long, a JWT, or a session value) is not kept. */
@@ -203,6 +203,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
 
   for (const input of threads) {
     const source = input.source;
+    if (carriesSecret(source, secrets)) throw new Error("Inbox source carries a session value");
+    const linkId = (value?: string) => value && !carriesSecret(value, secrets) ? value : null;
     const accountId = input.accountId;
     const externalThreadId = input.externalThreadId;
     if (carriesSecret(externalThreadId, secrets) || carriesSecret(accountId, secrets)) {
@@ -234,8 +236,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
       const last = lastMessageAt ?? now;
       const result = insertThread.run(
         source, accountId, externalThreadId, sender, subject ?? null, input.category, input.urgency, input.unread ? 1 : 0,
-        initialTriage(input.category, lastDirection), deepLink, last, lastInboundAt, input.gigKey ?? null,
-        input.applicationId ?? null, input.personId ?? null, now, now,
+        initialTriage(input.category, lastDirection), deepLink, last, lastInboundAt, linkId(input.gigKey),
+        linkId(input.applicationId), linkId(input.personId), now, now,
       );
       id = Number(result.lastInsertRowid);
       summary.newThreads += 1;
@@ -245,8 +247,8 @@ function writeThreads(threads: readonly WriteThread[], now: string, secrets: rea
       updateThread.run(
         sender, subject ?? null, input.category, input.urgency, input.unread ? 1 : 0, deepLink,
         maxIso([existing.last_message_at, lastMessageAt]) ?? existing.last_message_at,
-        maxIso([existing.last_inbound_at, lastInboundAt]), input.gigKey ?? null, input.applicationId ?? null,
-        input.personId ?? null, now, id,
+        maxIso([existing.last_inbound_at, lastInboundAt]), linkId(input.gigKey), linkId(input.applicationId),
+        linkId(input.personId), now, id,
       );
       if (existing.triage === "done" && newerInbound) {
         reopen.run(initialTriage(input.category, "inbound"), now, id);
@@ -584,6 +586,9 @@ interface StoredThreadRow {
 }
 
 export interface UnifiedInboxFilter {
+  id?: number;
+  /** Skip message and notification queries for compact pages. */
+  summaryOnly?: boolean;
   triage?: readonly UnifiedInboxTriage[];
   source?: string;
   /** ISO time to evaluate snoozes against (tests). */
@@ -602,8 +607,8 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
   const rows = db.prepare(`
     SELECT id, source, account_id, external_thread_id, sender, subject, category, urgency, unread, triage, snoozed_until,
       deep_link, last_message_at, gig_key, application_id, person_id
-    FROM unified_inbox_threads WHERE notification_of IS NULL ${filter.source ? "AND source = ?" : ""}
-  `).all(...(filter.source ? [filter.source] : [])) as unknown as StoredThreadRow[];
+    FROM unified_inbox_threads WHERE notification_of IS NULL AND (? IS NULL OR source = ?) AND (? IS NULL OR id = ?)
+  `).all(filter.source ?? null, filter.source ?? null, filter.id ?? null, filter.id ?? null) as unknown as StoredThreadRow[];
   const messagesOf = db.prepare(`
     SELECT external_message_id, sender, sent_at, direction, excerpt, deep_link FROM unified_inbox_messages WHERE thread_id = ? ORDER BY sent_at
   `);
@@ -612,7 +617,7 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
   `);
   const out = rows.map((row): StoredInboxThread => {
     const snoozeOver = row.triage === "snoozed" && (!row.snoozed_until || row.snoozed_until <= now);
-    const messages = (messagesOf.all(row.id) as Array<{
+    const messages = (filter.summaryOnly ? [] : messagesOf.all(row.id) as Array<{
       external_message_id: string; sender: string; sent_at: string; direction: "inbound" | "outbound"; excerpt: string | null; deep_link: string | null;
     }>).map((m): UnifiedInboxMessage => ({
       externalMessageId: m.external_message_id,
@@ -640,7 +645,7 @@ export function listUnifiedInbox(filter: UnifiedInboxFilter = {}, opts: DbOption
       ...(row.gig_key ? { gigKey: row.gig_key } : {}),
       ...(row.application_id ? { applicationId: row.application_id } : {}),
       ...(row.person_id ? { personId: row.person_id } : {}),
-      notifications: (notificationsOf.all(row.id) as Array<{
+      notifications: (filter.summaryOnly ? [] : notificationsOf.all(row.id) as Array<{
         id: number; account_id: string; external_thread_id: string; deep_link: string; notification_match: NotificationMatch;
       }>).map((n) => ({
         id: n.id, accountId: n.account_id, externalThreadId: n.external_thread_id, deepLink: n.deep_link, match: n.notification_match,

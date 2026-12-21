@@ -39,9 +39,16 @@
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
-import { sessionBackendFrom } from "./session-backend.js";
+import { isPortunusAvailable, sessionBackendFrom } from "./session-backend.js";
 import { persistCapturedSession, writeStorageStateAtomically } from "./session-capture.js";
-import { SOURCE_ORIGINS } from "../sources/origins.js";
+import { existsSync } from "node:fs";
+import { listPlatforms } from "../accounts/platforms.js";
+import { domainMatchesAllowlist, SessionAuthError } from "./browser-session.js";
+import { inspectSession } from "./session-readiness.js";
+import { sessionStatePathFor } from "./session-capture.js";
+import { VerificationChallengeError } from "../sources/verification-challenge.js";
+import { expiryStatus, probedVaultSession, recordSessionHealth } from "../store/session-health.js";
+import { SOURCE_ORIGINS, platformAllowlist } from "../sources/origins.js";
 import { isAuthenticatedGoFractional } from "../sources/gofractional.js";
 import { isAuthenticatedATeam } from "../sources/ateam.js";
 import { isAuthenticatedWellfound } from "../sources/wellfound.js";
@@ -60,22 +67,92 @@ export const DEFAULT_KEEPALIVE_DWELL_MS = 20_000;
 
 export interface KeepAliveTarget {
   sourceId: string;
-  /** The same real, authenticated URL that source's own fetch() already uses -- reusing a URL/auth-check pairing already proven live, never a new, unverified one. */
+  probeOnly?: boolean;
+  /** Descriptor address, always scoped to this platform. */
   url: string;
   isAuthenticated: (page: Page) => Promise<boolean>;
 }
 
-/**
- * The three real `browser-session`-auth sources this codebase has today
- * (origins.ts's own KNOWN_SOURCES) -- a new browser-session source added
- * later needs one new entry here, mirroring sync-status-registry.ts's own
- * "one entry per real adapter" convention.
- */
-export const KEEPALIVE_TARGETS: readonly KeepAliveTarget[] = [
-  { sourceId: "gofractional", url: "https://www.gofractional.com/jobs", isAuthenticated: isAuthenticatedGoFractional },
-  { sourceId: "ateam", url: "https://platform.a.team/mission-control/all", isAuthenticated: isAuthenticatedATeam },
-  { sourceId: "wellfound", url: "https://wellfound.com/jobs", isAuthenticated: isAuthenticatedWellfound },
-];
+const refreshChecks = {
+  gofractional: isAuthenticatedGoFractional,
+  ateam: isAuthenticatedATeam,
+  wellfound: isAuthenticatedWellfound,
+};
+
+function allowedUrl(raw: string, origins: string[]) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && !url.username && !url.password && domainMatchesAllowlist(url.hostname, origins);
+  } catch {
+    return false;
+  }
+}
+
+export function keepaliveTargets(): KeepAliveTarget[] {
+  return listPlatforms().flatMap((platform): KeepAliveTarget[] => {
+    const sourceId = platform.sourceIds.find(id => SOURCE_ORIGINS[id]) ?? platform.id;
+    const origins = SOURCE_ORIGINS[sourceId] ?? platformAllowlist(sourceId);
+    if (!origins?.length) return [];
+    const adapter = platform.refreshAdapter;
+    const url = [adapter ? platform.openProjectPages?.[0]?.url : platform.profilePages[0]?.url,
+      platform.inboxPages?.[0]?.url, platform.openProjectPages?.[0]?.url, platform.home]
+      .filter((candidate): candidate is string => !!candidate)
+      .find(candidate => allowedUrl(candidate, [...origins]));
+    if (!url) return [];
+    if (adapter) return [{ sourceId, url, isAuthenticated: refreshChecks[adapter] }];
+    return [{
+      sourceId, url, probeOnly: true,
+      async isAuthenticated(page) {
+        if (!allowedUrl(page.url(), [...origins])) return false;
+        // SPAs can render their account menu after navigation completes.
+        const signedIn = page.locator([
+          'a[href*="logout" i]', 'a[href*="signout" i]', '[data-testid*="user-menu" i]',
+          '[aria-label*="account menu" i]', 'button:has-text("Sign out")', 'button:has-text("Log out")',
+          ...(platform.signedInSelector ? [platform.signedInSelector] : []),
+        ].join(", "));
+        const login = page.locator('input[type=password], form[action*="login" i]');
+        await signedIn.or(login).filter({ visible: true }).first().waitFor({ timeout: 5000 }).catch(() => {});
+        if (!allowedUrl(page.url(), [...origins]) || await login.filter({ visible: true }).count()) return false;
+        if (await signedIn.filter({ visible: true }).count()) return true;
+        if (/\/(log-?in|sign-?in|authwall)(\/|$)/i.test(new URL(page.url()).pathname)) return false;
+        // An unknown layout cannot prove either authentication or revocation.
+        throw new VerificationChallengeError(sourceId, url);
+      },
+    }];
+  });
+}
+
+export async function storedSource(sourceId: string, configured?: SourceConfig): Promise<SourceConfig | undefined> {
+  if (configured && !configured.enabled) return;
+  if (configured?.settings?.sessionStatePath || (configured?.settings?.sessionBackend && configured.settings.sessionBackend !== "local")) return configured;
+  const path = sessionStatePathFor(sourceId);
+  if (existsSync(path)) return { id: sourceId, enabled: true, settings: { ...configured?.settings, sessionStatePath: path } };
+  if (configured?.settings?.sessionBackend === "local") return;
+  // Imported vault entries may predate any scan configuration.
+  const vault = { id: sourceId, enabled: true, settings: { ...configured?.settings, sessionBackend: "portunus" } };
+  if (await isPortunusAvailable() && (probedVaultSession(sourceId) || (await inspectSession(vault)).readiness === "connected")) return vault;
+}
+
+export async function probeSession(target: KeepAliveTarget, cfg: SourceConfig) {
+  const backend = sessionBackendFrom(cfg);
+  try {
+    await keepAliveSession(target, cfg);
+    const inspection = await inspectSession(cfg);
+    recordSessionHealth(cfg.id, backend, inspection.readiness === "needs-login" ? "expired" : expiryStatus(cfg, inspection));
+  } catch (error) {
+    // Never retain the browser error, page text or storage state.
+    if (error instanceof VerificationChallengeError) recordSessionHealth(cfg.id, backend, "challenge");
+    else if (error instanceof SessionAuthError) recordSessionHealth(cfg.id, backend, "expired");
+    else {
+      const inspection = await inspectSession(cfg);
+      const status = inspection.readiness === "needs-login" ? "expired" : expiryStatus(cfg, inspection);
+      // A browser failure cannot confirm a live session. Ask for verification
+      // unless the stored deadline already calls for a renewal.
+      recordSessionHealth(cfg.id, backend, status === "live" ? "challenge" : status);
+    }
+    throw error;
+  }
+}
 
 /**
  * Runs one keepalive visit for `target` against `cfg`'s configured
@@ -86,7 +163,7 @@ export const KEEPALIVE_TARGETS: readonly KeepAliveTarget[] = [
  * source's failure abort the others.
  */
 export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfig, dwellMs: number = DEFAULT_KEEPALIVE_DWELL_MS): Promise<void> {
-  const allowedOrigins = SOURCE_ORIGINS[target.sourceId];
+  const allowedOrigins = SOURCE_ORIGINS[target.sourceId] ?? platformAllowlist(target.sourceId);
   if (!allowedOrigins || allowedOrigins.length === 0) {
     throw new Error(`${MODULE_PREFIX}: no origin allowlist registered for source "${target.sourceId}" (see src/lib/sources/origins.ts).`);
   }
@@ -111,13 +188,14 @@ export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfi
       // failure (real-chrome-unattended-self-heal story) rather than
       // giving up after tier 1 alone.
       attended: false,
-      snapshotOnly: sessionBackend === "portunus",
+      snapshotOnly: target.probeOnly || sessionBackend === "portunus",
     },
     async (page) => {
+      if (target.probeOnly) return;
       await page.waitForTimeout(dwellMs);
 
       if (sessionBackend === "portunus" && !(await target.isAuthenticated(page))) {
-        throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
+        throw new SessionAuthError(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
       }
       const fresh = (await page.context().storageState()) as StorageState;
       const scoped = filterStorageStateToAllowlist(fresh, [...allowedOrigins]);
@@ -126,7 +204,7 @@ export async function keepAliveSession(target: KeepAliveTarget, cfg: SourceConfi
         // A login can expire or redirect while the page is dwelling.
         // Renew the vault entry only after the site's auth check succeeds again.
         if (scoped.cookies.length === 0) {
-          throw new Error(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
+          throw new SessionAuthError(`${MODULE_PREFIX}: sign in again to "${target.sourceId}" before refreshing its session.`);
         }
         await persistCapturedSession(target.sourceId, scoped, sessionBackend, [...allowedOrigins]);
       } else if (scoped.cookies.length > 0 && typeof sessionStatePath === "string") {

@@ -94,7 +94,7 @@ export function recordBoardWorked(input: BoardVisitInput, opts: DbOption = {}): 
 }
 
 /** The readers getBoardHealth() runs over, backed by the store. Read-only. */
-export function storeBoardHealthReaders(opts: DbOption & { now?: string } = {}): BoardHealthReaders {
+export function storeBoardHealthReaders(opts: DbOption & { now?: string; levels?: { id: string; label: string }[] } = {}): BoardHealthReaders {
   const db = opts.db ?? getDb();
   const placeholders = (ids: readonly string[]) => ids.map(() => "?").join(", ");
   return {
@@ -104,13 +104,22 @@ export function storeBoardHealthReaders(opts: DbOption & { now?: string } = {}):
       db.prepare(`SELECT 1 FROM source_runs WHERE source_id IN (${placeholders(sourceIds)}) LIMIT 1`).get(...sourceIds) !== undefined,
     openCoverage: (sourceIds) => {
       if (sourceIds.length === 0) return 0;
+      const levels = opts.levels ?? [];
+      const ids = levels.map(l => l.id);
+      const predicate = ids.length ? `priority_level IN (${placeholders(ids)})` : "tier = 'green'";
       const gigs = db.prepare(
-        `SELECT key, company, title, url, apply_url FROM gigs
-         WHERE source_id IN (${placeholders(sourceIds)}) AND status = 'new' AND unavailable_since IS NULL AND tier = 'green'`,
-      ).all(...sourceIds) as unknown as { key: string; company: string | null; title: string; url: string; apply_url: string | null }[];
-      return gigs.filter((g) =>
+        `SELECT priority_level, key, company, title, url, apply_url FROM gigs
+         WHERE source_id IN (${placeholders(sourceIds)}) AND status = 'new' AND unavailable_since IS NULL AND ${predicate}`,
+      ).all(...sourceIds, ...ids) as unknown as { priority_level: string | null; key: string; company: string | null; title: string; url: string; apply_url: string | null }[];
+      const open = gigs.filter((g) =>
         findDuplicateApplication({ gigKey: g.key, company: g.company, role: g.title, urls: [g.url, g.apply_url] }, { db, now: opts.now }) === null,
-      ).length;
+      );
+      if (!levels.length) return open.length;
+      const counts = new Map<string, number>();
+      for (const g of open) {
+        if (g.priority_level) counts.set(g.priority_level, (counts.get(g.priority_level) ?? 0) + 1);
+      }
+      return levels.map(({ id, label }) => ({ label, count: counts.get(id) ?? 0 }));
     },
     applied: (sourceIds, since, until) => {
       if (sourceIds.length === 0) return 0;

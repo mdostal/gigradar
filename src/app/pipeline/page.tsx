@@ -54,7 +54,7 @@ export default async function PipelinePage({ searchParams }: { searchParams?: Pr
             </thead>
             <tbody className="max-sm:flex max-sm:flex-col max-sm:gap-3">
               {pipeline.map((entry) => (
-                <tr key={entry.gigKey} className="border-b border-brand-border align-top max-sm:grid max-sm:grid-cols-[auto_1fr] max-sm:gap-x-3 max-sm:gap-y-1.5 max-sm:rounded-lg max-sm:border max-sm:bg-theme-surface max-sm:p-3">
+                <tr id={`application-${entry.gigKey}`} key={entry.gigKey} className="border-b border-brand-border align-top max-sm:grid max-sm:grid-cols-[auto_1fr] max-sm:gap-x-3 max-sm:gap-y-1.5 max-sm:rounded-lg max-sm:border max-sm:bg-theme-surface max-sm:p-3">
                   <th scope="row" className="p-2 font-normal max-sm:col-span-2 max-sm:p-0 max-sm:pb-1">
                     <Link className="font-semibold text-brand-accent hover:underline" href={`/gigs/${encodeURIComponent(entry.gigKey)}/interview`}>
                       {entry.title}

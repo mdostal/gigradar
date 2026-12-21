@@ -2640,6 +2640,9 @@ Greenhouse, is PANT-1857).
 
 ## Apply queue, result log, needs-answer and consent stores
 
+With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissions and live slots on the owner’s local day under BEGIN IMMEDIATE. Optional `levelCeilings` limit each level. The ranked queue fills remaining slots from lower levels. Reopened and owner-cleared work bypasses the goal and level ceilings while respecting platform limits. Slots expire after 30 minutes. Submissions consume them, and blocked, needs-answer or abandoned work releases them. Recording a send always counts even without a slot. Submit policy caps remain independent.
+
+
 With priority levels configured, claims compare `rankKey` descending by needs-check,
 above or unknown pay floor, level rank, then pacing score. Ties keep the SQL
 drain order. Without levels the existing optional numeric priority still applies.
@@ -2720,10 +2723,12 @@ item's next state (`queueStateForStatus()`):
 | `interrupted` (lease expired) | `queued` again, flagged `needsCheck` (sticky, below), until `maxAttempts`, then `parked` |
 | `rate-limited` | `deferred` until `not_before`; the attempt is not counted against the item |
 
-- **Drain order** (`claimNextApplyItem()`, one transaction): among `queued`
-  items, and `deferred` items whose hold has passed, with `not_before` null
-  or past: `has_draft DESC, pay_top DESC NULLS LAST, created_at ASC`. A
-  draft already written first, then highest pay, then oldest.
+- **Drain order**. The daily scheduler peeks at each platform with budget
+  left and drains one item from the best platform, then compares again.
+  With levels configured, verification and pay-floor checks take precedence,
+  then priority level and pacing score. Without levels, scoring remains
+  opt-in. Ties within a platform use draft, pay and age. Each claim checks
+  holds, eligibility and limits again in its transaction.
 - **Idempotent enqueue.** `enqueueApplication()` on a `(gig_key, platform)`
   already present changes no state, in whatever state the item is. A repeat
   only carries over a draft that now exists or a pay figure, since those
@@ -3272,8 +3277,11 @@ the application's stage.
   board, then the gig's source. Nothing known gives `unknown` and `[]`;
   the record is never refused for it. A retry fills the tags of a row
   that has none and never overwrites them. `ensureColumn()` adds the
-  columns to an older database and leaves its rows NULL; filling those is
-  the backfill's job (PANT-3111).
+  columns to an older database and leaves its rows NULL.
+  `backfill_application_tags` (PANT-3111) previews counts by derived
+  provenance by default. After owner review, `dryRun: false` fills only
+  NULL tag fields in one transaction, skipping recorded and complete rows.
+  It leaves the channel intact and returns counts only.
 - **Retries keep evidence** (#501). Recording a gig that already has an
   application never replaces a known value: `confirmation`,
   `resume_used`, `answers_used`, `cover_letter_used`, `sent_from`, the
@@ -3964,6 +3972,18 @@ and the Daily Brief read it; nothing in it sends.
   invite, or edits a profile. `registerPlatformInboxAdapter()` refuses an
   adapter that carries any method besides `fetchInbox`. Adapters come
   built in or from the user layer.
+- **Portal reads** (`src/lib/inbox/portal-adapters.ts`, #604). Call
+  `fetchPortalInbox(platformId, ctx)` for built-ins, registered overrides
+  and the generic fallback. Supply the account ID and scoped storage state
+  for a sweep. A supplied tab reads only the current list. LinkedIn requires
+  storage state and a dedicated context in real Chrome. The process reserves
+  six hours between LinkedIn reads and fifteen minutes elsewhere, with up to
+  20% additional jitter. Defer `InboxRateLimit` until `retryAt` (epoch ms).
+  Persist scheduling across process restarts in the caller.
+  Treat `handoff` as incomplete coverage. Pass `onHandoff` to open the
+  requested visible browser or surface the returned request to the owner.
+  List previews never open threads. Signed-in selectors and addresses remain
+  tentative until the platform descriptor records live verification.
 - **Types** (`src/lib/types.ts`): `UnifiedInboxThread`,
   `UnifiedInboxMessage` and `PlatformInvite`. A thread carries its
   source (`email` or a platform id), the account, the external thread id,

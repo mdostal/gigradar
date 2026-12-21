@@ -13,7 +13,7 @@ import type { Config } from "../../lib/types.js";
 // description but never `raw` (an arbitrary scraped payload).
 //
 // Config reads are readRawConfig() only. Nothing here resolves a secret.
-import { extractRankBucketLabels, resolvePrimaryGroupId } from "../../lib/config/raw-config-views.js";
+import { displayLevels, extractRankBucketLabels, resolvePrimaryGroupId } from "../../lib/config/raw-config-views.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { resolveDisplayBand, resolveDisplayRankBucket, resolveDisplayTier } from "../../lib/gigs/display-filter.js";
 import { getDraft, listDrafts } from "../../lib/store/drafts.js";
@@ -58,7 +58,14 @@ export function ignoreReasonChips(raw: Record<string, unknown>): string[] {
 /** A shortlist table holds at most this many rows; the rest is reported as `truncatedFrom`. */
 export const SHORTLIST_ROW_LIMIT = 200;
 
-export interface ShortlistRow {
+type Levels = ReturnType<typeof displayLevels>;
+
+function levelFields(g: StoredGig, levels: Levels) {
+  const level = levels.find(l => l.id === g.priorityLevel);
+  return { levelId: level?.id ?? null, levelLabel: level?.label ?? null, levelIndex: level?.index ?? null };
+}
+
+export interface ShortlistRow extends ReturnType<typeof levelFields> {
   key: string;
   title: string;
   company: string | null;
@@ -86,6 +93,7 @@ export interface ShortlistRow {
 }
 
 export interface ShortlistArgs {
+  levelId?: string;
   view?: "today" | "all";
   groupId?: string;
   tier?: Tier;
@@ -95,6 +103,7 @@ export interface ShortlistArgs {
 }
 
 export interface ShortlistView {
+  levels: Levels;
   view: "today" | "all";
   filters: ShortlistArgs;
   groupId: string | null;
@@ -131,8 +140,9 @@ function scamFields(g: StoredGig): { scamAlert?: ScamAlertSummary; scamBadge?: S
   return scamAlert ? { scamAlert, scamBadge: scamAlertBadge(scamAlert) } : {};
 }
 
-function toRow(g: StoredGig, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
+function toRow(g: StoredGig, levels: Levels, groupId: string | undefined, rankGroupId: string | undefined, drafts: Map<string, DraftStatus>, picks: Set<string>): ShortlistRow {
   return {
+    ...levelFields(g, levels),
     key: g.key,
     title: g.title,
     company: g.company ?? null,
@@ -171,8 +181,12 @@ export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Da
   const { picks, gigs } = queryGigs(listArgs, nowMs);
   const pickKeys = new Set(picks.map((g) => g.key));
   // Today: picks lead, in their ranked order, then everything else as listed.
-  const ordered = view === "today" ? [...picks, ...gigs.filter((g) => !pickKeys.has(g.key))] : gigs;
+  const ranked = view === "today" ? [...picks, ...gigs.filter((g) => !pickKeys.has(g.key))] : gigs;
 
+  const levels = displayLevels(raw);
+  const ordered = levels.length && args.levelId
+    ? ranked.filter(g => levelFields(g, levels).levelId === (args.levelId === "_none" ? null : args.levelId))
+    : ranked;
   const drafts = new Map(listDrafts().map((d) => [d.gigKey, d.status]));
   const rankGroupId = args.groupId ?? resolvePrimaryGroupId(raw);
   const allInGroup = listGigs(args.groupId ? { groupId: args.groupId } : {});
@@ -186,6 +200,7 @@ export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Da
 
   return {
     view,
+    levels,
     filters: args,
     groupId: args.groupId ?? null,
     groups: configGroups(raw),
@@ -199,14 +214,15 @@ export async function shortlistView(args: ShortlistArgs = {}, nowMs: number = Da
       sourcesLabel: summary.sourcesLabel,
       profileLabel: summary.profileLabel,
     },
-    rows: ordered.slice(0, SHORTLIST_ROW_LIMIT).map((g) => toRow(g, args.groupId, rankGroupId, drafts, pickKeys)),
+    rows: ordered.slice(0, SHORTLIST_ROW_LIMIT).map((g) => toRow(g, levels, args.groupId, rankGroupId, drafts, pickKeys)),
     total: ordered.length,
     truncatedFrom: ordered.length > SHORTLIST_ROW_LIMIT ? ordered.length : null,
   };
 }
 
 export interface GigDetailView {
-  gig: Omit<StoredGig, "raw">;
+  levels: Levels;
+  gig: Omit<StoredGig, "raw" | "priorityLevel" | "priorityLevelSource" | "priorityReasons" | "unleveledCause"> & ReturnType<typeof levelFields>;
   tier: Tier | null;
   band: MatchBand;
   gate: GateView | null;
@@ -225,11 +241,13 @@ export interface GigDetailView {
 export function gigDetailView(key: string, groupId?: string): GigDetailView {
   const found = getGig(key);
   if (!found) throw notFound("open_gig", "gig", key);
-  const { raw: _raw, ...gig } = found;
+  const { raw: _raw, priorityLevel, priorityLevelSource, priorityReasons, unleveledCause, ...gig } = found;
   const rawConfig = readRawConfig();
+  const levels = displayLevels(rawConfig);
   const rankGroupId = groupId ?? resolvePrimaryGroupId(rawConfig) ?? null;
   return {
-    gig,
+    levels,
+    gig: { ...gig, ...levelFields(found, levels) },
     tier: resolveDisplayTier(found, groupId) ?? null,
     band: resolveDisplayBand(found, groupId),
     gate: gateViewFor(found, groupId),

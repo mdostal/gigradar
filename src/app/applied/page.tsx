@@ -55,7 +55,7 @@ export default function AppliedPage() {
       {applications.length === 0 && <p className="mt-3 text-brand-text-dim">No application records yet.</p>}
       <ul className="mt-4 space-y-3">
         {applications.map((application) => (
-          <li key={application.gigKey} className="rounded-lg border border-brand-border p-4">
+          <li id={`application-${application.gigKey}`} key={application.gigKey} className="rounded-lg border border-brand-border p-4">
             <h2 className="font-semibold">
               <a className="inline-block py-0.5 text-brand-accent hover:underline" href={application.url}>{application.title}</a>
             </h2>

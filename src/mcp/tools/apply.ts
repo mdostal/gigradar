@@ -87,7 +87,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("list_apply_queue", {
     title: "List the apply queue",
-    description: "Queued applications in the order they will run (a gig with a draft first, then highest pay, then oldest), with each item's state and last result.",
+    description: "Queue state and last result for each application. Eligible applications run in configured priority level order, then by pacing score. Use list_apply_batch to see what goes next.",
     inputSchema: {
       state: z.enum(APPLY_QUEUE_STATES).optional().describe("Only items in this state."),
       platform: z.string().trim().min(1).optional().describe('Only this platform, e.g. "greenhouse".'),

@@ -1,3 +1,4 @@
+import { sessionAlerts } from "../../lib/store/session-health.js";
 import { DUE_PAGE_DEFAULT_LIMIT, listApplicationDue, pageApplicationDue } from "../../lib/store/application-due.js";
 import { ApplicationDueConfigSchema } from "../../lib/config/schema.js";
 import { readDailyConfig } from "../../lib/daily/settings.js";
@@ -9,7 +10,7 @@ import { ConfigObjectSchema } from "../../lib/config/schema.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
-import { gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
+import { backfillApplicationTags, gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
@@ -49,6 +50,13 @@ function readSourceHosts() {
 }
 
 export function registerApplicationTools(server: McpServer): void {
+  server.registerTool("backfill_application_tags", {
+    title: "Backfill application tags",
+    description: "Preview missing discovery and apply tags in the local ledger. Show the dry-run counts by provenance to the owner before passing dryRun=false. Only NULL fields are filled. Recorded rows are skipped.",
+    inputSchema: { dryRun: z.boolean().default(true) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun }) => runTool(() => backfillApplicationTags({ dryRun }, { platformAliases: platformAliases() })));
+
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
     description: "Read one page of the local time-ordered due list, including pre-start assessment briefings with the take/decline/ask verdict under the owner's assessment policy (and the drafted reply to a declined invite), deadlines, replies needed and networking follow-ups. An assessment invite read from mail is linked to its application by sender domain, company and role; one linked to none carries its `sender` and `subject`. Expired assessments (deadline passed, or undated and older than applicationDue.assessmentExpireAfterDays) and `waiting` rows (applications awaiting a response) are left out unless asked for; `omitted` counts them. Pass `nextCursor` back as `cursor` for the next page.",
@@ -69,17 +77,17 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("get_daily_brief", {
     title: "Read the daily brief per line of work",
-    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
+    description: "What is due next. For what happened on a day use get_daily_report. Read today's brief for each line of work (config group): the top new opportunities ranked by posted pay, fit and closing date, the actions due from the owner (questions, captchas, unsent forms, interviews, deadlines, replies, follow-ups) and what was sent, answered and rejected since yesterday. Session alerts include a dashboard resyncUrl for guided capture. The top list is the stored one the scheduler rebuilds up to four times a day; this read never rebuilds or changes it.",
     inputSchema: {
       groupId: z.string().trim().min(1).optional().describe("One line of work (a config group id). Omit for every line."),
     },
     annotations: READ_ONLY,
   }, ({ groupId }) => runTool(() => {
     const config = readRawConfig();
-    if (groupId === undefined) return { lines: readDailyBriefs(config) };
+    if (groupId === undefined) return { lines: readDailyBriefs(config), sessionAlerts: sessionAlerts() };
     const brief = readDailyBrief(config, groupId);
     if (!brief) throw new Error(`No group "${groupId}" in config. Use get_config to list the groups.`);
-    return { lines: [brief] };
+    return { lines: [brief], sessionAlerts: sessionAlerts() };
   }));
 
   server.registerTool("get_apply_tally", {
@@ -174,9 +182,13 @@ export function registerApplicationTools(server: McpServer): void {
     inputSchema: {
       gigKey: z.string().trim().min(1),
       stage: z.enum(RECORDABLE_STAGES),
+      scam: z.object({
+        reason: z.string().trim().min(1).max(500),
+        exposed: z.array(z.enum(["phone", "email", "resume", "address", "name", "id", "bank", "other", "unknown"])),
+      }).optional().describe("For withdrawn only. Give the scam reason and categories exposed, never the actual values."),
       at: z.iso.datetime({ offset: true }).optional().describe("When it happened, with timezone. Defaults to now."),
       note: z.string().trim().min(1).max(500).optional().describe("What backs it, such as where you withdrew. Never an answer or a secret."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey, stage, at, note }) => runTool(() => recordApplicationStage(gigKey, stage, at, note)));
+  }, ({ gigKey, stage, at, note, scam }) => runTool(() => recordApplicationStage(gigKey, stage, at, note, { scam })));
 }

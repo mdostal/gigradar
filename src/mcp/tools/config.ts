@@ -30,7 +30,8 @@ import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
-import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
+import type { Config } from "../../lib/types.js";
+import { LEGACY_DEFAULT_SUBMIT_MODE, resolveSubmitDailyCap } from "../../lib/apply/submit-policy.js";
 import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
@@ -158,13 +159,27 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
   return { update: { ...seed, ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
 }
 
-export function saveConfigSection(edits: ConfigSectionEdits): { levelsRecomputed?: number; saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+function targetWarnings(config: Config) {
+  const target = config.apply?.pacing?.dailyTarget;
+  if (!target) return {};
+  const policy = config.submitPolicy;
+  const modes = new Set<string>();
+  if (target > resolveSubmitDailyCap(policy)) modes.add(policy?.default ?? LEGACY_DEFAULT_SUBMIT_MODE);
+  for (const override of policy?.overrides ?? []) {
+    if (target > resolveSubmitDailyCap(policy, override)) modes.add(override.mode);
+  }
+  if (config.autoFire?.rules.some(rule => target > rule.dailyCap)) modes.add("graduated");
+  return modes.size ? { warnings: [...modes].map(mode =>
+    `daily target is above the submit-policy daily cap under ${mode}; the day will stop at the cap`) } : {};
+}
+
+export function saveConfigSection(edits: ConfigSectionEdits): { warnings?: string[]; levelsRecomputed?: number; saved: string[]; schedule: string | null; scheduleDescription: string | null } {
   const { update, saved } = sectionUpdate(edits, "save_config_section");
   const result = saveConfig(update);
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
   const levels = saved.includes("apply") ? recomputePriorityLevels(result.data) : undefined;
-  return { ...(levels && { levelsRecomputed: levels.updated }), saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+  return { ...(levels && targetWarnings(result.data)), ...(levels && { levelsRecomputed: levels.updated }), saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
 }
 
 export interface ConfigChange {
@@ -238,6 +253,7 @@ export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
 }
 
 export interface SubmitPolicyView {
+  warnings?: string[];
   /** The saved policy, or null when none is set. */
   policy: unknown;
   /** The mode in effect for a gig no override matches. */
@@ -292,7 +308,7 @@ export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
     autoFirePatch: Object.keys(autoFirePatch).length > 0 ? autoFirePatch : undefined,
   });
   if (!result.ok) throw new Error(result.error);
-  return getSubmitPolicy();
+  return { ...getSubmitPolicy(), ...targetWarnings(result.data) };
 }
 
 export function registerConfigTools(server: McpServer): void {

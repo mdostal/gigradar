@@ -52,6 +52,10 @@ export interface PlatformMcpConfig {
 }
 
 export interface PlatformDescriptor {
+  /** Optional visible account control for a read-only session probe. */
+  signedInSelector?: string;
+  /** Existing scan adapters refresh the session after dwelling on their projects page. */
+  refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
   id: string;
   label: string;
@@ -89,6 +93,8 @@ export interface PlatformDescriptor {
   tier?: 1 | 2;
   /** The platform's inbox or messages, where it has one. */
   inboxPages?: readonly PlatformPage[];
+  /** Signed-in inbox layout verification is independent of address verification. */
+  inboxVerification?: CatalogueVerification;
   /** Where open projects, missions or roles are listed, where it has them. */
   openProjectPages?: readonly PlatformPage[];
   /** Where your own applications are listed, where it has them. */
@@ -112,6 +118,8 @@ const page = (label: string, url: string, confirmed: boolean, checkedAt?: string
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
+    inboxVerification: { status: "unverified" },
+    signedInSelector: ".global-nav__me",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",
@@ -146,6 +154,8 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "wellfound",
+    inboxVerification: { status: "unverified" },
+    refreshAdapter: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
@@ -178,6 +188,9 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "gofractional",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://app.gofractional.com/messages", false)],
+    refreshAdapter: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
@@ -220,6 +233,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    refreshAdapter: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
@@ -251,6 +265,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "braintrust",
+    inboxVerification: { status: "unverified" },
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.braintrust),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.braintrust,
     label: "Braintrust",
@@ -535,6 +550,9 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   // read btg, catalant, shiny and contra under the same ids.
   {
     id: "btg",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://talent.businesstalentgroup.com/messages", false)],
+    applicationPages: [page("Applications", "https://talent.businesstalentgroup.com/projects/applications", false)],
     label: "Business Talent Group (BTG)",
     home: "https://www.businesstalentgroup.com/",
     sourceIds: ["btg"],
@@ -544,12 +562,14 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     programPages: [],
     notificationPages: [],
     // The talent portal, a single-page app titled "BTG Talent" (seen 2026-12-20).
-    openProjectPages: [page("Talent portal", "https://talent.businesstalentgroup.com/", false)],
+    openProjectPages: [page("Open matches", "https://talent.businesstalentgroup.com/projects", false)],
     signInUrl: "https://talent.businesstalentgroup.com/",
     signInCheckedAt: "2026-12-20",
   },
   {
     id: "catalant",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("My Inbox", "https://app.gocatalant.com/inbox", false), page("Messages", "https://app.gocatalant.com/messages", false)],
     label: "Catalant",
     home: "https://gocatalant.com/",
     sourceIds: ["catalant"],
@@ -558,7 +578,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profilePages: [],
     programPages: [],
     notificationPages: [],
-    openProjectPages: [page("Projects", "https://app.gocatalant.com/", false)],
+    openProjectPages: [page("Opportunities", "https://app.gocatalant.com/opportunities", false)],
     // The sign-in page offered "Continue with Google" on 2026-12-20.
     signInUrl: "https://app.gocatalant.com/c/_/auth/login/",
     signInCheckedAt: "2026-12-20",
@@ -569,6 +589,8 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     // Assumed to be getoperators.co (a fractional-executive bench, seen
     // 2026-12-20); unverified until the owner confirms the platform.
     id: "operators",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://getoperators.co/messages", false)],
     label: "Operators",
     home: "https://getoperators.co/",
     sourceIds: [],
@@ -594,6 +616,8 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "micro1",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://www.micro1.ai/messages", false)],
     label: "micro1",
     home: "https://www.micro1.ai/",
     sourceIds: [],
@@ -607,6 +631,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "contra",
+    inboxVerification: { status: "unverified" },
     label: "Contra",
     home: "https://contra.com/",
     sourceIds: ["contra"],

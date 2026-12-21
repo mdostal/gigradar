@@ -26,6 +26,7 @@ To work through the application queue in the browser, use the
    owner in each group.
 3. Call `open_shortlist` to render the Shortlist app in the thread. It
    leads on to Gig detail and Draft review, so the user can stay in it.
+   Read priority labels from the shortlist. Never infer a level from tier or pay.
 
 Report what needs the user first: open issues, items due, then new
 gigs.
