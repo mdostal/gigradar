@@ -149,6 +149,14 @@ describe("A.Team fast-apply (PANT-3246)", () => {
     expect(listGigs()).toHaveLength(4);
   });
 
+  it("reports unreadable cards in the page script and the importer", () => {
+    const partial = html.replace("<span>Designer</span>", "");
+    const run = new Function("document", `return ${tracker.extractorScript};`);
+    expect(() => run(parseHTML(partial).document)).toThrow("read 3 of 4");
+    expect(importTrackerRows("ateam", { html: partial })).toMatchObject({ outcome: "partial", rows: 3, reportedRows: 4 });
+    expect(listGigs()).toEqual([]);
+  });
+
   it("uses historical edit evidence, never closes a missing sibling and rejects count gaps", () => {
     const key = seedGig({ sourceId: "ateam", externalId: "shared", title: "Atlas", company: "Blue Finch",
       url: "https://platform.a.team/mission/shared/apply/architect/edit/live" });

@@ -121,7 +121,7 @@ function applicationId(value?: string | null): string | undefined {
   return /^\/(?:mission-applications\/fast-apply|mission\/[\w-]+\/(?:apply\/[\w-]+\/edit|application))\/([\w-]+)\/?$/.exec(url.pathname)?.[1];
 }
 
-function matchFastApply(row: TrackerRow, id: string, gigs: readonly StoredGig[], db: ReturnType<typeof getDb>): Match {
+function ateamEvidence(db: ReturnType<typeof getDb>) {
   const ids = new Map<string, Set<string>>();
   const add = (key: string, value?: string | null) => {
     const app = applicationId(value);
@@ -129,7 +129,7 @@ function matchFastApply(row: TrackerRow, id: string, gigs: readonly StoredGig[],
     if (!ids.has(key)) ids.set(key, new Set());
     ids.get(key)!.add(app);
   };
-  for (const gig of gigs) {
+  for (const gig of listGigs({}, { db })) {
     add(gig.key, gig.url);
     add(gig.key, gig.applyUrl);
   }
@@ -144,8 +144,12 @@ function matchFastApply(row: TrackerRow, id: string, gigs: readonly StoredGig[],
   for (const entry of db.prepare("SELECT gig_key, evidence FROM application_stage_history WHERE evidence LIKE '%a.team/%'").all()) {
     for (const url of String(entry.evidence).match(/https:\/\/[^\s)]+/g) ?? []) add(String(entry.gig_key), url);
   }
-  const exact = gigs.filter((g) => ids.get(g.key)?.has(id) || g.key === `ateam:application-${id}`);
-  if (exact.length === 1 && (ids.get(exact[0]!.key)?.size ?? 0) <= 1) return { gig: exact[0]! };
+  return { ids, applied, add };
+}
+
+function matchAteamApplication(row: TrackerRow, id: string, gigs: readonly StoredGig[], { ids, applied }: ReturnType<typeof ateamEvidence>): Match {
+  const exact = gigs.filter((g) => ids.get(g.key)?.has(id));
+  if (exact.length === 1 && ids.get(exact[0]!.key)?.size === 1) return { gig: exact[0]! };
   // Even one old mission-only application could be a different role.
   const candidates = exact.length ? exact : gigs.filter((g) => {
     if (ids.has(g.key) || !applied.has(g.key)) return false;
@@ -269,6 +273,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     return Object.hasOwn(tracker.labels, key) ? tracker.labels[key] : undefined;
   };
 
+  const ateam = tracker.id === "ateam" ? ateamEvidence(db) : undefined;
   for (const raw of rows) {
     const row = tracker.normalizeRow ? tracker.normalizeRow(raw, { readAt: now }) : raw;
     const listKind = row.list === undefined ? undefined : tracker.lists?.[row.list];
@@ -291,8 +296,8 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       });
       continue;
     }
-    const fastId = tracker.id === "ateam" && row.applicationUrl?.includes("/mission-applications/fast-apply/")
-      ? applicationId(row.applicationUrl) : undefined;
+    const appId = tracker.id === "ateam" ? applicationId(row.applicationUrl) : undefined;
+    const fastId = appId && row.applicationUrl?.includes("/mission-applications/fast-apply/") ? appId : undefined;
     const reason = fastId && /^(concluded|closed)$/i.test(row.stageLabel) ? row.statusReason : undefined;
     const labels = [reason && meaning(reason) ? reason : row.stageLabel, ...(row.signals ?? [])].filter((label) => label.trim());
     const unknown = labels.filter((label) => !meaning(label));
@@ -311,7 +316,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
     }
     withTransaction(db, () => {
       const gigs = listGigs({}, { db });
-      const match = fastId ? matchFastApply(row, fastId, gigs, db)
+      const match = appId && ateam ? matchAteamApplication(row, appId, gigs, ateam)
         : matchRow(tracker, row, gigs, listGigAliases({ db }), untitled);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
@@ -334,18 +339,23 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       if (match) {
         gigKey = match.gig.key;
       } else {
+        // Keep the original key for the first legacy mission edit link.
+        // Further roles need a separate key even on that older layout.
+        const separate = fastId || (appId && gigs.some((g) => g.key === `ateam:${row.jobId}`) ? appId : undefined);
         const made = ensureGig({
           sourceId: trackerGigSourceId(tracker),
-          externalId: fastId ? `application-${fastId}` : externalIdFor(tracker, row),
+          externalId: separate ? `application-${separate}` : externalIdFor(tracker, row),
           title: fastId && row.role ? `${row.title.trim()} — ${row.role}` : row.title.trim(),
           company: row.company.trim() || undefined,
           url: fastId ? row.applicationUrl! : row.jobUrl ?? row.applicationUrl ?? tracker.listUrl,
-        }, { db, now, assess: opts.assess, distinctApplication: !!fastId });
+        }, { db, now, assess: opts.assess, distinctApplication: !!appId });
         gigKey = made.key;
         gigCreated = made.inserted;
         outcomeReason = null;
       }
 
+      ateam?.add(gigKey, row.applicationUrl);
+      ateam?.applied.add(gigKey);
       const found = !hasApplication(gigKey);
       if (found || row.appliedAt !== undefined) {
         recordApplication({

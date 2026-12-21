@@ -81,9 +81,9 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
     for (const el of root.querySelectorAll("h1,h2,h3,h4,[role=heading],div,span")) {
       if (el.children.length && el.matches("div,span")) continue;
       const text = el.textContent?.trim() ?? "";
-      if (/^notifications?( history)?$/i.test(text)) {
+      if (excluded.includes(text.toLowerCase()) || /^notifications?( history)?$/i.test(text)) {
         const section = el.closest("section, [role=region]") ?? el.parentElement;
-        if (section && section !== root) section?.remove();
+        if (section && section !== root && !section.matches("body,html")) section.remove();
       }
       const count = /^(active|on[ -]hold|concluded|applied|applications)\s*(?:applications)?\s*\(?(\d+)\)?$/i.exec(text);
       if (count) {
@@ -103,16 +103,18 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
       let card = link;
       while (card.parentElement && card.parentElement !== root && !card.matches('article, li, [role=listitem], [class*="mission-card"], [class*="application-card"], [data-testid*="card"]')) {
         const parent = card.parentElement;
-        if (parent.matches("section,main,ul,ol,body") || [...links].some(([other, u]) => parent.contains(other) && u.pathname !== url.pathname)) break;
+        if (parent.matches("section,main,ul,ol,body")) break;
+        if ([...links].some(([other, target]) => parent.contains(other) && target.pathname !== url.pathname)) break;
         card = parent;
       }
+      const sectionHeading = card.closest("section")?.querySelector("h2,h3,[role=heading]")?.textContent?.trim();
       card.remove();
       cardCount++;
-      const applicationUrl = url.origin + url.pathname;
+      const applicationUrl = url.origin + url.pathname.replace(/\/$/, "");
       const mission = card.querySelector('a[href*="/mission/"]')?.getAttribute("href");
       const job = mission && URL.parse(mission, base);
       for (const action of card.querySelectorAll('button, [role=button], time, svg, [class*="actions"]')) action.remove();
-      const fields = [...card.querySelectorAll("h2,h3,h4,span,div,p,strong,small,a,dt,dd,b")]
+      const fields = [...card.querySelectorAll("*")]
         .filter((el) => !el.children.length)
         .map((el) => el.textContent?.trim() ?? "")
         .filter((s) => s && !actionText.test(s) && !/^(view|withdraw|edit|invite|apply|updated|applied on|show more)\b/i.test(s));
@@ -125,20 +127,26 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
         else if (!knownStatuses.includes(value.toLowerCase())) plain.push(value);
       }
       const stageLabel = card.querySelector('[data-role=status],.status,[role=status]')?.textContent?.trim()
-        || values.status || fields.find((s) => knownStatuses.includes(s.toLowerCase())) || "";
+        || values.status || fields.find((s) => knownStatuses.includes(s.toLowerCase()))
+        || (/^on[ -]hold\b/i.test(sectionHeading ?? "") ? "On hold" : "");
       const statusReason = card.querySelector('[data-role=reason],.reason,.status-reason')?.textContent?.trim()
         || values.reason || fields.find((s) => /^(role cancelled|role canceled|skills mismatch|not selected)$/i.test(s) && s !== stageLabel);
       let title = card.querySelector('[data-role=title],.mission-title,h2,h3,h4')?.textContent?.trim() || values.title || values.mission;
       let company = card.querySelector('[data-role=company],[data-role=client],.company,.client,.client-name')?.textContent?.trim() || values.client || values.company;
       let role = card.querySelector('[data-role=role],.role,.role-name')?.textContent?.trim() || values.role || values["your role"];
       const remaining = plain.filter((s) => ![title, company, role, stageLabel, statusReason].includes(s));
-      title ||= remaining.shift();
+      // For unlabelled cards use the Mission Control leaf order documented
+      // in sources/ateam.ts. Explicit labels and headings take precedence.
       company ||= remaining.shift();
+      title ||= remaining.shift();
       role ||= remaining.shift();
       if (!title || !company || !role || !stageLabel || actionText.test(title)) continue;
       const row: TrackerRow = { title, company, role, stageLabel, applicationUrl };
       if (statusReason) row.statusReason = statusReason;
-      if (job && job.origin === base.origin && jobPath.test(job.pathname)) row.jobUrl = job.href;
+      if (job && !job.username && !job.password && [base.origin, url.origin].includes(job.origin) && jobPath.test(job.pathname)) {
+        row.jobUrl = job.origin + job.pathname;
+      }
+      if (rows.some((r) => r.applicationUrl === applicationUrl)) continue;
       rows.push(row);
     }
   }
@@ -329,7 +337,7 @@ function snapshotTracker(
   const jobIdFromUrl = (value: string) => {
     try {
       const url = new URL(value);
-      if (url.origin !== origin) return undefined;
+      if (url.origin !== origin && !(list.id === "ateam" && url.origin === "https://platform-v2.a.team")) return undefined;
       return path.exec(url.pathname)?.[1] ?? appPath.exec(url.pathname)?.[1];
     } catch {
       return undefined;
@@ -369,6 +377,8 @@ export const ateamTracker = snapshotTracker({
     "under review": { stage: "applied" },
     shortlisted: { stage: "screen" },
     concluded: { event: "concluded" },
+    canceled: { stage: "expired" },
+    cancelled: { stage: "expired" },
     closed: { stage: "expired" },
     proposed: { stage: "proposed" },
     interview: { stage: "interview" },
@@ -388,7 +398,7 @@ export const ateamTracker = snapshotTracker({
   jobPath: "^/mission/([a-zA-Z0-9-]+)(?:/apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+)?/?$",
   applicationPath: "^/mission/([a-zA-Z0-9-]+)/(?:apply/[a-zA-Z0-9-]+/edit/[a-zA-Z0-9-]+|application(?:/[a-zA-Z0-9-]+)?)/?$",
   knownStatuses: [
-    "concluded", "closed",
+    "concluded", "closed", "canceled", "cancelled",
     "proposed",
     "shortlisted",
     "in review",
