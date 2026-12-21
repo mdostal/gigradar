@@ -29,6 +29,7 @@ it("previews an unscheduled install without exposing private settings or changin
       { platform: "workday", sourceIds: ["one", "two"] },
       { platform: "indeed", state: "tracker only", accountIds: [] },
     ] });
+  expect(result.coverage[0]?.lastCapture).toEqual({ profile: null, platform: null });
   expect(result.coverage[0]?.pages.length).toBeGreaterThan(0);
   expect(JSON.stringify(result)).not.toContain("secret");
   expect(input).toEqual(before);
@@ -51,6 +52,6 @@ it.each([false, true])("checks profile fields in the review window (populated %s
   const result = reviewSummary(raw, opts);
   expect(result).toMatchObject({ status: populated ? "complete" : "partial",
     schedule: { nextDue: "2026-12-28T09:00" }, lastReview: { slot },
-    coverage: [{ profileFields: populated ? 1 : 0 }] });
+    coverage: [{ lastCapture: { profile: new Date(+now + 1000).toISOString() }, profileFields: populated ? 1 : 0 }] });
   expect(result.coverage[0]?.pages.some((p) => p.kind === "profile")).toBe(!populated);
 });

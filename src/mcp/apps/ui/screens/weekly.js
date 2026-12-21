@@ -90,6 +90,8 @@ function renderReviewSummary(summary) {
     summary.coverage.map(function (a) {
       return h("div", {}, h("strong", {}, a.accountId), a.reviewed ? " · " + a.profileFields + " profile fields" : " · Not reviewed",
         a.complete ? " · Complete" : " · Incomplete",
+        h("p", { class: "muted" }, "Latest profile capture · ", a.lastCapture.profile || "none",
+          " · Latest platform capture · ", a.lastCapture.platform || "none"),
         a.missing.map(function (kind) { return h("p", {}, "Add a " + kind + " page address."); }),
         preview(a));
     }),

@@ -87,11 +87,17 @@ export function reviewSummary(raw: Record<string, unknown>, opts: DbOption & {
   const { history, review } = getWeeklyReview(undefined, opts);
   // Use the same import window as runWeeklyReview. Later imports must not
   // retroactively turn an empty review into a successful capture.
-  const snapshots = (opts.db ?? getDb()).prepare(`
+  const db = opts.db ?? getDb();
+  const latest = db.prepare(`
+    SELECT
+      (SELECT MAX(taken_at) FROM profile_snapshots WHERE account_id = ? AND platform = ?) AS profile,
+      (SELECT MAX(taken_at) FROM platform_watch_captures WHERE account_id = ? AND platform = ?) AS platform`);
+  const snapshots = db.prepare(`
     SELECT snapshot FROM profile_snapshots WHERE account_id = ? AND platform = ?
       AND taken_at > ? AND taken_at <= ?`);
   const coverage = accounts.map((a) => {
     const entry = review?.accounts.find((e) => e.accountId === a.id && e.platform === a.platform);
+    const lastCapture = latest.get(a.id, a.platform, a.id, a.platform) as { profile: string | null; platform: string | null };
     const rows = snapshots.all(a.id, a.platform, history[1]?.takenAt ?? "", review?.takenAt ?? "");
     const fields = new Set<string>();
     for (const row of rows) {
@@ -105,7 +111,7 @@ export function reviewSummary(raw: Record<string, unknown>, opts: DbOption & {
       !plan.some((p) => (p.kind === "profile" ? "profile" : "platform") === surface));
     const pages = plan.filter((p) => !entry || (p.kind === "profile" && !fields.size)
       || entry.needsHuman?.pages.some((q) => q.kind === p.kind && q.url === p.url));
-    return { accountId: a.id, reviewed: !!entry, profileFields: fields.size, pages, missing,
+    return { accountId: a.id, lastCapture, reviewed: !!entry, profileFields: fields.size, pages, missing,
       complete: !!entry && !entry.needsHuman && fields.size > 0 && !missing.length };
   });
   const gaps = platforms.filter((p) => p.state === "missing account" || p.missingTenants.length);
