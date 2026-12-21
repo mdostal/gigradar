@@ -118,7 +118,8 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
     if (seen.has(id)) continue;
     seen.add(id);
     const account = accounts.find(({ id }) => id === accountId);
-    const editUrl = account && editLink(account);
+    const editUrl = account?.platform === "gofractional" && field === "availability"
+      ? "https://app.gofractional.com/settings/work" : account && editLink(account);
     if (!editUrl) continue;
 
     // Candidates use configured public facts only. Neither captured text nor career passages are prompt inputs.

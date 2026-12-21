@@ -98,7 +98,23 @@ const readAttachedPage: CaptureHtml = (target, { account, cdpUrl }) => withBrows
     return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
       && await page.locator('input[type="password"]').count() === 0;
   },
-}, (page) => page.content());
+}, async (page) => {
+  if (account.platform !== "gofractional" || !target.url.includes("/settings/")) return page.content();
+  // page.content() alone can return initial attributes after hydration. Copy
+  // live values into a detached clone, never interacting with the live controls.
+  return page.evaluate(() => {
+    const copy = document.documentElement.cloneNode(true) as HTMLElement;
+    const inputs = document.querySelectorAll("input");
+    copy.querySelectorAll("input").forEach((el, index) => {
+      const source = inputs[index]!;
+      el.removeAttribute("value");
+      if (source.name === "hoursPerWeekAvailable" || source.id === "hoursPerWeekAvailable") el.setAttribute("value", source.value);
+      if (source.type === "checkbox") el.toggleAttribute("checked", source.checked);
+    });
+    copy.querySelectorAll("script, style").forEach((el) => el.remove());
+    return copy.outerHTML;
+  });
+});
 
 function manualPage(accountId: string, page: CapturePage): ManualPage {
   const { kind, url } = page;
@@ -255,6 +271,14 @@ export async function runWeeklyReview(input: {
     const { accountId, platform } = entry;
     entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
+    for (const finding of entry.findings) {
+      const source = finding.observed.source;
+      if (!finding.guidance || !finding.editUrl || !("accountId" in source) || source.accountId !== accountId) continue;
+      entry.suggestions.push(suggestion({
+        accountId, title: `Review stale ${source.view} ${finding.field}`, url: finding.editUrl, rank: 10,
+        proposedText: finding.guidance, prep: "Compare both views before making any change.",
+      }, [profiles.get(accountId)?.get(source.view)?.id, profiles.get(accountId)?.get("editor")?.id]));
+    }
     const ranked = new Map<string, typeof audit.suggestions[number]>();
     for (const item of audit.suggestions.filter((item) => item.accountId === accountId)) {
       ranked.set(`${item.view}:${item.field}`, item);
