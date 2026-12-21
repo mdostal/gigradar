@@ -74,6 +74,7 @@ export const axialTracker: StatusTracker = {
   parse: extractor.parse,
   extractorScript: extractor.script,
   validateCapture(rows) {
+    if (!rows.length) return;
     const total = rows[0]?.pageCount ?? 1;
     const seen = new Set(rows.map(row => row.pageNumber ?? 1));
     if (seen.size !== total || rows.some(row => (row.pageCount ?? 1) !== total || (row.pageNumber ?? 1) > total)) {
@@ -97,7 +98,7 @@ export const axialTracker: StatusTracker = {
         if (page.url().split(/[?#]/)[0] !== profile) throw new Error("Left Axial Search profile.");
         const batch = extractor.parse(await page.content());
         if (!batch.length && n === 1) return [];
-        if (batch[0]?.pageNumber !== n || (rows.length && batch[0].pageCount !== rows[0].pageCount)) break;
+        if (batch[0]?.pageNumber !== n || (rows.length && batch[0].pageCount !== rows[0]?.pageCount)) break;
         rows.push(...batch);
         if (n === batch[0].pageCount) return rows;
         const next = page.locator('[role=tabpanel]:not([hidden]), [aria-label*="agination"], [data-applications]').getByRole("button", { name: /^Next(?: page)?$/i }).or(page.getByRole("link", { name: /^Next(?: page)?$/i }));
