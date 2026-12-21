@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import {
   getWarmLead, listPeople, recordApplication, recordNetworkConnection, recordScan, setRelationshipContext,
-  setApplicationStage, upsertPerson,
+  setApplicationStage, updateWarmLeadPlan, upsertPerson,
 } from "../../store/index.js";
 import { approveWarmOutreach, chooseApproaches, detectWarmLeads, planWarmOutreach } from "../warm-leads.js";
 
@@ -63,6 +63,20 @@ describe("planWarmOutreach", () => {
     const plan = await planWarmOutreach(lead.id, { ...opts, ...NO_MEMORY });
     expect(plan.ready).toBe(true);
     expect(plan.options.map((o) => o.approach)).toEqual(["referral-ask", "soft-reconnect"]);
+    for (const [approach, outcome] of [
+      ["referral-ask", "referring me to the hiring team"],
+      ["soft-reconnect", "hear what you're working on"],
+      ["recruiter-ping", "identify the team's first priority"],
+      ["second-degree-connect", "stay in touch about opportunities"],
+    ] as const) {
+      updateWarmLeadPlan(lead.id, { approach }, opts);
+      const [option] = (await planWarmOutreach(lead.id, { ...opts, ...NO_MEMORY })).options;
+      expect(option!.approach).toBe(approach);
+      expect(option!.draft.match(/\?/g)).toHaveLength(1);
+      expect(option!.draft.endsWith("?")).toBe(true);
+      expect(option!.draft).toContain(outcome);
+    }
+    updateWarmLeadPlan(lead.id, { approach: null }, opts);
     const [referral] = plan.options;
     expect(referral!.draft).toContain("Hi Ada");
     expect(referral!.draft).toContain("the Fractional CTO role at Northwind");
