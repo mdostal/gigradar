@@ -16,6 +16,7 @@
  *   header and are never logged or included in errors.
  */
 
+import { publicSearchArgs } from "./search-filters.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -161,6 +162,10 @@ export class BoardMcpClient {
     const classified = classifyBoardTool({ name: toolName }, readOnlyTools);
     if (classified.access !== "read" || (this.platform.mcp?.mode === "public" && toolName !== "search_jobs")) {
       throw new BoardReadOnlyViolationError(this.platform.id, toolName);
+    }
+    if (this.platform.mcp?.mode === "public") {
+      const schema = this.platform.id === "dice" ? publicSearchArgs.dice : publicSearchArgs.himalayas;
+      args = schema.parse(args);
     }
     return this.invokeTool(toolName, args);
   }
