@@ -1,3 +1,4 @@
+import { activeEmployerLimits } from "../store/employer-limits.js";
 import { companyOccupancy, employerKind } from "../store/company-occupancy.js";
 import type { CompanyApplyCap, Config } from "../types.js";
 import { getDb } from "../store/db.js";
@@ -5,7 +6,7 @@ import type { DbOption } from "../store/gigs.js";
 import { activeCompanyHolds, countCompanyRollingApplications, DAY_MS } from "../store/company-policies.js";
 import { canonicalCompanyKey } from "./dedupe.js";
 
-type Cap = CompanyApplyCap & { source: "default" | "preset" | "config" | "manual" | "research" | "email-detected" };
+type Cap = CompanyApplyCap & { source: "employer" | "default" | "preset" | "config" | "manual" | "research" | "email-detected" };
 type ConfigSource = Pick<Config, "apply">;
 const reported = "Suggested budget from #433. Confirm the current limit with the employer.";
 export const DEFAULT_COMPANY_APPLY_CAPS: Record<string, Cap> = {
@@ -40,22 +41,31 @@ export function evaluateCompanyCap(company: string | null | undefined, config: C
   const exemption = !companyKey ? "not capped: employer unknown"
     : employerKind(db, companyKey) === "agency" ? "not capped: agency posting, client unknown" : null;
   const fallback = config.apply?.defaultCompanyCap;
-  const cap: Cap | null = exemption ? null : listCompanyCaps(config, opts).get(companyKey)
+  const policy: Cap | null = exemption ? null : listCompanyCaps(config, opts).get(companyKey)
     ?? (fallback ? { ...fallback, source: "default", note: "your default" } : null);
   const activeHold = companyKey ? activeCompanyHolds({ ...opts, now }, companyKey)[0] ?? null : null;
-  const count = cap ? countCompanyRollingApplications(companyKey, cap.windowDays, now, {
-    ...opts, occupancy: opts.occupancy ?? companyOccupancy(db, companyKey, now, config.apply?.stuckSlotHoldHours),
-  }) : null;
-  const used = count?.used ?? 0;
-  const remaining = cap ? Math.max(0, cap.maxApplications - used) : null;
-  let nextAvailableAt = activeHold?.holdUntil ?? null;
-  if (cap && count && remaining === 0) {
-    // Over budget after an import or policy change? Several submissions may need to expire.
-    const release = count.timestamps[used - cap.maxApplications];
-    // Reservations have no guaranteed expiry. Recheck shortly without granting a slot.
-    const retry = release && !count.inFlight ? Date.parse(release) + cap.windowDays * DAY_MS : Date.parse(now) + 60_000;
-    nextAvailableAt = new Date(Math.max(retry, nextAvailableAt ? Date.parse(nextAvailableAt) : 0)).toISOString();
+  const caps: Cap[] = policy ? [policy] : [];
+  if (!exemption) {
+    for (const notice of activeEmployerLimits(db, companyKey)) caps.push({ ...notice, source: "employer" });
   }
+  const occupancy = caps.length ? opts.occupancy ?? companyOccupancy(db, companyKey, now, config.apply?.stuckSlotHoldHours) : undefined;
+  // A lower daily allowance need not be the tighter constraint over a longer window.
+  // Rank by slots left, then by the last blocking window to reopen.
+  const scoped = caps.map(cap => {
+    const count = countCompanyRollingApplications(companyKey, cap.windowDays, now, { ...opts, occupancy });
+    const remaining = Math.max(0, cap.maxApplications - count.used);
+    // Imports can put us over budget. Even if every reservation drops, enough
+    // dated submissions must expire before another application can go out.
+    const sent = count.timestamps[count.timestamps.length - cap.maxApplications];
+    const retry = remaining ? 0 : sent ? Date.parse(sent) + cap.windowDays * DAY_MS : Date.parse(now) + 60_000;
+    return { cap, count, remaining, retry };
+  }).sort((a, b) => a.remaining - b.remaining || b.retry - a.retry)[0];
+  const cap = scoped?.cap ?? null;
+  const count = scoped?.count;
+  const used = count?.used ?? 0;
+  const remaining = scoped?.remaining ?? null;
+  const retry = Math.max(scoped?.retry ?? 0, activeHold ? Date.parse(activeHold.holdUntil) : 0);
+  const nextAvailableAt = retry ? new Date(retry).toISOString() : null;
   const sent = cap && count ? count.timestamps[count.timestamps.length - cap.maxApplications] : undefined;
   const capReason = sent && cap
     ? `held: this employer's cap is used by an application sent ${sent.slice(0, 10)}; frees ${new Date(Date.parse(sent) + cap.windowDays * DAY_MS).toISOString().slice(0, 10)}`

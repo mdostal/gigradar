@@ -940,6 +940,19 @@ CREATE INDEX IF NOT EXISTS idx_apply_queue_gig_key ON apply_queue(gig_key);
 -- never be applying to the same gig at once.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_apply_queue_one_running_per_gig ON apply_queue(gig_key) WHERE state = 'running';
 
+CREATE TABLE IF NOT EXISTS employer_limit_observations (
+  id INTEGER PRIMARY KEY,
+  company_key TEXT NOT NULL,
+  max_applications INTEGER NOT NULL CHECK(max_applications BETWEEN 1 AND 1000),
+  window_days INTEGER NOT NULL CHECK(window_days BETWEEN 1 AND 3650),
+  notice_text TEXT NOT NULL,
+  recorded_at TEXT NOT NULL,
+  cleared_at TEXT,
+  clear_reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS employer_limit_active
+  ON employer_limit_observations(company_key, window_days) WHERE cleared_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS company_apply_policies (
   company_key TEXT PRIMARY KEY, company_name TEXT NOT NULL,
   max_applications INTEGER NOT NULL CHECK(max_applications > 0),
