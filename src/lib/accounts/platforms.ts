@@ -204,10 +204,16 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profilePages: [
       page("Edit profile", "https://app.gofractional.com/profile", true, "2026-12-14"),
       page("Experience", "https://app.gofractional.com/profile/experience", false, "2026-12-14"),
-      page("Preferences", "https://app.gofractional.com/profile/preferences", false, "2026-12-14"),
+      // Signed-in observations reported in #640 on 2026-12-21. Keep unconfirmed pending a live recheck.
+      page("Work settings", "https://app.gofractional.com/settings/work", false, "2026-12-21"),
+      page("Pro card", "https://app.gofractional.com/pro", false, "2026-12-21"),
     ],
-    programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
-    notificationPages: [],
+    programPages: [
+      page("Work (applications and engagements)", "https://app.gofractional.com/work", true),
+      page("Community", "https://app.gofractional.com/community", false),
+      page("Partnerships", "https://app.gofractional.com/partnerships", false),
+    ],
+    notificationPages: [page("Notification settings", "https://app.gofractional.com/settings/notifications", false)],
     changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
     signInUrl: "https://www.gofractional.com/login",
     // PANT-3192. The sign-in page sits behind a bot wall (HTTP 403 on
