@@ -58,8 +58,21 @@ function readWatchPage(doc: Document, kind: WatchPageKind, url: string): WatchIt
 
   if (kind === "navigation") return rows;
   const main = doc.querySelector('main, [role="main"]') ?? doc.body;
+  const goSettings = /^https:\/\/app\.gofractional\.com\/(community|partnerships|settings\/notifications)\/?$/.test(url);
+  if (goSettings) {
+    for (const control of main.querySelectorAll('input[type="checkbox"], [role="switch"]')) {
+      const label = [...main.querySelectorAll("label[for]")].find((el) => control.id && el.getAttribute("for") === control.id);
+      const title = control.getAttribute("aria-label") || read.text(label ?? control.closest("label"), 300)
+        || control.getAttribute("name");
+      const state = control.getAttribute("aria-checked") ?? (control.matches("input")
+        ? String((control as HTMLInputElement).checked ?? control.hasAttribute("checked")) : undefined);
+      if (title && state) rows.push({ kind: kind === "notifications" ? "notification" : "program", title, state });
+    }
+  }
   const explicit = main.querySelectorAll("[data-watch-item]");
-  const cards = main.querySelectorAll('article, [role="article"], ul > li, ol > li, [role="listitem"]');
+  const cards = main.querySelectorAll(goSettings
+    ? 'article, section, [role="article"], li, [role="listitem"], [data-testid*="card"]'
+    : 'article, [role="article"], ul > li, ol > li, [role="listitem"]');
   const elements = explicit.length ? [...explicit] : [...cards].filter((card) =>
     !card.closest('nav, [role="navigation"]') && ![...cards].some((other) => other !== card && other.contains(card)));
   for (const element of elements.length ? elements : kind === "program" ? [main] : []) {
@@ -72,14 +85,15 @@ function readWatchPage(doc: Document, kind: WatchPageKind, url: string): WatchIt
     rows.push({
       kind: kind === "program" ? "program" : kind === "notifications" ? "notification" : "announcement",
       title,
-      url: read.address(link?.getAttribute("href")),
+      url: goSettings ? undefined : read.address(link?.getAttribute("href")),
       dates: read.text(element.querySelector("[data-watch-dates]"), 2000)
-        ?? read.details(element, /date|deadline|opens|closes|schedule/i, 2000) ?? (times || undefined),
+        ?? read.details(element, /date|deadline|opens|closes|schedule|upcoming/i, 2000) ?? (times || undefined),
       terms: read.text(element.querySelector("[data-watch-terms]"), 4000)
         ?? read.details(element, /terms|eligibility|price|cost|benefits/i, 4000)
-        ?? read.text(element.querySelector("p"), 4000),
-      state: kind === "program" ? read.text(element.querySelector("[data-watch-state]"), 2000)
-        ?? read.details(element, /status|membership|waitlist|intro|points|badges/i, 2000) : undefined,
+        ?? read.text(goSettings ? element : element.querySelector("p"), 4000),
+      state: kind === "program" || goSettings ? read.text(element.querySelector("[data-watch-state]"), 2000)
+        ?? read.details(element, /status|membership|waitlist|intro|points|badges|access/i, 2000)
+        ?? (goSettings ? read.text(element.querySelector('[role="status"], [data-state]') ?? element, 2000) : undefined) : undefined,
     });
   }
   return rows;

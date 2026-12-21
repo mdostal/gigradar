@@ -14,6 +14,8 @@ export interface ProfileFinding {
   field: Field;
   observed: Reference;
   expected?: Reference;
+  editUrl?: string;
+  guidance?: string;
 }
 
 export type AuditConfig = Partial<Pick<Config, "profile" | "applicationTerms" | "groups" | "sources">>;
@@ -188,10 +190,20 @@ export function compareProfiles(snapshots: readonly ProfileSnapshot[]): ProfileF
   return snapshots.flatMap((left, index) => snapshots.slice(index + 1).flatMap((right) => {
     const kind = left.platform !== right.platform ? "cross-platform" : left.accountId === right.accountId ? "cross-view" : undefined;
     if (!kind) return [];
-    return comparableFields.flatMap((field) => {
+    return comparableFields.flatMap<ProfileFinding>((field) => {
       const before = left.fields[field];
       const after = right.fields[field];
       if (before == null || after == null || comparable(field, before) === comparable(field, after)) return [];
+      if (kind === "cross-view" && left.platform === "gofractional" &&
+          (field === "headline" || field === "summary") && (left.view === "editor" || right.view === "editor")) {
+        const [editor, card] = left.view === "editor" ? [left, right] : [right, left];
+        return [{
+          kind: "stale" as const, field, observed: snapshotRef(card, card.fields[field]!),
+          expected: snapshotRef(editor, editor.fields[field]!),
+          editUrl: "https://app.gofractional.com/profile",
+          guidance: "Check the profile editor against this card. No separate card edit is known.",
+        }];
+      }
       return [{ kind, field, observed: snapshotRef(left, before), expected: snapshotRef(right, after) }];
     });
   }));

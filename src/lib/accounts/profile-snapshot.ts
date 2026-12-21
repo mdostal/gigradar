@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const ProfileViewSchema = z.enum(["public", "preview", "client"]);
+export const ProfileViewSchema = z.enum(["public", "preview", "client", "editor", "pro"]);
 export type ProfileView = z.infer<typeof ProfileViewSchema>;
 
 const text = z.string().trim().min(1).max(20000);
@@ -54,7 +54,7 @@ export const ProfileFieldsSchema = z.strictObject({
 
 export const ProfileCaptureSchema = z.strictObject({
   url: ProfileUrlSchema.optional(),
-  views: z.array(ProfileFieldsSchema.extend({ view: ProfileViewSchema.optional() })).min(1).max(3),
+  views: z.array(ProfileFieldsSchema.extend({ view: ProfileViewSchema.optional() })).min(1).max(5),
 });
 
 export type ProfileFields = z.infer<typeof ProfileFieldsSchema>;

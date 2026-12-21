@@ -52,7 +52,8 @@ function work(document: Document) {
 }
 
 function jobs(document: Document, url: string) {
-  const rows = readProfile(document, url, { employmentItem: "main article, [data-experience]" }).views[0]?.employment;
+  const view = readProfile(document, url, { employmentItem: "main article, [data-experience]" }).views[0];
+  const rows = view && "employment" in view ? view.employment : undefined;
   return rows?.filter(row => !/[$€£]|\d{4,}|salary|compensation/i.test([row.title, row.employer].join(" ")));
 }
 
