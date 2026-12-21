@@ -14,6 +14,8 @@ export interface TrackerRow {
   stageLabel: string;
   /** The board's "updated" text, verbatim ("2 months ago"). */
   updatedText?: string;
+  role?: string;
+  statusReason?: string;
   /** The row's own page on the board (absolute). */
   applicationUrl?: string;
   /** The job listing's page, when the row links to it (absolute). */

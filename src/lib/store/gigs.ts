@@ -275,7 +275,7 @@ interface UpsertOneResult {
  * clobbered by the freshly-recomputed rule/AI result, exactly like
  * `status`/`first_seen` would be without their own preservation logic.
  */
-function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
+function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication = false): UpsertOneResult {
   const key = gigKey(gig.sourceId, gig.externalId);
   const existing = db.prepare("SELECT key, priority_level, priority_reasons, unavailable_since, comp_anomaly, matched_rank_buckets FROM gigs WHERE key = ?").get(key) as
     | Pick<GigRow, "key" | "priority_level" | "priority_reasons" | "unavailable_since" | "comp_anomaly" | "matched_rank_buckets">
@@ -286,9 +286,9 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string): UpsertOneResult {
     gig = { ...gig, rate: previous.correctedRate ?? previous.originalRate, compAnomaly: previous };
   }
   if (!existing) {
-    const canonical = linkDuplicateGig(db, key, gig);
+    const canonical = distinctApplication ? resolveGigKey(key, { db }) : linkDuplicateGig(db, key, gig);
     // A mirror scan does not overwrite the primary source's metadata or delisting state.
-    if (canonical) {
+    if (canonical && canonical !== key) {
       // ...but a board's own match score is the board's to give: keep it on
       // the canonical gig, labelled with the board (PANT-1961).
       if (gig.boardMatchScore !== undefined) {
@@ -612,13 +612,13 @@ export function assessedGig(gig: Gig, a: GigAssessment): Gig {
  * delisting detection and records no scan: the gig is only there so an
  * application can refer to it.
  */
-export function ensureGig(gig: Gig, opts: DbOption & AssessOption & { now?: string } = {}): { key: string; inserted: boolean } {
+export function ensureGig(gig: Gig, opts: DbOption & AssessOption & { now?: string; distinctApplication?: boolean } = {}): { key: string; inserted: boolean } {
   const db = opts.db ?? getDb();
   const key = gigKey(gig.sourceId, gig.externalId);
   return withTransaction(db, () => {
     if (db.prepare("SELECT 1 FROM gigs WHERE key = ?").get(key)) return { key, inserted: false };
     const toStore = opts.assess ? assessedGig(gig, opts.assess(gig)) : gig;
-    const stored = upsertOne(db, toStore, opts.now ?? new Date().toISOString());
+    const stored = upsertOne(db, toStore, opts.now ?? new Date().toISOString(), opts.distinctApplication);
     return { key: stored.key, inserted: stored.inserted };
   });
 }
