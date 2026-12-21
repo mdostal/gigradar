@@ -376,9 +376,9 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     label: "Axial Search",
     home: "https://axialsearch.com/jobs",
     sourceIds: ["axialsearch"],
-    trackerIds: [],
-    profilePages: [],
-    programPages: [],
+    trackerIds: ["axialsearch"],
+    profilePages: [page("Candidate portal", "https://axialsearch.com/profile", false), page("Settings", "https://axialsearch.com/profile/settings", false)],
+    programPages: [page("Applications", "https://axialsearch.com/profile", false)],
     notificationPages: [],
   },
   {

@@ -1,3 +1,4 @@
+import { axialTracker } from "./axialsearch.js";
 import communityRecipes from "./community.json";
 import { trackerFromRecipe, trackerRecipe } from "./recipe.js";
 import { localTrackerRecipes } from "./local-recipes.js";
@@ -24,6 +25,7 @@ const fractionalJobsTracker: StatusTracker = {
 
 export const BUILTIN_TRACKERS: readonly StatusTracker[] = [
   ateamTracker,
+  axialTracker,
   braintrustTracker,
   builtinTracker,
   diceTracker,

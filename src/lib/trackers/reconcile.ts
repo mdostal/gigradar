@@ -263,7 +263,12 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
       continue;
     }
     withTransaction(db, () => {
-      const match = matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), untitled);
+      if (tracker.identityOnly && !hasIdentity) {
+        result.unmatched.push({ ...row, reason: "ambiguous" });
+        reportUnknown(null);
+        return;
+      }
+      const match = matchRow(tracker, row, listGigs({}, { db }), listGigAliases({ db }), untitled || tracker.identityOnly);
       if (untitled && !match) {
         result.unmatched.push({ ...row, reason: "no-title" });
         recordTrackerDeadlines(undefined, row, rowEvidence, { db, now });
@@ -368,6 +373,7 @@ export function reconcileTrackerRows(tracker: StatusTracker, rows: readonly Trac
  * dates the snapshot and every stage change learned from it.
  */
 export function applyTrackerRows(tracker: StatusTracker, rows: readonly TrackerRow[], via: TrackerSnapshotVia, opts: ReconcileOptions = {}): TrackerSyncResult {
+  tracker.validateCapture?.(rows);
   const db = opts.db ?? getDb();
   const readAt = new Date(opts.now ?? Date.now()).toISOString();
   const normalized = tracker.normalizeRow ? rows.map((row) => tracker.normalizeRow!(row, { readAt })) : [...rows];
