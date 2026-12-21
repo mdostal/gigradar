@@ -23,7 +23,7 @@ var T3_TAB_REFUSED = "This link can't be sent to the agent: one of its ids isn't
 var T3_TAB_REASONS = ["captcha", "sign-in", "verification", "assessment", "form-tool-failure", "page-error", "other", "needs-answer", "timeout", "needs-human", "relay-stopped"];
 
 // Weekly review link surfaces, the middle part of a review-page ref.
-var T3_TAB_REVIEW_SURFACES = ["page", "change", "observed", "expected", "suggestion", "idea"];
+var T3_TAB_REVIEW_SURFACES = ["page", "control", "change", "observed", "expected", "suggestion", "idea"];
 
 var T3_TAB_PATTERNS = {
   // `${sourceId}:${externalId}`. No second ":", so a URL-shaped external id (a mail digest's link) is refused.

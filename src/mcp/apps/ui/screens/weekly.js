@@ -47,6 +47,9 @@ function renderWeeklyReview() {
         var ref = function (surface, index) { return account.accountId + ":" + surface + ":" + index; };
         return h("article", { class: "card" },
           h("h2", {}, account.label, " · ", account.platform),
+          (account.controls || []).map(function (control, i) {
+            return h("p", {}, reviewLink(control.url, control.label + " · " + control.value, week, ref("control", i)));
+          }),
           account.needsHuman ? h("details", { open: true },
             h("summary", {}, "Needs human capture"),
             account.needsHuman.missing.map(function (surface) { return h("p", {}, "Configure the " + surface + " page address."); }),

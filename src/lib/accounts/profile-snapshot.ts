@@ -17,7 +17,28 @@ const EmploymentSchema = z.strictObject({
   end: z.iso.date().or(z.string().regex(/^\d{4}(?:-(?:0[1-9]|1[0-2]))?$/)).nullable().optional(),
 });
 
+const WorkSchema = z.strictObject({
+  employment: z.array(EmploymentSchema).max(500).optional(),
+  jobTypes: list,
+  availability: text.optional(),
+});
+
+export const HimalayasSchema = z.strictObject({
+  overview: z.strictObject({ talentUrl: ProfileUrlSchema.optional() }),
+  experience: WorkSchema.optional(),
+  preferences: WorkSchema.optional(),
+  privacy: z.enum(["public", "private", "unlisted"]).optional(),
+  controls: z.array(z.strictObject({
+    label: z.enum(["visibility", "verification", "plan", "connected agents"]),
+    value: text,
+    url: ProfileUrlSchema,
+  })),
+  talent: WorkSchema.extend({ compensationVisible: z.boolean() }).optional(),
+});
+
 export const ProfileFieldsSchema = z.strictObject({
+  himalayas: HimalayasSchema.optional(),
+  jobTypes: list,
   headline: text.optional(),
   location: text.optional(),
   summary: text.optional(),
@@ -85,6 +106,8 @@ function mergeEmployment(
 /** Merges profile fields read from separate tabs/detail pages into one snapshot. */
 export function mergeProfileFields(base: ProfileFields, incoming: ProfileFields): ProfileFields {
   const merged: ProfileFields = {
+    himalayas: incoming.himalayas ?? base.himalayas,
+    jobTypes: mergeUniqueStrings(base.jobTypes, incoming.jobTypes),
     headline: incoming.headline ?? base.headline,
     location: incoming.location ?? base.location,
     summary: incoming.summary ?? base.summary,

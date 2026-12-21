@@ -14,12 +14,13 @@ import { importProfileSnapshot, ProfileLayoutChangedError } from "./import-profi
 import { importPlatformCapture, platformWatchPlan } from "./platform-watch.js";
 import { WatchPageUrl, watchPageExtractor, type WatchPageKind } from "./platform-watch-page.js";
 import { getPlatform } from "./platforms.js";
+import { readHimalayas, privacy } from "./himalayas.js";
 import { auditProfiles } from "./profile-audit.js";
 import { diffProfileFields } from "./profile-snapshot.js";
 import type { ProfileFinding } from "./profile-audit-rules.js";
 
 type CapturePage = { kind: "profile" | WatchPageKind; url: string; label: string };
-type ManualPage = CapturePage & { tool: string; arguments: Record<string, string> };
+type ManualPage = CapturePage & { tool: string; arguments: Record<string, string | { url: string; html: string }[]> };
 type CaptureContext = { account: AccountConfig; cdpUrl: string };
 type CaptureHtml = (page: CapturePage, context: CaptureContext) => Promise<string>;
 
@@ -34,6 +35,7 @@ export interface WeeklyReview {
     ladders?: { homeZip?: "match" | "mismatch" | "unconfirmed"; resumes?: { name: string; uploaded: string }[] };
     changes: { description: string; url: string }[];
     findings: ProfileFinding[];
+    controls?: ReturnType<typeof readHimalayas>["controls"];
     suggestions: ReviewAction[];
     needsHuman?: { pages: ManualPage[]; missing: string[] };
   }[];
@@ -59,7 +61,7 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
 export function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
-  if (account.platform !== "ladders" && account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
+  if (account.profileUrl && account.platform !== "himalayas" && account.platform !== "ladders") profileCandidates.push({ url: account.profileUrl, label: "Profile" });
   for (const p of platform?.profilePages ?? []) {
     const resolved = resolvePageUrl(p.url, account);
     if (resolved) profileCandidates.push({ url: resolved, label: p.label });
@@ -96,6 +98,8 @@ function sessionOptions(target: CapturePage, { account, cdpUrl }: CaptureContext
     allowedOrigins: [new URL(target.url).hostname],
     isAuthenticated: async (page) => {
       const current = new URL(page.url());
+      if (account.platform === "himalayas" && target.kind === "profile" &&
+          current.origin + current.pathname.replace(/\/$/, "") !== target.url) return false;
       if (account.platform === "ladders" && current.origin + current.pathname !== target.url) return false;
       const login = getPlatform(account.platform)?.signInUrl;
       const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
@@ -220,6 +224,15 @@ export async function runWeeklyReview(input: {
             await importProfileSnapshot({ accountId: account.id, takenAt, fetchWebsite: true }, opts);
           } else {
             capturedProfilePages.push({ page, html });
+            if (account.platform === "himalayas" && page.url === privacy) {
+              const data = readHimalayas(capturedProfilePages.map(item => ({ url: item.page.url, html: item.html })));
+              const url = data.overview.talentUrl;
+              if (data.privacy === "public" || data.privacy === "unlisted") {
+                if (url) plan.push({ kind: "profile", label: "Talent page", url });
+                else review.improvementIdeas.push({ accountId: account.id, url: capturedProfilePages[0]?.page.url,
+                  description: "Check the signed-in overview for a unique talent page link." });
+              }
+            }
           }
         } else {
           if (!html || (kind === "navigation" && !watchPageExtractor(kind, page.url).parse(html).length)) {
@@ -264,6 +277,13 @@ export async function runWeeklyReview(input: {
             ? error.message
             : `Check the Profile capture and extractor against a signed-in page.`,
         });
+      }
+    }
+    if (account.platform === "himalayas" && manual.some(page => page.kind === "profile")) {
+      // A single-tab retry would lose the overview binding and the other controls.
+      const pages = plan.filter(page => page.kind === "profile").map(({ url }) => ({ url, html: "<saved page HTML>" }));
+      for (const item of manual) {
+        if (item.kind === "profile") item.arguments = { accountId: account.id, pages };
       }
     }
     if (account.platform === "gofractional") {
@@ -322,7 +342,11 @@ export async function runWeeklyReview(input: {
   const networking = weeklyNetworkingSuggestions(now, opts);
   for (const entry of review.accounts) {
     const { accountId, platform } = entry;
-    entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
+    const current = profiles.get(accountId)?.get("preview")?.snapshot;
+    const himalayas = current?.fields.himalayas;
+    const stale = platform === "himalayas" && current && current.takenAt <= since;
+    if (!stale && himalayas) entry.controls = himalayas.controls;
+    entry.findings = stale ? [] : audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
     for (const finding of entry.findings) {
       const source = finding.observed.source;
@@ -333,15 +357,17 @@ export async function runWeeklyReview(input: {
       }, [profiles.get(accountId)?.get(source.view)?.id, profiles.get(accountId)?.get("editor")?.id]));
     }
     const ranked = new Map<string, typeof audit.suggestions[number]>();
-    for (const item of audit.suggestions.filter((item) => item.accountId === accountId)) {
+    for (const item of audit.suggestions.filter((item) => !stale && item.accountId === accountId)) {
       ranked.set(`${item.view}:${item.field}`, item);
     }
     for (const item of ranked.values()) {
       const observed = profiles.get(accountId)?.get(item.view);
       entry.suggestions.push(suggestion({
-        accountId, title: `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
-        proposedText: item.proposedText, prep: "Check the profile finding and confirm this wording before editing.",
-      }, observed?.id));
+        accountId, title: himalayas ? item.proposedText : `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
+        proposedText: item.proposedText, prep: himalayas ? "Review privately before making any changes." : "Check the profile finding and confirm this wording before editing.",
+      }, himalayas ? [himalayas.overview.talentUrl, entry.findings
+        .filter(finding => finding.field === item.field)
+        .map(finding => [finding.observed.value, finding.expected?.value])] : observed?.id));
     }
     const primaryForPlatform = review.accounts.find((account) => account.platform === platform)?.accountId === accountId;
     for (const item of networking.filter((item) => primaryForPlatform && item.platform === platform)) {

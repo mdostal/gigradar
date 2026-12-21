@@ -467,7 +467,12 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     home: "https://himalayas.app/",
     sourceIds: ["himalayas"],
     trackerIds: [],
-    profilePages: [],
+    profilePages: [
+      { label: "Overview", url: "https://himalayas.app/profile/overview", confirmed: false },
+      { label: "Experience", url: "https://himalayas.app/profile/experience", confirmed: false },
+      { label: "Preferences", url: "https://himalayas.app/profile/preferences", confirmed: false },
+      { label: "Privacy", url: "https://himalayas.app/settings/privacy", confirmed: false },
+    ],
     programPages: [],
     notificationPages: [],
   },

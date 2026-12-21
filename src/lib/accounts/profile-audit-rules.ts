@@ -2,7 +2,7 @@ import { profileNameKey, type ProfileTree, type ProfileNode } from "../profile-i
 import type { Config } from "../types.js";
 import type { ProfileFields, ProfileSnapshot } from "./profile-snapshot.js";
 
-type Field = "headline" | "location" | "summary" | "availability" | "rate" | "titles" | "employment";
+type Field = "jobTypes" | "headline" | "location" | "summary" | "availability" | "rate" | "titles" | "employment";
 type Value = string | number | null | readonly unknown[] | object;
 type SnapshotSource = Omit<ProfileSnapshot, "fields">;
 export type Reference = {
@@ -10,7 +10,7 @@ export type Reference = {
   source: SnapshotSource | { config: string } | { citations: string[] } | { checkedAt: string };
 };
 export interface ProfileFinding {
-  kind: "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
+  kind: "exposure" | "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
   field: Field;
   observed: Reference;
   expected?: Reference;
@@ -172,7 +172,7 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   return findings;
 }
 
-const comparableFields: Field[] = ["headline", "location", "summary", "availability", "rate", "titles", "employment"];
+const comparableFields: Field[] = ["jobTypes", "headline", "location", "summary", "availability", "rate", "titles", "employment"];
 
 function comparable(field: Field, value: ProfileFields[Field]): string {
   if (typeof value === "string") {
