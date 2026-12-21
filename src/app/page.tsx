@@ -1,3 +1,4 @@
+import { IncidentChart } from "./incident-chart";
 import Link from "next/link";
 import { Suspense } from "react";
 import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
@@ -281,6 +282,7 @@ export default async function FallbackPage() {
           </HashDetails>
         </section>
       </section>
+      <IncidentChart />
     </main>
   );
 }
