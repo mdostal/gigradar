@@ -23,8 +23,12 @@ function reserve(id: string) {
   const now = Date.now();
   const retryAt = nextRead.get(id) ?? 0;
   if (retryAt > now) throw new InboxRateLimit(retryAt);
+  nextRead.set(id, inboxRetryAt(id, now));
+}
+
+export function inboxRetryAt(id: string, now: number) {
   const minutes = id === "linkedin" ? 360 : 15;
-  nextRead.set(id, now + Math.round(minutes * 60_000 * (1 + Math.random() * 0.2)));
+  return now + Math.round(minutes * 60_000 * (1 + Math.random() * 0.2));
 }
 
 function allowed(url: URL, hosts: string[]) {
