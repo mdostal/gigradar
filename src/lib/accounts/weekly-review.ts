@@ -13,6 +13,7 @@ import { importProfileSnapshot, ProfileLayoutChangedError } from "./import-profi
 import { importPlatformCapture, platformWatchPlan } from "./platform-watch.js";
 import { WatchPageUrl, watchPageExtractor, type WatchPageKind } from "./platform-watch-page.js";
 import { getPlatform } from "./platforms.js";
+import { readHimalayas, privacy } from "./himalayas.js";
 import { auditProfiles } from "./profile-audit.js";
 import { diffProfileFields } from "./profile-snapshot.js";
 import type { ProfileFinding } from "./profile-audit-rules.js";
@@ -32,6 +33,7 @@ export interface WeeklyReview {
     platform: string;
     changes: { description: string; url: string }[];
     findings: ProfileFinding[];
+    controls?: ReturnType<typeof readHimalayas>["controls"];
     suggestions: ReviewAction[];
     needsHuman?: { pages: ManualPage[]; missing: string[] };
   }[];
@@ -57,7 +59,7 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
 function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
-  if (account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
+  if (account.profileUrl && account.platform !== "himalayas") profileCandidates.push({ url: account.profileUrl, label: "Profile" });
   for (const p of platform?.profilePages ?? []) {
     const resolved = resolvePageUrl(p.url, account);
     if (resolved) profileCandidates.push({ url: resolved, label: p.label });
@@ -93,6 +95,8 @@ const readAttachedPage: CaptureHtml = (target, { account, cdpUrl }) => withBrows
   allowedOrigins: [new URL(target.url).hostname],
   isAuthenticated: async (page) => {
     const current = new URL(page.url());
+    if (account.platform === "himalayas" && target.kind === "profile" &&
+        current.origin + current.pathname.replace(/\/$/, "") !== target.url) return false;
     const login = getPlatform(account.platform)?.signInUrl;
     const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
     return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
@@ -168,6 +172,15 @@ export async function runWeeklyReview(input: {
             await importProfileSnapshot({ accountId: account.id, takenAt, fetchWebsite: true }, opts);
           } else {
             capturedProfilePages.push({ page, html });
+            if (account.platform === "himalayas" && page.url === privacy) {
+              const data = readHimalayas(capturedProfilePages.map(item => ({ url: item.page.url, html: item.html })));
+              const url = data.overview.talentUrl;
+              if (data.privacy === "public" || data.privacy === "unlisted") {
+                if (url) plan.push({ kind: "profile", label: "Talent page", url });
+                else review.improvementIdeas.push({ accountId: account.id, url: capturedProfilePages[0]?.page.url,
+                  description: "Check the signed-in overview for a unique talent page link." });
+              }
+            }
           }
         } else {
           if (!html || (kind === "navigation" && !watchPageExtractor(kind, page.url).parse(html).length)) {
@@ -253,6 +266,10 @@ export async function runWeeklyReview(input: {
   const networking = weeklyNetworkingSuggestions(now, opts);
   for (const entry of review.accounts) {
     const { accountId, platform } = entry;
+    const current = profiles.get(accountId)?.get("preview")?.snapshot;
+    const himalayas = current?.fields.himalayas;
+    if (platform === "himalayas" && (!current || current.takenAt <= since)) continue;
+    if (himalayas) entry.controls = himalayas.controls;
     entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
     const ranked = new Map<string, typeof audit.suggestions[number]>();
@@ -262,8 +279,8 @@ export async function runWeeklyReview(input: {
     for (const item of ranked.values()) {
       const observed = profiles.get(accountId)?.get(item.view);
       entry.suggestions.push(suggestion({
-        accountId, title: `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
-        proposedText: item.proposedText, prep: "Check the profile finding and confirm this wording before editing.",
+        accountId, title: himalayas ? item.proposedText : `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
+        proposedText: item.proposedText, prep: himalayas ? "Review privately before making any changes." : "Check the profile finding and confirm this wording before editing.",
       }, observed?.id));
     }
     const primaryForPlatform = review.accounts.find((account) => account.platform === platform)?.accountId === accountId;

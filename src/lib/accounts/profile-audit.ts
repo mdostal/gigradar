@@ -9,6 +9,7 @@ import { readProfile } from "../profile-ingestion/profile-store.js";
 import { listContent } from "../store/content.js";
 import type { DbOption } from "../store/gigs.js";
 import { latestProfileViews } from "../store/profile-snapshots.js";
+import { experience, preferences, privacy } from "./himalayas.js";
 import { getPlatform } from "./platforms.js";
 import { checkProfile, compareProfiles, type AuditConfig, type ProfileFinding } from "./profile-audit-rules.js";
 import { ProfileUrlSchema, type ProfileView } from "./profile-snapshot.js";
@@ -99,9 +100,37 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
   const career = await readProfile(opts);
   const captures = accounts.map((account) => ({ account, views: latestProfileViews(account.id, account.platform, opts) }));
   const findings = captures.flatMap(({ account, views }) => views.flatMap((snapshot) =>
-    checkProfile(snapshot, config, career?.tree, checkedAt, account.sourceIds)));
+    snapshot.fields.himalayas ? [] : checkProfile(snapshot, config, career?.tree, checkedAt, account.sourceIds)));
   const comparisons = compareProfiles(captures.flatMap(({ views }) => views));
   const suggestions: Suggestion[] = [];
+  for (const { views } of captures) {
+    for (const snapshot of views) {
+      const data = snapshot.fields.himalayas;
+      if (!data?.talent || !data.overview.talentUrl) continue;
+      const { accountId, platform, takenAt } = snapshot;
+      const common = { accountId, platform, takenAt };
+      const talent = { ...common, view: "public" as const, url: data.overview.talentUrl };
+      const manual = (field: Suggestion["field"], editUrl: string, proposedText: string) =>
+        suggestions.push({ accountId, view: "preview", field, editUrl, proposedText, application: "manual", origin: "rule" });
+      for (const [url, fields] of [[experience, data.experience], [preferences, data.preferences]] as const) {
+        if (!fields) continue;
+        const differences = compareProfiles([
+          { ...talent, fields: data.talent },
+          { ...common, view: "preview", url, fields },
+        ]);
+        for (const difference of differences) {
+          findings.push(difference);
+          const label = difference.field === "employment" ? "roles and employment dates"
+            : difference.field === "jobTypes" ? "job types" : "availability";
+          manual(difference.field, url, `Compare the talent page’s ${label} with the signed-in profile.`);
+        }
+      }
+      if (data.talent.compensationVisible) {
+        findings.push({ kind: "exposure", field: "rate", observed: { source: talent, value: "Compensation visible" } });
+        manual("rate", privacy, "Privately review compensation displayed on the talent page and check profile visibility.");
+      }
+    }
+  }
   const candidates: Wording[] = [];
   const seen = new Set<string>();
   const floors = privateValues(config);
@@ -111,7 +140,8 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
     const term = fact && normalize(fact);
     return term && protectedText.some((passage) => ` ${normalize(passage)} `.includes(` ${term} `)) ? [term] : [];
   });
-  for (const { field, observed: { source } } of findings) {
+  for (const { kind, field, observed: { source } } of findings) {
+    if (kind === "cross-view" || kind === "exposure") continue;
     if (!("accountId" in source)) continue;
     const { accountId, view } = source;
     const id = JSON.stringify([accountId, view, field]);
@@ -166,7 +196,9 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
       accountId: account.id,
       platform: account.platform,
       editUrl: editLink(account),
-      views: views.map(({ view, takenAt, url }) => ({ view, takenAt, url })),
+      views: views.map(({ view, takenAt, url, fields }) => ({ view, takenAt, url,
+        ...(fields.himalayas ? { controls: fields.himalayas.controls, talentUrl: fields.himalayas.overview.talentUrl } : {}),
+      })),
     })),
     findings: [...findings, ...comparisons],
     suggestions,

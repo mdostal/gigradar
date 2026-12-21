@@ -10,7 +10,7 @@ export type Reference = {
   source: SnapshotSource | { config: string } | { citations: string[] } | { checkedAt: string };
 };
 export interface ProfileFinding {
-  kind: "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
+  kind: "exposure" | "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
   field: Field;
   observed: Reference;
   expected?: Reference;
