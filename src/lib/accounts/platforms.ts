@@ -357,7 +357,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     sourceIds: ["talenthop"],
     trackerIds: ["talenthop"],
     profilePages: [page("Job alerts", talenthopPages.alerts, true), page("Resumes", talenthopPages.resumes, true)],
-    programPages: [page("Matches", talenthopPages.dashboard, true)],
+    programPages: [page("Matches", talenthopPages.dashboard, true), page("Job tracker", talenthopPages.tracker, true)],
     applicationPages: [page("Job tracker", talenthopPages.tracker, true)],
     notificationPages: [page("Job alerts", talenthopPages.alerts, true)],
     signInUrl: talenthopOrigin + "/login",
