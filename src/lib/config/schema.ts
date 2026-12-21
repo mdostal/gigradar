@@ -15,6 +15,7 @@ import { workdaySettingsProblem } from "../sources/workday-settings.js";
 import { z } from "zod";
 
 const HomeBaseSchema = z.object({
+  zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
   city: z.string(),
   lat: z.number(),
   lng: z.number(),
