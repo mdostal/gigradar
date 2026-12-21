@@ -43,7 +43,7 @@ export async function sweepPlatforms(opts: DailyMailSweepOptions) {
       claimed = claimPlatformRead(day, id, time(), inboxRetryAt(id, time()), opts);
       if (!claimed) return;
       const backend = sessionBackendFrom(cfg);
-      const accountId = id;
+      const accountId = opts.config.accounts?.find(a => a.platform === id)?.id ?? id;
       const base = { platformId: id, accountId, now: now.toISOString() };
       const skip = (authState: "expired" | "challenge") => {
         recordSessionHealth(id, backend, authState, opts);

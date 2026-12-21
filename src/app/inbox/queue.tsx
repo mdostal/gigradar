@@ -1,3 +1,4 @@
+import { inboxPriority } from "@/lib/inbox/priority";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import type { StoredInboxThread } from "@/lib/store/unified-inbox";
@@ -14,11 +15,6 @@ const categories: Record<UnifiedInboxCategory, string> = {
 const statuses = {
   unread: "Unread", "needs-action": "Needs action", waiting: "Waiting", snoozed: "Snoozed", done: "Done",
 };
-const rank: Record<UnifiedInboxCategory, number> = {
-  "interview-scheduling": 0, "direct-message": 1, "project-invite": 2,
-  "board-listing": 3, "status-update": 4, fyi: 4,
-};
-
 type Filters = Partial<Record<"source" | "category" | "status", string>>;
 
 function Pills({ field, options, filters }: {
@@ -59,7 +55,7 @@ export function Queue({ threads, filters, now, context }: {
     (!filters.source || t.source === filters.source) &&
     (!filters.category || t.category === filters.category) &&
     (!filters.status || (filters.status === "unread" ? t.unread : t.triage === filters.status))
-  ).sort((a, b) => rank[a.category] - rank[b.category]);
+  ).sort(inboxPriority);
 
   return (
     <main className="mx-auto max-w-5xl space-y-5 p-4 sm:p-6 text-theme-text">
