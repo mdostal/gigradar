@@ -54,7 +54,7 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
   return template;
 }
 
-function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
+export function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
   if (account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
