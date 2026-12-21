@@ -24,13 +24,26 @@ export type PlatformInboxAuthState = "ok" | "expired" | "challenge";
  * session is the caller's; the adapter must not copy any cookie, token or
  * storage value into its result.
  */
-export type PlatformInboxContext =
+export type PlatformInboxContext = {
+  accountId?: string;
+  /** Owner-facing integration (T3 preview or visible Chrome). */
+  onHandoff?: (request: InboxHandoff) => Promise<void>;
+} & (
   | { page: Page; storageState?: never; cursor?: string }
-  | { storageState: StorageState; page?: never; cursor?: string };
+  | { storageState: StorageState; page?: never; cursor?: string });
+
+export interface InboxHandoff {
+  platformId: string;
+  url: string;
+  browser: "real-chrome" | "t3-preview";
+  reason: "unsupported" | "layout" | "real-chrome-required";
+}
 
 /** One read of a platform's inbox. Threads and invites are the platform's own, unfiltered. */
 export interface PlatformInboxResult {
   /** Threads, each with the messages this read saw. `source` must equal the adapter's `platformId`. */
+  /** Incomplete read. Surface this to the owner even when no rows were found. */
+  handoff?: InboxHandoff;
   threads: UnifiedInboxThread[];
   invites: PlatformInvite[];
   /** Opaque position to resume from on the next read (a page number or the platform's own paging id). Never a token. */
