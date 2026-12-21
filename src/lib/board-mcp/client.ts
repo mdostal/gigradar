@@ -19,7 +19,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import { getPlatform, type PlatformDescriptor } from "../accounts/platforms.js";
+import { PUBLIC_SEARCH_ENDPOINTS, getPlatform, type PlatformDescriptor } from "../accounts/platforms.js";
 import { classifyBoardTool, classifyBoardTools, type ClassifiedBoardTool } from "./classify.js";
 import { sanitizeBoardText, wrapUntrustedBoardData, type UntrustedBoardData } from "./untrusted.js";
 
@@ -105,7 +105,17 @@ export class BoardMcpClient {
     this.platform = platform;
     this.client = new Client({ name: "gigradar-board-mcp-client", version: "1.0.0" });
 
-    if (options.transport) {
+    if (platform.mcp.mode === "public") {
+      const id = platform.id;
+      if ((id !== "dice" && id !== "himalayas") || platform.mcp.endpoint !== PUBLIC_SEARCH_ENDPOINTS[id]
+          || options.endpoint !== undefined || options.transport !== undefined) {
+        throw new Error("Public job search requires its official transport and endpoint.");
+      }
+      this.transport = new StreamableHTTPClientTransport(new URL(platform.mcp.endpoint), {
+        // The SDK opens a GET stream as well as posting requests.
+        fetch: (url, init) => fetch(url, { ...init, credentials: "omit", redirect: "error" }),
+      });
+    } else if (options.transport) {
       this.transport = options.transport;
     } else {
       const endpoint = options.endpoint ?? platform.mcp.endpoint;
@@ -137,7 +147,7 @@ export class BoardMcpClient {
     const result = await this.client.listTools();
     const readOnlyTools = this.platform.mcp?.readOnlyTools ?? [];
     return classifyBoardTools(
-      result.tools.map((t) => ({ name: t.name, description: t.description })),
+      result.tools.filter(t => this.platform.mcp?.mode !== "public" || t.name === "search_jobs").map((t) => ({ name: t.name, description: t.description })),
       readOnlyTools,
     );
   }
@@ -149,7 +159,7 @@ export class BoardMcpClient {
   ): Promise<UntrustedBoardData<BoardMcpCallResult>> {
     const readOnlyTools = this.platform.mcp?.readOnlyTools ?? [];
     const classified = classifyBoardTool({ name: toolName }, readOnlyTools);
-    if (classified.access !== "read") {
+    if (classified.access !== "read" || (this.platform.mcp?.mode === "public" && toolName !== "search_jobs")) {
       throw new BoardReadOnlyViolationError(this.platform.id, toolName);
     }
     return this.invokeTool(toolName, args);
@@ -164,6 +174,9 @@ export class BoardMcpClient {
     args: Record<string, unknown>,
     approval: BoardWriteApproval | undefined,
   ): Promise<UntrustedBoardData<BoardMcpCallResult>> {
+    if (this.platform.mcp?.mode === "public") {
+      throw new BoardReadOnlyViolationError(this.platform.id, toolName);
+    }
     if (
       !approval ||
       approval.approved !== true ||
@@ -184,7 +197,8 @@ export class BoardMcpClient {
     await this.connect();
     const result = await this.client.callTool({ name: toolName, arguments: args });
     const rawText = extractTextFromContent(result.content);
-    const parsed = tryParseJson(rawText);
+    const parsed = this.platform.mcp?.mode === "public" && result.structuredContent
+      ? result.structuredContent : tryParseJson(rawText);
     const isError = result.isError === true;
     return wrapUntrustedBoardData(`board-mcp:${this.platform.id}:${toolName}`, {
       rawText,

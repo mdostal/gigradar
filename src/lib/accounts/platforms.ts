@@ -39,17 +39,22 @@ export interface PlatformMcpOAuthConfig {
   clientSecretSetting: string;
 }
 
-export interface PlatformMcpConfig {
+export const PUBLIC_SEARCH_ENDPOINTS = {
+  dice: "https://candidate.mcp.dice.com/mcp",
+  himalayas: "https://mcp.himalayas.app/mcp",
+} as const;
+
+export type PlatformMcpConfig = {
   /** Official MCP server endpoint URL (HTTPS). */
   endpoint: string;
-  /** OAuth 2.0 configuration for connecting the board's MCP server once. */
-  oauth: PlatformMcpOAuthConfig;
   /**
    * Tool names known to be read-only on this board's MCP server.
    * Any tool not in this list — including new or unknown tools — is classed as write.
    */
-  readOnlyTools: readonly string[];
-}
+} & (
+  | { mode?: "oauth"; oauth: PlatformMcpOAuthConfig; readOnlyTools: readonly string[] }
+  | { mode: "public"; oauth?: never; readOnlyTools: readonly ["search_jobs"] }
+);
 
 export interface PlatformDescriptor {
   /** Optional visible account control for a read-only session probe. */
@@ -415,6 +420,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "dice",
+    mcp: { mode: "public", endpoint: PUBLIC_SEARCH_ENDPOINTS.dice, readOnlyTools: ["search_jobs"] },
     label: "Dice",
     home: "https://www.dice.com/",
     sourceIds: ["dice"],
@@ -450,6 +456,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "himalayas",
+    mcp: { mode: "public", endpoint: PUBLIC_SEARCH_ENDPOINTS.himalayas, readOnlyTools: ["search_jobs"] },
     label: "Himalayas",
     home: "https://himalayas.app/",
     sourceIds: ["himalayas"],
