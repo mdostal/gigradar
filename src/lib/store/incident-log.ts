@@ -13,6 +13,9 @@ const schema = z.object({
   exposed: tags, actions: tags, verdict: label,
 }).strict();
 export type Incident = z.infer<typeof schema>;
+const withdrawal = z.object({
+  reason: z.literal("scam"), details: label, exposed: tags,
+});
 
 // Project existing marks instead of copying them on each write. This also
 // includes older marks and respects deletion of an erroneous people fact.
@@ -53,8 +56,7 @@ export function incidents(opts: DbOption = {}): Incident[] {
     LEFT JOIN gigs g ON g.key=h.gig_key
     WHERE h.event='withdrawn as scam' AND h.learned_from='manual' AND json_valid(h.evidence)
     ORDER BY h.id`).all()) {
-    const evidence = z.object({ reason: z.literal("scam"), details: z.string(), exposed: z.array(z.string()) })
-      .safeParse(JSON.parse(String(r.evidence))).data;
+    const evidence = withdrawal.safeParse(JSON.parse(String(r.evidence))).data;
     if (!evidence) continue;
     const id = "gig:"+r.gig_key;
     const prior = rows.get(id);
@@ -66,7 +68,7 @@ export function incidents(opts: DbOption = {}): Incident[] {
       actions: [...new Set([...(prior?.actions ?? []), "withdrawn"])],
     });
   }
-  return [...rows.values()].sort((a,b) => b.occurredAt.localeCompare(a.occurredAt));
+  return [...rows.values()].sort((a,b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
 }
 
 export function importIncidents(jsonl: string, opts: DbOption = {}) {
@@ -116,6 +118,11 @@ export function incidentMarks(opts: DbOption = {}) {
   const db = opts.db ?? getDb();
   const marks = incidents({ db }).filter(row => row.verdict === "scam");
   if (!marks.length) return [];
+  // Include the explicit gig even if this contact also has other applications.
+  const links = marks.flatMap(({ personId, companyId, claimedOrg, claimedPerson, gigKey }) => {
+    const contact = { personId, companyId, claimedOrg, claimedPerson };
+    return personId && gigKey ? [contact, { gigKey }] : [{ ...contact, gigKey }];
+  });
   return db.prepare(`
     SELECT DISTINCT coalesce(p.name,m.value->>'claimedPerson') AS person,
       coalesce(c.name,m.value->>'claimedOrg',g.company) AS company,
@@ -127,7 +134,7 @@ export function incidentMarks(opts: DbOption = {}) {
     LEFT JOIN people contacts ON contacts.company_id=c.id OR contacts.id=p.id
     LEFT JOIN person_handles h ON h.person_id=contacts.id
     LEFT JOIN person_applications a ON a.person_id=p.id
-  `).all(JSON.stringify(marks)) as {
+  `).all(JSON.stringify(links)) as {
     person: string|null; company: string|null; domain: string|null; handle: string|null; gigKey: string|null;
   }[];
 }

@@ -1,7 +1,6 @@
-import { incidentCounts, incidents } from "@/lib/store/incident-log";
+import { incidentCounts, type Incident } from "@/lib/store/incident-log";
 
-export function IncidentChart() {
-  const rows = incidents();
+export function IncidentChart({ rows }: { rows: Incident[] }) {
   if (!rows.length) return null;
   const counts = incidentCounts(rows);
   const groups = [

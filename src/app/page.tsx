@@ -1,3 +1,4 @@
+import { incidents } from "@/lib/store/incident-log";
 import { IncidentChart } from "./incident-chart";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -282,7 +283,7 @@ export default async function FallbackPage() {
           </HashDetails>
         </section>
       </section>
-      <IncidentChart />
+      <IncidentChart rows={incidents()} />
     </main>
   );
 }
