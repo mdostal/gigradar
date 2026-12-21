@@ -23,6 +23,7 @@ export function claimPlatformRead(day: string, platform: string, now: number, re
     INSERT OR IGNORE INTO platform_inbox_runs(day, platform, retry_at, outcome)
     SELECT ?, ?, ?, 'started' WHERE NOT EXISTS
       (SELECT 1 FROM platform_inbox_runs WHERE platform=? AND retry_at>?)
+    ON CONFLICT(platform, day) DO UPDATE SET retry_at=excluded.retry_at, outcome='started' WHERE outcome='deferred'
   `).run(day, platform, retryAt, platform, now).changes;
 }
 
