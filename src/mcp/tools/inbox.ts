@@ -1,20 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { inboxThread, readInboxDraft, saveInboxDraft, triageInboxItem } from "../../lib/store/inbox-actions.js";
-import { listUnifiedInbox, REDACTED, type StoredInboxThread } from "../../lib/store/unified-inbox.js";
+import { safeInboxText as safe, inboxThread, readInboxDraft, saveInboxDraft, triageInboxItem } from "../../lib/store/inbox-actions.js";
+import { listUnifiedInbox, type StoredInboxThread } from "../../lib/store/unified-inbox.js";
 import { listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const id = z.number().int().positive();
 const status = z.enum(["needs-action", "waiting", "snoozed", "done"]);
 const category = z.enum(["direct-message", "project-invite", "interview-scheduling", "status-update", "board-listing", "fyi"]);
-
-// Adapter session values are scrubbed at ingestion. Mail subjects, pasted
-// drafts and link identifiers can also contain credentials of their own.
-function safe(value?: string) {
-  if (!value) return value;
-  return /(?:bearer\s+|https?:\/\/\S+@|eyJ[\w-]+\.[\w-]+\.|(?:authorization|cookie|session\w*|password|secret|credential|token|api[-_]?key|sid|code|signature)["']?\s*[:=]|(?:sk-|ghp_)[\w-]{12,})/i.test(value)
-    ? REDACTED : value;
-}
 
 function summary(t: StoredInboxThread) {
   return {
