@@ -1,3 +1,4 @@
+import { listNetworkingOpportunities } from "./networking.js";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import type { WeeklyReview } from "../accounts/weekly-review.js";
@@ -13,6 +14,8 @@ export interface ReviewAction {
   proposedText: string;
   prep: string;
   rank: number;
+  introId?: number;
+  introAction?: string;
 }
 
 export function hasWeeklyReview(slot: string, opts: DbOption = {}) {
@@ -39,8 +42,20 @@ export function saveWeeklyReview(review: WeeklyReview, actions: ReviewAction[], 
   });
 }
 
+// Keep the saved report intact, but retire superseded asks on read.
+function currentAction(opts: DbOption) {
+  let intros: ReturnType<typeof listNetworkingOpportunities> | undefined;
+  return (action: ReviewAction) => {
+    if (!action.introId) return true;
+    intros ??= listNetworkingOpportunities(opts);
+    const intro = intros.find(item => item.id === action.introId);
+    return intro?.status === "open" && intro.reconciliation?.action === action.introAction;
+  };
+}
+
 export function getWeeklyReview(slot?: string, opts: DbOption = {}) {
   const db = opts.db ?? getDb();
+  const current = currentAction(opts);
   const history = db.prepare("SELECT slot, taken_at AS takenAt FROM weekly_reviews ORDER BY slot DESC")
     .all() as { slot: string; takenAt: string }[];
   const selected = slot ?? history[0]?.slot;
@@ -53,7 +68,7 @@ export function getWeeklyReview(slot?: string, opts: DbOption = {}) {
       ...review,
       accounts: review.accounts.map((account) => ({
         ...account,
-        suggestions: account.suggestions.map((action) => ({
+        suggestions: account.suggestions.filter(current).map((action) => ({
           ...action,
           status: lookup.get(action.id)?.status as ReviewActionStatus,
         })),
@@ -69,7 +84,7 @@ export function listOpenReviewActions(opts: DbOption = {}) {
     ...JSON.parse(String(row.action)) as ReviewAction,
     createdAt: String(row.created_at),
     status: "open" as const,
-  })).sort((a, b) => a.rank - b.rank);
+  })).filter(currentAction(opts)).sort((a, b) => a.rank - b.rank);
 }
 
 export function setReviewActionStatus(id: string, status: ReviewActionStatus, opts: DbOption = {}) {

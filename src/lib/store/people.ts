@@ -353,7 +353,7 @@ export interface UpsertPersonInput {
  * Throws when a handle already belongs to someone else, rather than moving
  * it or merging two people silently.
  */
-export function upsertPerson(input: UpsertPersonInput, opts: DbOption & { now?: string } = {}): StoredPerson {
+export function upsertPerson(input: UpsertPersonInput, opts: DbOption & { now?: string; skipNameMatch?: boolean } = {}): StoredPerson {
   const db = open(opts);
   const now = opts.now ?? new Date().toISOString();
   const handles = (input.handles ?? []).map(normalizeHandle).filter((h) => h.channel && h.handle);
@@ -375,7 +375,7 @@ export function upsertPerson(input: UpsertPersonInput, opts: DbOption & { now?: 
       }
       row ??= db.prepare("SELECT * FROM people WHERE id = ?").get(owner.person_id) as unknown as PersonRow;
     }
-    if (!row && name) {
+    if (!row && name && !opts.skipNameMatch) {
       const key = nameKey(name);
       const sameName = db.prepare("SELECT * FROM people WHERE name_key = ? ORDER BY id").all(key) as unknown as PersonRow[];
       if (company) row = sameName.find((p) => p.company_id === company.id);

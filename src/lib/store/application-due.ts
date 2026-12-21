@@ -202,7 +202,7 @@ export function listApplicationDue(rules: DueRules = {}, now = Date.now(), opts:
       quiet: !needsReply && nudgeDays > 0 && nudgeAt <= now,
     });
   }
-  for (const item of listNetworkingFollowUps({ db })) {
+  for (const item of listNetworkingFollowUps({ db }, now)) {
     items.push({
       gigKey: item.gigKey, title: item.title, company: null, stage: null,
       kind: "networking-follow-up", at: item.followUpAt, quiet: false,

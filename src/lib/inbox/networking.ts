@@ -1,9 +1,10 @@
+import { captureIntroMail, linkEvidence } from "../store/intro-evidence.js";
 import { listPlatforms } from "../accounts/platforms.js";
 import { parseAccounts } from "../accounts/registry.js";
 import { readRawConfig } from "../config/save.js";
 import { isAutomatedSender, parseSender } from "../people/inbox.js";
 import type { DbOption } from "../store/gigs.js";
-import { recordNetworkingOpportunity, type NetworkingInput } from "../store/networking.js";
+import { networkingDb, recordNetworkingOpportunity, type NetworkingInput } from "../store/networking.js";
 import { currentMessageBody, type InboxMessage } from "./classify.js";
 import { parseCalendarInvite } from "./interview-invite.js";
 
@@ -41,50 +42,68 @@ export function recordNetworkingMail(
     const kind = kinds.find(([, pattern]) => pattern.test(message.subject) || pattern.test(body.slice(0, 500)))?.[0];
     return kind ? [{ message, body, kind }] : [];
   });
-  if (!candidates.length) return;
-  const { accounts } = parseAccounts(opts.rawConfig ?? readRawConfig());
-  const platforms = [
-    ...accounts.flatMap((account) => [account.profileUrl, account.editUrl].flatMap((url) => url ? [{ id: account.platform, url }] : [])),
-    ...listPlatforms().map(({ id, home }) => ({ id, url: home })),
-  ];
-  for (const { message, body, kind } of candidates) {
-    const sender = parseSender(message.sender);
-    const domain = sender.email?.split("@")[1];
-    if (!domain || sender.email === mailbox.toLowerCase() || !Number.isFinite(message.receivedAt)) continue;
-    const match = platforms.find(({ url }) => {
-      const host = hostname(url);
-      return host && withinDomain(domain, host);
-    });
-    const invite = message.calendar ? parseCalendarInvite(message.calendar, { exclude: [mailbox] }) : undefined;
-    if (invite?.cancelled) continue;
-    const people = new Map<string, { name: string; handles: { channel: string; handle: string }[] }>();
-    const recipients = kind === "intro"
-      ? (message.cc?.match(/(?:"[^"]*"|[^,])+|[^,]+/g) ?? []).map(parseSender)
-      : [];
-    for (const contact of [sender, ...recipients, ...(invite?.people ?? [])]) {
-      const email = contact.email?.toLowerCase();
-      if (!email || email === mailbox.toLowerCase() || isAutomatedSender(email)) continue;
-      if (!people.has(email)) people.set(email, { name: contact.name || email, handles: [{ channel: "email", handle: email }] });
+  if (candidates.length) {
+    const { accounts } = parseAccounts(opts.rawConfig ?? readRawConfig());
+    const platforms = [
+      ...accounts.flatMap((account) => [account.profileUrl, account.editUrl].flatMap((url) => url ? [{ id: account.platform, url }] : [])),
+      ...listPlatforms().map(({ id, home }) => ({ id, url: home })),
+    ];
+    for (const { message, body, kind } of candidates) {
+      const sender = parseSender(message.sender);
+      const domain = sender.email?.split("@")[1];
+      if (!domain || sender.email === mailbox.toLowerCase() || !Number.isFinite(message.receivedAt)) continue;
+      const match = platforms.find(({ url }) => {
+        const host = hostname(url);
+        return host && withinDomain(domain, host);
+      });
+      const invite = message.calendar ? parseCalendarInvite(message.calendar, { exclude: [mailbox] }) : undefined;
+      if (invite?.cancelled) continue;
+      const people = new Map<string, { name: string; handles: { channel: string; handle: string }[] }>();
+      const recipients = kind === "intro"
+        ? (message.cc?.match(/(?:"[^"]*"|[^,])+|[^,]+/g) ?? []).map(parseSender)
+        : [];
+      for (const contact of [sender, ...recipients, ...(invite?.people ?? [])]) {
+        const email = contact.email?.toLowerCase();
+        if (!email || email === mailbox.toLowerCase() || isAutomatedSender(email)) continue;
+        if (!people.has(email)) people.set(email, { name: contact.name || email, handles: [{ channel: "email", handle: email }] });
+      }
+      const webMail = threadUrl(message.threadId);
+      // Use a source-domain link or the connected mail client's thread. An arbitrary link in a message is untrusted.
+      const url = [invite?.link, ...(message.networkingLinks ?? []), ...(match ? body.match(/https:\/\/[^\s<>"')\]]+/g) ?? [] : [])].find((link) => {
+        if (!link || !match || !URL.canParse(link)) return false;
+        const parsed = new URL(link);
+        return parsed.protocol === "https:" && !parsed.username && !parsed.password && withinDomain(parsed.hostname, hostname(match.url)!);
+      }) ?? (webMail.startsWith("https://") ? webMail : undefined);
+      const date = invite?.startsAt ?? new Date(message.receivedAt).toISOString();
+      recordNetworkingOpportunity({
+        sourceRef: JSON.stringify(["mail", mailbox, message.threadId, kind]),
+        kind,
+        platform: match?.id ?? "email",
+        title: message.subject.trim().slice(0, 250) || "Networking invitation",
+        date,
+        url,
+        people: [...people.values()],
+        followUpAt: invite?.startsAt && people.size > 0
+          ? new Date(Date.parse(invite.startsAt) + 86_400_000).toISOString()
+          : kind === "intro" ? undefined : null,
+      }, opts);
     }
-    const webMail = threadUrl(message.threadId);
-    // Use a source-domain link or the connected mail client's thread. An arbitrary link in a message is untrusted.
-    const url = [invite?.link, ...(message.networkingLinks ?? []), ...(match ? body.match(/https:\/\/[^\s<>"')\]]+/g) ?? [] : [])].find((link) => {
-      if (!link || !match || !URL.canParse(link)) return false;
-      const parsed = new URL(link);
-      return parsed.protocol === "https:" && !parsed.username && !parsed.password && withinDomain(parsed.hostname, hostname(match.url)!);
-    }) ?? (webMail.startsWith("https://") ? webMail : undefined);
-    const date = invite?.startsAt ?? new Date(message.receivedAt).toISOString();
-    recordNetworkingOpportunity({
-      sourceRef: JSON.stringify(["mail", mailbox, message.threadId, kind]),
-      kind,
-      platform: match?.id ?? "email",
-      title: message.subject.trim().slice(0, 250) || "Networking invitation",
-      date,
-      url,
-      people: [...people.values()],
-      followUpAt: invite?.startsAt && people.size > 0
-        ? new Date(Date.parse(invite.startsAt) + 86_400_000).toISOString()
-        : kind === "intro" ? undefined : null,
-    }, opts);
+  }
+  const db = networkingDb(opts);
+  for (const message of messages) {
+    if (message.mailingList || !Number.isFinite(message.receivedAt)) continue;
+    const address = message.sent ? message.to : message.sender;
+    if (!address || address.split("@").length !== 2) continue;
+    const { email } = parseSender(address);
+    if (!email || isAutomatedSender(email) || email === mailbox.toLowerCase()) continue;
+    const ref = JSON.stringify([mailbox, message.id]);
+    const invite = message.calendar && parseCalendarInvite(message.calendar, { exclude: [mailbox] });
+    if (invite) {
+      if (!invite.cancelled) captureIntroMail(db, email, ref, message.receivedAt, "booked");
+      continue;
+    }
+    captureIntroMail(db, email, ref, message.receivedAt, message.sent ? "sent" : "received");
+    const link = message.sent && (message.sentLink ?? linkEvidence(currentMessageBody(message)));
+    if (link) captureIntroMail(db, email, ref, message.receivedAt, link);
   }
 }

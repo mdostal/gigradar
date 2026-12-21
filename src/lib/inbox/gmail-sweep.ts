@@ -1,3 +1,5 @@
+import { linkEvidence } from "../store/intro-evidence.js";
+import { currentMessageBody } from "./classify.js";
 import {
   extractBodyText, getGmailAccessToken, gmailApiFetch,
   type GmailMessage, type GmailMessagePart, type GmailMessagesListResponse,
@@ -48,11 +50,12 @@ export function cleanMailBody(raw: string): { body: string; assessmentDomains: s
 export function parseGmailMessage(message: GmailMessage): InboxMessage | undefined {
   const receivedAt = Number(message.internalDate);
   if (!Number.isSafeInteger(receivedAt) || receivedAt <= 0 || !message.threadId) return undefined;
-  if (message.labelIds?.includes("SENT")) {
-    return { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
-  }
   const header = (name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
   const { body, assessmentDomains, networkingLinks } = cleanMailBody(extractBodyText(message.payload, true) ?? "");
+  if (message.labelIds?.includes("SENT")) {
+    const sent = { id: message.id, threadId: message.threadId, receivedAt, sender: "", subject: "", body: "", sent: true };
+    return { ...sent, to: header("to"), sentLink: linkEvidence(currentMessageBody({ ...sent, body })) };
+  }
   return { id: message.id, threadId: message.threadId, receivedAt, sender: header("from"), subject: header("subject"), cc: header("cc"), body, assessmentDomains, networkingLinks, ...(header("list-unsubscribe") ? { mailingList: true } : {}) };
 }
 
