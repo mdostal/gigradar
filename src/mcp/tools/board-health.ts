@@ -54,7 +54,7 @@ export function registerBoardHealthTools(server: McpServer): void {
     {
       title: "Board health",
       description:
-        "One light per configured board for a day (the owner's local day; today by default): worked, partial, not-worked, not-yet or no-data, with fullyWorked, a cause, a fix (open-in-t3-tab or retry-source), crawled and applied counts and the evidence (agent-attested or headless). A signed-in board is worked only after record_board_worked; a public board on a complete headless read. Also returns the stuck application count. Opens no browser.",
+        "One light per configured board for a day (the owner's local day; today by default): worked, partial, not-worked, not-yet or no-data, with fullyWorked, a cause, a fix (open-in-t3-tab or retry-source), crawled and applied counts, counts of unworked, held and done coverage gigs, the held gigs with their reason and release date (held gigs never keep a board from fullyWorked), and the evidence (agent-attested or headless). A signed-in board is worked only after record_board_worked; a public board on a complete headless read. Also returns the stuck application count. Opens no browser.",
       inputSchema: {
         day: z.string().regex(DAY).optional().describe("YYYY-MM-DD in the owner's time zone. Default: today."),
       },

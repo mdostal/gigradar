@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PlatformDescriptor } from "../../accounts/platforms.js";
 import type { StoredSourceRun } from "../../store/source-runs.js";
-import { configuredBoards, getBoardHealth, localDay, type BoardHealthReaders, type BoardInput } from "../board-health.js";
+import { configuredBoards, getBoardHealth, localDay, type BoardHealthReaders, type BoardInput, type HeldGig } from "../board-health.js";
 
 // #506: every light from fixtures. Pure: injected readers, no store.
 const DAY = "2026-12-10";
@@ -26,12 +26,16 @@ function run(sourceId: string, partial: Partial<StoredSourceRun> = {}): StoredSo
   };
 }
 
-function readers(rows: StoredSourceRun[], extra: { openCoverage?: number; applied?: number; history?: boolean } = {}): BoardHealthReaders {
+type Coverage = ReturnType<BoardHealthReaders["openCoverage"]>;
+
+function readers(rows: StoredSourceRun[], extra: { openCoverage?: Coverage; applied?: number; history?: boolean; held?: HeldGig[]; done?: number } = {}): BoardHealthReaders {
   return {
     runs: (ids, since, until) => rows.filter((r) => ids.includes(r.sourceId) && r.ranAt >= since && r.ranAt < until),
     hasAnyRun: (ids) => extra.history === true || rows.some((r) => ids.includes(r.sourceId)),
     openCoverage: () => extra.openCoverage ?? 0,
     applied: () => extra.applied ?? 0,
+    held: () => extra.held ?? [],
+    done: () => extra.done ?? 0,
   };
 }
 
@@ -136,5 +140,51 @@ describe("getBoardHealth lights", () => {
     );
     expect(boards.map((b) => [b.platform.id, b.sourceIds])).toEqual([["a", ["a", "b"]]]);
     expect(boards[0]!.signedIn).toBe(false);
+  });
+});
+
+// #565: gigs held on purpose are counted and listed apart from unworked ones.
+describe("getBoardHealth held gigs", () => {
+  const capHeld: HeldGig = {
+    gigKey: "openboard:1", title: "Fractional CTO", company: "Acme", kind: "employer-cap",
+    reason: "held: this employer's cap is used by an application sent 2026-12-01; frees 2026-12-31", releaseAt: "2026-12-31T00:00:00.000Z",
+  };
+  const dateHeld: HeldGig = { gigKey: "openboard:2", title: "Fractional CFO", company: "Beta", kind: "date", reason: "Deferred", releaseAt: "2026-12-14T09:00:00Z" };
+  const ownerHeld: HeldGig = { gigKey: "openboard:3", title: "Fractional COO", company: "Gamma", kind: "owner", reason: "Waiting on the owner", releaseAt: null };
+
+  it("reports unworked, held and done counts per board", () => {
+    const b = health(PUBLIC, [run("openboard")], { openCoverage: 2, held: [capHeld, dateHeld], done: 5 });
+    expect(b.counts).toEqual({ unworked: 2, held: 2, done: 5 });
+    expect(b).toMatchObject({ light: "worked", fullyWorked: false, openCoverage: 2 });
+    expect(b.cause).toBe("2 open green gigs to work · 2 held, next release 2026-12-14");
+  });
+
+  it("held gigs carry their reason and release date when there is one", () => {
+    const b = health(PUBLIC, [run("openboard")], { held: [capHeld, dateHeld, ownerHeld] });
+    expect(b.held).toEqual([capHeld, dateHeld, ownerHeld]);
+    expect(b.held.map((g) => [g.kind, g.releaseAt])).toEqual([
+      ["employer-cap", "2026-12-31T00:00:00.000Z"], ["date", "2026-12-14T09:00:00Z"], ["owner", null],
+    ]);
+  });
+
+  it("a board whose only remaining gigs are held is green with a held note", () => {
+    const b = health(PUBLIC, [run("openboard")], { openCoverage: 0, held: [capHeld, ownerHeld], done: 3 });
+    expect(b).toMatchObject({ light: "worked", fullyWorked: true, openCoverage: 0, counts: { unworked: 0, held: 2, done: 3 } });
+    expect(b.cause).toBe("Worked · 2 held, next release 2026-12-31");
+  });
+
+  it("held-only with levels: green, the breakdown shows nothing open and the held note follows", () => {
+    const b = health(PUBLIC, [run("openboard")], { openCoverage: [{ label: "Alpha", count: 0 }], held: [ownerHeld] });
+    expect(b).toMatchObject({ light: "worked", fullyWorked: true, counts: { unworked: 0, held: 1, done: 0 } });
+    expect(b.cause).toBe("Worked · Alpha: 0 · 1 held");
+  });
+
+  it("held gigs never turn a board green without evidence", () => {
+    const b = health(SIGNED_IN, [run("members")], { held: [capHeld] });
+    expect(b).toMatchObject({ light: "partial", fullyWorked: false, counts: { unworked: 0, held: 1, done: 0 } });
+  });
+
+  it("no-data and an unreadable board report zero counts and nothing held", () => {
+    expect(health(PUBLIC, [], { held: [capHeld], done: 2 })).toMatchObject({ counts: { unworked: 0, held: 0, done: 0 }, held: [] });
   });
 });

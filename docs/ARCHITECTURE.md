@@ -72,9 +72,19 @@ injected readers) gives each configured board (enabled sources grouped by
   green or red by itself.
 - A public board is `worked` on a headless `ok` with `complete = 1`;
   `complete` 0 or NULL, or a `partial` run, is `partial`.
-- `fullyWorked` needs a `worked` light and no open coverage gigs (`new`,
-  available, green, not already applied to), so an unknown completeness
-  is never fully worked.
+- `fullyWorked` needs a `worked` light and no unworked coverage gigs
+  (`new`, available, green, not already applied to, not held), so an
+  unknown completeness is never fully worked.
+- Each board reports `counts` of its coverage gigs (#565): `unworked`,
+  `held` and `done` (applied to, archived or ignored). A gig is held on
+  purpose by an active `company_apply_holds` row (`manual` is the owner's
+  own hold, the rest an employer cap), a `waitlisted` company slot or a
+  sibling holdback (`company_role_locks`), or an `apply_queue` item
+  `deferred` to a later `not_before`. `held` lists each with its `kind`
+  (`employer-cap`, `date`, `owner`), reason and `releaseAt` (null when
+  nothing dates it). Held gigs never count against `fullyWorked`: a board
+  whose only open gigs are held is green with "N held, next release
+  <date>" in its cause.
 - `not-worked`: only `failed`, `headless-blocked` or `needs-sign-in` runs
   and no visit, or a past day with nothing. `not-yet`: today before the
   scan `schedule` first fires, with nothing yet. `no-data`: no row for the
