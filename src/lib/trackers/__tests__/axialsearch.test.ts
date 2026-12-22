@@ -16,6 +16,16 @@ const rows: TrackerRow[] = pages.flatMap(html => extract(parseHTML(html).documen
 const session = vi.hoisted(() => vi.fn());
 vi.mock("../../auth/browser-session.js", () => ({ withBrowserSession: session }));
 
+it.each([
+  ["Sep 12, 2026", "2026-09-12T00:00:00.000Z"],
+  ["09/12/2026", "2026-09-12T00:00:00.000Z"],
+  ["2026-09-12", "2026-09-12T00:00:00.000Z"],
+  ["2026-09-12T23:30:00-05:00", "2026-09-13T04:30:00.000Z"],
+])("preserves the application date or instant for %s", (value, expected) => {
+  const html = first.replace("Applied on Sep 12, 2026", `<time datetime="${value}"></time>`);
+  expect(extract(parseHTML(html).document)[0].appliedAt).toBe(expected);
+});
+
 it("imports a rendered three-page tab and keeps equal roles and dates separate on replay", () => {
   expect(rows[0]).toMatchObject({ title: "Director", appliedAt: "2026-09-12T00:00:00.000Z",
     applicationUrl: "https://axialsearch.com/applications/app-1", jobUrl: "https://axialsearch.com/jobs/role-1" });
