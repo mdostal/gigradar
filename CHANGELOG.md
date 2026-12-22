@@ -29,6 +29,13 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Board health counts held gigs apart from unworked ones (#565).** A
+  board with gigs held on purpose (an employer cap or slot, a date hold, the
+  owner's own company hold) read as not fully worked with no reason. Each
+  board now reports `counts` of unworked, held and done coverage gigs and
+  lists the held ones with their reason and release date; held gigs never
+  keep a board from `fullyWorked`, so a board whose only open gigs are held
+  is green with "N held, next release <date>" in its cause.
 - **A recorded submission closes the gig's apply-queue rows (#596).**
   `record_application`, and an "application received" mail import, finish
   every open queue row for that gig, on any platform, as submitted. The
