@@ -39,10 +39,14 @@ function readApplications(doc: Document): TrackerRow[] {
     const stageLabel = (card.querySelector("[data-status], .status") ?? cells[2])?.textContent?.trim();
     const date = card.querySelector("time, [data-applied], .applied-date") ?? cells[1];
     const raw = date?.getAttribute("datetime") ?? date?.textContent?.trim().replace(/^Applied(?: on)?:?\s*/i, "");
-    if (!title || !stageLabel || !raw || !Number.isFinite(Date.parse(raw))) {
+    // Portal calendar dates mean midnight UTC. Keep explicit timestamps and offsets intact.
+    const value = raw?.trim() ?? "";
+    const calendarDate = /^(?:[a-z]+\s+\d{1,2},?\s+\d{4}|\d{1,2}\/\d{1,2}\/\d{4})$/i.test(value);
+    const appliedAt = Date.parse(calendarDate ? value + " UTC" : value);
+    if (!title || !stageLabel || !Number.isFinite(appliedAt)) {
       throw new Error("Axial Search incomplete application row.");
     }
-    const row: TrackerRow = { title, company: "", stageLabel, appliedAt: new Date(raw).toISOString(), pageNumber, pageCount };
+    const row: TrackerRow = { title, company: "", stageLabel, appliedAt: new Date(appliedAt).toISOString(), pageNumber, pageCount };
     for (const anchor of card.querySelectorAll("a[href]")) {
       const url = URL.parse(anchor.getAttribute("href")!, "https://axialsearch.com/profile");
       if (url?.origin !== "https://axialsearch.com") continue;
