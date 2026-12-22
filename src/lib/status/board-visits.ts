@@ -3,12 +3,14 @@
 // with outcome `ok` and `attested_by = 'agent'`; it carries only URLs the
 // agent gave (host-checked against the platform, length-capped) and a
 // listing count, never page text.
+import type { DatabaseSync } from "node:sqlite";
 import { getPlatform, platformForSource, type PlatformDescriptor } from "../accounts/platforms.js";
-import { findDuplicateApplication } from "../apply/dedupe.js";
+import { canonicalCompanyKey, findDuplicateApplication } from "../apply/dedupe.js";
+import { activeCompanyHolds } from "../store/company-policies.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { listSourceRuns, recordSourceRun } from "../store/source-runs.js";
-import { platformVisitSourceId, type BoardHealthReaders } from "./board-health.js";
+import { platformVisitSourceId, type BoardHealthReaders, type HeldGig } from "./board-health.js";
 
 export const MAX_VISIT_URL_LENGTH = 4000;
 
@@ -93,10 +95,72 @@ export function recordBoardWorked(input: BoardVisitInput, opts: DbOption = {}): 
   return { id, sourceId, platformId: platform.id };
 }
 
+type CoverageRow = {
+  priority_level: string | null; key: string; company: string | null; title: string;
+  url: string; apply_url: string | null; status: string; unavailable_since: string | null;
+};
+
+/**
+ * Why an open gig is held on purpose (#565), or null: an active company
+ * hold (the owner's own, or an employer's cap), a waitlisted company slot or
+ * a sibling holdback, then an apply-queue item deferred to a later date.
+ */
+function holdOf(db: DatabaseSync, gig: CoverageRow, holds: Map<string, ReturnType<typeof activeCompanyHolds>[number]>, now: string): Omit<HeldGig, "gigKey" | "title" | "company"> | null {
+  const hold = gig.company ? holds.get(canonicalCompanyKey(gig.company)) : undefined;
+  if (hold) return { kind: hold.source === "manual" ? "owner" : "employer-cap", reason: hold.reason, releaseAt: hold.holdUntil };
+  const lock = db.prepare("SELECT slot_state, holdback_until, rationale FROM company_role_locks WHERE gig_key = ?").get(gig.key) as
+    { slot_state: string; holdback_until: string | null; rationale: string | null } | undefined;
+  if (lock?.slot_state === "waitlisted") {
+    return { kind: "employer-cap", reason: lock.rationale ?? "Waiting for a slot at this employer", releaseAt: null };
+  }
+  if (lock?.slot_state === "locked" && lock.holdback_until && lock.holdback_until > now) {
+    return { kind: "date", reason: `Holding until ${lock.holdback_until} so sibling roles at this employer can compete`, releaseAt: lock.holdback_until };
+  }
+  const deferred = db.prepare(
+    `SELECT not_before, last_note FROM apply_queue WHERE gig_key = ? AND state = 'deferred' AND not_before > ?
+     ORDER BY not_before DESC LIMIT 1`,
+  ).get(gig.key, now) as { not_before: string; last_note: string | null } | undefined;
+  if (deferred) return { kind: "date", reason: deferred.last_note ?? "Deferred", releaseAt: deferred.not_before };
+  return null;
+}
+
 /** The readers getBoardHealth() runs over, backed by the store. Read-only. */
 export function storeBoardHealthReaders(opts: DbOption & { now?: string; levels?: { id: string; label: string }[] } = {}): BoardHealthReaders {
   const db = opts.db ?? getDb();
   const placeholders = (ids: readonly string[]) => ids.map(() => "?").join(", ");
+  const levels = opts.levels ?? [];
+  // openCoverage, held and done each read the same split; one read per board.
+  const splits = new Map<string, { open: CoverageRow[]; held: HeldGig[]; done: number }>();
+  const split = (sourceIds: readonly string[]) => {
+    const cacheKey = sourceIds.join("\u0000");
+    const cached = splits.get(cacheKey);
+    if (cached) return cached;
+    const ids = levels.map(l => l.id);
+    const predicate = ids.length ? `priority_level IN (${placeholders(ids)})` : "tier = 'green'";
+    const gigs = sourceIds.length === 0 ? [] : db.prepare(
+      `SELECT priority_level, key, company, title, url, apply_url, status, unavailable_since FROM gigs
+       WHERE source_id IN (${placeholders(sourceIds)}) AND ${predicate}`,
+    ).all(...sourceIds, ...ids) as unknown as CoverageRow[];
+    const now = opts.now ?? new Date().toISOString();
+    const holds = new Map(activeCompanyHolds({ db, now }).map(h => [h.companyKey, h]));
+    const result = { open: [] as CoverageRow[], held: [] as HeldGig[], done: 0 };
+    for (const g of gigs) {
+      if (g.status !== "new") {
+        result.done++;
+        continue;
+      }
+      if (g.unavailable_since !== null) continue;
+      if (findDuplicateApplication({ gigKey: g.key, company: g.company, role: g.title, urls: [g.url, g.apply_url] }, { db, now: opts.now }) !== null) {
+        result.done++;
+        continue;
+      }
+      const hold = holdOf(db, g, holds, now);
+      if (hold) result.held.push({ gigKey: g.key, title: g.title, company: g.company, ...hold });
+      else result.open.push(g);
+    }
+    splits.set(cacheKey, result);
+    return result;
+  };
   return {
     runs: (sourceIds, since, until) => listSourceRuns({ sourceIds, since, until }, { db }),
     hasAnyRun: (sourceIds) =>
@@ -104,16 +168,7 @@ export function storeBoardHealthReaders(opts: DbOption & { now?: string; levels?
       db.prepare(`SELECT 1 FROM source_runs WHERE source_id IN (${placeholders(sourceIds)}) LIMIT 1`).get(...sourceIds) !== undefined,
     openCoverage: (sourceIds) => {
       if (sourceIds.length === 0) return 0;
-      const levels = opts.levels ?? [];
-      const ids = levels.map(l => l.id);
-      const predicate = ids.length ? `priority_level IN (${placeholders(ids)})` : "tier = 'green'";
-      const gigs = db.prepare(
-        `SELECT priority_level, key, company, title, url, apply_url FROM gigs
-         WHERE source_id IN (${placeholders(sourceIds)}) AND status = 'new' AND unavailable_since IS NULL AND ${predicate}`,
-      ).all(...sourceIds, ...ids) as unknown as { priority_level: string | null; key: string; company: string | null; title: string; url: string; apply_url: string | null }[];
-      const open = gigs.filter((g) =>
-        findDuplicateApplication({ gigKey: g.key, company: g.company, role: g.title, urls: [g.url, g.apply_url] }, { db, now: opts.now }) === null,
-      );
+      const { open } = split(sourceIds);
       if (!levels.length) return open.length;
       const counts = new Map<string, number>();
       for (const g of open) {
@@ -121,6 +176,8 @@ export function storeBoardHealthReaders(opts: DbOption & { now?: string; levels?
       }
       return levels.map(({ id, label }) => ({ label, count: counts.get(id) ?? 0 }));
     },
+    held: (sourceIds) => split(sourceIds).held,
+    done: (sourceIds) => split(sourceIds).done,
     applied: (sourceIds, since, until) => {
       if (sourceIds.length === 0) return 0;
       const row = db.prepare(
