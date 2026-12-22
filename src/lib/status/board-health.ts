@@ -15,6 +15,30 @@ import type { StoredSourceRun } from "../store/source-runs.js";
 export type BoardLight = "worked" | "partial" | "not-worked" | "not-yet" | "no-data";
 export type BoardFix = "open-in-t3-tab" | "retry-source";
 
+/** Why a gig is held on purpose: an employer's cap or slot, a date it waits for, or the owner's own hold. */
+export type HeldKind = "employer-cap" | "date" | "owner";
+
+/** A coverage gig held on purpose (#565): not unworked, not done. */
+export interface HeldGig {
+  gigKey: string;
+  title: string;
+  company: string | null;
+  kind: HeldKind;
+  reason: string;
+  /** When the hold lifts (ISO), or null when nothing dates it. */
+  releaseAt: string | null;
+}
+
+/** A board's coverage gigs split three ways (#565). */
+export interface BoardCounts {
+  /** Open coverage gigs nobody has worked and nothing holds. */
+  unworked: number;
+  /** Open coverage gigs held on purpose. */
+  held: number;
+  /** Coverage gigs applied to, or archived or ignored by the owner. */
+  done: number;
+}
+
 /** A configured board: a registry platform and the enabled sources that read it. */
 export interface BoardInput {
   platform: PlatformDescriptor;
@@ -37,8 +61,11 @@ export interface BoardHealth {
   crawled: number;
   /** Applications sent that day to gigs from this board. */
   applied: number;
-  /** Open leveled gigs, or green gigs without configured levels. */
+  /** Open leveled gigs, or green gigs without configured levels, that nothing holds. */
   openCoverage: number;
+  counts: BoardCounts;
+  /** The held gigs, each with its reason and release date. */
+  held: HeldGig[];
   evidence: "agent-attested" | "headless" | null;
 }
 
@@ -47,8 +74,12 @@ export interface BoardHealthReaders {
   runs(sourceIds: readonly string[], since: string, until: string): StoredSourceRun[];
   /** Whether any row at all exists for these source ids. */
   hasAnyRun(sourceIds: readonly string[]): boolean;
-  /** Open coverage gigs on these sources: `new`, available, eligible, not already applied to. */
+  /** Open coverage gigs on these sources: `new`, available, eligible, not already applied to, not held. */
   openCoverage(sourceIds: readonly string[]): number | { label: string; count: number }[];
+  /** Open coverage gigs on these sources held on purpose. None when absent. */
+  held?(sourceIds: readonly string[]): HeldGig[];
+  /** Coverage gigs on these sources already worked: applied to, archived or ignored. 0 when absent. */
+  done?(sourceIds: readonly string[]): number;
   /** Applications sent within `[since, until)` to gigs from these sources. */
   applied(sourceIds: readonly string[], since: string, until: string): number;
 }
@@ -119,6 +150,15 @@ export function configuredBoards(
   return [...boards.values()];
 }
 
+/** " · 2 held, next release 2026-12-30", or "" with nothing held. */
+function heldNote(held: readonly HeldGig[]): string {
+  if (held.length === 0) return "";
+  const next = held.map((g) => g.releaseAt).filter((at): at is string => at !== null).sort()[0];
+  return ` · ${held.length} held` + (next ? `, next release ${next.slice(0, 10)}` : "");
+}
+
+const NO_COUNTS: BoardCounts = { unworked: 0, held: 0, done: 0 };
+
 function boardHealth(board: BoardInput, start: string, end: string, nowMs: number, firstScanAt: number | null, readers: BoardHealthReaders): BoardHealth {
   const ids = [...board.sourceIds, platformVisitSourceId(board.platform.id)];
   const base = {
@@ -128,7 +168,8 @@ function boardHealth(board: BoardInput, start: string, end: string, nowMs: numbe
     signedIn: board.signedIn,
   };
   const result = (light: BoardLight, cause: string, fix: BoardFix | null, rest: Partial<BoardHealth> = {}): BoardHealth => ({
-    ...base, light, fullyWorked: false, cause, fix, crawled: 0, applied: 0, openCoverage: 0, evidence: null, ...rest,
+    ...base, light, fullyWorked: false, cause, fix, crawled: 0, applied: 0, openCoverage: 0,
+    counts: { ...NO_COUNTS }, held: [], evidence: null, ...rest,
   });
   const retry: BoardFix = board.signedIn ? "open-in-t3-tab" : "retry-source";
 
@@ -138,20 +179,25 @@ function boardHealth(board: BoardInput, start: string, end: string, nowMs: numbe
   const visits = rows.filter((r) => r.attestedBy === "agent" && r.outcome === "ok");
   const headless = rows.filter((r) => r.attestedBy !== "agent");
   const crawled = Math.max(0, ...rows.map((r) => (r.attestedBy === "agent" ? r.listingsSeen : r.fetched) ?? 0));
-  const counts = { crawled, applied: readers.applied(board.sourceIds, start, end) };
+  const coverage = readers.openCoverage(board.sourceIds);
+  const openCoverage = Array.isArray(coverage) ? coverage.reduce((sum, l) => sum + l.count, 0) : coverage;
+  const held = readers.held?.(board.sourceIds) ?? [];
+  const counts = {
+    crawled, applied: readers.applied(board.sourceIds, start, end), openCoverage, held,
+    counts: { unworked: openCoverage, held: held.length, done: readers.done?.(board.sourceIds) ?? 0 },
+  };
+  const note = heldNote(held);
 
+  // Held gigs never keep a board from fully worked: only unworked ones do.
   const worked = (evidence: BoardHealth["evidence"]): BoardHealth => {
-    const coverage = readers.openCoverage(board.sourceIds);
     if (Array.isArray(coverage)) {
-      const openCoverage = coverage.reduce((sum, l) => sum + l.count, 0);
       const breakdown = coverage.map(l => `${l.label}: ${l.count}`).join(", ");
-      return result("worked", (openCoverage ? "Open" : "Worked") + " · " + breakdown, null,
-        { ...counts, fullyWorked: openCoverage === 0, openCoverage, evidence });
+      return result("worked", (openCoverage ? "Open" : "Worked") + " · " + breakdown + note, null,
+        { ...counts, fullyWorked: openCoverage === 0, evidence });
     }
-    const openCoverage = coverage;
     return openCoverage === 0
-      ? result("worked", "Worked", null, { ...counts, fullyWorked: true, openCoverage, evidence })
-      : result("worked", `${openCoverage} open green gig${openCoverage === 1 ? "" : "s"} to work`, null, { ...counts, openCoverage, evidence });
+      ? result("worked", "Worked" + note, null, { ...counts, fullyWorked: true, evidence })
+      : result("worked", `${openCoverage} open green gig${openCoverage === 1 ? "" : "s"} to work` + note, null, { ...counts, evidence });
   };
 
   if (visits.length > 0) return worked("agent-attested");
@@ -200,7 +246,10 @@ function boardHealth(board: BoardInput, start: string, end: string, nowMs: numbe
  * - `no-data`: no row for the board at all.
  *
  * `fullyWorked` needs a `worked` light (so a complete read or a visit) and
- * no open coverage gigs; an unknown completeness is never fully worked.
+ * no unworked coverage gigs; an unknown completeness is never fully worked.
+ * Held gigs (an employer cap or slot, a date hold, the owner's hold) are
+ * counted and listed apart and never count against it, so a board whose
+ * only open gigs are held is fully worked with a "held" note in its cause.
  */
 export function getBoardHealth(day: string, opts: BoardHealthOptions): BoardHealthReport {
   const start = zonedTimeToUtc(`${day}T00:00`, opts.timeZone);
@@ -217,7 +266,7 @@ export function getBoardHealth(day: string, opts: BoardHealthOptions): BoardHeal
         platformId: board.platform.id, label: board.platform.label, sourceIds: [...board.sourceIds], signedIn: board.signedIn,
         light: "no-data" as const, fullyWorked: false, cause: "Its scan history could not be read",
         fix: (board.signedIn ? "open-in-t3-tab" : "retry-source") as BoardFix,
-        crawled: 0, applied: 0, openCoverage: 0, evidence: null,
+        crawled: 0, applied: 0, openCoverage: 0, counts: { ...NO_COUNTS }, held: [], evidence: null,
       };
     }
   });
