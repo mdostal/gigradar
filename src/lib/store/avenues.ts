@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getDb } from "./db.js";
+import type { DbOption } from "./gigs.js";
 
 export const kinds = [
   "adjunct",
@@ -17,6 +18,7 @@ export const kinds = [
   "channel",
   "networking",
   "board",
+  "creator deal",
 ] as const;
 export const stages = [
   "planned",
@@ -28,6 +30,8 @@ export const stages = [
   "done",
   "cancelled",
 ] as const;
+/** Stages with nothing left to do. */
+export const closedStages: readonly string[] = ["done", "cancelled", "declined"];
 export const isEvent = (kind: string) => kind === "meetup" || kind === "workshop";
 const short = z.string().trim().max(300);
 const fields = z.object({
@@ -60,8 +64,8 @@ function monthly(date: string, offset: number) {
   return z.iso.date().parse(d.toISOString().slice(0, 10));
 }
 
-export function listAvenues(): Entry[] {
-  return getDb()
+export function listAvenues(opts: DbOption = {}): Entry[] {
+  return (opts.db ?? getDb())
     .prepare("SELECT id, revision, item FROM avenues ORDER BY json_extract(item,'$.date') NULLS LAST, rowid")
     .all()
     .map((row) => ({
@@ -128,6 +132,7 @@ const starter = fields
       "channel",
       "networking",
       "board",
+      "creator deal",
     ]),
   })
   .strict();
