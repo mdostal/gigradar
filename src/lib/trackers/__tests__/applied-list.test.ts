@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
-import { listGigs } from "../../store/index.js";
+import { listGigs, setApplicationStage } from "../../store/index.js";
 import { latestTrackerRuns } from "../../store/tracker-runs.js";
 import { importTrackerRows } from "../import.js";
 import { shouldMoveStage } from "../reconcile.js";
@@ -101,6 +101,63 @@ describe("Braintrust tracker (PANT-2528)", () => {
     expect(closedResult.outcome).toBe("ok");
     expect(closedResult.rows).toBe(1);
     expect(stageOf("braintrust:1000000301")).toBe("expired");
+  });
+
+  it("on ?history=1 closes only the cards that show a closed state and reads each card's company (PANT-3426)", () => {
+    const braintrust = getTracker("braintrust")!;
+    const html = fixture("braintrust-history-applications.html");
+    const ids = ["1000000401", "1000000402", "1000000403", "1000000404", "1000000405", "1000000406"];
+    const titles = ["Analytics Engineering Lead", "Fractional CTO", "Platform Architect", "Head of Data", "Staff Backend Engineer", "ML Platform Lead"];
+    const keys = ids.map((id, i) => {
+      const key = seedGig({ sourceId: "braintrust", externalId: id, title: titles[i]! });
+      seedApplication(key);
+      return key;
+    });
+    setApplicationStage(keys[1]!, "interview", { source: "manual" });
+    const before = keys.map((key) => historyOf(key));
+
+    const rows = braintrust.parse!(html);
+    expect(rows.map((r) => [r.company, r.stageLabel, r.list])).toEqual([
+      ["Alder Test Works", "Applied", undefined],
+      ["Birch Test Works", "Under review", undefined],
+      ["Cypress Test Works", "Submitted", undefined],
+      ["Dogwood Test Works", "Closed", "closed"],
+      ["Elm Test Works", "Job filled", "closed"],
+      ["Fir Test Works", "Not accepting applications", "closed"],
+    ]);
+    const run = new Function("document", `return ${braintrust.extractorScript};`);
+    expect(run(parseHTML(html).document)).toEqual(rows);
+
+    const result = importTrackerRows("braintrust", { html, takenAt: "2026-12-24T15:00:00.000Z" });
+    expect(result).toMatchObject({ outcome: "ok", rows: 6, unknownLabels: [], unmatched: [] });
+    expect(keys.map((key) => stageOf(key))).toEqual(["applied", "interview", "applied", "expired", "expired", "expired"]);
+    expect(keys.slice(0, 3).map((key) => historyOf(key))).toEqual(before.slice(0, 3));
+    expect(listGigs()).toHaveLength(6);
+
+    // The open list reads the same as before.
+    expect(braintrust.parse!(fixture("braintrust-open-applications.html")).map((r) => [r.company, r.stageLabel, r.list])).toEqual([
+      ["Hawthorn Test Works", "Applied", undefined],
+      ["Cedar Test Works", "Applied", undefined],
+    ]);
+  });
+
+  it("never closes a Braintrust card from the page alone", () => {
+    const braintrust = getTracker("braintrust")!;
+    const card = (status: string) => `<!doctype html><h1>My work</h1>
+      <nav><a href="/my-work/applications?history=1" aria-current="page">Show closed applications</a></nav>
+      <div class="application-card"><a href="/jobs/1000000501/">Data Lead</a><p>Gum Test Works</p>${status}</div>`;
+    expect(braintrust.parse!(card(""))).toEqual([
+      { title: "Data Lead", company: "Gum Test Works", stageLabel: "Applied", jobUrl: "https://app.usebraintrust.com/jobs/1000000501/" },
+    ]);
+    // On hold without "not accepting applications" stays open: an event, no stage.
+    expect(braintrust.parse!(card("<span>On hold</span>"))[0]).toMatchObject({ stageLabel: "On hold" });
+    expect(braintrust.parse!(card("<span>On hold</span>"))[0]!.list).toBeUndefined();
+    expect(braintrust.parse!(card("<span>Withdrawn</span>"))[0]).toMatchObject({ stageLabel: "Withdrawn", list: "closed" });
+    const key = seedGig({ sourceId: "braintrust", externalId: "1000000501", title: "Data Lead" });
+    seedApplication(key);
+    expect(importTrackerRows("braintrust", { html: card(""), list: "closed" }).moved).toEqual([]);
+    expect(importTrackerRows("braintrust", { html: card("<span>On hold</span>") }).moved).toEqual([]);
+    expect(stageOf(key)).toBe("applied");
   });
 
   it("raises parse-failed when Braintrust renders application cards but yields zero rows", () => {

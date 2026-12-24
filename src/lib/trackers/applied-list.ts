@@ -13,8 +13,14 @@ interface AppliedList {
   applicationPath: string;
   knownStatuses: readonly string[];
   defaultOpenStageLabel?: string;
-  defaultClosedStageLabel?: string;
-  closedQueryParam?: string;
+  /**
+   * Closed states a card can show. Only these mark a row closed, never the
+   * page it is on: a history view can list open and closed cards together.
+   * `when` is text the card must also show; `stageLabel` replaces `label`.
+   */
+  closedStates?: readonly { label: string; when?: string; stageLabel?: string }[];
+  /** Read the company from the first plain text after the title when the card does not mark it. */
+  companyAfterTitle?: boolean;
 }
 
 interface AppliedListPage {
@@ -23,29 +29,13 @@ interface AppliedListPage {
   address: string;
 }
 
-function readAppliedListPage(doc: Document, list: AppliedList, checked = false, forcedList = ""): AppliedListPage {
+function readAppliedListPage(doc: Document, list: AppliedList, checked = false): AppliedListPage {
   const view = (doc as unknown as { location?: { href?: string } }).location;
   const address = typeof view?.href === "string" && /^https?:/.test(view.href) ? view.href : "";
   const lowerHeadings = list.headings.map((h) => h.toLowerCase());
   const excluded = (list.excludeSections ?? []).map((s) => s.toLowerCase());
   const knownStatuses = list.knownStatuses.map((s) => s.toLowerCase());
   const actionText = /^(edit(\s+application)?|invite\s+teammates?|invite|view(\s+(application|job|mission))?|apply(\s+now)?|withdraw|details?|messages?)$/i;
-
-  let isClosed = forcedList === "closed" || forcedList === "history";
-  if (!isClosed && list.closedQueryParam) {
-    if (address.includes(list.closedQueryParam)) {
-      isClosed = true;
-    } else if (doc.body?.getAttribute("data-list") === "closed" || doc.body?.getAttribute("data-list") === "history") {
-      isClosed = true;
-    } else if (doc.querySelector(`a[aria-current="page"][href*="${list.closedQueryParam}"]`)) {
-      isClosed = true;
-    } else {
-      const activeTab = [...doc.querySelectorAll('[role=tab][aria-selected=true]')].find(
-        (node) => /^(closed|past|history)\b/i.test((node.textContent ?? "").trim()),
-      );
-      if (activeTab) isClosed = true;
-    }
-  }
 
   let scope: ParentNode | null = null;
   if (lowerHeadings.length > 0) {
@@ -261,8 +251,11 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
     const explicitCard = item.matches('article, tbody tr, [role=row], [data-testid*="card"], [data-testid*="application"], [class*="mission-card"], [class*="application-card"]');
     if (hasBoardLink || explicitCard) cardCount += 1;
 
-    const companyEl = item.querySelector("[data-role=company], .company");
-    const company = companyEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+    // A loose class match must be a leaf: a "company-info" wrapper can hold the title too.
+    const companyEl = item.querySelector("[data-role=company], .company")
+      ?? [...item.querySelectorAll('[data-testid*="company" i], [data-testid*="employer" i], [class*="company" i], [class*="employer" i]')]
+        .find((el) => el.children.length === 0 && (el.textContent ?? "").trim());
+    let company = companyEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
     const statusEl = item.querySelector("[data-role=status], .status, [role=status]");
     let stageLabel = statusEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
@@ -300,9 +293,31 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
 
     if (actionText.test(title)) title = "";
 
-    if (!stageLabel) {
-      if (isClosed && list.defaultClosedStageLabel) stageLabel = list.defaultClosedStageLabel;
-      else if (!isClosed && list.defaultOpenStageLabel) stageLabel = list.defaultOpenStageLabel;
+    const leaves = [...item.querySelectorAll("span, div, p, td, small, strong, em, b, li, a")]
+      .filter((el) => el.children.length === 0)
+      .map((el) => ({ el, text: (el.textContent ?? "").replace(/\s+/g, " ").trim() }))
+      .filter((leaf) => leaf.text);
+    const cardText = (item.textContent ?? "").replace(/\s+/g, " ").toLowerCase();
+    let closedLabel = "";
+    for (const state of list.closedStates ?? []) {
+      const label = state.label.toLowerCase();
+      const shown = stageLabel.toLowerCase() === label || leaves.some((leaf) => leaf.text.toLowerCase() === label);
+      if (shown && (!state.when || cardText.includes(state.when.toLowerCase()))) {
+        closedLabel = state.stageLabel ?? state.label;
+        break;
+      }
+    }
+    if (closedLabel) stageLabel = closedLabel;
+    if (!stageLabel && list.defaultOpenStageLabel) stageLabel = list.defaultOpenStageLabel;
+
+    if (!company && list.companyAfterTitle && title) {
+      const titleAt = leaves.findIndex((leaf) => leaf.text === title);
+      const states = (list.closedStates ?? []).flatMap((s) => [s.label, s.when ?? ""]).map((s) => s.toLowerCase());
+      const next = titleAt < 0 ? undefined : leaves.slice(titleAt + 1).find(({ el, text }) =>
+        !el.closest("a, button, time, [data-role=status], .status, [role=status], [data-role=updated], .updated")
+        && !actionText.test(text) && !knownStatuses.includes(text.toLowerCase()) && !states.includes(text.toLowerCase())
+        && !/^(updated|applied|submitted|posted)\b|\bago$|^yesterday$|^today$/i.test(text));
+      company = next?.text ?? "";
     }
 
     if (!title || (!job && !application && !(company && stageLabel))) continue;
@@ -311,7 +326,7 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false, 
     if (updated) row.updatedText = updated;
     if (job) row.jobUrl = job.href;
     if (application) row.applicationUrl = application.href;
-    if (isClosed) row.list = "closed";
+    if (closedLabel) row.list = "closed";
     rows.push(row);
   }
 
@@ -348,8 +363,8 @@ function snapshotTracker(
     ...tracker,
     auth: "browser-session",
     listUrl: list.listUrl,
-    parse(html: string, forcedList?: string): TrackerRow[] {
-      const page = readAppliedListPage(parseHTML(html).document as unknown as Document, list, false, forcedList ?? "");
+    parse(html: string): TrackerRow[] {
+      const page = readAppliedListPage(parseHTML(html).document as unknown as Document, list, false);
       if (page.cardCount > 0 && page.rows.length === 0) {
         const where = page.address || list.listUrl;
         throw new TrackerParseFailed(where, page.cardCount, `${tracker.id} tracker: ${where} shows ${page.cardCount} application cards and none could be read. The page layout changed.`);
@@ -429,6 +444,9 @@ export const braintrustTracker = snapshotTracker({
     rejected: { stage: "rejected" },
     withdrawn: { stage: "withdrawn" },
     closed: { stage: "expired" },
+    "job filled": { stage: "expired" },
+    "not accepting applications": { stage: "expired" },
+    "on hold": { event: "on-hold" },
   },
 }, {
   id: "braintrust",
@@ -438,8 +456,15 @@ export const braintrustTracker = snapshotTracker({
   excludeSections: ["saved jobs", "saved"],
   jobPath: "^/jobs/([a-zA-Z0-9-]+)/?$",
   applicationPath: "^/my-work/applications/([a-zA-Z0-9-]+)/?$",
-  knownStatuses: ["submitted", "applied", "under review", "interview", "rejected", "withdrawn", "closed"],
+  knownStatuses: ["submitted", "applied", "under review", "interview", "rejected", "withdrawn", "closed", "job filled", "on hold"],
   defaultOpenStageLabel: "Applied",
-  defaultClosedStageLabel: "Closed",
-  closedQueryParam: "history=1",
+  // "Show closed applications" (?history=1) lists open cards too; each card says whether it is closed.
+  closedStates: [
+    { label: "Closed" },
+    { label: "Job filled" },
+    { label: "Withdrawn" },
+    { label: "Rejected" },
+    { label: "On hold", when: "not accepting applications", stageLabel: "Not accepting applications" },
+  ],
+  companyAfterTitle: true,
 });
