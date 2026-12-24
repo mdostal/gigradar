@@ -29,6 +29,15 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Braintrust history view no longer closes open applications (#664).**
+  With "Show closed applications" on (`?history=1`) Braintrust lists open
+  and closed applications together, and the tracker labelled every row on
+  that page closed. A row is now closed only when its own card shows a
+  closed state (Closed, Job filled, Withdrawn, Rejected, or On hold with
+  "not accepting applications", which maps to expired); other cards keep
+  their open label or Applied, which never moves a stage. Plain On hold is
+  an event. The card's company name is read even when it is not marked up.
+
 - **Board health counts held gigs apart from unworked ones (#565).** A
   board with gigs held on purpose (an employer cap or slot, a date hold, the
   owner's own company hold) read as not fully worked with no reason. Each

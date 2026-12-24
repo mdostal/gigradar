@@ -251,7 +251,10 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false):
     const explicitCard = item.matches('article, tbody tr, [role=row], [data-testid*="card"], [data-testid*="application"], [class*="mission-card"], [class*="application-card"]');
     if (hasBoardLink || explicitCard) cardCount += 1;
 
-    const companyEl = item.querySelector('[data-role=company], .company, [data-testid*="company" i], [data-testid*="employer" i], [class*="company" i], [class*="employer" i]');
+    // A loose class match must be a leaf: a "company-info" wrapper can hold the title too.
+    const companyEl = item.querySelector("[data-role=company], .company")
+      ?? [...item.querySelectorAll('[data-testid*="company" i], [data-testid*="employer" i], [class*="company" i], [class*="employer" i]')]
+        .find((el) => el.children.length === 0 && (el.textContent ?? "").trim());
     let company = companyEl?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 
     const statusEl = item.querySelector("[data-role=status], .status, [role=status]");
