@@ -313,7 +313,7 @@ function readAppliedListPage(doc: Document, list: AppliedList, checked = false):
       const next = titleAt < 0 ? undefined : leaves.slice(titleAt + 1).find(({ el, text }) =>
         !el.closest("a, button, time, [data-role=status], .status, [role=status], [data-role=updated], .updated")
         && !actionText.test(text) && !knownStatuses.includes(text.toLowerCase()) && !states.includes(text.toLowerCase())
-        && !/^(updated|applied|submitted|posted)\b|\bago$|^yesterday$|^today$/i.test(text) && !/\d/.test(text));
+        && !/^(updated|applied|submitted|posted)\b|\bago$|^yesterday$|^today$/i.test(text));
       company = next?.text ?? "";
     }
 
