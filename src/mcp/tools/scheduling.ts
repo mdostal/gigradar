@@ -6,6 +6,7 @@ import { SchedulingPolicySchema } from "../../lib/config/schema.js";
 import { recordConfirmedBooking } from "../../lib/scheduling/booking.js";
 import { listSchedulingRequests, listSchedulingSendLog, markSchedulingAnswered } from "../../lib/scheduling/requests.js";
 import { runSchedulingReview, sendSchedulingReply } from "../../lib/scheduling/send.js";
+import { DEFAULT_STALE_AFTER_DAYS, triageSchedulingRequests } from "../../lib/scheduling/triage.js";
 import { READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, runTool } from "../tool-kit.js";
 
 const id = z.number().int().positive();
@@ -34,6 +35,16 @@ export function registerSchedulingTools(server: McpServer): void {
     await runSchedulingReview(loadConfig());
     return listSchedulingRequests();
   }));
+
+  server.registerTool("triage_scheduling_requests", {
+    title: "Triage open scheduling requests",
+    description: "Label every open scheduling request answered (a reply, booked round or later stage shows it), stale (application closed, listing gone, or older than staleAfterDays) or owes-reply, with the reason, and a suggested reply for owes-reply. Sends nothing: the suggested reply is stored apart from the send path and only goes out if the owner sends it. Show the dry-run counts to the owner before passing dryRun=false, which stores the labels and marks answered requests answered.",
+    inputSchema: {
+      dryRun: z.boolean().default(true),
+      staleAfterDays: z.number().int().min(1).max(365).optional().describe("Default ${DEFAULT_STALE_AFTER_DAYS}."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun, staleAfterDays }) => runTool(() => triageSchedulingRequests(loadConfig(), { dryRun, staleAfterDays })));
 
   server.registerTool("approve_scheduling_reply", {
     title: "Approve and send a scheduling reply",

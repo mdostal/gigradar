@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Scheduling backlog triage and application approach (PANT-3577).**
+  `triage_scheduling_requests` labels every open scheduling request
+  `answered` (a reply, a booked round or a later stage shows it),
+  `stale` (application closed, listing gone, or older than
+  `staleAfterDays`, default 21) or `owes-reply`, with the reason and a
+  suggested reply. It sends nothing: the suggested reply is stored in
+  `scheduling_requests.triage_draft`, which the send path never reads,
+  and a request triaged `stale` is no longer drafted by the scheduling
+  review. `applications.approach` (`direct_outreach`, `platform_apply`,
+  `referral`, `inbound`) records how an application was approached,
+  apart from where it was sent: `backfill_application_approach` fills it
+  from a linked referrer, the first message on the gig, owner-sent
+  messages around the application and the channel label (plus an
+  optional `channelMap` for the owner's own labels), and
+  `set_application_approach` records the owner's word, which the
+  backfill never overrides. `get_analytics_scoreboard` gains
+  `attribution.byApproach` (`groupBy: "approach"`), an
+  `approachCoverage` KPI, and approach diagnostics.
 - **GigRadar as a page inside T3 Code.** The T3 Code desktop app
   (`t3code://app`) may now show GigRadar in a frame. There, outside links
   are handed to T3, which opens them in its own browser tab, and GigRadar
