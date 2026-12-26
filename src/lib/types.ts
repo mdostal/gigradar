@@ -1462,8 +1462,8 @@ export interface DraftContent {
    * shape, byte-identical to before this field existed. The field name
    * stays `coverText` regardless of format (never renamed) — for
    * `"proposal"`/`"why-fit"` it holds that format's own primary text;
-   * for `"form-fields"` it's typically empty and `answers` carries
-   * everything.
+   * for `"form-fields"` it holds a short 2-4 sentence why-fit statement
+   * for the form's free-text box, and `answers` carries the rest.
    */
   format?: DraftFormat;
   /**
