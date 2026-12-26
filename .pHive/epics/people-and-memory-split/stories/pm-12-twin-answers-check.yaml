@@ -1,0 +1,66 @@
+id: pm-12-twin-answers-check
+epic: people-and-memory-split
+title: Check that the twin answers like the owner
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- pm-11-twin-layers
+description: |
+  A fixed set of questions the owner has answered in recordings, each with the facts a good answer
+  must hold and the claims it must not make. Ask the twin, score facts found, wrong claims and
+  'let me check' where nothing is known. The questions and answers live in the owner's data
+  folder; the repo has invented examples only.
+acceptance_criteria:
+- Given the example set, when npm run eval:twin runs, then it prints a score per layer and exits non-zero under
+  the set limit.
+- Given a question with nothing saved, then the expected answer is that it does not know.
+- Given a new accepted fact, then the next run can show the change.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+  - path: docs/ARCHITECTURE.md
+    purpose: apply-quality evals as the pattern
+files_to_modify:
+- file: scripts/eval-twin.ts
+  change: new
+- file: package.json
+  change: script
+- file: docs/ARCHITECTURE.md
+  change: evals
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

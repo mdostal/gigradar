@@ -1,0 +1,73 @@
+id: pm-03-serve-gigradar-grant
+epic: people-and-memory-split
+title: 'rolodex serve: GigRadar write grant, contact check, own proposals, bind address'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/rolodex
+depends_on:
+- pm-02-safe-writes
+description: |
+  The gigradar caller may only read and write intros, a caller with a write scope loses its reads,
+  and the server always binds 0.0.0.0. Allow read and write together for one user scope, add check
+  and a caller's own proposal status, let a caller ask for review with propose:true and never the
+  reverse, and add ROLODEX_HOST with 127.0.0.1 as the default outside a container.
+acceptance_criteria:
+- Given the gigradar grant, when it reads its scopes and writes its one scope, then both work and any other scope
+  is 403.
+- Given propose:true, then the write waits in review; given the operator identity forged in the body, then it is
+  ignored.
+- Given a proposal it made, when it asks, then it sees proposed, accepted (with the live id), merged or rejected,
+  and nobody else's.
+- Given check on a blocked, overlap, warm and unknown person, then it answers blocked, hold, warm with a path, and
+  cold.
+- Given no ROLODEX_HOST on a normal machine, then only loopback answers; the container image sets it explicitly.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+  key_files:
+  - path: src/serve/server.ts
+    purpose: allowed(), lines 41-47
+  - path: src/serve/config.ts
+    purpose: caller schema, lines 87-118
+files_to_modify:
+- file: src/serve/config.ts
+  change: grants and host
+- file: src/serve/server.ts
+  change: allowed()
+- file: docs/RUNBOOK.md
+  change: grants
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

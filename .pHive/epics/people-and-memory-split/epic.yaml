@@ -1,0 +1,113 @@
+name: people-and-memory-split
+title: People in Rolodex, the twin in Mnemosyne, the work in GigRadar
+description: GigRadar plugs into Rolodex for people and notes and keeps its own database. Mnemosyne holds only what
+  the owner confirmed for the digital twin. No bulk copy between them.
+target_codebase: /pantheon/code/gigradar
+also_touches:
+- mdostal/rolodex
+- mdostal/mnemosyne
+methodology: tdd
+version_bump: minor
+sidecar_retention: commit-docs-only
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+planning_team:
+  roster:
+  - researcher
+  - technical-writer
+  - independent grill
+  confidence: high
+  notes: 'Grill round 1: 26 findings, answered in design revision 1. The owner has not signed off the design yet.'
+stories:
+- id: pm-00-memory-service-current
+  title: Run the current Mnemosyne build as a managed, local-only service
+  complexity: medium
+  repo: mdostal/mnemosyne
+  depends_on: []
+- id: pm-01-land-trust-tiers
+  title: Land the open trust-tier and prospect-check work (PR 72)
+  complexity: medium
+  repo: mdostal/rolodex
+  depends_on: []
+- id: pm-02-safe-writes
+  title: 'Safe writes: create, update by version, corrections, remembered deletions'
+  complexity: high
+  repo: mdostal/rolodex
+  depends_on:
+  - pm-01-land-trust-tiers
+- id: pm-03-serve-gigradar-grant
+  title: 'rolodex serve: GigRadar write grant, contact check, own proposals, bind address'
+  complexity: high
+  repo: mdostal/rolodex
+  depends_on:
+  - pm-02-safe-writes
+- id: pm-04-one-running-book
+  title: One Rolodex book per install, running as a service, with accept into my book
+  complexity: medium
+  repo: mdostal/rolodex
+  depends_on:
+  - pm-03-serve-gigradar-grant
+- id: pm-05-contacts-port
+  title: 'Contacts port: a backend registry in core with today''s store as the default'
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on: []
+- id: pm-06-rolodex-plugin-read
+  title: 'plugins/rolodex, read-only: link, live view, search, history'
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-05-contacts-port
+  - pm-03-serve-gigradar-grant
+- id: pm-07-check-before-outreach
+  title: 'Ask before contact: one strict answer before any outreach draft'
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-06-rolodex-plugin-read
+- id: pm-08-deliberate-writes
+  title: Deliberate writes go to Rolodex, with an outbox for additions and one way to forget
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-06-rolodex-plugin-read
+- id: pm-09-move-in
+  title: 'Move in: match report, owner decides, then link and import'
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-08-deliberate-writes
+  - pm-04-one-running-book
+- id: pm-10-no-bulk-copy
+  title: Remove the bulk copy of people and content into a memory service
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-00-memory-service-current
+- id: pm-11-twin-layers
+  title: 'The twin''s layers: what the owner confirmed, by kind, with its source'
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-10-no-bulk-copy
+- id: pm-12-twin-answers-check
+  title: Check that the twin answers like the owner
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-11-twin-layers
+- id: pm-13-one-history
+  title: One history before any draft, shared with the communications layer
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-07-check-before-outreach
+  - pm-11-twin-layers
+- id: pm-14-live-check
+  title: 'Live check: one person, three programs, each switched off in turn'
+  complexity: low
+  repo: mdostal/gigradar
+  depends_on:
+  - pm-09-move-in
+  - pm-13-one-history

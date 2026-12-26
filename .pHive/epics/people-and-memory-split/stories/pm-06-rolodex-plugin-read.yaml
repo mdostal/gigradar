@@ -1,0 +1,72 @@
+id: pm-06-rolodex-plugin-read
+epic: people-and-memory-split
+title: 'plugins/rolodex, read-only: link, live view, search, history'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- pm-05-contacts-port
+- pm-03-serve-gigradar-grant
+description: |
+  Add plugins/rolodex/ speaking signed contacts-slot HTTP. Add contact_links(person_id, backend,
+  contact_id, linked_at). Person view, search and relationship history ask the backend, collapse
+  same_as cards into one person, and show GigRadar's own evidence beside it with the source of
+  each line. Untrusted text stays labelled. Never write.
+acceptance_criteria:
+- Given a linked person, when viewed, then Rolodex's card and GigRadar's applications show together, each line naming
+  its source.
+- Given two cards joined by same_as, then one person is shown.
+- Given Rolodex off, then the local part shows with a plain 'could not read contacts' and no draft is marked ready
+  on it.
+- Given guest text, then it is inside the untrusted block of any prompt.
+- Given a non-loopback http address, then the plugin refuses to start.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+  - path: plugins/memory-http/index.mjs
+    purpose: plugin shape
+  - path: src/lib/people/index.ts
+    purpose: getPersonView, searchPeople, loadRelationshipHistory
+files_to_modify:
+- file: plugins/rolodex/index.mjs
+  change: new
+- file: src/lib/people/index.ts
+  change: async views
+- file: src/lib/store/people.ts
+  change: contact_links
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

@@ -1,0 +1,72 @@
+id: pm-11-twin-layers
+epic: people-and-memory-split
+title: 'The twin''s layers: what the owner confirmed, by kind, with its source'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- pm-10-no-bulk-copy
+description: |
+  Add twin layers to mnemosyne.layers.yaml: profile-facts, stories, voice, decisions, preferences,
+  lessons. A recording or document already becomes proposals through src/lib/episodes/. When the
+  owner accepts one, write it to its layer as confirmed, naming the recording and date. A
+  correction marks the old note superseded. Reads name the layer, so a saved note is always found
+  where it was put. Refuse text that looks like contact details.
+acceptance_criteria:
+- Given an accepted proposal, then one note is in the right layer, marked confirmed, naming its source.
+- Given a declined or undecided proposal, then nothing is written.
+- Given a correction, when asked again, then only the new fact is returned.
+- Given each layer, when a note is saved and asked for in other words, then it is in the first three results.
+- Given a note with an email or phone, then the write is refused.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+  - path: src/lib/memory/layers.ts
+    purpose: note kinds
+  - path: src/lib/episodes/consolidate.ts
+    purpose: proposals
+files_to_modify:
+- file: mnemosyne.layers.yaml
+  change: twin layers
+- file: src/lib/memory/layers.ts
+  change: kinds
+- file: src/lib/episodes/
+  change: write on accept
+- file: plugins/mnemosyne/index.mjs
+  change: supersede
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

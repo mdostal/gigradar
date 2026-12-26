@@ -1,0 +1,69 @@
+id: pm-09-move-in
+epic: people-and-memory-split
+title: 'Move in: match report, owner decides, then link and import'
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- pm-08-deliberate-writes
+- pm-04-one-running-book
+description: |
+  Compare GigRadar's people with Rolodex. Sure: same email, phone or profile link and the same
+  name. Unsure: name and company only, or a handle with another name. New: known from an
+  application, call, note or sent message. Left out: seen only in swept mail. Show it as a page
+  with a choice per unsure row. Apply links and creates, then turn writes on.
+acceptance_criteria:
+- Given a dry run, then nothing is written anywhere.
+- Given the applied report, then every sure and decided person has exactly one link, and running it again changes
+  nothing.
+- Given the report, then the count of people before equals sure + unsure + new + left out.
+- Given undo, then links and the cards it created are removed, except cards someone has edited since, which are
+  listed.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+  - path: src/lib/store/people.ts
+    purpose: handles
+files_to_modify:
+- file: src/lib/contacts/move-in.ts
+  change: new
+- file: src/mcp/tools/people.ts
+  change: match report tool
+- file: docs/mcp-setup.md
+  change: tools
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

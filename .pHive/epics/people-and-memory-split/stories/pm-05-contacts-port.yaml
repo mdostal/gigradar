@@ -1,0 +1,71 @@
+id: pm-05-contacts-port
+epic: people-and-memory-split
+title: 'Contacts port: a backend registry in core with today''s store as the default'
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on: []
+description: |
+  Add src/lib/contacts/ shaped like src/lib/memory/backend.ts: registerContactsBackend(),
+  Config.contacts = {backend, plugin?, settings?, timeoutMs?}, built-in local. Methods find, get,
+  save, log, check, forget, status. local wraps src/lib/store/people.ts. Core names no private
+  service. No behaviour changes.
+acceptance_criteria:
+- Given no contacts section, then every existing people test passes unchanged.
+- 'Given a plugin path, then it loads on first use and env: settings are resolved only for its create().'
+- Given a plugin that throws, times out or is missing, then local answers and one warning issue is open.
+- Given the contract suite, then local and an in-memory fake both pass.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+  key_files:
+  - path: src/lib/memory/backend.ts
+    purpose: pattern to copy
+  - path: src/lib/store/people.ts
+    purpose: local implementation
+files_to_modify:
+- file: src/lib/contacts/backend.ts
+  change: new
+- file: src/lib/contacts/index.ts
+  change: new
+- file: src/lib/contacts/testing/contract.ts
+  change: new
+- file: src/lib/config/schema.ts
+  change: contacts section
+- file: docs/ARCHITECTURE.md
+  change: contacts port
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '

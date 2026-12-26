@@ -1,0 +1,64 @@
+id: pm-01-land-trust-tiers
+epic: people-and-memory-split
+title: Land the open trust-tier and prospect-check work (PR 72)
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/rolodex
+depends_on: []
+description: |
+  PR 72 adds trust tiers, overlap flags, warm-intro paths, the prospect check and referral terms.
+  It conflicts with dev in src/lib/store.ts and CHANGELOG.md. Merge dev into it, keep both sides,
+  run the suites and merge. Keep its Mnemosyne mirror off by default and mark it experimental:
+  this plan does not use it.
+acceptance_criteria:
+- Given dev merged in, when npm test and typecheck run, then both pass.
+- Given a database from v0.5 and one from dev, when opened, then both migrate with no lost card, link or interaction.
+- Given no ROLODEX_MEMORY_BACKEND, when any memory command runs, then nothing leaves the local store.
+steps:
+- id: research
+  description: Confirm the named files and line ranges still hold on dev
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design rules and the acceptance criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+  key_files:
+  - path: src/sync/gigradar.ts
+    purpose: checkProspects
+  - path: docs/MEMORY.md
+    purpose: tiers and layers
+files_to_modify:
+- file: src/lib/store.ts
+  change: resolve conflicts
+- file: CHANGELOG.md
+  change: resolve conflicts
+cross_cutting:
+- concern: documentation
+  action: Update the docs named in files_to_modify in the same pull request
+design_decisions:
+- decision: Rolodex owns people, GigRadar links and reads live, Mnemosyne holds confirmed twin facts only
+  rationale: docs/design-discussion.md section 3, option D2
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 'GigRadar reaches Rolodex through a plug-in. It never copies its records into Mnemosyne.
+
+    '
