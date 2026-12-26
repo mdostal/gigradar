@@ -18,6 +18,7 @@ import { listEngagements } from "@/lib/store/engagements";
 import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
+import { HostLinks } from "./host-links";
 import { issuesBadgeInfo } from "./issues-badge";
 import { readTodayStrip } from "./today-strip";
 import { UpdateNotifier } from "./update-notifier";
@@ -118,6 +119,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {children}
           </AppShell>
         </Suspense>
+        <HostLinks />
         <UpdateNotifier />
       </body>
     </html>

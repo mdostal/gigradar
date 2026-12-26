@@ -34,7 +34,7 @@ const nextConfig = {
         headers: [
           {
             key: "Content-Security-Policy",
-            value: "frame-ancestors 'self' http://shell.pantheon.localhost:8740",
+            value: "frame-ancestors 'self' http://shell.pantheon.localhost:8740 t3code://app",
           },
         ],
       },
