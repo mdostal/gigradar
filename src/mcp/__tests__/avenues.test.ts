@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { listDailyActions } from "../../lib/daily/actions.js";
 import { importAvenues, listAvenues, saveAvenue } from "../../lib/store/avenues.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome } from "./mcp-test-helpers.js";
 
@@ -41,4 +42,28 @@ it("validates the whole starter and preserves local changes on reimport", () => 
   saveAvenue({ ...listAvenues()[0]!, stage: "applied" });
   importAvenues([lead]);
   expect(listAvenues()).toMatchObject([{ ...lead, stage: "applied" }]);
+});
+
+it("puts a creator deal in the daily brief when its follow-up is due", async () => {
+  const deal = {
+    kind: "creator deal",
+    title: "Example Denim reel",
+    stage: "applied",
+    followUp: "2028-03-02",
+    notes: "Film a squat test\nhttps://example.com/draft",
+  };
+  const { items } = parseJsonResult(await callTool("save_avenue", deal)) as { items: ReturnType<typeof listAvenues> };
+  const lines = [{ id: "main" }, { id: "other" }] as Parameters<typeof listDailyActions>[0]["lines"];
+  const due = (now: string, groupId = "main") =>
+    listDailyActions({ groupId, lines, now: new Date(now), timezone: "America/Chicago" });
+
+  // 03:00 UTC on the 2nd is still the 1st in Chicago.
+  expect(due("2028-03-02T03:00:00Z")).toEqual([]);
+  expect(due("2028-03-02T15:00:00Z")).toMatchObject([
+    { kind: "follow-up", title: "Creator deal: Example Denim reel", detail: "Film a squat test", overdue: false },
+  ]);
+  expect(due("2028-03-03T15:00:00Z")).toMatchObject([{ overdue: true }]);
+  expect(due("2028-03-03T15:00:00Z", "other")).toEqual([]);
+  saveAvenue({ ...items[0]!, stage: "done" });
+  expect(due("2028-03-03T15:00:00Z")).toEqual([]);
 });
