@@ -11,6 +11,7 @@ import { ConfigObjectSchema } from "../../lib/config/schema.js";
 import { applyTally } from "../../lib/store/apply-attempts.js";
 import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
+import { APPROACHES, backfillApplicationApproach, setApplicationApproach } from "../../lib/analytics/approach.js";
 import { backfillApplicationTags, gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
@@ -57,6 +58,24 @@ export function registerApplicationTools(server: McpServer): void {
     inputSchema: { dryRun: z.boolean().default(true) },
     annotations: WRITE_IDEMPOTENT,
   }, ({ dryRun }) => runTool(() => backfillApplicationTags({ dryRun }, { platformAliases: platformAliases() })));
+
+  server.registerTool("backfill_application_approach", {
+    title: "Backfill application approach",
+    description: "Preview how each application was approached: direct_outreach, platform_apply, referral or inbound, read from a referrer linked to the gig, the first message on it (inbound before the application, or one the owner sent within 3 days of it), words in the channel label, else platform_apply. Pass channelMap to say what the owner's own channel labels mean (exact label, case-insensitive). Show the dry-run counts by approach and provenance to the owner before passing dryRun=false. Rows set with set_application_approach are never changed; backfilled rows are recomputed on each run.",
+    inputSchema: {
+      dryRun: z.boolean().default(true),
+      channelMap: z.record(z.string().trim().min(1).max(200), z.enum(APPROACHES)).optional()
+        .describe("Channel label -> approach, for labels the rules cannot read, e.g. {\"ateam-direct\": \"direct_outreach\"}."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun, channelMap }) => runTool(() => backfillApplicationApproach({ dryRun, channelMap })));
+
+  server.registerTool("set_application_approach", {
+    title: "Set an application's approach",
+    description: "Record how one application was approached, in the owner's words. Wins over backfill_application_approach, which never changes it afterwards.",
+    inputSchema: { gigKey: z.string().trim().min(1), approach: z.enum(APPROACHES) },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ gigKey, approach }) => runTool(() => setApplicationApproach(gigKey, approach)));
 
   server.registerTool("list_application_due", {
     title: "List application deadlines and follow-ups",
