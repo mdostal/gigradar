@@ -24,7 +24,10 @@ All notable changes to this project are documented in this file.
   backfill never overrides. `get_analytics_scoreboard` gains
   `attribution.byApproach` (`groupBy: "approach"`), an
   `approachCoverage` KPI, and approach diagnostics.
-
+- **GigRadar as a page inside T3 Code.** The T3 Code desktop app
+  (`t3code://app`) may now show GigRadar in a frame. There, outside links
+  are handed to T3, which opens them in its own browser tab, and GigRadar
+  pages stay in the frame. Nothing changes in a normal browser.
 - **Workday career sites as a source (#563).** A source entry
   `{ "kind": "workday", "settings": { "host": "<tenant>.wdN.myworkdayjobs.com", "site": "<site id>" } }`
   (or host `wdN.myworkdaysite.com` with `tenant`; optional `searchText`

@@ -35,7 +35,8 @@ pages, the theme system and the setup wizard. A **minimal local fallback
 page** stays for the things that have to happen on the host machine with a
 human present: capturing logins in a real Chrome, Gmail OAuth, clearing a
 verification challenge, auto-fire and the kill switch, and an offline,
-read-only view of gigs and approved drafts. We don't fork T3 Code. If T3
+read-only view of gigs and approved drafts. The one T3 Code change we carry is a
+small, general page slot that shows a local app such as GigRadar from the sidebar. If T3
 needs a change, it goes upstream as a PR.
 
 ## What T3 Code gives us (from its own docs)
