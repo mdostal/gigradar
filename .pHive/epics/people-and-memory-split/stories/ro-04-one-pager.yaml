@@ -1,0 +1,48 @@
+id: ro-04-one-pager
+epic: people-and-memory-split
+title: The one-pager
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/rolodex
+depends_on:
+- ro-01-land-pr-72
+description: Fixed sections, versions, a link per statement, drafted from the conversation.
+acceptance_criteria:
+- Given a conversation, when drafted, then each statement links to where it was said.
+- Given an edit, when saved, then the older version can be read.
+- Given the part on what not to pass on, when a one-pager is shared, then it is not in it.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+files_to_modify:
+- file: src/lib/
+  change: see description
+- file: src/shell/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '5. People: outreach list first, Rolodex later'

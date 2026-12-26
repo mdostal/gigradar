@@ -1,0 +1,53 @@
+id: mn-03-lookup-plan
+epic: people-and-memory-split
+title: 'Lookup plan: order, minimum score, real link, who wrote it'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on:
+- mn-02-one-layer-file
+description: One lookup call that tries quick, subject and links in the order the layer file gives and stops on
+  an exact match.
+acceptance_criteria:
+- Given an exact name, when looked up, then the subject layer is not searched.
+- Given an unrelated word, when looked up, then the answer is nothing found, also when one word matches by chance
+  below the minimum.
+- Given any hit, when returned, then it has layer, link, indexed date and writer (owner, program, outsider).
+- Given the embedder is off, when looked up, then word hits return and the answer says meaning search was off.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: src/embedded/engine.mjs
+  change: see description
+- file: src/server.mjs
+  change: see description
+- file: SERVICE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 2. The four levels

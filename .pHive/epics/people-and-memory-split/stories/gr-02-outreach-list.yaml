@@ -1,0 +1,51 @@
+id: gr-02-outreach-list
+epic: people-and-memory-split
+title: One outreach list and a do-not-contact list
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on: []
+description: One view and one set of steps over networking, suggestions, warm leads and batches.
+acceptance_criteria:
+- Given the four old places, when opened, then each person is one row with one step and nothing is lost.
+- Given an opt-out, when recorded, then every later draft for that person is blocked under any of their addresses.
+- Given only an agent, when it tries to lift an opt-out, then it is refused.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/store/networking.ts
+  change: see description
+- file: src/lib/store/warm-leads.ts
+  change: see description
+- file: src/lib/store/schema.ts
+  change: see description
+- file: src/lib/funnel/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '5. People: outreach list first, Rolodex later'

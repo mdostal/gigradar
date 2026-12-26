@@ -1,51 +1,28 @@
-# Delivery plan
+# Delivery plan (design revision 3)
 
-## Layers touched
+Nothing starts before the owner says go. Each slice is useful alone and leaves every program working.
 
-| Layer | Rolodex | GigRadar | Mnemosyne |
-| --- | --- | --- | --- |
-| Contract | 1.6: relationship fields, `check`, safe writes | contacts port | none |
-| Store | versions, remembered deletions | `contact_links`, `contacts_outbox` | twin layers |
-| Service | bind address, write grant, one book | plug-in, history, check | current build as a service |
-| Data | accept into the owner's book | match report, then link | remove bulk copy |
-
-## Slices, in order
-
-1. **Safe ground.** pm-00. Memory service is current, local and managed.
-2. **Rolodex ready.** pm-01 to pm-04. Useful alone: trust tiers in the app, one running book.
-3. **GigRadar sees Rolodex.** pm-05, pm-06, pm-07. Read-only, so it can be turned off with one config line.
-4. **GigRadar writes, then moves in.** pm-08, pm-09.
-5. **The twin.** pm-10, pm-11, pm-12. Runs beside slices 2 to 4.
-6. **Joined up.** pm-13, pm-14.
+| Slice | What the owner gets | Stories |
+| --- | --- | --- |
+| **1. Memory that can be trusted** | A changed job is found once, a deleted one never | mn-01 to mn-06 |
+| **2. The twin, with proof** | Ask "where did I say that?" and land on the minute. A resume where every line opens its source | tw-01 to tw-08 |
+| **3. GigRadar's own memory and the outreach list** | One search over jobs and skills. One list of everyone we might write to. Sending and results join up | gr-01, gr-02, gr-03, ca-01 |
+| **4. A Rolodex worth having** | Only people really known, each with a one-pager. "May I contact them?" answered before any draft | ro-01 to ro-04, gr-04, gr-05 |
+| **5. The skill chart** | Every skill with done, tested and fresh. Soldering from entry to intermediate as the first run | su-01 to su-05 |
+| **6. Cardea takes the inboxes** | One yes per message, mail handled by the assistants, results back in GigRadar | ca-02, ca-03, ro-05, x-01, x-02 |
 
 ```mermaid
-graph LR
-  accTitle: Story order
-  accDescr: Rolodex first, then the GigRadar plug-in, with the twin track in parallel
-  pm00 --> pm10 --> pm11 --> pm12
-  pm01 --> pm02 --> pm03 --> pm04
-  pm05 --> pm06
-  pm03 --> pm06
-  pm04 --> pm09
-  pm06 --> pm07
-  pm06 --> pm08 --> pm09
-  pm07 --> pm13
-  pm11 --> pm13
-  pm09 --> pm14
-  pm13 --> pm14
+flowchart LR
+  A[1 Memory] --> B[2 Twin]
+  A --> C[3 GigRadar memory, outreach]
+  B --> D[4 Rolodex]
+  C --> D
+  B --> E[5 Skill chart]
+  D --> F[6 Inboxes]
 ```
 
-## Way back
+**Can start side by side:** mn-01, tw-01, gr-02, ro-01, ca-01 and su-01 wait for nothing.
 
-Every GigRadar change sits behind `Config.contacts`. Removing the section returns to today's behaviour. No GigRadar person row is deleted or rewritten by the move.
+**Points of no easy return, each with a way back:** the twin's move (tw-02: old tables kept two weeks), the Rolodex upgrade (ro-03: no card deleted), each inbox (ca-03: the switch goes back).
 
-## Traceability
-
-| Asked for | Stories |
-| --- | --- |
-| GigRadar does not copy its full records into Mnemosyne | pm-10 |
-| GigRadar plugs into Rolodex | pm-05 to pm-09 |
-| Rolodex does people, notes and relationships | pm-01 to pm-04 |
-| Mnemosyne layers the digital twin's memory | pm-00, pm-11, pm-12 |
-| GigRadar keeps its own database | pm-05 (local default), pm-14 |
-| Kept separate | pm-10, pm-14 |
+**Replaced:** stories pm-00 to pm-14 of revision 1. pm-00 is done for the shared instance; its install command is mn-06. pm-01 is ro-01. pm-02 to pm-04 are ro-02 and ro-03. pm-05 to pm-09 became gr-04, because people are let in one at a time and not moved in bulk. pm-10 is gr-01. pm-11 and pm-12 are the tw stories. pm-13 is gr-05. pm-14 is x-02.

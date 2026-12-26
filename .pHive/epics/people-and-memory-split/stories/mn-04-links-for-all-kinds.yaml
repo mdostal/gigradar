@@ -1,0 +1,51 @@
+id: mn-04-links-for-all-kinds
+epic: people-and-memory-split
+title: Links store for jobs, skills, projects and evidence
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on:
+- mn-02-one-layer-file
+description: Widen the spaces links store from people to the link kinds the layer file names.
+acceptance_criteria:
+- Given a link from a skill to a project, when asked for the project, then the skill is returned.
+- Given a kind the file does not name, when written, then it is refused.
+- Given a forgotten end, when asked, then no link to it remains.
+- Given a Cardea space, when used as before, then its behaviour is unchanged.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: src/people.mjs
+  change: see description
+- file: src/spaces.mjs
+  change: see description
+- file: SERVICE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 3. What must change in Mnemosyne

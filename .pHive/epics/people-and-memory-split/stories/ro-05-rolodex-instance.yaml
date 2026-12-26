@@ -1,0 +1,49 @@
+id: ro-05-rolodex-instance
+epic: people-and-memory-split
+title: Rolodex's own instance
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/rolodex
+depends_on:
+- ro-03-the-door
+- mn-03-lookup-plan
+- mn-04-links-for-all-kinds
+description: Names, one-pagers, who knows whom. Only people in the book. Later; not needed for the door.
+acceptance_criteria:
+- Given who could introduce me to a kind of company, when asked, then people in the book are returned with the reason.
+- Given a candidate, when searched, then it is not in the index.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+files_to_modify:
+- file: rolodex.layers.yaml
+  change: see description
+- file: src/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 2. The four levels

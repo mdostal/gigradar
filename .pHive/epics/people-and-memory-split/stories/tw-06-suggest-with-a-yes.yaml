@@ -1,0 +1,49 @@
+id: tw-06-suggest-with-a-yes
+epic: people-and-memory-split
+title: 'twin.suggest: others propose, the owner''s yes travels with it'
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-03-proof-and-who-may-see
+description: A suggestion names program, link, level or fact, proof and, if given, where the owner said yes. The
+  general tools stop marking every caller as the owner.
+acceptance_criteria:
+- Given a suggestion without a yes, when stored, then it is suggested and never used outside.
+- Given one with a yes recorded in Suada, when stored, then it is confirmed and the yes can be opened.
+- Given an agent call to the old tool, when it names no owner statement, then it is stored as suggested.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/mcp/tools/career-graph.ts
+  change: see description
+- file: src/lib/twin/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

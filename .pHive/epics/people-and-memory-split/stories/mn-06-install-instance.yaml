@@ -1,0 +1,50 @@
+id: mn-06-install-instance
+epic: people-and-memory-split
+title: Install an instance as a service
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on:
+- mn-02-one-layer-file
+description: One command makes the home, tokens, layer file and service. Local address only. Covers mnemosyne#100.
+acceptance_criteria:
+- Given the command, when run twice, then there is one instance and one service.
+- Given no token, when a call comes from another machine, then it is refused.
+- Given a hosted embedder and an instance marked local-only, when started, then it refuses.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: bin/mnemosyne
+  change: see description
+- file: src/instance.mjs
+  change: see description
+- file: docs/install.sh
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 3. What must change in Mnemosyne

@@ -1,0 +1,51 @@
+id: ca-03-inbox-handover
+epic: people-and-memory-split
+title: Hand over one inbox at a time
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/cardea
+depends_on:
+- gr-05-one-history
+- ca-01-opt-outs-everywhere
+description: Cardea passes every message on with its thread link; GigRadar says what a job mail means; one switch
+  per mailbox.
+acceptance_criteria:
+- Given a week of both reading, when compared, then every rejection, invite, test request and receipt is in both
+  or the switch does not move.
+- Given a mailbox handed over, when GigRadar starts, then it reads but does not file or reply.
+- Given Cardea is off, when mail arrives, then it is picked up later and none is skipped.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/cardea
+files_to_modify:
+- file: apps/receptionist/src/channels/
+  change: see description
+- file: apps/receptionist/src/dispatch/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '6. Cardea: all the talking'

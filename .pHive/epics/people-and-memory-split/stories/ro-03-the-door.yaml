@@ -1,0 +1,57 @@
+id: ro-03-the-door
+epic: people-and-memory-split
+title: 'The door: candidate or in the book'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/rolodex
+depends_on:
+- ro-02-safe-callers
+- ro-04-one-pager
+description: Every way in makes a candidate. Admit checks fine-with-contact, a reason and a one-pager.
+acceptance_criteria:
+- Given Google sync, import, a service call, an MCP call or the form, when a card is made, then it is a candidate.
+- Given a candidate missing one of the three, when admitted, then it is refused and says which.
+- Given a client or colleague, when admitted, then no interview is asked for.
+- Given candidates, when searching, suggesting or finding an introduction, then they are left out unless asked for.
+- Given cards from before, when upgraded, then none is deleted and those that do not meet the rule are candidates.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+files_to_modify:
+- file: src/lib/store.ts
+  change: see description
+- file: src/lib/google-sync.ts
+  change: see description
+- file: src/mcp/server.ts
+  change: see description
+- file: src/shell/server.ts
+  change: see description
+- file: src/serve/adapter.ts
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '5. People: outreach list first, Rolodex later'

@@ -1,0 +1,51 @@
+id: gr-04-may-i-contact
+epic: people-and-memory-split
+title: Ask before contact, and offer people to Rolodex
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- gr-02-outreach-list
+- ro-03-the-door
+description: 'A contacts plug-in: ask, open a card, offer a person, learn the outcome. Core never names Rolodex.'
+acceptance_criteria:
+- Given each source, when asked, then the strictest of blocked, hold, new, known is returned with its reason.
+- Given Rolodex is off, when asked, then the answer is hold and the draft says not checked.
+- Given a person with a real talk who is fine with contact, when offered, then the offer has the reason and link,
+  and the row learns the card's link when admitted.
+- Given a person who only received a message, when the list runs, then they are never offered.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/contacts/
+  change: see description
+- file: plugins/rolodex/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '5. People: outreach list first, Rolodex later'

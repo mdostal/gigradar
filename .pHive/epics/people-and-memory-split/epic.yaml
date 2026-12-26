@@ -1,11 +1,14 @@
 name: people-and-memory-split
-title: People in Rolodex, the twin in Mnemosyne, the work in GigRadar
-description: GigRadar plugs into Rolodex for people and notes and keeps its own database. Mnemosyne holds only what
-  the owner confirmed for the digital twin. No bulk copy between them.
+title: Own memory for each program, the digital twin with proof, and a Rolodex with a door
+description: Each program runs its own Mnemosyne instance with four levels. The twin gets its own home and proof
+  you can open. Outreach is a list in GigRadar, Rolodex holds only people really known, Cardea does the talking,
+  Suada grows the skill chart.
 target_codebase: /pantheon/code/gigradar
 also_touches:
-- mdostal/rolodex
 - mdostal/mnemosyne
+- mdostal/rolodex
+- mdostal/cardea
+- mdostal/suada
 methodology: tdd
 version_bump: minor
 sidecar_retention: commit-docs-only
@@ -18,96 +21,221 @@ planning_team:
   - technical-writer
   - independent grill
   confidence: high
-  notes: 'Grill round 1: 26 findings, answered in design revision 1. The owner has not signed off the design yet.'
+  notes: 'Design revision 3. Grill round 2: 27 findings, answered in docs/grill-answers-2.md. The owner has not
+    signed off yet; nothing is built.'
 stories:
-- id: pm-00-memory-service-current
-  title: Run the current Mnemosyne build as a managed, local-only service
-  complexity: medium
+- id: mn-01-save-by-link
+  title: 'Notes: save by link, replace, delete, many at once'
+  complexity: high
   repo: mdostal/mnemosyne
   depends_on: []
-- id: pm-01-land-trust-tiers
-  title: Land the open trust-tier and prospect-check work (PR 72)
+- id: mn-02-one-layer-file
+  title: One layer file per instance
+  complexity: high
+  repo: mdostal/mnemosyne
+  depends_on:
+  - mn-01-save-by-link
+- id: mn-03-lookup-plan
+  title: 'Lookup plan: order, minimum score, real link, who wrote it'
+  complexity: high
+  repo: mdostal/mnemosyne
+  depends_on:
+  - mn-02-one-layer-file
+- id: mn-04-links-for-all-kinds
+  title: Links store for jobs, skills, projects and evidence
+  complexity: medium
+  repo: mdostal/mnemosyne
+  depends_on:
+  - mn-02-one-layer-file
+- id: mn-05-safe-rebuild
+  title: Safe reindex and rebuild
+  complexity: medium
+  repo: mdostal/mnemosyne
+  depends_on:
+  - mn-01-save-by-link
+- id: mn-06-install-instance
+  title: Install an instance as a service
+  complexity: medium
+  repo: mdostal/mnemosyne
+  depends_on:
+  - mn-02-one-layer-file
+- id: tw-01-draw-the-line
+  title: Draw the line around the twin's tables, no move yet
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on: []
+- id: tw-02-own-home
+  title: Move the twin to its own folder and database
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-01-draw-the-line
+- id: tw-03-proof-and-who-may-see
+  title: 'Evidence: links, who may see it, proof 0 to 4, change log'
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-01-draw-the-line
+- id: tw-04-index-recordings
+  title: Make recordings findable without waiting for review
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-03-proof-and-who-may-see
+  - mn-03-lookup-plan
+  - mn-06-install-instance
+- id: tw-05-review-by-talking
+  title: Turn the review list into short talks
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-03-proof-and-who-may-see
+- id: tw-06-suggest-with-a-yes
+  title: 'twin.suggest: others propose, the owner''s yes travels with it'
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-03-proof-and-who-may-see
+- id: tw-07-resume-with-proof
+  title: From a job to a resume where every line opens its source
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-03-proof-and-who-may-see
+  - tw-04-index-recordings
+- id: tw-08-does-it-answer-like-the-owner
+  title: Check the twin against answers the owner already gave
+  complexity: medium
+  repo: mdostal/gigradar
+  depends_on:
+  - tw-04-index-recordings
+- id: gr-01-gigradar-instance
+  title: 'GigRadar''s own instance: four levels, a feeder and doors'
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - mn-03-lookup-plan
+  - mn-04-links-for-all-kinds
+  - mn-06-install-instance
+- id: gr-02-outreach-list
+  title: One outreach list and a do-not-contact list
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on: []
+- id: gr-03-cardea-joint
+  title: Talk to Cardea in the shape it accepts
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - gr-02-outreach-list
+- id: gr-04-may-i-contact
+  title: Ask before contact, and offer people to Rolodex
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - gr-02-outreach-list
+  - ro-03-the-door
+- id: gr-05-one-history
+  title: One history before any draft
+  complexity: high
+  repo: mdostal/gigradar
+  depends_on:
+  - gr-04-may-i-contact
+  - tw-04-index-recordings
+- id: ro-01-land-pr-72
+  title: Land the open trust-tier work (PR 72)
   complexity: medium
   repo: mdostal/rolodex
   depends_on: []
-- id: pm-02-safe-writes
-  title: 'Safe writes: create, update by version, corrections, remembered deletions'
+- id: ro-02-safe-callers
+  title: Callers can offer and ask, learn the outcome, and never overwrite
   complexity: high
   repo: mdostal/rolodex
   depends_on:
-  - pm-01-land-trust-tiers
-- id: pm-03-serve-gigradar-grant
-  title: 'rolodex serve: GigRadar write grant, contact check, own proposals, bind address'
+  - ro-01-land-pr-72
+- id: ro-03-the-door
+  title: 'The door: candidate or in the book'
   complexity: high
   repo: mdostal/rolodex
   depends_on:
-  - pm-02-safe-writes
-- id: pm-04-one-running-book
-  title: One Rolodex book per install, running as a service, with accept into my book
+  - ro-02-safe-callers
+  - ro-04-one-pager
+- id: ro-04-one-pager
+  title: The one-pager
   complexity: medium
   repo: mdostal/rolodex
   depends_on:
-  - pm-03-serve-gigradar-grant
-- id: pm-05-contacts-port
-  title: 'Contacts port: a backend registry in core with today''s store as the default'
+  - ro-01-land-pr-72
+- id: ro-05-rolodex-instance
+  title: Rolodex's own instance
   complexity: medium
-  repo: mdostal/gigradar
+  repo: mdostal/rolodex
+  depends_on:
+  - ro-03-the-door
+  - mn-03-lookup-plan
+  - mn-04-links-for-all-kinds
+- id: ca-01-opt-outs-everywhere
+  title: An opt-out reaches every assistant
+  complexity: medium
+  repo: mdostal/cardea
   depends_on: []
-- id: pm-06-rolodex-plugin-read
-  title: 'plugins/rolodex, read-only: link, live view, search, history'
+- id: ca-02-one-yes
+  title: One yes for the exact words
+  complexity: high
+  repo: mdostal/cardea
+  depends_on:
+  - gr-03-cardea-joint
+- id: ca-03-inbox-handover
+  title: Hand over one inbox at a time
+  complexity: high
+  repo: mdostal/cardea
+  depends_on:
+  - gr-05-one-history
+  - ca-01-opt-outs-everywhere
+- id: su-01-levels
+  title: Levels and repeat attempts
+  complexity: high
+  repo: mdostal/suada
+  depends_on: []
+- id: su-02-show-your-work
+  title: Practice sets and photo or video answers
+  complexity: high
+  repo: mdostal/suada
+  depends_on:
+  - su-01-levels
+- id: su-03-twin-joint
+  title: Read the twin, send a level with proof
+  complexity: medium
+  repo: mdostal/suada
+  depends_on:
+  - su-01-levels
+  - tw-06-suggest-with-a-yes
+- id: su-04-skill-chart
+  title: The skill chart and what to grow next
+  complexity: high
+  repo: mdostal/suada
+  depends_on:
+  - su-03-twin-joint
+- id: su-05-soldering
+  title: Soldering, entry to intermediate
+  complexity: medium
+  repo: mdostal/suada
+  depends_on:
+  - su-02-show-your-work
+- id: x-01-forget
+  title: Forget by link, everywhere
   complexity: high
   repo: mdostal/gigradar
   depends_on:
-  - pm-05-contacts-port
-  - pm-03-serve-gigradar-grant
-- id: pm-07-check-before-outreach
-  title: 'Ask before contact: one strict answer before any outreach draft'
+  - gr-04-may-i-contact
+  - tw-02-own-home
+  - mn-01-save-by-link
+- id: x-02-end-to-end
+  title: End to end, then each one switched off
   complexity: medium
   repo: mdostal/gigradar
   depends_on:
-  - pm-06-rolodex-plugin-read
-- id: pm-08-deliberate-writes
-  title: Deliberate writes go to Rolodex, with an outbox for additions and one way to forget
-  complexity: high
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-06-rolodex-plugin-read
-- id: pm-09-move-in
-  title: 'Move in: match report, owner decides, then link and import'
-  complexity: medium
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-08-deliberate-writes
-  - pm-04-one-running-book
-- id: pm-10-no-bulk-copy
-  title: Remove the bulk copy of people and content into a memory service
-  complexity: medium
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-00-memory-service-current
-- id: pm-11-twin-layers
-  title: 'The twin''s layers: what the owner confirmed, by kind, with its source'
-  complexity: high
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-10-no-bulk-copy
-- id: pm-12-twin-answers-check
-  title: Check that the twin answers like the owner
-  complexity: medium
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-11-twin-layers
-- id: pm-13-one-history
-  title: One history before any draft, shared with the communications layer
-  complexity: high
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-07-check-before-outreach
-  - pm-11-twin-layers
-- id: pm-14-live-check
-  title: 'Live check: one person, three programs, each switched off in turn'
-  complexity: low
-  repo: mdostal/gigradar
-  depends_on:
-  - pm-09-move-in
-  - pm-13-one-history
+  - tw-07-resume-with-proof
+  - gr-05-one-history
+  - su-05-soldering
+  - x-01-forget

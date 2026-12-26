@@ -1,0 +1,52 @@
+id: tw-03-proof-and-who-may-see
+epic: people-and-memory-split
+title: 'Evidence: links, who may see it, proof 0 to 4, change log'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-01-draw-the-line
+description: Recordings, mail and tests become evidence kinds with a place inside them. Each piece is private until
+  marked. Proof and fresh are worked out, level is set by the owner.
+acceptance_criteria:
+- Given a recording passage, when opened by its link, then the right turn and minute are shown.
+- Given existing evidence, when migrated, then a public site, profile or repo is public only if it is public today,
+  and all else is private.
+- Given a rusty skill, when migrated, then its level is not set and it is on the ask list.
+- Given a changed level, when read as of last month, then the old one is returned.
+- Given a client with no public mention, when read, then may-we-name-them is no.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/experience-graph/schema.ts
+  change: see description
+- file: src/lib/experience-graph/store.ts
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

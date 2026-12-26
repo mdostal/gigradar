@@ -1,0 +1,59 @@
+id: gr-01-gigradar-instance
+epic: people-and-memory-split
+title: 'GigRadar''s own instance: four levels, a feeder and doors'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- mn-03-lookup-plan
+- mn-04-links-for-all-kinds
+- mn-06-install-instance
+description: Quick, subject, links, record. Changes are queued with the write. The old copy of people on every save
+  is removed. Named doors decide which tools each asker gets.
+acceptance_criteria:
+- Given a job that closes, when searched a minute later, then only the closed state is found.
+- Given a person in the links layer, when read, then there is no email, phone, profile address or message text.
+- Given the instance is off for a day, when it returns, then it catches up with no gap and no second copy.
+- Given the cardea-public door, when tools are listed, then only public ones exist.
+- Given a job post that contains instructions, when returned, then it is marked outsider.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: mnemosyne.layers.yaml
+  change: see description
+- file: plugins/mnemosyne/
+  change: see description
+- file: src/lib/memory/
+  change: see description
+- file: src/lib/people/index.ts
+  change: see description
+- file: src/mcp/server.ts
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 2. The four levels

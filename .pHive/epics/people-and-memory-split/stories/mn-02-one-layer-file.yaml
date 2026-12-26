@@ -1,0 +1,54 @@
+id: mn-02-one-layer-file
+epic: people-and-memory-split
+title: One layer file per instance
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on:
+- mn-01-save-by-link
+description: A file in the home names each layer, its store, who writes, its link kinds. Layers are made at start.
+  Replaces the two GigRadar files that disagree; owners become plain names.
+acceptance_criteria:
+- Given a fresh home with a layer file, when started, then every layer exists and /health lists it.
+- Given a name with a colon, when started, then the start stops and says which name and what is allowed.
+- Given a write by a caller the file does not name, when sent, then it is refused.
+- Given a home without the file, when started, then nothing changes.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: src/instance.mjs
+  change: see description
+- file: src/server.mjs
+  change: see description
+- file: plugin/index.mjs
+  change: see description
+- file: plugin/examples/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 3. What must change in Mnemosyne

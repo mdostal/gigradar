@@ -1,0 +1,47 @@
+id: su-05-soldering
+epic: people-and-memory-split
+title: Soldering, entry to intermediate
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/suada
+depends_on:
+- su-02-show-your-work
+description: The worked example as a ready set, and the template for any other skill made by hand.
+acceptance_criteria:
+- Given sets 1 to 4 passed twice a week apart and set 5 once, when checked, then intermediate is offered.
+- Given the template, when copied for another skill, then it runs with no code change.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/suada
+files_to_modify:
+- file: packages/material/
+  change: see description
+- file: docs/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '7. Suada: growing the chart'

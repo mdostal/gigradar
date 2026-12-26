@@ -1,0 +1,49 @@
+id: x-02-end-to-end
+epic: people-and-memory-split
+title: End to end, then each one switched off
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-07-resume-with-proof
+- gr-05-one-history
+- su-05-soldering
+- x-01-forget
+description: One real job, one person and one skill, all the way round.
+acceptance_criteria:
+- Given a real job, when run, then a resume with working proof links comes out.
+- Given one person, when run, then they go from found to a card with a one-pager, and one without a reason is refused.
+- Given each program stopped in turn, when used, then the others behave as section 9 says.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: docs/ARCHITECTURE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 13. How we know it works

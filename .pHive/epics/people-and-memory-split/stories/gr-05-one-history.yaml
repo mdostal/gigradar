@@ -1,0 +1,49 @@
+id: gr-05-one-history
+epic: people-and-memory-split
+title: One history before any draft
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- gr-04-may-i-contact
+- tw-04-index-recordings
+description: Thread, application, card and matching stories, each labelled. Covers gigradar#671.
+acceptance_criteria:
+- Given our last message has no answer, when a draft is asked for, then it says so first.
+- Given a source that is off, when built, then the history names it and the draft is not marked ready.
+- Given an outsider conversation, when Cardea asks through the public door, then no history is returned.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/people/
+  change: see description
+- file: src/mcp/tools/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '6. Cardea: all the talking'
