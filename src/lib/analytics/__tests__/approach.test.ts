@@ -18,8 +18,8 @@ function seedApp(db: DatabaseSync, key: string, channel: string, stage = "applie
 
 function addMessage(db: DatabaseSync, key: string, kind: "inbound-message" | "outbound-message", occurredAt: string) {
   ensurePeopleSchema(db);
-  db.prepare(`INSERT INTO interactions (gig_key, kind, occurred_at, summary, source) VALUES (?, ?, ?, 'message', 'mail')`)
-    .run(key, kind, occurredAt);
+  db.prepare(`INSERT INTO interactions (gig_key, kind, occurred_at, summary, source, created_at) VALUES (?, ?, ?, 'message', 'mail', ?)`)
+    .run(key, kind, occurredAt, occurredAt);
 }
 
 function approachOf(db: DatabaseSync, key: string) {
