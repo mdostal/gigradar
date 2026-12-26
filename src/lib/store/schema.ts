@@ -262,6 +262,15 @@ CREATE TABLE IF NOT EXISTS scheduling_requests (
     CHECK (state IN ('pending', 'drafted', 'answered', 'sending', 'sent', 'check-send')),
   draft TEXT,
   delivery_ref TEXT,
+  -- Backlog triage (PANT-3577, scheduling/triage.ts): 'answered', 'stale' or
+  -- 'owes-reply', when it was decided, and for 'owes-reply' a suggested
+  -- reply. Nothing sends triage_draft: the send path only sends \`draft\`
+  -- on a 'drafted' row, so a triage draft is text for the owner to send or
+  -- adapt.
+  triage TEXT CHECK (triage IN ('answered', 'stale', 'owes-reply')),
+  triage_reason TEXT,
+  triaged_at TEXT,
+  triage_draft TEXT,
   UNIQUE(channel, account, thread_id, message_id)
 );
 
@@ -384,7 +393,12 @@ CREATE TABLE IF NOT EXISTS applications (
   submitted_precision TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day')),
   discovery_board TEXT,
   apply_platforms TEXT,
-  tags_provenance TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))
+  tags_provenance TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown')),
+  -- How it was approached (PANT-3577), apart from where it was sent: see
+  -- analytics/approach.ts. NULL until set or backfilled; approach_provenance
+  -- 'recorded' is the owner's word, which a backfill never overwrites.
+  approach TEXT CHECK (approach IN ('direct_outreach', 'platform_apply', 'referral', 'inbound')),
+  approach_provenance TEXT CHECK (approach_provenance IN ('recorded', 'backfill-channel-map', 'backfill-interactions', 'backfill-channel', 'backfill-default'))
 ) STRICT;
 
 -- Preserve known submission dates from before application recording existed.

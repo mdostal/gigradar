@@ -270,6 +270,12 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "apply_platforms", "TEXT");
   ensureColumn(db, "applications", "tags_provenance", "TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))");
   ensureColumn(db, "applications", "submitted_precision", "TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))");
+  ensureColumn(db, "applications", "approach", "TEXT CHECK (approach IN ('direct_outreach', 'platform_apply', 'referral', 'inbound'))");
+  ensureColumn(db, "applications", "approach_provenance", "TEXT CHECK (approach_provenance IN ('recorded', 'backfill-channel-map', 'backfill-interactions', 'backfill-channel', 'backfill-default'))");
+  ensureColumn(db, "scheduling_requests", "triage", "TEXT CHECK (triage IN ('answered', 'stale', 'owes-reply'))");
+  ensureColumn(db, "scheduling_requests", "triage_reason", "TEXT");
+  ensureColumn(db, "scheduling_requests", "triaged_at", "TEXT");
+  ensureColumn(db, "scheduling_requests", "triage_draft", "TEXT");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
