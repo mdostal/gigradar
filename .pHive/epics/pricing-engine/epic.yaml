@@ -1,0 +1,12 @@
+id: pricing-engine
+title: Pricing engine
+methodology: tdd
+stories:
+- pr-01-price-book
+- pr-02-keep-what-the-job-said
+- pr-03-market-range
+- pr-04-proof-and-overlap
+- pr-05-quote
+- pr-06-what-happened
+- pr-07-what-to-learn-next
+- pr-08-test-the-prices
