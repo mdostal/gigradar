@@ -83,6 +83,7 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
+import { buildApplicationSnapshot, resolveResumeEvidence } from "../store/application-snapshot.js";
 import { platformLimitsByPlatform, type PlatformLimits } from "../store/platform-limits.js";
 import type { Config, Gig } from "../types.js";
 
@@ -423,6 +424,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
     return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
   }
+  // Hashed before the run (#689): a stored file replaced while the form is open is not the one sent. Never throws.
+  const chosenEvidence = resolveResumeEvidence(resume?.id, config.applyProfile, { db });
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
@@ -493,12 +496,16 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   if (result.status === "submitted") {
     try {
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
+      const resumeUsed = result.resumeUsed ?? resume?.id ?? null;
+      const evidence = resumeUsed === (resume?.id ?? null) ? chosenEvidence : resolveResumeEvidence(resumeUsed, config.applyProfile, { db });
+      if (evidence.warning) result.reasons.push(evidence.warning);
       recordApplication(
-        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? resume?.id ?? null,
+        { gigKey: item.gigKey, channel: platform, resumeUsed,
           coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
           // The ATS job and the board listing, so a later check finds this application from either (#367).
           ...splitJobUrls(result.landedUrl, item.url, gig.url) },
-        { db, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
+        { db, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC",
+          snapshot: buildApplicationSnapshot(gig, { resume: evidence.resume, now: nowIso(opts) }) },
       );
     } catch (e) {
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);

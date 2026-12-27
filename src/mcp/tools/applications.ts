@@ -13,8 +13,10 @@ import { listApplicationCohorts } from "../../lib/store/application-cohorts.js";
 import { APPLICATION_STAGES } from "../../lib/store/application-stages.js";
 import { APPROACHES, backfillApplicationApproach, setApplicationApproach } from "../../lib/analytics/approach.js";
 import { backfillApplicationTags, gigForApplicationUrls, reconcileApplicationLedger, recordApplication } from "../../lib/store/applications.js";
+import { buildApplicationSnapshot, getApplicationSnapshot, missingFromSnapshot, resolveResumeEvidence, type PayAsk, type SnapshotGap } from "../../lib/store/application-snapshot.js";
 import { getGig } from "../../lib/store/gigs.js";
 import { configuredSourceHosts } from "../../lib/sources/source-for-url.js";
+import type { ApplyProfileConfig } from "../../lib/types.js";
 import { linkJobUrls, unlinkJobUrls } from "../../lib/store/job-links.js";
 import { readDailyBrief, readDailyBriefs } from "../../lib/daily/index.js";
 import { ownerTimeZone, READ_ONLY, runTool, submittedAtSchema, WRITE_IDEMPOTENT } from "../tool-kit.js";
@@ -37,6 +39,40 @@ function platformAliases() {
 
 const answerSetUsed = z.string().trim().min(1).max(200).nullable().optional()
   .describe("Identifier of the answer set actually used. Supply a label without any answer text.");
+
+/** The stored resumes, or none when config.json cannot be read: the record is kept without a hash. */
+function applyProfile() {
+  try {
+    return readRawConfig().applyProfile as Pick<ApplyProfileConfig, "resumes"> | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const payAsked = z.union([
+  z.object({ amount: z.number().positive(), unit: z.enum(["hour", "month", "year"]) }),
+  z.literal("not-asked"),
+]).optional().describe("The pay you asked for on this application, or \"not-asked\" when the form never asked. Omit when unknown; never invent a figure.");
+
+const GAP_ARGUMENTS: Record<SnapshotGap, string> = {
+  resume: "resume (resumeUsed)",
+  ask: "ask (payAsked, or \"not-asked\")",
+  posting: "posting (postingText)",
+};
+
+/** What a live record's snapshot still lacks (#689), as names only: no posting text and no figures. */
+function snapshotReport(gigKey: string, live: boolean): { missing: SnapshotGap[]; snapshotNote: string } {
+  if (!live) return { missing: [], snapshotNote: "Not recorded as a live send, so no snapshot was kept or changed. Pass liveSend: true if you just sent it." };
+  const snapshot = getApplicationSnapshot(gigKey);
+  if (!snapshot) return { missing: [], snapshotNote: "This application was already on record without a snapshot, and one is never made afterwards." };
+  const missing = missingFromSnapshot(snapshot);
+  return {
+    missing,
+    snapshotNote: missing.length === 0
+      ? "The snapshot has the resume, the ask and the posting."
+      : `Recorded, but the snapshot is still missing: ${missing.map((gap) => GAP_ARGUMENTS[gap]).join(", ")}. Call again with what you know.`,
+  };
+}
 
 /**
  * The configured sources' hosts, or none when config.json cannot be read: a
@@ -125,7 +161,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("record_application", {
     title: "Record a sent application",
-    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company: it is recorded against the stored gig a URL names, else the one stored gig with the same company and role and no application yet, else a new gig under the configured source the board or ATS URL is on (the import source when none is), judged against your criteria on its title. The reply's gigMatch says which gig it matched or created and why. This local write never submits an application, and is never refused for an earlier application.",
+    description: "Record an application right after it has been sent (a confirmed submit). Stores the actual channel, resume, cover letter, answers, observed confirmation, and the employer ATS URL and board URL, so a later check_submit matches the job on either. Give the gigKey, or the URLs with the title and company: it is recorded against the stored gig a URL names, else the one stored gig with the same company and role and no application yet, else a new gig under the configured source the board or ATS URL is on (the import source when none is), judged against your criteria on its title. The reply's gigMatch says which gig it matched or created and why. This local write never submits an application, and is never refused for an earlier application. A live send (no submittedAt, or liveSend: true) also keeps a snapshot of the resume, posting, posted pay, level and pay asked; the reply's `missing` names what it still lacks, and calling again with those values fills them.",
     inputSchema: {
       gigKey: z.string().trim().min(1).optional().describe("The stored gig. Omit to find it by atsUrl/boardUrl, then by company and title."),
       atsUrl: z.string().url().optional().describe("The employer ATS page the form was on (Greenhouse, Lever, Ashby, Workday...)."),
@@ -144,15 +180,30 @@ export function registerApplicationTools(server: McpServer): void {
       discoveryBoard,
       applyPlatforms,
       aliasUrls: z.array(z.string().url()).max(10).optional().describe("Other URLs of this same job that share no id with the ones above, such as the marketplace's own page for a recruiter's LinkedIn repost. Stored as aliases, so a later check_submit on any of them finds this application."),
+      payAsked,
+      postingText: z.string().max(100_000).optional().describe("The posting's text as you have it open. Used when the stored gig has none."),
+      liveSend: z.boolean().optional().describe("True when you just sent this application and also give submittedAt. Without submittedAt it is taken as just sent."),
+      correct: z.boolean().optional().describe("True to replace a wrong resume or payAsked recorded earlier for this application. Without it, what is stored is kept."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
+  }, ({ gigKey, title, company, aliasUrls, payAsked, postingText, liveSend, correct, ...details }) => runTool(() => {
     const gigMatch = gigKey
       ? { key: gigKey, created: false, by: "gigKey" as const, sourceId: getGig(gigKey)?.sourceId ?? null, reason: "the gigKey given" }
       : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: readSourceHosts(), assess: assessFromSavedConfig() });
-    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone(), platformAliases: platformAliases() });
+    const live = liveSend === true || details.submittedAt === undefined;
+    const gig = live ? getGig(gigMatch.key) : undefined;
+    const evidence = gig && resolveResumeEvidence(details.resumeUsed, applyProfile());
+    const ask: PayAsk | undefined = payAsked === undefined ? undefined : payAsked === "not-asked" ? { state: "not-asked" } : { state: "stated", ...payAsked };
+    const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, {
+      timeZone: ownerTimeZone(),
+      platformAliases: platformAliases(),
+      ...(gig && evidence && {
+        snapshot: buildApplicationSnapshot(gig, { resume: evidence.resume, ask, postingText }),
+        snapshotRetry: { postingText, correct },
+      }),
+    });
     if (aliasUrls?.length) linkJobUrls([getGig(gigMatch.key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
-    return { ...recorded, gigMatch };
+    return { ...recorded, gigMatch, ...snapshotReport(gigMatch.key, live), ...(evidence?.warning && { warnings: [evidence.warning] }) };
   }));
 
   server.registerTool("unlink_job_urls", {

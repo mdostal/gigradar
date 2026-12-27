@@ -14,6 +14,7 @@ import { raiseIssue } from "../notify/issues.js";
 import { ensureApplicationResearch } from "../research/public-info.js";
 import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
+import { buildApplicationSnapshot, resolveResumeEvidence } from "../store/application-snapshot.js";
 import { reserveApplicationSubmission } from "../store/applications.js";
 import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
@@ -127,11 +128,14 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);
     if (problem) throw new Error(problem);
     const resume = stored.find((record) => record.id === choice.resumeId);
+    // Hashed before the send, from the file about to go (#689). Never throws.
+    const evidence = resolveResumeEvidence(resume?.id, applyProfile);
     const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null, () => {
       const hold = postingHold(getGig(key) ?? gig, config);
       if (hold) throw new Error(hold);
     });
     submitted = true;
+    if (evidence.warning) console.warn(`${logPrefix}: application "${key}": ${evidence.warning}`);
     recordApplication(
       {
         gigKey: key,
@@ -144,7 +148,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
         ...splitJobUrls(gig.url),
       },
-      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
+      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC", snapshot: buildApplicationSnapshot(gig, { resume: evidence.resume }) },
     );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };

@@ -2,6 +2,7 @@
 // queue -> Greenhouse driver over saved fixtures -> answer memory ->
 // needs-answer inbox -> result log -> applications. Real temp SQLite db, a
 // fixture actuator instead of a browser, invented data throughout.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -24,6 +25,7 @@ import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import { applyKnowledgeFromConfig } from "../apply-loop.js";
 import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import { getApplicationSnapshot } from "../../store/application-snapshot.js";
 import { listTailoredResumes } from "../../store/tailored-resumes.js";
 import { saveResume } from "../../documents/resume-store.js";
 import type { FillAction, FormQuestion } from "../engine/types.js";
@@ -205,6 +207,25 @@ describe("runNextApplication", () => {
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
     });
 
+    it("keeps the hash of the file it sent when that resume is replaced during the run (#689)", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      const file = saveResume(Buffer.from("%PDF invented, sent"), "application/pdf", "resume-platform");
+      const cfg = config({ default: "auto" });
+      cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-platform", label: "Platform", path: file.path, uploadedAt: NOW }] };
+      const { opts, actuator } = loop(cfg);
+      const openActuator = () => {
+        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
+        return actuator;
+      };
+
+      expect(await runNextApplication({ ...opts, openActuator })).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(getApplicationSnapshot(key, { db })?.resume).toEqual({
+        id: "resume-platform", sha256: createHash("sha256").update("%PDF invented, sent").digest("hex"),
+      });
+    });
+
     it("uses the owner's pick for this gig over the rules", async () => {
       const key = seedGig("4000001");
       remember();
@@ -268,6 +289,10 @@ describe("runNextApplication", () => {
       expect(tailored).toMatchObject({ status: "ready" });
       expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: `tailored:${tailored!.id}` } });
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: `tailored:${tailored!.id}`, tailoredResumeId: tailored!.id }]);
+      // What was true at the send is kept with it (#689).
+      expect(getApplicationSnapshot(key, { db })).toMatchObject({
+        capturedAt: NOW, resume: { id: `tailored:${tailored!.id}`, sha256: tailored!.pdfSha256 }, posting: { text: LISTING }, ask: { state: "unknown" },
+      });
     });
 
     it("follows apply.tailorResumePerApplication over applyProfile.tailoring, and a run's own choice over both (#463)", async () => {
