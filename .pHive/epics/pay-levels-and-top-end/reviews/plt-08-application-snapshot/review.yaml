@@ -1,0 +1,136 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-08-application-snapshot
+epic_id: pay-levels-and-top-end
+pull_request: 698
+reviewed_commit: 5f9d63b6ae07cd0cb35eb3f099859c5e0087ba6a
+evidence: verify.md
+audit: "audit-first walk: complete (8/8 pre-deploy ACs evidenced, 2 LIVE ACs absent until a deploy, 2/2 refs re-read)"
+change_verdict: needs_optimization
+rubric: default rubric of hive/agents/reviewer.md (no rubric file was passed)
+
+criteria:
+  - id: spec-fidelity
+    severity: critical
+    result: pass
+    evidence: "All eight pre-deploy criteria are supported in verify.md. The two LIVE criteria belong to the activate step and are not scored."
+  - id: domain-compliance
+    severity: critical
+    result: pass
+    evidence: "No team write domain was given. Files outside the story's list are finding F4."
+  - id: security
+    severity: critical
+    result: pass
+    evidence: "No posting text or ask reaches a log, the tool's reply or a list: src/lib/apply/submit-runner.ts:138, src/lib/apply/apply-loop.ts:501, src/mcp/tools/applications.ts:64-75, src/lib/store/applications.ts:157-164. SQL uses bound values. Warnings name no path."
+  - id: architecture
+    severity: critical
+    result: pass
+    evidence: "One write path and one transaction (src/lib/store/applications.ts:325), no owner data in core. The refusal in F3 is input validation, as other fields of the same tool already have; it is not a policy refusal."
+  - id: convention-adherence
+    severity: improvement
+    result: fail
+    evidence: "F3, F4."
+  - id: performance
+    severity: improvement
+    result: pass
+    evidence: "Lists name their columns and leave the posting out: src/lib/store/applications.ts:157-164."
+  - id: test-coverage
+    severity: improvement
+    result: fail
+    evidence: "F1, F2, F5, F6: edge cases without handling or a test that proves them."
+
+findings:
+  - id: F1
+    severity: improvement
+    priority: high
+    category: test-coverage
+    file: src/lib/store/applications.ts:463
+    also: [src/lib/store/inbox-followups.ts:283, "src/mcp/tools/applications.ts:67"]
+    finding: >-
+      A live record_application call stores no snapshot when another path made the row first:
+      a confirmation mail read before the agent records, a tracker row, or a gig set to applied.
+      The tool then answers `missing: []`, which reads as complete; only the sentence says
+      otherwise. Such a row can never get a snapshot, so the first-day LIVE check and the
+      plt-07 day check can fail with no way to repair the day. The author documented the gap.
+    suggestion: >-
+      Settle the rule in the story. One option: let a live call fill a row that mail, a tracker
+      or a status change made a short time ago and that no sender has recorded, and mark the
+      snapshot as such. In any case return a separate field, such as `snapshot: "none"`.
+  - id: F2
+    severity: improvement
+    priority: high
+    category: test-coverage
+    file: src/lib/store/gig-merges.ts:14
+    finding: >-
+      When both gigs of a merge have an application, the duplicate's row is deleted. If only that
+      row had a snapshot, the active application loses it. The copy in the merge's undo record
+      can be recovered, but reports read the active row. No test covers it.
+    suggestion: "Copy snapshot_json to the kept application when it has none, and test the merge and its undo."
+  - id: F3
+    severity: improvement
+    priority: medium
+    category: convention-adherence
+    file: src/mcp/tools/applications.ts:184
+    also: ["src/mcp/tools/applications.ts:53"]
+    finding: >-
+      postingText over 100,000 characters, a zero amount or another pay unit rejects the whole
+      call, so a sent application stays unrecorded until the agent calls again. The design
+      discussion says record_application is never refused.
+    suggestion: "Record the application, leave out the value that cannot be used, and name it in `missing` and `warnings`."
+  - id: F4
+    severity: improvement
+    priority: medium
+    category: convention-adherence
+    file: src/app/navigation-wake.tsx:40
+    also: ["src/app/layout.tsx:124", "src/lib/apply/__tests__/submit-policy.test.ts:257"]
+    finding: >-
+      Scope drift. NavigationWake is in the root layout and forces 40 empty state updates in the
+      ten seconds after each click or submit on every page. No story asks for it, the pull
+      request text does not mention it, and plt-01 carries the same change. Its commit message
+      gives the reason: an e2e test that failed about one run in ten, on dev too. It works around
+      a cause that is described but not shown, and its test checks the timer, not that a stuck
+      page appears. submit-policy.test.ts is also in the plt-07 file list, against the DO NOT.
+    suggestion: "Give the navigation problem its own issue with a reproduction, and decide there whether this code stays."
+  - id: F5
+    severity: improvement
+    priority: medium
+    category: test-coverage
+    file: src/lib/apply/__tests__/apply-loop.test.ts:210
+    also: ["src/lib/apply/apply-loop.ts:428", "src/lib/apply/engine/playwright-actuator.ts:135"]
+    finding: >-
+      The test says it keeps the hash of the file that was sent, but it replaces the file before
+      the form is filled. The real browser actuators read the file at that later moment, so they
+      would upload the newer file while the snapshot has the hash of the older one. The fixture
+      actuator reads no file, so the test passes. The window is short.
+    suggestion: "Hash the bytes at upload, or upload from a private copy made at the time of hashing. Make the test read the file it uploads."
+  - id: F6
+    severity: improvement
+    priority: low
+    category: test-coverage
+    file: src/lib/store/applications.ts:413
+    finding: >-
+      A row with channel `unknown` that is recorded again with another resume and without
+      `correct` takes the new resume_used while the snapshot keeps the old one, so the two
+      disagree. The pull request text says they never do. The snapshot follows the story; the
+      row update is older behavior.
+    suggestion: "Keep resume_used in step with the snapshot when a snapshot names a resume, and test it."
+
+pre_existing:
+  - file: src/lib/apply/apply-loop.ts:414
+    also: ["src/lib/documents/resume-store.ts:70", "src/lib/apply/engine/playwright-actuator.ts:135", "src/scheduler/daily-apply.ts:78", "src/lib/apply/drain-cli.ts:67", "src/mcp/tools/t3-apply.ts:169"]
+    note: >-
+      Not from this change and not scored. By reading only, not run: the apply loop passes the
+      path of a stored resume, which is the encrypted `.enc` file, and none of the three production
+      callers gives the actuator a `resolveFile`. The loop would then upload the encrypted file,
+      while the snapshot has the hash of the decrypted one. Tailored resumes are written as
+      plain PDF files and are not affected. Check this before the loop sends a stored resume.
+
+interaction_with_merged_stories:
+  - story: plt-01-queue-skips-dead-rows
+    result: "No conflict. Both carry an identical navigation-wake change (F4)."
+  - story: plt-15-reopen-returned-jobs
+    result: "No conflict. It changes no file that writes the snapshot. A reopened gig keeps its application row, so the snapshot stays."
+
+summary: >-
+  The core is sound: one builder, one write path, strict rules for repeats, and strong tests
+  for drift, callers that must not capture and the upgrade. No blocking criterion fails. Fix F1
+  and F2 before plt-07 judges days by snapshots.

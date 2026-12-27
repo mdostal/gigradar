@@ -1,4 +1,116 @@
 entries:
+  - id: t-025
+    state: prioritized
+    kind: bug
+    title: The web framework is behind on security releases
+    description: |
+      The installed Next.js 15.5 patch version is older than later 15.5 releases with security fixes. Confirm against the release notes, update and run the full suite.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-024
+    state: prioritized
+    kind: bug
+    title: The 30-day cleanup is stored as a person's choice
+    description: |
+      Its closings carry the source `manual`, so nothing can tell them from a decision by a person.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p2
+    severity: moderate
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-023
+    state: prioritized
+    kind: bug
+    title: A click can look dead for up to 30 seconds
+    description: |
+      The server answers at once, but the page does not change until something else renders. It also fails about one in ten end-to-end runs. A workaround (navigation-wake: 40 empty updates after each click on every page) was merged inside two unrelated stories. Plan a real story: find the cause, prove it with a test of a stalled click, then keep or remove the workaround.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-022
+    state: prioritized
+    kind: bug
+    title: The apply loop may upload a stored resume in its encrypted form
+    description: |
+      Found by reading, not yet shown: no production caller gives the browser code a way to decrypt a stored resume, so an `.enc` file could be uploaded (apply-loop.ts, near line 414). Tailored resumes are not affected. Must be settled before core's own loop sends anything.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-021
+    state: closed
+    kind: bug
+    title: Three stories were merged on green tests, without verify and review
+    description: |
+      The merged code passed all tests and held two critical errors that verify and review found within minutes. Green CI is not evidence for a story.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p0
+    severity: critical
+    linked_epic: null
+    linked_story: null
+    closed_reason: 'fixed outside this repository: the updater of the install refuses a dev commit without a verify and review on file. The errors themselves went back to plt-15, plt-08 and plt-01.'
+    closed_at: '2026-12-27T21:39:24Z'
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+      - state: closed
+        at: '2026-12-27T21:39:24Z'
+
   - id: t-020
     state: closed
     kind: bug

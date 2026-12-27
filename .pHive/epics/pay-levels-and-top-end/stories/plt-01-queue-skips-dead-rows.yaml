@@ -36,6 +36,14 @@ description: |
     `effectiveAnnualPostedPay(refreshedGig)`. When no rate is posted, keep the
     stored value.
 
+  REWORK after review (reviews/plt-01-queue-skips-dead-rows/review.yaml):
+  - `$150K - 180,000`, with no dollar sign on the second figure, is 150,000 to 180,000 (F3).
+  - Reserving a closed gig by key is refused with the same reason as in the batch, unless
+    the row needs a check (F4).
+  - The comment on `payTop` says yearly (F5). The daily summary counts closed rows as
+    closed, not as deferred (F6).
+  - The row of a gig that reopens is handled in plt-15.
+
   DO NOT:
   - Do not delete or park rows from the preview. It is read-only.
   - Do not change `scoreQueueCandidate()` (`pacing.ts:385`). Flagged pay still counts
@@ -46,6 +54,10 @@ description: |
   #668 and #680 benefit from the corrected figures.
 
 files_to_modify:
+  - file: src/lib/store/apply-reservations.ts
+    change: Refuse a closed gig
+  - file: src/scheduler/daily-apply.ts
+    change: Count closed rows apart
   - file: src/lib/store/apply-queue.ts
     change: "orderedCandidates(): skip rows whose gig is closed or unavailable, except needs-check rows"
   - file: src/lib/sources/ladders-parse.ts
@@ -65,6 +77,8 @@ acceptance_criteria:
   - "Given queued rows whose gigs are `archived`, `applied`, `ignored` and unavailable, when the batch is listed or a claim is made, then none is returned and each appears in `skipped` with its reason."
   - "Given a row that needs a check and whose gig is archived, when a claim is made, then that row is still handed out."
   - "Given the text `$150,000 - $180,000k/yr`, when it is parsed, then the range is 150,000 to 180,000 a year; and `$150K - $200K` still gives 150,000 to 200,000."
+  - "Given the text `$150K - 180,000`, when it is parsed, then the range is 150,000 to 180,000."
+  - "Given an archived gig, when it is reserved by key, then the call is refused with `gig is archived` and no place is used."
   - "Given a queued gig at 120 an hour, when the queue is rescored, then `pay_top` holds the same yearly figure that `enqueueGigForApply()` would store."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
   - "LIVE: on the live install, `list_apply_batch` returns no gig whose stored status is not `new`, and the number of rows skipped as closed is recorded. Before this first deploy, the deployed commit is compared with `dev`, and patches carried only there (#406, #421 or others) are merged or applied again."

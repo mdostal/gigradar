@@ -55,6 +55,19 @@ description: |
   - For a `tailored:<id>` resume, use the stored `pdf_sha256`. For a stored resume, hash
     the bytes from `loadResume()`. A missing file gives a null hash and a warning.
 
+  REWORK after review (reviews/plt-08-application-snapshot/review.yaml):
+  - A confirmation mail, a tracker row or a status change can create the row first. A live
+    `record_application` for a row without a snapshot, sent within the last 24 hours, then
+    captures one. For an older row it stores none and returns `"snapshot"` in `missing`.
+    It never answers an empty `missing` for a row without a snapshot (F1).
+  - Merging two gigs that both have an application keeps the snapshot. If both have one,
+    the active application keeps its own (F2).
+  - A value that cannot be stored never stops the record. Posting text that is too long is
+    cut and marked as cut. An ask that is not valid is left out and named in `missing` (F3).
+  - The resume hash is taken from the bytes that are uploaded, not from a second read (F5).
+  - Recording again with another resume and without `correct` changes neither
+    `resume_used` nor the snapshot, and says so (F6).
+
   DO NOT:
   - Do not capture for imports, tracker sync, inbox follow-ups, drafts marked as sent,
     `markApplicationSent()` or `recordUndatedApplication()`.
@@ -94,6 +107,10 @@ acceptance_criteria:
   - "Given a live record without a resume or ask, when the tool answers, then the application is stored and `missing` names both; with `payAsked: \"not-asked\"` the ask is complete."
   - "Given a stored resume and a tailored one, when a send is recorded, then the snapshot has the id and the SHA-256 of the exact file."
   - "Given a second call with an ask, when the first had none, then only the ask is filled; with `correct: true` a wrong resume is replaced and the correction is listed."
+  - "Given a row created by a confirmation mail an hour ago, when the live record arrives, then it gets a snapshot; for a row of last week, `missing` names `snapshot`."
+  - "Given two applied gigs of which only the duplicate has a snapshot, when they are merged, then the active application has it."
+  - "Given a posting of 150,000 characters or an ask of 0, when a live send is recorded, then the application is stored, and the answer names what was cut or left out."
+  - "Given a resume file that is replaced while the form is filled, when the send is recorded, then the hash is that of the uploaded bytes."
   - "Given a resume file that cannot be read, when a send is recorded, then it succeeds with a null hash and a warning."
   - "Given an existing database without the column, when it is opened, then the column is added and old rows stay null."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."

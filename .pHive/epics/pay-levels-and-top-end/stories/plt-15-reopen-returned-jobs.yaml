@@ -32,6 +32,25 @@ description: |
   - Make the submit refusal say that the stored record is closed, and that a posting seen
     live can be reopened with `update_gig_status`.
 
+  REWORK after review (reviews/plt-15-reopen-returned-jobs/review.yaml):
+  - Tell two closings apart. *Missing*: the scan no longer saw the gig. *Said closed*: the
+    source's own page said so. Store which one it was when a scan closes a gig. A missing
+    gig reopens when it is seen again. A gig that was said closed reopens only after a
+    reading of its page that shows it open (F1).
+  - `fractionaljobs` and the LinkedIn repost source skip the page of an archived gig, or
+    run out of page budget. A gig in a list without a page reading is no proof that it
+    is open. Give such gigs a small share of the page budget, oldest reading first.
+  - For a row closed before this change, the kind is not known. Treat it as said closed.
+  - When a person or an agent archives or ignores a gig, also one a scan had closed as
+    `withdrawn`, that choice and its note stay after a new sighting (F2).
+  - The submit refusal names the way to reopen only when no application is on record (F3).
+  - When a gig reopens, a queue row that was parked because its gig was closed is active
+    again, once, with no second row (plt-01 review F1, F4 here).
+  - Each of these cases gets a test that runs the real source code on a stored page, not a
+    `closed` flag set by hand (F7).
+  - Accepted: a gig that a person archived before outcome sources were stored, with no
+    reason, cannot be told from a scan's closing. It now stays closed. Say so in the docs.
+
   DO NOT:
   - Do not reopen what a person or an agent archived or ignored.
   - Do not reopen a gig that its source lists as closed.
@@ -40,6 +59,12 @@ description: |
   Overlap: plt-01 hides archived gigs, so this must be live before the first run in plt-07.
 
 files_to_modify:
+  - file: src/lib/sources/fractionaljobs.ts
+    change: "Page reading for closed gigs, within the budget"
+  - file: src/lib/sources/linkedin-repost.ts
+    change: "The same"
+  - file: src/lib/store/apply-queue.ts
+    change: Revive a parked row
   - file: src/lib/store/gigs.ts
     change: Reopen on a new sighting
   - file: src/lib/apply/autofire.ts
@@ -54,6 +79,11 @@ acceptance_criteria:
   - "Given such a gig that came back in an earlier scan, when it is seen once more, then it is reopened too."
   - "Given a gig that a person archived or ignored, when a scan sees it, then its status does not change."
   - "Given a gig with an application on record, when it is seen again, then it never becomes `new`."
+  - "Given a gig whose source page said closed, when six more scans see it in the list without reading its page, then it stays archived in all six."
+  - "Given such a gig, when a later reading of its page shows it open, then it is reopened."
+  - "Given an applied gig that a scan closed and a person then archived with a note, when it is seen again, then status and note do not change."
+  - "Given a queue row parked because its gig was closed, when the gig reopens, then exactly one active row exists."
+  - "Given a closed record with an application, when the submit check runs, then the refusal does not suggest reopening."
   - "Given a stored record that is closed, when the submit check runs, then it refuses and names the way to reopen it."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
   - "LIVE: after one full scan, no gig is archived by a scan as `expired_unapplied` while its last sighting is newer than its closing. The number of reopened gigs is recorded."

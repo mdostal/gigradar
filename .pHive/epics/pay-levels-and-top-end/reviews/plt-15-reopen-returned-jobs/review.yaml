@@ -1,0 +1,125 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-15-reopen-returned-jobs
+epic_id: pay-levels-and-top-end
+pull_request: 702
+reviewed_commit: 5f9d63b6
+verify_report: verify.md
+audit: "audit-first walk: complete (6/7 ACs with evidence, one of them failed; AC-7 is LIVE and absent before a deploy; 1/1 refs re-read)"
+change_verdict: needs_revision
+
+rubric:
+  source: "hive/agents/reviewer.md default rubric (the workflow passed no other one)"
+  criteria:
+    - {id: spec-fidelity, severity: critical, outcome: fail, evidence: "F1 and F2: two DO NOT items and AC-3 are broken in reproduced cases."}
+    - {id: domain-compliance, severity: critical, outcome: pass, evidence: "No write domain is declared. The files outside the story list are needed by the change, see scope."}
+    - {id: security, severity: critical, outcome: pass, evidence: "Bound SQL parameters, no secrets, no personal data; fixtures are invented (reopen-returned.test.ts:3)."}
+    - {id: architecture, severity: critical, outcome: pass, evidence: "Store-level change, no owner data, no submit mode closed off; docs/ARCHITECTURE.md:46-66."}
+    - {id: convention-adherence, severity: improvement, outcome: pass, evidence: "Uses writeStage(), gigStatusForStage() and the existing ledger; gigs.ts:479-502."}
+    - {id: performance, severity: improvement, outcome: pass, evidence: "One primary-key read per gig already stored; gigs.ts:480."}
+    - {id: test-coverage, severity: improvement, outcome: fail, evidence: "F7: the failing cases have no test."}
+
+findings:
+  - id: F1
+    severity: critical
+    category: spec-fidelity
+    file: src/lib/store/gigs.ts:464
+    related: [src/lib/sources/fractionaljobs.ts:446, src/lib/sources/fractionaljobs.ts:609, src/lib/sources/linkedin-repost.ts:172]
+    summary: "A posting that its source says is closed is reopened on the next scan, and then closes and opens in turn."
+    detail: >
+      Two sources learn "closed" from a detail page they do not read every time. The fractionaljobs source skips
+      that page for an archived gig and then returns the list card as open. Reproduced with the real source and
+      the repository's closed-page fixture: archived, new, archived, new, archived, new. LinkedIn does the same
+      when a closed posting falls outside the detail budget. Before this change the gig stayed archived.
+      Each open phase makes a dead job claimable. The first full scan can also reopen many dead jobs at once,
+      so the LIVE count of reopened gigs would be too high. How often this happens on the live boards was not measured.
+    suggestion: >
+      Keep "the source said closed" apart from "not seen", and do not reopen such a row from a list card alone.
+      Return closed: true from fractionaljobs instead of dropping the listing, let it read the page of an archived
+      gig that is still listed, and require a detail read that says open before a "was marked closed" row reopens.
+  - id: F2
+    severity: critical
+    category: spec-fidelity
+    file: src/lib/store/gigs.ts:867
+    summary: "A person's archive is undone when the gig has an application that a scan had closed as withdrawn."
+    detail: >
+      setStatus() takes over the outcome source only for expired_unapplied. For withdrawn the source stays "scan",
+      so the next sighting sets the gig back to applied and erases the person's note. Reproduced with the merged
+      code. It needs applicationDue.closeWhenPostingCloses, which is off by default. It never becomes new, so it
+      does not lead to a second application. It breaks AC-3 and the first DO NOT item.
+    suggestion: "Take over the source for every outcome a scan wrote when the status is set to archived or ignored. Add a test."
+  - id: F3
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/apply/autofire.ts:368
+    related: [src/lib/store/gigs.ts:869, src/mcp/tools/gigs.ts:549]
+    summary: "The refusal also names the reopen step for a gig that has an application on record."
+    detail: >
+      The text says "and no application was sent", but the store already knows that one was. Following it sets the
+      gig to new, clears unavailable_since, and evaluateAutoFire() then fires on the browser route (reproduced in
+      auto mode with advisory research). Before this change unavailable_since still blocked that. The remaining guards all held in
+      the probes: checkPriorApplication() reports alreadyApplied, which check_submit uses, and
+      reserveApplicationSubmission() refuses. This removes one layer; it is not an open path to a second send.
+    suggestion: "When an application is on record, say so and leave out the reopen step. Consider refusing status new for such a gig."
+  - id: F4
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/apply/pacing.ts:510
+    summary: "A reopened gig does not return to the queue when its row was evicted while it was closed."
+    detail: >
+      The daily drain parks the row as skipped ("gig status is archived"). After the gig reopens, enqueueing again
+      returns the parked row and a claim finds nothing (reproduced). The story promises that such jobs are back in
+      the queue. plt-05 plans a revival, but only for gigs that have a level.
+    suggestion: "Requeue rows evicted for a closed gig when it reopens, or state in plt-05 that it covers this case."
+  - id: F5
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/gigs.ts:480
+    summary: "Rows a scan closed before outcome_source existed (added 2026-12-16) never heal."
+    detail: "Their source is NULL and there is no backfill. The metric counts only source scan, so it would not show them."
+    suggestion: "Accept a NULL source when the note is the scan's own sentence, or count these rows in the baseline."
+  - id: F6
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/gigs.ts:489
+    summary: "Both gaps the author reported are real."
+    detail: >
+      An older gig archived again by a person without a reason reopens once. This breaks the letter of the first
+      DO NOT item, but the stored row cannot be told from a scan-only one; accept it and state it in
+      docs/ARCHITECTURE.md. Gigs archived by the 30-day pass stay closed, which agrees with the story. That pass
+      stores source manual (src/lib/store/maintenance.ts:92), so a job that comes back live after it stays hidden;
+      decide that in a follow-up.
+    suggestion: "Document the first. Give the 30-day pass its own source in a follow-up."
+  - id: F7
+    severity: improvement
+    category: test-coverage
+    file: src/lib/store/__tests__/reopen-returned.test.ts:57
+    summary: "The tests miss the cases that fail."
+    detail: >
+      The closed test always passes closed: true by hand, so no real source is exercised over several scans. No test
+      covers an archive by a person on a withdrawn application, a refusal on an applied gig, or an evicted queue row.
+      The new condition in repairUndatedMailRejections() (application-stages.ts:246) has no test that includes a scan row.
+    suggestion: "Add these cases first, red, with the fixes for F1 to F4."
+
+second_application_check:
+  result: "No second application found."
+  tried:
+    - "Same job applied to under another source, not linked: the gig reopens, the claim ends it as duplicate, and the prior-application check matches."
+    - "Applied duplicate merged with a scan-closed gig, both directions: the gig is applied after the next sighting."
+    - "Earlier attempt still unverified (needs_check): the gig reopens, and the prior-application check reports it in flight."
+    - "Draft in submitting: the gig reopens, and the reservation refuses."
+    - "Applied gig set to new by hand: evaluateAutoFire() fires, but the prior-application check matches (F3)."
+  limit: "Two gigs for one job with no shared link and no company name were not tested."
+
+scope:
+  verdict: justified
+  files:
+    - {file: src/lib/store/application-stages.ts, note: "Reads the earlier stage, which the DO list asks for."}
+    - {file: src/lib/store/application-due.ts, note: "A restore by a scan must not count as movement; tested at reopen-returned.test.ts:160."}
+    - {file: src/lib/store/market-forensics.ts, note: "A restore must not count as a second application; tested at reopen-returned.test.ts:160."}
+    - {file: src/mcp/tools/gigs.ts, note: "One sentence of tool text that matches the refusal; docs/mcp-setup.md agrees."}
+    - {file: src/lib/store/__tests__/reopen-returned.test.ts, note: "New file; the gigs.test.ts named in the story does not exist."}
+  note: "setStatus() to new now clears unavailable_since for every caller. It is documented, but wider than the story text."
+
+interaction_with_other_stories:
+  plt-01: "Reopened gigs are claimable again unless their row was evicted (F4). F1 puts closed postings back into the batch every second scan."
+  plt-08: "No conflict found. The restore writes no application and no snapshot."
