@@ -1,7 +1,8 @@
 id: tw-07-resume-with-proof
 epic: people-and-memory-split
 title: From a job to a resume where every line opens its source
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: high
 methodology: tdd
 repo: mdostal/gigradar

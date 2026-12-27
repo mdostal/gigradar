@@ -1,6 +1,6 @@
 # Delivery plan (design revision 3)
 
-Nothing starts before the owner says go. Each slice is useful alone and leaves every program working.
+**The owner said go on 2026-12-26.** The twin (slice 2) is built in its own repo, `mdostal/sosia`, epic `twin-of-its-own`; the tw stories here are superseded by its so stories. Each slice is useful alone and leaves every program working.
 
 | Slice | What the owner gets | Stories |
 | --- | --- | --- |

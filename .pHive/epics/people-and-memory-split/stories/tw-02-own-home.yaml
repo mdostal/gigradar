@@ -1,7 +1,8 @@
 id: tw-02-own-home
 epic: people-and-memory-split
 title: Move the twin to its own folder and database
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: high
 methodology: tdd
 repo: mdostal/gigradar

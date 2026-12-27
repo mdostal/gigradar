@@ -1,7 +1,8 @@
 id: tw-05-review-by-talking
 epic: people-and-memory-split
 title: Turn the review list into short talks
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: medium
 methodology: tdd
 repo: mdostal/gigradar

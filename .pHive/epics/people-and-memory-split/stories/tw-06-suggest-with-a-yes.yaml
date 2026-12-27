@@ -1,7 +1,8 @@
 id: tw-06-suggest-with-a-yes
 epic: people-and-memory-split
 title: 'twin.suggest: others propose, the owner''s yes travels with it'
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: medium
 methodology: tdd
 repo: mdostal/gigradar

@@ -1,7 +1,8 @@
 id: tw-01-draw-the-line
 epic: people-and-memory-split
 title: Draw the line around the twin's tables, no move yet
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: high
 methodology: tdd
 repo: mdostal/gigradar

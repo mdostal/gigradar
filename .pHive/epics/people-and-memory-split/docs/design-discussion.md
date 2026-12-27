@@ -116,7 +116,9 @@ A fifth level later, or another store for one level, is a change to that file, n
 
 ## 4. The twin
 
-The twin is its own section: own folder, own database, own instance. Its code lives in the GigRadar repo and starts by itself (`twin mcp`), so it answers with GigRadar closed. The door is four tools: `twin.find`, `twin.open`, `twin.prove`, `twin.suggest`. Suggest never makes anything true; only the owner's yes does.
+> **Changed by the owner on 2026-12-26: the twin is its own product in its own repo, `mdostal/sosia` (working name, private for now).** Its architecture and stories there replace tw-01 to tw-08 and win where this section differs. It starts as a checked copy of the twin tables, GigRadar then asks it, the resume builder moves, and the switch comes last. The door is `find`, `open`, `prove`, `status`, later `suggest`.
+
+The twin is its own product: own repo, own folder, own database, own instance. It answers with GigRadar closed. The door is four tools: `twin.find`, `twin.open`, `twin.prove`, `twin.suggest`. Suggest never makes anything true; only the owner's yes does.
 
 **What moves out of `gigs.db`:** the career graph, its evidence, skill versions and open questions; recordings and their review list; the career interviews; stories; the register of sources. They move together because they are written together.
 

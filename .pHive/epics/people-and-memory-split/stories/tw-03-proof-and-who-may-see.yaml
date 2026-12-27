@@ -1,7 +1,8 @@
 id: tw-03-proof-and-who-may-see
 epic: people-and-memory-split
 title: 'Evidence: links, who may see it, proof 0 to 4, change log'
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: high
 methodology: tdd
 repo: mdostal/gigradar

@@ -1,7 +1,8 @@
 id: tw-08-does-it-answer-like-the-owner
 epic: people-and-memory-split
 title: Check the twin against answers the owner already gave
-status: pending
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
 complexity: medium
 methodology: tdd
 repo: mdostal/gigradar
