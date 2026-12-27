@@ -19,6 +19,7 @@ import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { HostLinks } from "./host-links";
+import { NavigationWake } from "./navigation-wake";
 import { issuesBadgeInfo } from "./issues-badge";
 import { readTodayStrip } from "./today-strip";
 import { UpdateNotifier } from "./update-notifier";
@@ -120,6 +121,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           </AppShell>
         </Suspense>
         <HostLinks />
+        <NavigationWake />
         <UpdateNotifier />
       </body>
     </html>
