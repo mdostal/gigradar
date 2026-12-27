@@ -157,7 +157,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
     relevant_excerpt: "Phase 9: OutcomeGroup and MarketAnswer."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "U3: What can the first version state without replies?"
 
 code_examples:

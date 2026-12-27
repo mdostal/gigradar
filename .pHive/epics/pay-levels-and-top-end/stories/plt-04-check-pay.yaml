@@ -40,6 +40,11 @@ description: |
     decision's reasons.
   - When pay is confirmed or corrected through `setCompAnomaly()`, set the level again
     unless it is manual.
+  - The employer's own posting beats a board's copy. When the agent opens it and the
+    range differs, it calls the same tool with the range it read and
+    `readFrom: "employer"`. Core stores that range as the gig's pay, keeps the board's
+    range beside it, and sets the level again before an ask is written. A later scan of
+    the board does not put the old range back.
   - Raise `MATCHING_RULES_VERSION`. The run clears flags whose source is `heuristic`
     and status is `flagged-unverified` when no trigger applies any more. It keeps
     flags from the owner or the model.
@@ -78,6 +83,7 @@ files_to_modify:
     change: Matching and submit policy sections
 
 acceptance_criteria:
+  - "Given a board range and a different range read on the employer's page, when it is recorded, then level, order and ask use the employer's range, and the next scan of the board does not change it."
   - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
   - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
   - "Given an hourly rate of 1,400 and a monthly rate of 90,000, when they are checked with default limits, then neither is flagged; 180,000,000 a year is."
@@ -167,7 +173,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
     relevant_excerpt: "Check pay. It never blocks or holds a send. No pay ask is built from the figure."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "U1 and U2: is a hold needed when no ask may be built from the figure, and which position is intended?"
 
 code_examples:

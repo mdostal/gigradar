@@ -1,7 +1,7 @@
 id: plt-01-queue-skips-dead-rows
 epic: pay-levels-and-top-end
 title: "The apply queue shows only live work, with correct pay figures"
-status: pending
+status: in_progress
 tracker_id: mdostal/gigradar#682
 complexity: small
 methodology: tdd

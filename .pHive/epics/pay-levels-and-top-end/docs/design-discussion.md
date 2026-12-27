@@ -44,15 +44,17 @@ Out of scope: the five-part score (#658), submit-check behavior (#657), skills-f
 
 **The missing config field was an old build.** An older checkout was serving MCP. A strict old schema also rejects the whole config once it meets a key it does not know.
 
-**Words used here.** A *level* is an owner's pay rule. A *position* is a level's place in the order; two levels may share one. A *tier* is green, yellow or red role fit. A *band* is pay against a profile floor. A *posted range* is the pay written in the posting; the field is `postedRange`, never "band". A *rank bucket* is a shortlist group.
+**Words used here.** A *level* is an owner's pay rule. A *position* is a level's place in the order; two levels may share one. A *tier* is green, yellow or red role fit. A *band* is pay against a profile floor. A *posted range* is the pay written in the posting; the field is `postedRange`, never "band". A *rank bucket* is a shortlist group. A *run* is one scheduled piece of work by an agent. A *reservation* is a place that core hands out for one application. Older text here and in the stories says "slot" for both; new text does not.
 
 ## 3. My Proposed Approach
 
-Ten slices, cut into 14 stories. One story is one small pull request. Four slices hold two stories each, because one pull request would mix unrelated risks. Every story ends merged, deployed to a live install, switched on, and checked there.
+Ten slices, cut into 16 stories. One story is one small pull request. Four slices hold two stories each, because one pull request would mix unrelated risks. Every story ends merged, deployed to a live install, switched on, and checked there.
 
 ### Slice 1: the queue tells the truth
 
 Dead rows leave the preview and the claim, with a reason, except rows that still need a check on an earlier attempt. The `k` parse is fixed. The rescorer writes `pay_top` as yearly effective pay. Then one read-only tool, `get_level_readiness`, names every setting that stops levels from taking effect. Later stories add their own checks to it.
+
+A gig that a scan closed and a later scan sees again is open again. Without this, hiding closed rows would hide live jobs with a reason that looks correct.
 
 ### Slice 2: levels reach every gig
 
@@ -62,7 +64,7 @@ Dead rows leave the preview and the claim, with a reason, except rows that still
 
 **Stored gigs.** Core keeps a version number for its matching rules. When the stored number is older, core re-evaluates open gigs on its own and records counts per level before and after.
 
-**Check pay.** Doubtful pay places a gig in a level provisionally, at the top of that level. It never blocks or holds a send. Automatic mode may submit it as "pay unknown". No pay ask is built from the figure. Opening the posting resolves it, and confirmed pay recomputes the level. The text check becomes narrow: it needs the gig's own figure next to another unit. Hourly and monthly limits rise so real top contract rates are not flagged, and yearly pay gets an upper limit.
+**Check pay.** Doubtful pay places a gig in a level provisionally, at the top of that level. It never blocks or holds a send. Automatic mode may submit it as "pay unknown". No pay ask is built from the figure. Opening the posting resolves it, and confirmed pay recomputes the level. The employer's own page beats a board's copy, and a later scan of the board does not put the old range back. The text check becomes narrow: it needs the gig's own figure next to another unit. Hourly and monthly limits rise so real top contract rates are not flagged, and yearly pay gets an upper limit.
 
 **Pay basis.** A posting may state total pay, base pay or neither. This is read from the text when needed, and stored in the application snapshot. Base-only pay is compared as posted, and the reason says so.
 
@@ -76,11 +78,13 @@ Dead rows leave the preview and the claim, with a reason, except rows that still
 
 One scheduled slot uses the batch and nothing else for its order. The batch says which build and config version is serving, and the skill stops if that is missing or too old. Under `dryRun` the reply says it is a dry run and what would have happened, so an agent no longer reads it as a refusal without a cause. The batch stops returning the raw rank key.
 
-The slot counts as passed only with a minimum number of live leveled rows and a minimum number of applications taken from core that day. An empty day is a fail.
+`dryRun` stops real sends, so a readiness check blocks the move while it is on. The owner decides that setting.
+
+The run counts as passed only with a minimum number of live leveled rows, at least one application, and a minimum number of gigs taken from core and either applied to or closed with a written reason. An empty day is a fail. A day with a send that has no snapshot is a fail too.
 
 ### Slice 5: the application snapshot
 
-One nullable JSON column on `applications` holds resume id and file hash, posting text, `postedRange`, level and ask. It is captured only when the caller marks a live send. Files are hashed before the transaction. Imports and undated rows stay unknown and are never filled from today's posting. `record_application` names each missing item. The target is 90% complete on new rows. This slice touches no file used by slices 1 to 4, so it can start on day one.
+One nullable JSON column on `applications` holds resume id and file hash, posting text, `postedRange`, level and ask. It is captured only when the caller marks a live send. Files are hashed before the transaction. Imports and undated rows stay unknown and are never filled from today's posting. `record_application` names each missing item. The target is 90% complete on new rows. On the first live day, real sends are compared with snapshots, because an install that imports its sends later would never get one. This slice touches no file used by slices 1 to 4, so it can start on day one.
 
 ### Slice 6: two levels side by side
 
@@ -94,7 +98,7 @@ Inside a level, pay scores `r / (r + 1)`, where `r` is pay divided by the level'
 
 ### Slice 8: high-pay searches
 
-First, Himalayas keeps the pay it drops today, one table says what each source supports, and a report shows posted pay and top-position gigs per source. Then signed-in high-pay searches appear as work items in the ordered run plan, with a URL and when it was last opened. Overdue ones show in the daily report. The normal search always keeps running, because a pay filter hides unposted pay.
+First, Himalayas keeps the pay it drops today, one table says what each source supports, and a report shows posted pay and top-position gigs per source. Then signed-in high-pay searches appear as work items in the ordered run plan, with a URL and when it was last opened. Overdue ones show in the daily report. A visit counts only with proof that the page was read while signed in; a sign-in page is stored as `needs-login`. A find is imported, given a level and reserved before it is applied to. The normal search always keeps running, because a pay filter hides unposted pay.
 
 ### Slice 9: market check, first version
 
@@ -102,7 +106,9 @@ It answers without replies first: how asks compare with posted ranges, the share
 
 ### Slice 10: every slot on core
 
-All scheduled slots move over. A standing measure shows the share of the last N applications taken in level order, by level. The daily report warns when a run goes around core or a level gets no work. Then the old prompt is retired.
+All scheduled slots move over. A standing measure shows the share of the last N applications taken in level order, by level. The daily report warns when a run goes around core or a level gets no work. The old prompt also holds rules about sign-in, proof and honest answers. Each gets a home in core or the skill, with a test, before the prompt is retired.
+
+Order does not prove that a run happened. Core's own scheduler therefore compares expected runs with stored rows and reports a late, dead or incomplete one. It works even when the tool that starts the runs is broken.
 
 ## 4. What Could Go Wrong
 
@@ -128,7 +134,7 @@ All scheduled slots move over. A standing measure shows the share of the last N 
 
 ## 5. Dependencies and Constraints
 
-Order: 1, 2, 3, 4, then 6, 7, 8, 9 and 10. Slice 5 runs beside slices 1 to 4. Slice 10 needs 6, 7, 8 and the snapshot.
+Order: 1, 2, 3, 4, then 6, 7, 8, 9 and 10. Slice 5 runs beside slices 1 to 4. Slice 10 needs 6, 7, 8 and the snapshot. `plt-15` has no dependency and must be live before `plt-07`. `plt-16` follows `plt-12` and comes before `plt-14`.
 
 Before the first deploy, patches carried only by a deployed copy (from open pull requests #406 and #421 when the research was written) must be merged or applied again. Otherwise a deploy of plain `dev` would drop them. Reservations do nothing without `apply.pacing.dailyTarget`.
 
@@ -175,9 +181,27 @@ Fixed rules: core holds no owner data. Every send still goes through `evaluateAu
 | Review 9 | Schema first, restart, then write keys | 06, 09 |
 | Review 10 | Wilson intervals, mature rows, minimum 10 | 13 |
 
+### Round 2
+
+Tested against one day of real scheduled runs. Round 1 is in `grill-record-r1.md`.
+
+| Item | Resolution | Story |
+|---|---|---|
+| V3 | *Run* and *reservation* are separate words; new text does not say "slot" | 14, 16 |
+| H9 | Readiness blocks the move while `dryRun` is on; the owner decides it once | 07 |
+| H10 | Live recording at the time of sending; first-day comparison; a send without a snapshot fails the day | 07, 08 |
+| H11 | A gig closed by a scan reopens on a new sighting; an application on record wins | 15 |
+| H12 | The employer's page beats the board and sets the level again | 04 |
+| H13 | A visit needs proof of a signed-in reading; `needs-login` is its own outcome | 12, 16 |
+| U5 | Gigs closed with a reason count; completeness is boards read, not applications | 07, 16 |
+| U6 | Import, list again, reserve, apply; same-day finds are counted apart | 12, 14 |
+| C2 | A table of rules with a home and a test, before the old prompt goes | 14 |
+| P5 | Core's own scheduler reports late, dead and incomplete runs | 16 |
+| P6 | The agent that integrates `plt-01` merges or re-applies carried patches before that first deploy, and every activation restarts all clients | 01, all |
+
 ## 7. Open Questions
 
-None needs the owner. Each is settled by a measurement inside a story.
+One setting needs the owner before `plt-07`: whether `submitPolicy.dryRun` is turned off. The questions below do not. Each is settled by a measurement inside a story.
 
 1. Which board URLs accept a pay filter? Checked in the visible browser in `plt-12`. [data not provided: no live board was tested]
 2. What is the right fill limit? The default is twice the daily target, or 20. The first dry preview may change it.
@@ -210,7 +234,7 @@ SCALE ASSESSMENT:
   Cross-team coordination: no; coordinate with #657, #658, #666, #668, #680
   Unknowns: 4, each settled inside a story
 
-  RECOMMENDATION: Structured outline written; 14 stories, tdd, base dev
+  RECOMMENDATION: Structured outline written; 16 stories, tdd, base dev
   RATIONALE: Large, with shared contracts and a live cutover that starts early.
 ```
 

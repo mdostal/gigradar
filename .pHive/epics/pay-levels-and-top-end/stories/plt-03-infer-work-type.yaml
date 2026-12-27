@@ -184,7 +184,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
     relevant_excerpt: "2.0 Inference: the order is the order of the union; effectiveEngagementType() is not changed."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "H1: What re-evaluates stored gigs after an upgrade, and what shows the before and after counts?"
 
 code_examples:

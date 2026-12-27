@@ -1,0 +1,182 @@
+id: plt-16-run-health
+epic: pay-levels-and-top-end
+title: "A run that did not happen, or did not finish, is seen the same day"
+status: pending
+tracker_id: mdostal/gigradar#701
+complexity: medium
+methodology: tdd
+depends_on: [plt-07-first-run-from-core, plt-12-high-pay-searches-in-runs]
+wave: W8
+action_id: PLT-16
+
+description: |
+  Objective: core knows which runs it expects, and says so when one is late, dead or incomplete.
+
+  What the owner sees after this: "3 of 4 runs complete. Run 2 checked 6 of 8 boards: two need a sign-in."
+
+  Context. Core measures applications that exist. A run that never starts, stops at a
+  model limit, or meets a sign-in page on every board leaves nothing to measure. The
+  tool that starts the runs also hosts their checkers, so one fault there stops both.
+  `scheduled_apply_runs` holds only a day and serves core's own daily drain. Leave it alone.
+
+  Words. A *run* is one scheduled piece of work by an agent. A *reservation* is a place
+  that core hands out for one application. This story never calls either one a slot.
+
+  DO:
+  - Add an optional config section `runs`: `{ id, label, at: "HH:MM", days?, graceMinutes?,
+    maxMinutes?, platforms: string[] }[]`, in the owner's time zone. `graceMinutes` is 20
+    and `maxMinutes` is 120 by default. Platform ids are checked against the known ones.
+  - Create the table `agent_runs(id, run_id, local_day, attempt, started_at, last_seen_at,
+    ended_at, outcome, note)` and `src/lib/store/agent-runs.ts`.
+  - Add the tools `start_run({ runId })` and `finish_run({ id, outcome, note? })`. While a
+    run is open, `record_board_worked`, `reserve_apply_slots` and `record_application`
+    take its id and move `last_seen_at`.
+  - Create `src/lib/status/run-health.ts` with `runHealth(day)`:
+
+        { runId, label, state: "expected" | "running" | "late" | "dead" | "incomplete" | "complete",
+          attempts, boardsMissing: { platformId, why: "not-opened" | "needs-login" | "blocked" }[],
+          sent: number, judged: number }[]
+
+    Late: no start after `at` plus the grace time. Dead: open, and silent for longer than
+    30 minutes, or open longer than `maxMinutes`. Incomplete: finished with a board that
+    has no `worked` visit in that run. The state comes from stored rows. What the agent
+    says about itself cannot make a run complete.
+  - Core's own scheduler checks this every ten minutes and raises one issue per run and
+    day through the existing issue store. It closes the issue when a later attempt is
+    complete.
+  - Show it in `getDailyReport()`, and in a read-only tool `get_run_health`. That tool also
+    says when core's scheduler last checked, so a stopped checker is visible too.
+  - In the skill: start the run first, finish it last, and on a repeat work only on
+    `boardsMissing`.
+
+  DO NOT:
+  - Do not start, stop or repeat agent runs from core. Core reports, and the tool that owns
+    the runs acts.
+  - Do not require a number of applications. A quiet board that was read is complete.
+  - Do not refuse `record_application` because there is no open run.
+  - Do not put the run times or board list of an install into this repository.
+
+  Overlap: replaces the private completeness script of an install. #668 may use the same
+  issue path for quiet priority sources.
+
+files_to_modify:
+  - file: src/lib/store/agent-runs.ts
+    change: "New: runs"
+  - file: src/lib/store/schema.ts
+    change: agent_runs
+  - file: src/lib/status/run-health.ts
+    change: "New: states"
+  - file: src/lib/config/schema.ts
+    change: runs
+  - file: src/lib/types.ts
+    change: The same key
+  - file: src/scheduler/index.ts
+    change: Check every ten minutes
+  - file: src/mcp/tools/run-health.ts
+    change: "New: three tools"
+  - file: src/mcp/server.ts
+    change: Register them
+  - file: src/lib/status/daily-report.ts
+    change: Run health lines
+  - file: .claude/skills/gigradar-apply/SKILL.md
+    change: Start, finish, repeat
+  - file: docs/ARCHITECTURE.md
+    change: Run health
+  - file: docs/mcp-setup.md
+    change: Rows for the new tools
+
+acceptance_criteria:
+  - "Given a run expected at 08:00 with 20 minutes grace, when it is 08:21 and nothing started, then it is `late` and one issue exists."
+  - "Given an open run that has been silent for 31 minutes, when health is read, then it is `dead`."
+  - "Given a finished run with one board recorded as `needs-login`, when health is read, then it is `incomplete` and names that board and the reason."
+  - "Given a run that says it is complete while a board has no visit, when health is read, then it is `incomplete`."
+  - "Given a second attempt that opens the missing boards, when health is read, then the run is `complete` and its issue is closed."
+  - "Given all boards read and no application sent, when health is read, then the run is `complete`."
+  - "Given an install without `runs`, when the report is read, then nothing changes."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
+  - "LIVE: the install's runs are in its config. One run is left out on purpose, and core reports it within 30 minutes while the tool that starts the runs is not involved."
+
+metric:
+  applies: true
+  name: runs.complete_ratio
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 1
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "runHealth(): complete runs / expected runs, over seven days"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the scheduler loop, the issue store, recordBoardWorked() and the daily report parts."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover late, dead, incomplete, a false claim, a repeat, a quiet day and no config."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write the store and states, then the scheduler check, tools, report and skill. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-16-run-health` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/scheduler/index.ts
+      purpose: Core's own clock, separate from the tool that starts the runs
+    - path: src/lib/status/board-visits.ts
+      purpose: Proof that a board was read
+    - path: src/lib/status/daily-report.ts
+      purpose: Where the owner sees it
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: The checker lives in core's scheduler.
+    rationale: "It keeps working when the tool that starts the runs is broken (P5)."
+  - decision: Completeness means boards read, never a number of applications.
+    rationale: "A number that must be reached rewards weak applications (U5)."
+  - decision: States come from stored rows.
+    rationale: "A run that reports about itself is not evidence."
+
+risks:
+  - severity: medium
+    description: Core's scheduler is down as well.
+    mitigation: "`get_run_health` shows its last check, and the dashboard already shows a stopped scheduler."
+  - severity: medium
+    description: An agent forgets to start the run.
+    mitigation: "It then shows as late, which is the safe direction."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "P5: Which component notices a run that did not happen, and does it keep working when the tool that starts the runs is the thing that broke?"
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: run health. docs/mcp-setup.md: three tool rows. The apply skill."
+  - concern: data-migration
+    action: One new table.
+  - concern: security
+    action: "Notes are short and hold no page text, account name or secret."
+  - concern: rollback
+    action: "Remove `runs` from the config, restart clients, revert."

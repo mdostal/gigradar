@@ -35,11 +35,24 @@ description: |
     plan.
   - `record_board_worked` takes an optional `searchId`, checked against the config, and
     stores it in a new nullable column `source_runs.search_id`.
+  - A visit counts only with proof that the page was read while signed in. Extend
+    `record_board_worked` with `outcome: "worked" | "needs-login" | "blocked"` (default
+    `worked`) and `signedInAs?: "yes" | "not-needed"`. For a source that needs a session,
+    `worked` is refused without `signedInAs: "yes"` and one of: a listing URL that was
+    read, or `listingsSeen: 0` with the text the page shows for an empty result. The
+    other two outcomes are stored as failed runs with a short reason. They leave the
+    search due and are never counted as "no new listings".
   - Show overdue items in `getDailyReport()` as `searchesOverdue`, with label and age.
   - Add `search` to `ConfigSectionEditsSchema`, and put a masked pay floor back when the
     shown config is saved again, as for level thresholds.
   - In the skill, add a step: open each due search in a visible tab, import what you
     read with the existing snapshot tool, then call `record_board_worked` with the id.
+    If the page is a sign-in form, sign in once in that tab with the stored account
+    first. If that fails, record `needs-login`, leave the tab open and go on.
+  - In the skill, list the batch again after an import, and apply to a find only from
+    that new batch. A good find then has a level, a place and a reservation before it is
+    applied to. The import and the new batch must work as two calls, with no wait for
+    the next scan.
   - For each board that `pay-support.ts` marks as `url`, open one filtered search in the
     visible browser and check that the results respect the filter. Mark boards where it
     fails as `no`, and add the note "set the pay filter by hand".
@@ -85,6 +98,8 @@ acceptance_criteria:
   - "Given a visit recorded with its `searchId`, when the batch is listed again, then the search is not due and shows the time."
   - "Given a URL with `http`, with a password, or on another host than its source, when the config is saved, then it is rejected."
   - "Given `save_config_section` with a `search` section taken from `get_config`, when it is saved, then the masked pay floor keeps its stored value."
+  - "Given a source that needs a session, when `worked` is recorded without proof, then the call is refused; when `needs-login` is recorded, then the search stays due and the report names the board."
+  - "Given a gig imported during a run, when the batch is listed again, then it has a level and can be reserved at once."
   - "Given an unknown `searchId`, when a visit is recorded, then the call is refused with a clear message."
   - "Given due searches and gigs, when a run reads the batch, then the gigs are returned as before."
   - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
@@ -167,7 +182,7 @@ risks:
     mitigation: An interval per search and a limit of 20.
 
 references:
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "H5: Which run opens these searches, how often, and how is a missed run shown?"
   - path: .pHive/epics/pay-levels-and-top-end/docs/horizontal-plan.md
     relevant_excerpt: "L8: Open due high-pay searches."

@@ -1,0 +1,134 @@
+id: plt-15-reopen-returned-jobs
+epic: pay-levels-and-top-end
+title: A job that comes back live is open again
+status: in_progress
+tracker_id: mdostal/gigradar#700
+complexity: medium
+methodology: tdd
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+wave: W0
+action_id: PLT-15
+
+description: |
+  Objective: a gig that a scan closed and later sees again is open again, without inviting a second application.
+
+  What the owner sees after this: live jobs that had left the queue are back in it.
+
+  Context. `flagOneUnavailable()` in `src/lib/store/gigs.ts` archives a gig that a scan
+  no longer sees, with outcome source `scan` and reason `expired_unapplied`. When the
+  gig is seen again, the upsert clears `unavailable_since` and sets `reappeared_at`, but
+  the status stays `archived`. plt-01 then hides it with a reason that looks correct,
+  and the submit check refuses it.
+
+  DO:
+  - When a gig is seen again and the scan itself archived it as `expired_unapplied`, set
+    the status to `new` and clear the three outcome fields.
+  - Use the same condition for rows that came back in an earlier scan, so old rows heal
+    on their next sighting.
+  - A gig with an application on record never becomes `new`. Restore an applied gig that
+    a scan closed only if its earlier stage is on record.
+  - Make the submit refusal say that the stored record is closed, and that a posting seen
+    live can be reopened with `update_gig_status`.
+
+  DO NOT:
+  - Do not reopen what a person or an agent archived or ignored.
+  - Do not reopen a gig that its source lists as closed.
+  - Do not send anything while the stored record is closed.
+
+  Overlap: plt-01 hides archived gigs, so this must be live before the first run in plt-07.
+
+files_to_modify:
+  - file: src/lib/store/gigs.ts
+    change: Reopen on a new sighting
+  - file: src/lib/apply/autofire.ts
+    change: Refusal text
+  - file: src/lib/store/__tests__/gigs.test.ts
+    change: Reopen tests
+  - file: docs/ARCHITECTURE.md
+    change: Availability
+
+acceptance_criteria:
+  - "Given a gig archived by a scan as `expired_unapplied`, when a scan sees it again, then its status is `new` and the outcome fields are empty."
+  - "Given such a gig that came back in an earlier scan, when it is seen once more, then it is reopened too."
+  - "Given a gig that a person archived or ignored, when a scan sees it, then its status does not change."
+  - "Given a gig with an application on record, when it is seen again, then it never becomes `new`."
+  - "Given a stored record that is closed, when the submit check runs, then it refuses and names the way to reopen it."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: after one full scan, no gig is archived by a scan as `expired_unapplied` while its last sighting is newer than its closing. The number of reopened gigs is recorded."
+
+metric:
+  applies: true
+  name: gigs.returned_but_closed
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: first full scan post-merge
+  source:
+    kind: manual
+    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied"
+  verify_at: first full scan post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the upsert, flagOneUnavailable(), the stage history and the freshness check."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover scan-closed, healed, person-closed, applied and the refusal text."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Change the upsert, then the refusal text. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-15-reopen-returned-jobs` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the count before the deploy as the baseline. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/gigs.ts
+      purpose: Closes and re-sees gigs
+    - path: src/lib/apply/autofire.ts
+      purpose: Freshness refusal
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Reopen only what the scan closed.
+    rationale: "A choice by a person stays."
+  - decision: Heal on the next sighting, with no migration.
+    rationale: "A new sighting is evidence that the gig is live; an old row alone is not (H11)."
+
+risks:
+  - severity: high
+    description: A second application goes to the same job.
+    mitigation: "An application on record always wins, with its own test."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H11: What brings a returned gig back, and how does that avoid reviving one that the source itself lists as closed?"
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: availability."
+  - concern: rollback
+    action: "Revert. Reopened gigs stay open and are closed again by the next scan that does not see them."

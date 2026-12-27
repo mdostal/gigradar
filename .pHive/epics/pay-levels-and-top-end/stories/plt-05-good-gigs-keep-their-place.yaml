@@ -166,7 +166,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
     relevant_excerpt: "2.0 Ordering: the 'pay not posted' position and its conditions."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "H2 and V2: where does a good gig with unknown pay sit, and should one title word remove a leveled gig?"
 
 code_examples:

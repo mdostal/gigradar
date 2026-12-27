@@ -1,4 +1,269 @@
 entries:
+  - id: t-020
+    state: closed
+    kind: bug
+    title: Scheduled runs start on a model whose limit is used up
+    description: |
+      Runs that open a new thread took the default model, which had reached its weekly limit, and died in seconds.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: 'fixed outside this repository: the install now names a model for every scheduled run. The missing warning is t-010.'
+    closed_at: '2026-12-27T19:11:23Z'
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: closed
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-019
+    state: prioritized
+    kind: bug
+    title: Some application forms drop typed values
+    description: |
+      On one common application system, text typed into a field can disappear when the field loses focus. The form then submits empty fields or shows an error. Values set through the native setter with input and change events stay, and reading each field back before the next step catches a loss.
+      Hint for planning: a shared fill-and-read-back step in the apply skill and the form adapters.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p2
+    severity: moderate
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-018
+    state: plan-ready
+    kind: bug
+    title: Rules outside core would be lost when the old run prompt is retired
+    description: |
+      Sign-in, proof, repeats, closing tabs and "write nothing in a form that is not on file" are in the old prompt only. In one day of runs, a free-text answer held a preference that was not on file.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-14-all-slots-on-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-017
+    state: plan-ready
+    kind: bug
+    title: A required number of applications rewards weak ones
+    description: |
+      A run that must reach a number sends applications with a poor fit to pass its check. Gigs that were read and skipped with a reason should count.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-016
+    state: plan-ready
+    kind: bug
+    title: A board's old pay range is used although the employer shows another one
+    description: |
+      A board can keep an old copy of a posting. Level, order and pay ask are then built from the old range.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-04-check-pay
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-015
+    state: plan-ready
+    kind: bug
+    title: The recorded resume can differ from the file that was sent
+    description: |
+      The application row takes the resume chosen by rule. When a run sends another file, the record is wrong, and reports by resume are wrong too.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: moderate
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-08-application-snapshot
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-014
+    state: plan-ready
+    kind: bug
+    title: Runs that log to a file and import later never get a snapshot
+    description: |
+      The import path is deliberately not captured. An install whose real sends arrive by import would have no snapshot at all, while every test passes.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-08-application-snapshot
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-013
+    state: plan-ready
+    kind: bug
+    title: Moving a run to core while dryRun is on stops all applications
+    description: |
+      Runs that apply in the visible browser treat the submit check as advice and send while dryRun is on. The apply skill treats a dry run as a stop. The first run moved to core would send nothing.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: critical
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-012
+    state: plan-ready
+    kind: bug
+    title: A live posting stays closed after a scan sees it again
+    description: |
+      A scan archives a gig it no longer sees. When the gig comes back, unavailable_since is cleared but the status stays archived. The submit check then refuses a live posting.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-15-reopen-returned-jobs
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-011
+    state: plan-ready
+    kind: bug
+    title: A board can count as checked while the run is signed out
+    description: |
+      A visit is recorded with a tab address and a count. A sign-in page also has an address, and a count of 0 is accepted, so a signed-out board looks like a board with nothing new.
+      Repro: call record_board_worked with a sign-in URL of the board and listingsSeen 0.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-12-high-pay-searches-in-runs
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-010
+    state: plan-ready
+    kind: bug
+    title: A run that never starts, or dies early, leaves nothing to see
+    description: |
+      After an update of the tool that starts the runs, its checker tasks stopped starting, and nobody was told. Another run stopped within seconds at a model limit. Core has no record of expected runs, so both looked like quiet days.
+      Repro: do not start a scheduled run; the daily report shows no warning.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: critical
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-16-run-health
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
   - id: t-009
     state: closed
     kind: bug

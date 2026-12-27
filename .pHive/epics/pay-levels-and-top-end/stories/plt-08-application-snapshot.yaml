@@ -1,7 +1,7 @@
 id: plt-08-application-snapshot
 epic: pay-levels-and-top-end
 title: Every live application keeps what was true when it was sent
-status: pending
+status: in_progress
 tracker_id: mdostal/gigradar#689
 complexity: medium
 methodology: tdd
@@ -97,6 +97,7 @@ acceptance_criteria:
   - "Given a resume file that cannot be read, when a send is recorded, then it succeeds with a null hash and a warning."
   - "Given an existing database without the column, when it is opened, then the column is added and old rows stay null."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE, first day: the number of applications really sent equals the number of new rows with a snapshot. A run that logs to a file and imports it later is moved to the live `record_application` call first."
   - "LIVE: new live applications on the install carry snapshots. After seven days at least 90% of them have a resume, a posting and an ask that is stated or not asked. The share is recorded, with no figures."
 
 metric:
@@ -170,6 +171,9 @@ design_decisions:
     rationale: '"Band" already means pay against a profile floor (V1).'
 
 risks:
+  - severity: high
+    description: "An install records its real sends through an import, which is never captured, so every test passes and no snapshot exists (H10)."
+    mitigation: "The first-day check compares real sends with snapshots, and plt-07 fails a day that has a send without one."
   - severity: medium
     description: Callers leave out the ask or resume.
     mitigation: "The answer names what is missing; plt-07 makes the skill act on it."
@@ -183,7 +187,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
     relevant_excerpt: "2.0 Snapshot JSON: the full example and the meaning of null."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "H8: Which callers must send these values, and what share of new rows must be complete?"
 
 code_examples:

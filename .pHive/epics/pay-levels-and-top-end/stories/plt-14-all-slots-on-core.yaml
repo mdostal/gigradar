@@ -5,7 +5,7 @@ status: pending
 tracker_id: mdostal/gigradar#695
 complexity: medium
 methodology: tdd
-depends_on: [plt-07-first-run-from-core, plt-09-levels-take-turns, plt-10-pay-score-keeps-rising, plt-12-high-pay-searches-in-runs, plt-13-market-check]
+depends_on: [plt-07-first-run-from-core, plt-09-levels-take-turns, plt-10-pay-score-keeps-rising, plt-12-high-pay-searches-in-runs, plt-13-market-check, plt-16-run-health]
 wave: W10
 action_id: PLT-14
 
@@ -27,9 +27,12 @@ description: |
   - Create `src/lib/status/level-order.ts` with `levelOrderShare({ last = 50 })`:
 
         { applications: number; inOrder: number; outOfOrder: number; aroundCore: number;
+          foundInRun: number;
           share: number | null; byLevel: { levelId: string | null; applications: number; inOrder: number }[] }
 
-    Look at the last N live applications. One without a consumed slot is `aroundCore`. The
+    Look at the last N live applications. One without a consumed slot is `aroundCore`.
+    `foundInRun` counts those among them whose gig was first stored on the same day, so
+    a good find is told apart from ignored order. The
     share is `inOrder / applications`, and null when there are none. Leave out imports,
     undated rows and rows older than the first stored `in_order`.
   - Show it in `getDailyReport()` and in `get_level_readiness`. Add two warnings to the
@@ -37,6 +40,13 @@ description: |
     application for 3 days". The second counts only rows that could have been handed out.
   - Move every scheduled slot to the skill. Run one clean day under the plt-07 pass
     conditions for every slot. Then archive the old prompt outside this repository.
+  - Before the old prompt is archived, write `docs/scheduled-runs.md`: one row for each
+    rule a run must keep, with its new home (core check, skill step or run health) and
+    the test that covers it. It has at least: the visible browser only; sign in with the
+    stored account and prove it; every expected board checked; one repeat of an
+    unfinished run; one application per job; success read from the site; nothing in a
+    form that is not on file; the employer's page beats a stored "closed"; tabs closed at
+    the end. A rule without a home blocks the archive step.
   - Close #519, #526 and #527 with the measured results as a notice.
 
   DO NOT:
@@ -49,6 +59,8 @@ description: |
   day; this adds order. #668 may use the same report for days from posting to applying.
 
 files_to_modify:
+  - file: docs/scheduled-runs.md
+    change: "New: each rule of a run and where it lives"
   - file: src/lib/status/level-order.ts
     change: "New: the standing measure"
   - file: src/lib/store/apply-reservations.ts
@@ -73,11 +85,12 @@ files_to_modify:
 acceptance_criteria:
   - "Given a batch reserved from the top, when the slots are granted, then each has `in_order` 1; given a gig taken from the middle, then it has 0."
   - "Given 50 live applications of which 45 were in order, 3 out of order and 2 without a slot, when the measure is read, then the share is 0.9 and `aroundCore` is 2."
+  - "Given the skill and `docs/scheduled-runs.md`, when a test reads them, then every rule in the table has a home, and each skill step it names exists."
   - "Given an application recorded with no slot today, when the daily report is read, then it warns that a run went around core."
   - "Given a level with eligible rows and no application for three days, when the report is read, then it warns once; a level whose rows are all held gives no warning."
   - "Given a store from before this change, when it is opened, then the column is added, old rows are left out, and the share is null until new ones exist."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
-  - "LIVE: every scheduled slot takes its work from core for one day, and `cutover.passed` is true for that day. The share over that day's applications is at least 0.9. The old prompt is then archived, and `get_level_readiness` reports ready."
+  - "LIVE: every scheduled slot takes its work from core for one day, and `cutover.passed` is true for that day. Run health shows each expected run as complete with every expected board. The share over that day's applications is at least 0.9. The old prompt is then archived, and `get_level_readiness` reports ready."
 
 metric:
   applies: true
@@ -156,7 +169,7 @@ risks:
 references:
   - path: .pHive/epics/pay-levels-and-top-end/docs/vertical-plan.md
     relevant_excerpt: "Step 10 hard gate: the old prompt stays available until the clean day has passed."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "P3: What standing measure proves that levels are in effect after cutover, and what warns when they stop?"
 
 code_examples:

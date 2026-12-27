@@ -181,7 +181,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
     relevant_excerpt: "2.0 Turns: advanceTurn() is called in exactly three places. Part 3: eight required cases."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "H4: Does the per-run limit follow the same turn-taking rule as claims?"
 
 code_examples:

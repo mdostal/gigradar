@@ -142,7 +142,7 @@ risks:
     mitigation: '`why` explains the effect; nothing is blocked.'
 
 references:
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "P2: Which slice delivers one readiness check that names each inactive setting?"
 
 code_examples:

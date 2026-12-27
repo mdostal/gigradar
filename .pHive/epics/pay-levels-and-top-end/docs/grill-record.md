@@ -1,139 +1,94 @@
 # Grill Record — pay-levels-and-top-end
 
-**Source draft:** `.pHive/epics/pay-levels-and-top-end/docs/design-discussion.md`
+**Source draft:** `.pHive/epics/pay-levels-and-top-end/docs/design-discussion.md` (revision 2)
 **CONTEXT.md substrate:** present
 **inconsistency_risk_signals:** present
-**round_number:** 1
-**unresolved_count:** 19
-**Generated:** 2026-12-27T16:38:19Z
+**round_number:** 2
+**unresolved_count:** 11
+**Generated:** 2026-12-27T19:07:30Z
+
+Round 1 is kept in `grill-record-r1.md`. This round tests revision 2 against one full day of real scheduled browser runs. Line numbers refer to the draft as of commit `7fb4b263`, unless a story is named.
 
 ## Summary
 
-- Vocabulary mismatches: 2 findings
-- Hidden assumptions: 8 findings
-- Unresolved tensions: 4 findings
+- Vocabulary mismatches: 1 finding
+- Hidden assumptions: 5 findings
+- Unresolved tensions: 2 findings
 - Convention violations: 1 finding
-- Posture mismatches: 4 findings
-
-All line numbers without a file name refer to the draft. Turn state, claim paths, inference safety, floor handling, snapshot mechanics and statistics are left to the architect's review.
+- Posture mismatches: 2 findings
 
 ## Vocabulary mismatches
 
-- **V1** — "Band" has two meanings. Line 49 defines it as pay against a profile floor, matching CONTEXT.md. Elsewhere it means the pay range in the posting.
-  - Draft location: line 49 (definition); lines 17, 69 and 97 ("posted band", "ask against band")
-  - Reference: `.pHive/CONTEXT.md`, "Band"
-  - Question for planner: What will the posted pay range be called in fields, tools and reports, so that it is never confused with in-band and out-of-band?
-
-- **V2** — "Red from a hard knockout" does not match what red means. Red is set by one red keyword in the title. A red keyword is not one of the hard limits in Needs.
-  - Draft location: line 83
-  - Reference: `src/lib/matching/tiering.ts:54`; `.pHive/CONTEXT.md`, "Tier" and "Needs"
-  - Question for planner: Should a gig that clears a pay level leave the queue because of one title word? If only hard limits should remove it, which signal carries them?
+- **V3** — "Slot" has two meanings: a scheduled run, and a reservation handed out by core.
+  - Draft location: lines 77 and 79 ("one scheduled slot", "the slot counts as passed"); `plt-14` ("when a slot is granted")
+  - Reference: `.pHive/CONTEXT.md`, "Reservation" and "Daily target" ("live slots count toward it")
+  - Question for planner: Which word names the scheduled run, so that a pass condition cannot be read as a reservation count?
 
 ## Hidden assumptions
 
-- **H1** — Draft assumes that better type inference and pay parsing will reach gigs already in the store. The queue ranks on the stored level. That level is rewritten only when a scan sees the gig again or when the `apply` config is saved. Existing pay flags are also kept by the maintenance pass.
-  - Draft location: lines 59 and 197 ("no back-fill")
-  - Why this matters: Slice 1 could ship and pass its tests while current gigs keep "no level". This repeats the main failure: built, but with no effect.
-  - Evidence: `src/lib/store/gigs.ts:111`, `src/mcp/tools/config.ts:181`, `src/lib/store/maintenance.ts:131`
-  - Question for planner: What re-evaluates stored gigs after an upgrade, and what shows the before and after counts?
+- **H9** — Draft assumes that `dryRun` means nothing is sent. Agents that apply in the visible browser may treat `check_submit` as advice and send while the setting is on. `plt-07` tells the skill to list a dry-run gig and go to the next one.
+  - Draft location: line 77; `plt-07` DO, skill update
+  - Why this matters: on an install that has always applied through the browser with `dryRun` on, moving a run to core stops every application that day. The pass condition of three applications can then never be met.
+  - Question for planner: What must be decided about `dryRun` before the first run moves, and which check refuses to start if it is still on?
 
-- **H2** — Draft assumes that neutral pay inside a level is enough to keep unknown pay from being a penalty. A level that does not set `unbanded: "include"` rejects a gig with no posted pay, so the gig has no level at all. It then ranks below every level, is held under `unleveled: "hold"`, and is never added by a filler that takes only "chosen levels".
-  - Draft location: line 15 (promise); lines 81 and 87 (mechanism)
-  - Why this matters: The penalty moves from the score to level placement, where it is larger.
-  - Evidence: `src/lib/matching/priority-level.ts:69`, `src/lib/apply/queue-ranking.ts:19`, `src/lib/store/apply-queue.ts:333`
-  - Question for planner: Where does a good gig with unknown pay sit, and does it enter the queue without the owner knowing about the `unbanded` option?
+- **H10** — Draft assumes that live browser sends reach `record_application`. An install may log to a file and import it through `recordApplication()` with a past date. `plt-08` deliberately does not capture a snapshot on that path.
+  - Draft location: line 83; `plt-08` DO NOT, first item
+  - Why this matters: every test passes and no real application ever gets a snapshot. The 90% target is measured on rows that do not exist.
+  - Question for planner: What shows, on the first day live, that real sends carry a snapshot, and which step moves an existing run to the live call?
 
-- **H3** — Draft assumes the queue will hold real work when cutover starts. The filler is off by default, needs chosen levels, and runs only after a scan. Slice 7 has no minimum for live, leveled rows. An empty comparison and an empty "clean day" would both pass.
-  - Draft location: lines 87 and 101
-  - Why this matters: The research brief rates cutover over an empty or stale queue as high risk. The draft's risk section covers only a flood.
-  - Question for planner: What must be true of the queue before the comparison counts, and what must happen on a day for it to be "clean"?
+- **H11** — Draft assumes that a stored "closed" is true. `plt-01` skips archived and unavailable gigs. A scan can mark a gig closed while its page is still open and accepting applications.
+  - Draft location: line 55; `plt-01` DO, first item
+  - Evidence: `src/lib/store/gigs.ts` clears `unavailable_since` when a listing is seen again, but leaves the archived status
+  - Why this matters: a strong gig leaves the queue with a correct-looking reason, and more firmly than before.
+  - Question for planner: What brings a returned gig back, and how does that avoid reviving one that the source itself lists as closed?
 
-- **H4** — Draft assumes that filling in level order works with turn-taking. With a per-run limit, the first level can use the whole limit. Its partner level is then empty in the queue, and by rule the first level takes every turn.
-  - Draft location: lines 73, 87 and 153
-  - Why this matters: The two levels would look paired in config but would not run side by side.
-  - Question for planner: Does the per-run limit follow the same turn-taking rule as claims?
+- **H12** — Draft assumes that the pay a board shows is the employer's figure. Boards keep old copies. The employer's own page can state a different range and a later closing date.
+  - Draft location: lines 67 and 83 (pay basis, `postedRange`)
+  - Why this matters: level, order and pay ask can all be built from an outdated range, and the snapshot then freezes it.
+  - Question for planner: When the run opens the employer's page and the range differs, which figure wins, and does it recompute the level before the ask is written?
 
-- **H5** — Draft assumes that an agent will open the pay-filtered search URLs. No slice gives this step to a scheduled run. The current skill's sourcing lane only calls `run_scan`. The draft also does not say how the owner sets `search.payFloor`; the config tool accepts a fixed list of sections, and `search` is not one of them.
-  - Draft location: line 93
-  - Why this matters: High-pay search on signed-in boards could exist without ever being used.
-  - Evidence: `.claude/skills/gigradar-apply/SKILL.md`, "Keep the work visible"; `src/mcp/tools/config.ts` (`ConfigSectionEditsSchema`)
-  - Question for planner: Which run opens these searches, how often, and how is a missed run shown?
-
-- **H6** — Draft assumes that a "check pay" mark gets cleared. It names no person, run or time limit. An LLM check exists, but it needs a credential and is capped per run. Confirming the pay does not recompute the level.
-  - Draft location: lines 63 and 151
-  - Why this matters: A real high-paying gig can stay marked until the posting closes.
-  - Evidence: `src/lib/matching/comp-anomaly.ts:49`, `src/lib/store/gigs.ts:964`
-  - Question for planner: Who or what resolves the mark, by when, and what happens if nobody does?
-
-- **H7** — Draft assumes that the filler can add gigs freely. Under the default "required" research setting, the MCP enqueue path refuses a gig with no research on file. The scan's own path skips that check, and the submit check applies it later.
-  - Draft location: line 87
-  - Why this matters: One path leaves the queue thin. The other fills it with gigs that may all be refused at submit time.
-  - Evidence: `src/lib/apply/apply-loop.ts:240`, `src/lib/config/schema.ts` (`ResearchGateConfigSchema`)
-  - Question for planner: Which path does the filler use, and when is the research done?
-
-- **H8** — Draft assumes that the pay asked and the resume version will be supplied. It says where they are stored but not how each kind of run provides them. The visible-browser flow depends on the agent passing them in, and slice 2 does not mention a skill change.
-  - Draft location: line 69
-  - Why this matters: "Unknown" is honest, but if most rows are unknown the market check has nothing to compare.
-  - Question for planner: Which callers must send these values from the day slice 2 ships, and what share of new rows must be complete?
+- **H13** — Draft assumes that a search step that was "worked" was read. `plt-12` records a visit from the tab address. A sign-in page has a valid address too. No story mentions sign-in at all.
+  - Draft location: line 97; `plt-12` DO, skill step
+  - Why this matters: a signed-out board looks like a board with nothing new. CONTEXT.md forbids exactly this for sources: "an expired session must not look like no matches".
+  - Question for planner: What evidence from the page is needed before a visit counts, and what happens when the page is a sign-in form?
 
 ## Unresolved tensions
 
-- **U1** — Draft says higher pay is "never a reason to skip a job", then stops automatic mode from sending a "check pay" gig by default. An agent following the skill stops on that refusal and moves to the next item. For an owner who relies on automatic runs, this is a skip caused by high pay.
-  - Draft location: lines 14, 111 and 151; line 154 ("the cost of a false flag is small")
-  - Tension: Protection against a typo against the promise that high or unusual pay never holds a job. Applying to a job with a typo costs little. Building a pay ask from the typo is the real harm, and line 63 already forbids that.
-  - Question for planner: Is a hold needed when no ask may be built from the figure? If it stays, how does the draft justify it against line 14?
+- **U5** — Draft measures a clean day by a minimum number of applications, and also says fit is judged first. A number that must be reached rewards sending weak applications.
+  - Draft location: line 79; `plt-07` `minFromCore`
+  - Tension: an empty day must fail, but a day on which good judgment left few jobs must not.
+  - Question for planner: Can a gig that was taken from core, read and skipped with a reason count toward the pass condition?
 
-- **U2** — Draft says a "check pay" gig "keeps its place near the top" and also gives it a neutral pay score. A real but unusual high rate would then rank below ordinary, verified pay in the same level. The existing hourly and monthly triggers remain, and the draft reviews only the yearly limit, so top contract rates are the most exposed.
-  - Draft location: lines 14, 63 and 154
-  - Tension: Doubtful pay must not distort the list, but real top pay must not lose to average pay.
-  - Evidence: `src/lib/matching/comp-detection.ts:14`
-  - Question for planner: Which position is intended, and are the hourly and monthly limits still right for the top end?
-
-- **U3** — Draft promises a check on which pay gets answers but expects "not enough data yet" for some time. It offers no useful output in the meantime, and with no back-fill earlier applications add little.
-  - Draft location: lines 18, 97, 121 and 197
-  - Tension: The owner needs to know whether the asks are too high or too low, but the only planned test needs many replies.
-  - Question for planner: What can the first version state without replies, such as how asks compare with posted ranges, how much pay is unposted and how many gigs each level finds? Will it say directly that the "too high or too low" question is still unanswered?
-
-- **U4** — Draft says that no open question blocks work and that defaults apply, yet several steps wait for the owner: the review for #519, the #526 and #527 gates, the first fill limit and board checks. No default is given if the owner does not respond.
-  - Draft location: lines 137, 139, 149, 153 and 157
-  - Tension: Progress by default against owner gates placed just before the step that makes levels take effect.
-  - Question for planner: Which gates can be replaced by a measured pass condition and a notice, and which truly need the owner?
+- **U6** — Draft counts any application without a consumed reservation as "around core". High-pay finds from boards, company sites and browser searches are first stored when they are recorded as applied, so the best applications would lower the measure.
+  - Draft location: line 105; `plt-12` skill step; `plt-14` `aroundCore`
+  - Tension: discovery during a run against an order that only knows what was stored before it.
+  - Question for planner: Must a find be stored and leveled before it is applied to, and is that step short enough that a run will really do it?
 
 ## Convention violations
 
-- **C1** — Draft lets the filler leave gigs out without saying so. The preview must count dead rows, but the filler has no matching rule for gigs left out by the limit, by having no level or by not being in a chosen level.
-  - Draft location: line 87, compared with line 89
-  - Convention: `.pHive/CONTEXT.md`, "Gate" ("nothing is silently dropped")
-  - Question for planner: Will each fill report how many gigs it added and left out, with reasons, and flag high-paying gigs among those left out?
+- **C2** — Draft retires the old prompt after one clean day of ordering. That prompt also carries rules core does not have: sign-in with proof, a completeness check, reruns, closing tabs, and never answering with something that is not on file.
+  - Draft location: lines 19 and 105; `plt-14` DO, last two items
+  - Convention: `CLAUDE.md`, RULE 0; `.pHive/CONTEXT.md`, "A Source that needs a login throws on auth failure"
+  - Question for planner: Where does each rule live afterwards, and what proves none was lost before the prompt is archived?
 
 ## Posture mismatches
 
-- **P1** — Draft calls every slice releasable, but levels do not decide the scheduled runs until slice 7. Slices 1 to 3 do not say what the owner will see. Line 188 also allows work to stop after slice 4, which would leave the levels built and unused again.
-  - Draft location: lines 53, 101, 129 and 188
-  - Posture reference: Hive `tpm` working-state rule (each slice states what works after it); goal at line 8
-  - Question for planner: What does the owner see working after each slice, and what is the thinnest early path where one real run takes leveled work from core?
+- **P5** — Draft proves the order of the work but not that the work happened. A run that never starts, stops at a usage limit or skips every board leaves no row to measure. The standing measure looks only at applications that exist.
+  - Draft location: line 105; `plt-14` `levelOrderShare()`
+  - Posture reference: goal at line 19 ("a standing measure proves it")
+  - Question for planner: Which component notices a run that did not happen, and does it keep working when the tool that starts the runs is the thing that broke?
 
-- **P2** — Draft spreads activation over many settings: filler on, levels chosen, shared positions, daily target, eligible levels, dry run, search pay floor and client restarts. Several are off or do nothing when unset. No slice owns turning them on or checking them together.
-  - Draft location: lines 77, 87, 93, 101, 109 and 131
-  - Posture reference: goal at line 8; the brief's finding that shipped ordering had no effect
-  - Question for planner: Which slice delivers one readiness check that names each inactive setting, and who applies the settings on the live install?
-
-- **P3** — Draft verifies the parts but not the result. Its tests cover ordering and storage, and its version check covers builds. Nothing shows from live data that recent applications followed the levels, and nothing warns if a run goes around core or a level gets no work.
-  - Draft location: lines 65 and 161-178
-  - Posture reference: goal at line 8 ("what gets found, ranked or applied to")
-  - Question for planner: What standing measure proves that levels are in effect after cutover, and what warns when they stop?
-
-- **P4** — Slice 1 is not a small slice. It combines parsing, pay checks, effective pay across surfaces, sort units, type inference in two systems, a new pay-basis field, a new "check pay" state and version reporting.
-  - Draft location: lines 57-65
-  - Posture reference: Hive `tpm` rule that a bug should be traceable to one thin slice
-  - Question for planner: Which parts can ship and be checked alone, and which one changes the owner's list first?
+- **P6** — Draft makes "deployed, switched on and checked" part of each story, but names no path for it. The live install may carry patches that `dev` lacks, and long-lived clients keep the old build until they restart.
+  - Draft location: lines 51 and 133
+  - Posture reference: `docs/ARCHITECTURE.md`, two runtime modes; round 1 finding P2
+  - Question for planner: Who merges the carried patches, and before which story, given that `plt-01` is the first one to deploy?
 
 ## Notes
 
-- Several findings combine into one path where everything ships and nothing changes: old gigs keep no level (H1), gigs with no level never enter the queue (H2), the filler is off (H3, P2), cutover passes on an empty day (H3), and nothing reports it (P3).
-- The filler choice, dead-row filter, "no conversion" rule and refusal to name winners early are consistent with the brief.
-- This pass read the draft, brief, CONTEXT.md and code. It ran no tests and did not inspect a live install.
+- H9, H10, H13 and P5 repeat the pattern of round 1: tests pass and nothing changes in real use. Each was seen in one day of real runs, not inferred.
+- A repair made outside core that day was read in the same pass. It had the same weaknesses as U5 and P5: it demanded a count, and its checker lives in the same tool as the runs it checks.
+- This pass read the draft, all stories it cites, CONTEXT.md and code. It ran no tests.
 
 ## Out of scope (this pass)
 
-This record does not propose solutions, score quality, gate work or prioritize findings. Each finding ends with a question for the planner to resolve or accept with a reason.
+This record does not propose solutions, score quality, gate work or prioritize findings.

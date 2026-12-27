@@ -179,7 +179,7 @@ risks:
 references:
   - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
     relevant_excerpt: "Slice 3: Each fill reports what it added and left out, with reasons, and names high-paying gigs left out."
-  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
     relevant_excerpt: "C1, H3 and H7: silent gaps, a filler that is off, and the research gate."
 
 code_examples:
