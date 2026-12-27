@@ -314,6 +314,45 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
     expect(rescoreAndPruneApplyQueue(config, { db, now }).evicted[0]?.reason).toContain("out-of-band");
   });
 
+  it.each([
+    ["hour", { min: 100, max: 120, unit: "hour" }, 249_600],
+    ["month", { min: 15_000, unit: "month" }, 180_000],
+    ["year", { min: 200_000, max: 240_000, unit: "year" }, 240_000],
+  ] as const)("keeps pay_top a yearly figure for pay posted by the %s, as enqueueing stores it", (_unit, rate, yearly) => {
+    const now = "2026-12-10T15:00:00.000Z";
+    recordScan([{ sourceId: "src", gigs: [{
+      sourceId: "src", externalId: "paid", title: "Staff Engineer", url: "https://example.test/paid", rate,
+    }] }], { db, now });
+    const stored = enqueueGigForApply("src:paid", { db, now, platform: "example" }).item;
+    expect(stored.payTop).toBe(yearly);
+    // A row an earlier rescore left with the raw posted figure is corrected.
+    db.prepare("UPDATE apply_queue SET pay_top = 120").run();
+    rescoreAndPruneApplyQueue(baseConfig(), { db, now });
+    expect(getApplyItem(stored.id, { db })?.payTop).toBe(yearly);
+    expect(rescoreAndPruneApplyQueue(baseConfig(), { db, now }).updated).toBe(0);
+  });
+
+  it("clears pay_top when the posted pay is flagged as unverified, as enqueueing does", () => {
+    const now = "2026-12-10T15:00:00.000Z";
+    recordScan([{ sourceId: "src", gigs: [{
+      sourceId: "src", externalId: "flagged", title: "Staff Engineer", url: "https://example.test/flagged",
+      rate: { min: 200_000, max: 240_000, unit: "year" },
+    }] }], { db, now });
+    const { item } = enqueueGigForApply("src:flagged", { db, now, platform: "example" });
+    db.prepare("UPDATE gigs SET comp_anomaly = ? WHERE key = 'src:flagged'").run(JSON.stringify({ status: "flagged-unverified" }));
+    rescoreAndPruneApplyQueue(baseConfig(), { db, now });
+    expect(getApplyItem(item.id, { db })?.payTop).toBeNull();
+  });
+
+  it("keeps the stored pay_top when the gig posts no rate", () => {
+    const now = "2026-12-10T15:00:00.000Z";
+    const url = "https://example.test/unpaid";
+    recordScan([{ sourceId: "src", gigs: [{ sourceId: "src", externalId: "unpaid", title: "Staff Engineer", url }] }], { db, now });
+    const { item } = enqueueApplication({ gigKey: "src:unpaid", platform: "example", url, role: "Staff", payTop: 210_000 }, { db, now });
+    rescoreAndPruneApplyQueue(baseConfig(), { db, now });
+    expect(getApplyItem(item.id, { db })?.payTop).toBe(210_000);
+  });
+
   it("evicts low-fit, red-tier, out-of-band, closed, and stale items before apply while keeping fresh strong fits and drafted roles", () => {
     const now = "2026-12-10T15:00:00.000Z";
     const oldCreated = "2026-12-01T15:00:00.000Z"; // 9 days in queue (> 7d evictAfterDays)

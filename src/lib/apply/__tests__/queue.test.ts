@@ -674,7 +674,8 @@ describe("priority claim and batch", () => {
   function add(id: string, levelId: string | null, draft = false, pay = 100000) {
     const gig = { employmentType: "full-time" as const, sourceId: "src", externalId: id, company: "Firm " + id, title: id,
       url: "https://example.test/jobs/" + id, rate: { unit: "year" as const, max: pay } };
-    recordScan([{ sourceId: "src", gigs: [gig] }], { db, now });
+    // One gig at a time, so not a full scan: that would archive the gigs added before it.
+    recordScan([{ sourceId: "src", gigs: [gig], isFullScan: false }], { db, now });
     const item = enqueue(id, platform, { hasDraft: draft, payTop: pay });
     setPriorityLevel(item.gigKey, { source: "manual", levelId, reasons: [] }, { db });
     return item;

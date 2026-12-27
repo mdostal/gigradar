@@ -69,6 +69,16 @@ describe("Ladders job ids and URLs", () => {
     expect(parseLaddersPay("$500")).toBeUndefined();
     expect(parseLaddersPay("Competitive")).toBeUndefined();
   });
+
+  it.each([
+    ["$150,000 - $180,000k/yr", 150_000, 180_000],
+    ["$150,000k - $180,000k", 150_000, 180_000],
+    ["$150K - $180,000", 150_000, 180_000],
+    ["$150K - $200K", 150_000, 200_000],
+    ["$150K - $200", 150_000, 200_000],
+  ])("applies a k only to a figure that is not already in full: %s", (text, min, max) => {
+    expect(parseLaddersPay(text)).toEqual({ unit: "year", min, max });
+  });
 });
 
 describe("Ladders matches page", () => {
