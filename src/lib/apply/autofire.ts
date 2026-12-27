@@ -364,7 +364,10 @@ function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode)
 function listingProblems(gig: Gig & { status: string; unavailableSince: string | null }): SubmitRefusal[] {
   const problems: SubmitRefusal[] = [];
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
-    problems.push(refusal("fresh", null, `freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}`));
+    // Applied and ignored are decisions, so only a closed record is told how to reopen.
+    const closed = gig.status === "archived" || gig.status === "new";
+    problems.push(refusal("fresh", null, `freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}${
+      closed ? ". The stored record is closed. If you see the posting live and no application was sent, reopen it with update_gig_status status=new, then check again" : ""}`));
   }
   // PANT-1965: gigradar never pays a board. A gig whose board required
   // payment to apply goes only to the employer's own ATS, when one is known.

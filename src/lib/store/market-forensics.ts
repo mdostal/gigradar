@@ -1396,7 +1396,7 @@ export function getMarketForensicsReport(
   }>;
   const reappliedAt = new Map<string, string[]>();
   for (const h of db
-    .prepare(`SELECT gig_key, at FROM application_stage_history WHERE kind = 'stage' AND to_stage = 'applied'`)
+    .prepare(`SELECT gig_key, at FROM application_stage_history WHERE kind = 'stage' AND to_stage = 'applied' AND learned_from <> 'scan'`)
     .all() as Array<{ gig_key: string; at: string }>) {
     const list = reappliedAt.get(h.gig_key) ?? [];
     list.push(h.at);

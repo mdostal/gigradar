@@ -546,7 +546,7 @@ export function registerGigTools(server: McpServer): void {
     "update_gig_status",
     {
       title: "Update gig status",
-      description: "Set a tracked gig's pipeline status (e.g. mark it 'applied' after you apply, 'ignored' to dismiss it), with a reason kept as the gig's outcome note. A reason is required for 'ignored' and optional for every other status. Returns the updated gig.",
+      description: "Set a tracked gig's pipeline status (e.g. mark it 'applied' after you apply, 'ignored' to dismiss it), with a reason kept as the gig's outcome note. A reason is required for 'ignored' and optional for every other status. Setting 'new' reopens a closed record: use it when you see the posting live. Returns the updated gig.",
       inputSchema: {
         key: gigKeySchema,
         status: z.enum(GIG_STATUS_VALUES).describe(`The new status. Must be exactly one of: ${GIG_STATUS_VALUES.join(", ")}.`),

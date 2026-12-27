@@ -43,7 +43,7 @@ function activeApplications(opts: DbOption) {
     SELECT a.gig_key AS gigKey, g.title, g.company, a.stage, g.url, g.apply_url AS applyUrl,
       max(a.submitted_at, coalesce((
         SELECT max(h.at) FROM application_stage_history h WHERE h.gig_key = a.gig_key
-          AND ((h.kind = 'stage' AND h.to_stage <> 'ghosted') OR (h.kind = 'event' AND h.event <> 'posting closed'))
+          AND ((h.kind = 'stage' AND h.to_stage <> 'ghosted' AND h.learned_from <> 'scan') OR (h.kind = 'event' AND h.event <> 'posting closed'))
       ), a.submitted_at), coalesce((
         SELECT strftime('%Y-%m-%dT%H:%M:%fZ', max(f.received_at) / 1000.0, 'unixepoch')
         FROM inbox_followups f WHERE f.gig_key = a.gig_key AND f.kind = 'waiting-on-me'

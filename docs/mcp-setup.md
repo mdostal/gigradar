@@ -109,7 +109,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `open_board_health` | read-only | Opens the **Boards** app (`{day?}`): every stuck application as a full card, oldest first (three, then "+N more"), the ones closed today, and one live light per board from `get_board_health` with its fix (**Open in T3 tab** asks the agent, ids only; **Retry source** calls `retry_source`). The text summary leads with the stuck count, then the light counts. Reads stuck episodes through `listStuckApplications`; writes nothing. |
 | `open_daily_report` | read-only | Opens one local day with Prev, Next and Today. Defaults to today. |
 | `open_engagements` | read-only | Opens the **Engagements & Contracts** app: active retainers, hour-cap burn, contracts, invoices, and drift flags. |
-| `update_gig_status` | write, idempotent | Set one gig's pipeline status. `ignored` needs a `reason` (stored as the outcome note); other statuses don't. |
+| `update_gig_status` | write, idempotent | Set one gig's pipeline status. `ignored` needs a `reason` (stored as the outcome note); other statuses don't. `new` reopens a closed record whose posting you see live. |
 | `bulk_update_gig_status` | write, idempotent | Set the pipeline status of multiple gigs. `ignored` needs a `reason`; without one the whole call is refused before any gig changes. |
 | `resolve_comp_anomaly` | write, idempotent | Set `override` to null to confirm original pay or supply a corrected range and unit. Find warnings with `list_gigs` and `flaggedCompOnly`. |
 | `set_priority_level` | write, idempotent | Pin a configured level id or null with an owner reason (1–200 characters). Rescans and apply saves preserve it. |

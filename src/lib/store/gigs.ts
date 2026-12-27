@@ -15,7 +15,7 @@ import { assignRankBucket } from "../matching/rank-bucket.js";
 import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
 import type { GigAssessment } from "../apply/assess.js";
 import { getDb, withTransaction } from "./db.js";
-import { recordUndatedApplication, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
+import { currentStage, gigStatusForStage, recordUndatedApplication, stageBeforeScanExpiry, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
 import type { GigFilter, GigStatus, OutcomeReason, ScanSummary, SourceScanBatch, StoredGig } from "./types.js";
 
 /** The store's primary key for a gig: stable across re-scans and sources. */
@@ -461,8 +461,44 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
     was_unavailable: wasUnavailable ? 1 : 0,
   });
 
+  reopenIfScanClosed(db, key, now);
   refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
   return { key, inserted: false, reappeared: wasUnavailable };
+}
+
+/**
+ * Undoes the scan's own closing of a gig a scan now sees live (#700): the
+ * inverse of `flagOneUnavailable()`. It looks at how the row was closed, not
+ * at whether it was unavailable a moment ago, so a row that came back in an
+ * earlier scan heals on its next sighting. Only an outcome the scan wrote is
+ * undone; what a person, an agent, mail or a tracker decided stays.
+ *
+ * An application on record always wins: such a gig takes the status its
+ * ledger stage implies, or stays closed, and never becomes "new".
+ */
+function reopenIfScanClosed(db: DatabaseSync, key: string, now: string): void {
+  const row = db.prepare(`SELECT outcome_reason, outcome_note FROM gigs
+    WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`).get(key) as
+    | Pick<GigRow, "outcome_reason" | "outcome_note">
+    | undefined;
+  if (!row) return;
+
+  let status: GigStatus | undefined;
+  if (row.outcome_reason === "expired_unapplied") {
+    // Before #700 an archive by a person kept the scan's source; the reason they gave replaced its note.
+    if (!/^Listing .* before we ever applied\.$/.test(row.outcome_note ?? "")) return;
+    const stage = currentStage(db, key);
+    if (stage) status = gigStatusForStage(stage);
+    else if (!db.prepare("SELECT 1 FROM application_drafts WHERE gig_key = ? AND status = 'submitted'").get(key)) status = "new";
+  } else if (row.outcome_reason === "withdrawn") {
+    const stage = stageBeforeScanExpiry(db, key);
+    if (stage) {
+      writeStage(db, key, stage, { source: "scan", at: now, evidence: "Listing seen again" });
+      status = gigStatusForStage(stage);
+    }
+  }
+  if (!status || status === "archived") return;
+  db.prepare("UPDATE gigs SET status = ?, outcome_source = NULL, outcome_reason = NULL, outcome_note = NULL WHERE key = ?").run(status, key);
 }
 
 /**
@@ -635,7 +671,8 @@ export interface RecordScanOptions {
  * Persists one radar scan's results and runs delisting detection.
  *
  * For every batch: upserts each gig (see upsertOne — status/firstSeen are
- * preserved, unavailableSince is cleared on reappearance). Then, ONLY for
+ * preserved, unavailableSince is cleared on reappearance, and a gig the scan
+ * itself had closed is reopened, see reopenIfScanClosed). Then, ONLY for
  * batches that contained >=1 gig, flags every previously-available gig from
  * that same source that didn't reappear this scan as `unavailableSince`.
  *
@@ -660,7 +697,8 @@ export function recordScan(batches: SourceScanBatch[], opts: RecordScanOptions =
     for (const batch of batches) {
       const seenKeys = new Set<string>();
       let openGigs = 0;
-      for (const gig of batch.gigs) {
+      // Closed listings last: when a source lists one gig both ways, closed wins.
+      for (const gig of [...batch.gigs.filter((g) => !g.closed), ...batch.gigs.filter((g) => g.closed)]) {
         if (gig.sourceId !== batch.sourceId) {
           throw new Error(
             `recordScan: gig.sourceId "${gig.sourceId}" (externalId "${gig.externalId}") ` +
@@ -810,6 +848,11 @@ export function listGroupScores(groupId: string, opts: DbOption = {}): number[] 
  * Explicitly set a gig's status (e.g. the user marks it "applied"). Throws if
  * the key doesn't exist. `note`, when given, is stored as the gig's
  * `outcomeNote` (e.g. why it was ignored); `outcomeReason` is left as is.
+ *
+ * One exception, for a gig a scan had closed as `expired_unapplied` (#700):
+ * "new" clears that outcome, and "archived"/"ignored" make it the caller's
+ * own, so a later sighting never undoes a decision. "new" also clears
+ * `unavailableSince`: whoever sets it says the posting is open.
  */
 export function setStatus(key: string, status: GigStatus, opts: DbOption & StageLearned & { note?: string } = {}): void {
   const db = opts.db ?? getDb();
@@ -821,6 +864,13 @@ export function setStatus(key: string, status: GigStatus, opts: DbOption & Stage
       throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
     }
     const meta = stageMeta(opts);
+    const scanClosed = "outcome_source = 'scan' AND outcome_reason = 'expired_unapplied'";
+    if (status === "new") {
+      db.prepare("UPDATE gigs SET unavailable_since = NULL WHERE key = ?").run(key);
+      db.prepare(`UPDATE gigs SET outcome_source = NULL, outcome_reason = NULL, outcome_note = ? WHERE key = ? AND ${scanClosed}`).run(opts.note ?? null, key);
+    } else if (status === "archived" || status === "ignored") {
+      db.prepare(`UPDATE gigs SET outcome_source = ? WHERE key = ? AND ${scanClosed}`).run(meta.source === "mail" ? "email" : meta.source, key);
+    }
     if (status === "applied" || status === "interview") recordUndatedApplication(db, key, meta);
     syncStageFromGigStatus(db, key, status, meta);
   });
