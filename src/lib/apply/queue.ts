@@ -23,6 +23,7 @@ import {
   getApplyAttempt,
   getApplyItem,
   getDb,
+  getGig,
   getPlatformHold,
   listApplyQueue,
   markApplyItemNeedsCheck,
@@ -623,7 +624,12 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
     }
 
     if (pacingHold) return { item: null, reason: "cap-reached" as const, detail: pacingHold, availableAt: null, recovered, duplicates };
-    const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
+    const queued = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
+    // A claim passes these over for good, so they are not waiting for a time or another platform.
+    const waiting = queued.filter((i) => {
+      const gig = i.needsCheck ? undefined : getGig(i.gigKey, { db });
+      return !gig || (gig.status === "new" && gig.unavailableSince === null);
+    });
     const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
     if (ready.length > 0) {
       // Ready but not claimed: the gig is running on another platform (one running row per gig).
@@ -647,7 +653,8 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         duplicates,
       };
     }
-    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue`, availableAt: null, recovered, duplicates };
+    const closed = queued.length > 0 ? ` (${queued.length} passed over: the gig is closed or its listing is gone)` : "";
+    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue${closed}`, availableAt: null, recovered, duplicates };
   });
 }
 

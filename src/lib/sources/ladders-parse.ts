@@ -75,8 +75,8 @@ export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | 
     if (digits === undefined) return undefined;
     const n = Number(digits.replaceAll(",", ""));
     if (!Number.isFinite(n)) return undefined;
-    // "$180,000k" is already in full: the k, its own or the first figure's, adds nothing.
-    const mult = suffix?.toLowerCase() === "k" ? (n >= 10_000 ? 1 : 1_000) : suffix?.toLowerCase() === "m" ? 1_000_000 : 1;
+    // "$180,000k" is already in full: the suffix, its own or the first figure's, adds nothing.
+    const mult = n >= 10_000 ? 1 : suffix?.toLowerCase() === "k" ? 1_000 : suffix?.toLowerCase() === "m" ? 1_000_000 : 1;
     return Math.round(n * mult);
   };
   const min = amount(m[1], m[2]);

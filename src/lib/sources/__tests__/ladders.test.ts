@@ -76,7 +76,8 @@ describe("Ladders job ids and URLs", () => {
     ["$150K - $180,000", 150_000, 180_000],
     ["$150K - $200K", 150_000, 200_000],
     ["$150K - $200", 150_000, 200_000],
-  ])("applies a k only to a figure that is not already in full: %s", (text, min, max) => {
+    ["$1.2M - $1,500,000", 1_200_000, 1_500_000],
+  ])("applies a suffix only to a figure that is not already in full: %s", (text, min, max) => {
     expect(parseLaddersPay(text)).toEqual({ unit: "year", min, max });
   });
 });
