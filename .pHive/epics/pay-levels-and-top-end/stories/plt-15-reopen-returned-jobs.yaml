@@ -40,7 +40,12 @@ description: |
   - `fractionaljobs` and the LinkedIn repost source skip the page of an archived gig, or
     run out of page budget. A gig in a list without a page reading is no proof that it
     is open. Give such gigs a small share of the page budget, oldest reading first.
-  - For a row closed before this change, the kind is not known. Treat it as said closed.
+  - For a row closed before this change, the stored note tells the kind: "Listing
+    disappeared from ..." is missing, "was marked closed on ..." is said closed. A row
+    whose note tells neither counts as said closed. (Corrected: an earlier version of this
+    spec treated all old rows as said closed. That would have left every stuck live job
+    closed, which is the fault this story exists for.)
+  - Merging two gigs carries the closing kind along with the status and outcome it belongs to.
   - When a person or an agent archives or ignores a gig, also one a scan had closed as
     `withdrawn`, that choice and its note stay after a new sighting (F2).
   - The submit refusal names the way to reopen only when no application is on record (F3).
@@ -80,13 +85,15 @@ acceptance_criteria:
   - "Given a gig that a person archived or ignored, when a scan sees it, then its status does not change."
   - "Given a gig with an application on record, when it is seen again, then it never becomes `new`."
   - "Given a gig whose source page said closed, when six more scans see it in the list without reading its page, then it stays archived in all six."
+  - "Given a gig closed before this change whose note says it disappeared, when a scan of any source sees it again, then it is reopened; with a note that says it was marked closed, it is not."
+  - "Given a merge that copies a scan's closing from one gig to the other, when it is done, then the closing kind is copied too."
   - "Given such a gig, when a later reading of its page shows it open, then it is reopened."
   - "Given an applied gig that a scan closed and a person then archived with a note, when it is seen again, then status and note do not change."
   - "Given a queue row parked because its gig was closed, when the gig reopens, then exactly one active row exists."
   - "Given a closed record with an application, when the submit check runs, then the refusal does not suggest reopening."
   - "Given a stored record that is closed, when the submit check runs, then it refuses and names the way to reopen it."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
-  - "LIVE: after one full scan, no gig is archived by a scan as `expired_unapplied` while its last sighting is newer than its closing. The number of reopened gigs is recorded."
+  - "LIVE: after one full scan, no gig is archived by a scan as `expired_unapplied` while its last sighting is newer than its closing, except gigs whose source said closed. The number of reopened gigs is recorded."
 
 metric:
   applies: true
@@ -98,7 +105,7 @@ metric:
   window: first full scan post-merge
   source:
     kind: manual
-    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied"
+    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied, without gigs whose source said closed"
   verify_at: first full scan post-merge
   owner: tester
 
