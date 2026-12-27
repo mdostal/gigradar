@@ -55,3 +55,12 @@ process.env.GIGRADAR_DISABLE_NOTIFICATIONS = "1";
 // PANT-2754: no test may read a live page through the public research gate
 // (src/lib/research/public-info.ts). Its tests inject their own fetcher.
 process.env.GIGRADAR_DISABLE_RESEARCH_FETCH = "1";
+
+// No test may reach the owner's real Portunus vault. On a machine that has
+// one, the keepalive tests found its stored sign-ins, read their metadata and
+// counted them as extra targets. A `portunus` that always fails goes first on
+// PATH, which is what a machine without Portunus looks like to the app. Tests
+// of the Portunus path mock the spawn itself, so they are unaffected.
+const stubBin = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-bin-"));
+fs.writeFileSync(path.join(stubBin, "portunus"), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
+process.env.PATH = `${stubBin}${path.delimiter}${process.env.PATH ?? ""}`;
