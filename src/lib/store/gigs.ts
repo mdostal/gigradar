@@ -490,7 +490,7 @@ function reopenIfScanClosed(db: DatabaseSync, key: string, now: string, pageOpen
     WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`).get(key) as
     | Pick<GigRow, "outcome_reason" | "outcome_note" | "closed_as">
     | undefined;
-  if (!row || (row.closed_as !== "missing" && !pageOpen)) return false;
+  if (!row || (closingKind(row) !== "missing" && !pageOpen)) return false;
 
   let status: GigStatus | undefined;
   if (row.outcome_reason === "expired_unapplied") {
@@ -514,6 +514,19 @@ function reopenIfScanClosed(db: DatabaseSync, key: string, now: string, pageOpen
 
 const saidClosedBy = (sourceId: string) => `said-closed:${sourceId}`;
 
+/**
+ * How a scan closed this row: "missing", `said-closed:<source id>`, or null
+ * when nothing tells. A row closed before `closed_as` existed has only the
+ * note flagOneUnavailable() wrote, which names the source; any other text
+ * tells nothing.
+ */
+function closingKind(row: Pick<GigRow, "closed_as" | "outcome_note">): string | null {
+  if (row.closed_as) return row.closed_as;
+  const note = /^Listing (disappeared from|was marked closed on) (.+) (?:before we ever applied\.$|while our application was in progress)/.exec(row.outcome_note ?? "");
+  if (!note) return null;
+  return note[1] === "disappeared from" ? "missing" : saidClosedBy(note[2]!);
+}
+
 function stampPageRead(db: DatabaseSync, key: string, now: string): void {
   db.prepare("UPDATE gigs SET page_read_at = ? WHERE key = ?").run(now, key);
 }
@@ -524,7 +537,8 @@ function stampPageRead(db: DatabaseSync, key: string, now: string): void {
  * its own word: when this source's page had said closed and now shows open.
  */
 function reopenFromMirror(db: DatabaseSync, key: string, gig: Gig, now: string): boolean {
-  if (!gig.pageRead || !db.prepare("SELECT 1 FROM gigs WHERE key = ? AND closed_as = ?").get(key, saidClosedBy(gig.sourceId))) return false;
+  const row = db.prepare("SELECT closed_as, outcome_note FROM gigs WHERE key = ?").get(key) as Pick<GigRow, "closed_as" | "outcome_note"> | undefined;
+  if (!gig.pageRead || !row || closingKind(row) !== saidClosedBy(gig.sourceId)) return false;
   stampPageRead(db, key, now);
   if (gig.pageRead !== "open" || !reopenIfScanClosed(db, key, now, true)) return false;
   return Number(db.prepare("UPDATE gigs SET unavailable_since = NULL, reappeared_at = ? WHERE key = ? AND unavailable_since IS NOT NULL").run(now, key).changes) > 0;
@@ -538,14 +552,15 @@ function reopenFromMirror(db: DatabaseSync, key: string, gig: Gig, now: string):
  */
 export function listAwaitingPageRead<T extends Pick<Gig, "sourceId" | "externalId">>(gigs: T[], opts: DbOption = {}): T[] {
   const db = opts.db ?? getDb();
-  const find = db.prepare(`SELECT page_read_at FROM gigs
-    WHERE key = :key AND status = 'archived' AND outcome_source = 'scan' AND closed_as IS NOT 'missing'
-      AND (source_id = :source_id OR closed_as = :said_closed)`);
+  const find = db.prepare(`SELECT source_id, page_read_at, closed_as, outcome_note FROM gigs
+    WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`);
   return gigs
     .flatMap((gig) => {
       const key = resolveGigKey(gigKey(gig.sourceId, gig.externalId), { db });
-      const row = find.get({ key, source_id: gig.sourceId, said_closed: saidClosedBy(gig.sourceId) }) as Pick<GigRow, "page_read_at"> | undefined;
-      return row ? [{ gig, readAt: row.page_read_at ?? "" }] : [];
+      const row = find.get(key) as Pick<GigRow, "source_id" | "page_read_at" | "closed_as" | "outcome_note"> | undefined;
+      const kind = row && closingKind(row);
+      if (!row || kind === "missing" || (row.source_id !== gig.sourceId && kind !== saidClosedBy(gig.sourceId))) return [];
+      return [{ gig, readAt: row.page_read_at ?? "" }];
     })
     .sort((a, b) => (a.readAt < b.readAt ? -1 : a.readAt > b.readAt ? 1 : 0))
     .map(({ gig }) => gig);
@@ -665,10 +680,15 @@ function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplication
   });
   // Also for a gig a scan closed earlier, as missing or for a reason not
   // known. The gig's own source has the last word over a mirror's.
-  db.prepare(`UPDATE gigs SET page_read_at = :now,
-      closed_as = CASE WHEN source_id <> :source_id AND closed_as = 'said-closed:' || source_id THEN closed_as ELSE :said_closed END
-    WHERE key = :key AND status = 'archived' AND outcome_source = 'scan'`)
-    .run({ now, key: row.key, source_id: gig.sourceId, said_closed: saidClosedBy(gig.sourceId) });
+  const closed = db.prepare(`SELECT source_id, closed_as, outcome_note FROM gigs
+    WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`).get(row.key) as
+    | Pick<GigRow, "source_id" | "closed_as" | "outcome_note">
+    | undefined;
+  if (closed) {
+    const own = saidClosedBy(closed.source_id);
+    db.prepare("UPDATE gigs SET page_read_at = ?, closed_as = ? WHERE key = ?")
+      .run(now, closingKind(closed) === own ? own : saidClosedBy(gig.sourceId), row.key);
+  }
   return available ? row.key : undefined;
 }
 

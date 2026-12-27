@@ -11,6 +11,7 @@ import { evaluateSubmitFit } from "../../apply/autofire.js";
 import { rescoreAndPruneApplyQueue } from "../../apply/pacing.js";
 import { claimNextApplyItem, enqueueApplication, listApplyQueue } from "../../store/apply-queue.js";
 import { recordApplication } from "../../store/applications.js";
+import { mergeGigs, undoGigMerge } from "../../store/gig-merges.js";
 import { getGig, recordScan, setStatus } from "../../store/gigs.js";
 import { closeDb, getDb } from "../../store/db.js";
 import type { Config, Gig, Profile } from "../../types.js";
@@ -47,6 +48,9 @@ afterEach(() => {
 
 const sqlSet = (sql: string, ...params: (string | null)[]) => temp.db().prepare(sql).run(...params);
 const stored = (key: string) => getGig(key, { db: temp.db() })!;
+const closedAs = (key: string) => temp.db().prepare("SELECT closed_as FROM gigs WHERE key = ?").get(key)!.closed_as;
+/** The row as it was before the closing kind was stored: only its note tells. */
+const forgetKind = (key: string) => sqlSet("UPDATE gigs SET closed_as = NULL WHERE key = ?", key);
 
 // --- FractionalJobs -------------------------------------------------------
 const CLOSED = fixture("fractionaljobs-job-detail-closed.html");
@@ -161,11 +165,32 @@ describe("FractionalJobs: a gig that was only missing, or closed before the kind
     expect(stored(JOB)).toMatchObject({ status: "new", outcomeReason: null });
   });
 
-  it("treats an older row, whose kind is not known, as said closed", async () => {
+  it("opens an older row whose note says it disappeared, with no page read", async () => {
     fjSeed("job", "other");
     pages.set("other", OPEN);
     await fjScan(["other"], 2);
-    sqlSet("UPDATE gigs SET closed_as = NULL WHERE key = ?", JOB);
+    forgetKind(JOB);
+    expect(await fjScan(["job", "other"], 3)).not.toContain("job");
+    expect(stored(JOB)).toMatchObject({ status: "new", outcomeReason: null, outcomeNote: null });
+  });
+
+  it("keeps an older row whose note says it was marked closed until its page shows it open", async () => {
+    await closedByItsPage();
+    forgetKind(JOB);
+    pages.delete("job");
+    await fjScan(["job", "other"], 3);
+    expect(stored(JOB).status).toBe("archived");
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 4);
+    expect(stored(JOB).status).toBe("new");
+  });
+
+  it("treats an older row whose note tells neither as said closed", async () => {
+    fjSeed("job", "other");
+    pages.set("other", OPEN);
+    await fjScan(["other"], 2);
+    forgetKind(JOB);
+    sqlSet("UPDATE gigs SET outcome_note = 'Listing expired before we ever applied.' WHERE key = ?", JOB);
     await fjScan(["job", "other"], 3);
     expect(stored(JOB).status).toBe("archived");
     pages.set("job", OPEN);
@@ -193,6 +218,17 @@ describe("FractionalJobs: a closed gig with an application", () => {
     pages.set("job", OPEN);
     await fjScan(["job", "other"], 4);
     expect(stored(JOB).status).toBe("applied");
+  });
+
+  it("goes back to applied when it is an older row whose note says it disappeared", async () => {
+    fjSeed("job", "other");
+    apply();
+    pages.set("other", OPEN);
+    await fjScan(["other"], 2);
+    expect(stored(JOB).outcomeReason).toBe("withdrawn");
+    forgetKind(JOB);
+    await fjScan(["job", "other"], 3);
+    expect(stored(JOB)).toMatchObject({ status: "applied", outcomeReason: null });
   });
 
   it.each(["archived", "ignored"] as const)("keeps what a person then set to %s, with the note", async (status) => {
@@ -227,6 +263,64 @@ describe("FractionalJobs: a closed gig with an application", () => {
     const refusal = evaluateSubmitFit(JOB, config, { db: temp.db(), route: "browser" }).refusals.find((r) => r.rule === "fresh")?.reason;
     expect(refusal).toContain("stored record is closed");
     expect(refusal).toContain("update_gig_status status=new");
+  });
+});
+
+describe("a merge that copies a scan's closing to the gig that is kept", () => {
+  const KEPT = "board:first";
+  const kept: Gig = { sourceId: "board", externalId: "first", title: "Another title", company: "Example Two", url: "https://example.test/jobs/first" };
+  const filler: Gig = { ...kept, externalId: "filler", title: "Filler", company: "Example Three", url: "https://example.test/jobs/filler" };
+  const board = (day: number, ...gigs: Gig[]) => recordScan([{ sourceId: "board", gigs: [...gigs, filler] }], { db: temp.db(), now: T(day) });
+
+  /** An applied FractionalJobs gig, closed by a scan on day 2. */
+  async function appliedThen(closing: "missing" | "said closed") {
+    fjSeed("job", "other");
+    recordApplication({ gigKey: JOB, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: T(1) }, { db: temp.db() });
+    pages.set("other", OPEN).set("job", CLOSED);
+    await fjScan(closing === "missing" ? ["other"] : ["job", "other"], 2);
+    expect(stored(JOB)).toMatchObject({ status: "archived", outcomeReason: "withdrawn" });
+  }
+
+  it("copies 'said closed' over the kept gig's own 'missing'", async () => {
+    board(1, kept);
+    board(2);
+    await appliedThen("said closed");
+    mergeGigs(KEPT, JOB, { db: temp.db() });
+    expect(closedAs(KEPT)).toBe("said-closed:fractionaljobs");
+    board(3, kept);
+    expect(stored(KEPT).status).toBe("archived");
+
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 4);
+    expect(stored(KEPT).status).toBe("applied");
+  });
+
+  it("copies 'missing' over the kept gig's own 'said closed'", async () => {
+    board(1, kept);
+    board(2, { ...kept, closed: true });
+    expect(closedAs(KEPT)).toBe("said-closed:board");
+    await appliedThen("missing");
+    mergeGigs(KEPT, JOB, { db: temp.db() });
+    expect(closedAs(KEPT)).toBe("missing");
+    board(3, kept);
+    expect(stored(KEPT).status).toBe("applied");
+  });
+
+  it("gives both gigs their own kind back on undo", async () => {
+    board(1, kept);
+    board(2);
+    await appliedThen("said closed");
+    const { id } = mergeGigs(KEPT, JOB, { db: temp.db() });
+    undoGigMerge(id, { db: temp.db() });
+    expect([closedAs(KEPT), closedAs(JOB)]).toEqual(["missing", "said-closed:fractionaljobs"]);
+  });
+
+  it("leaves the kept gig's kind alone when its own closing stays", async () => {
+    board(1, kept);
+    board(2);
+    fjSeed("job", "other");
+    mergeGigs(KEPT, JOB, { db: temp.db() });
+    expect(closedAs(KEPT)).toBe("missing");
   });
 });
 
@@ -359,12 +453,36 @@ describe("LinkedIn reposts", () => {
   it("read the page of an older closed gig that is not a repost, and open it", async () => {
     await liScan(["700", "701"], 1, "Example Co");
     await liScan(["701"], 2, "Example Co");
-    sqlSet("UPDATE gigs SET closed_as = NULL WHERE key = ?", liKey("700"));
+    forgetKind(liKey("700"));
+    sqlSet("UPDATE gigs SET outcome_note = replace(outcome_note, 'disappeared from', 'was marked closed on') WHERE key = ?", liKey("700"));
     expect(await liScan(["700", "701"], 3, "Example Co")).toEqual(["700"]);
     expect(stored(liKey("700")).status).toBe("archived");
     pages.set("700", plain(LI_OPEN));
     await liScan(["700", "701"], 4, "Example Co");
     expect(stored(liKey("700"))).toMatchObject({ status: "new", company: "Example Co" });
+  });
+
+  it("read an older row's note for the source that said closed, also when it is not the gig's own", async () => {
+    const own = "ladders:5550003";
+    const direct: Gig = { sourceId: "ladders", externalId: "5550003", title: "Head of Data", url: "https://www.theladders.com/job/head-of-data-globex-chicago-il_5550003" };
+    const ladders = (day: number, over: Partial<Gig> = {}) => recordScan([{ sourceId: "ladders", isFullScan: false, gigs: [{ ...direct, ...over }] }], { db: temp.db(), now: T(day) });
+    const repost = (page: string, day: number) => (pages.set("900", page), liScan(["900"], day));
+    ladders(1);
+    await repost(LI_OPEN, 1);
+    await repost(LI_CLOSED, 2);
+    expect(stored(own).outcomeNote).toContain("was marked closed on linkedin");
+    forgetKind(own);
+    ladders(3);
+    expect(stored(own).status).toBe("archived");
+    await repost(LI_OPEN, 4);
+    expect(stored(own).status).toBe("new");
+
+    // The gig's own source said closed: a repost neither replaces nor undoes that.
+    ladders(5, { closed: true });
+    forgetKind(own);
+    await repost(LI_CLOSED, 6);
+    await repost(LI_OPEN, 7);
+    expect(stored(own).status).toBe("archived");
   });
 
   it("open the listing a repost merged into only when it was the repost that said closed", async () => {

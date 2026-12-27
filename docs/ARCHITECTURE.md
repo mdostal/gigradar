@@ -54,13 +54,18 @@ inserted if it was not already stored (PANT-1960, see "Ladders").
   place in a list proves nothing then. It opens again only when a scan reads
   the posting's own page and finds it open (`Gig.pageRead: "open"`). A page that
   fails to load or is not recognized is `"unclear"` and changes nothing.
-- NULL: closed before the column existed. It counts as said closed.
+- NULL: closed before the column existed. The scan's own note then tells the
+  kind (`closingKind()`): "Listing disappeared from <source> ..." is missing,
+  "Listing was marked closed on <source> ..." is said closed by that source. A
+  row whose note tells neither counts as said closed.
+
+`mergeGigs()` copies the kind together with the status and outcome it belongs to.
 
 `fractionaljobs` and the LinkedIn sources give listed gigs that wait for such a
 reading up to 3 of their 15 page reads per scan, oldest reading first
 (`listAwaitingPageRead()`, `gigs.page_read_at`). Other sources read no page for
-this, so there a gig that was said closed, or closed before the column existed,
-stays closed until someone sets it to `new`.
+this, so there a gig that was said closed, or whose kind is not known, stays
+closed until someone sets it to `new`.
 
 - What a person, an agent, mail or a tracker closed stays closed.
   `setStatus()` to `archived` or `ignored` takes over the outcome source from
@@ -68,8 +73,8 @@ stays closed until someone sets it to `new`.
 - Accepted limit: a gig that a person archived before outcome sources were
   stored, with no reason, cannot be told from one a scan closed. Such a row has
   no outcome source and stays closed. A person's archive from the short time
-  between that and #700 can still carry the scan's source; like any row whose
-  kind is not known, it opens only when a reading of its page shows it open.
+  between that and #700 can still carry the scan's source and note, and is
+  treated like the scan's closing that the note describes.
 - Within one source's results, closed wins over open. A listing merged into
   another source's gig can take back only its own "closed".
 - When a gig is `new` again, by a scan or by hand, the queue row that was parked
