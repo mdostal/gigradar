@@ -22,6 +22,7 @@ import {
   checkNotPaywalled,
   checkTierIsGreen,
   evaluateAutoFire,
+  evaluateSubmitFit,
   findAutoFireRule,
   isGraduated,
 } from "../autofire.js";
@@ -546,6 +547,29 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-01T00:00:00.000Z" });
     expect(decision.fired).toBe(false);
     expect(decision.reasons.some((r) => r.includes("freshness check failed"))).toBe(true);
+  });
+
+  it("#700: a closed stored record is refused with the way to reopen it, and only a reopened one passes", () => {
+    const gigKey = seedReadyGig(ADAPTER_ID, "closed-1");
+    const config = { profile: {}, sources: [], groups: [], submitPolicy: { mode: "auto" } } as unknown as Config;
+    const fresh = () => evaluateSubmitFit(gigKey, config, { db, route: "browser" }).refusals.find((r) => r.rule === "fresh")?.reason;
+    expect(fresh()).toBeUndefined();
+
+    // The scan stops seeing it.
+    recordScan([{ sourceId: ADAPTER_ID, gigs: [{ sourceId: ADAPTER_ID, externalId: "still-here", title: "Other", url: "https://example.test/other" }] }], { db });
+    expect(fresh()).toContain('freshness check failed: status="archived"');
+    expect(fresh()).toContain("stored record is closed");
+    expect(fresh()).toContain("update_gig_status status=new");
+
+    setStatus(gigKey, "new", { db });
+    expect(fresh()).toBeUndefined();
+
+    // Applied or ignored is a decision, not a closed record: no invitation to reopen.
+    for (const status of ["applied", "ignored"] as const) {
+      setStatus(gigKey, status, { db });
+      expect(fresh()).toContain("freshness check failed");
+      expect(fresh()).not.toContain("update_gig_status");
+    }
   });
 
   it("step 5: daily cap check fails", () => {

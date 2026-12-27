@@ -43,6 +43,28 @@ returns with `closed: true` (a posting that says it no longer takes
 applications) is flagged on that scan whatever the source, and is never
 inserted if it was not already stored (PANT-1960, see "Ladders").
 
+**A gig that comes back is open again (#700).** A scan that stops seeing a
+`new` gig archives it with outcome source `scan` and reason
+`expired_unapplied`. The next scan that sees it live sets it back to `new`
+and clears the outcome (`reopenIfScanClosed()`). The test is how the row was
+closed, not whether it was unavailable just before, so a row that came back
+in an earlier scan heals on its next sighting, with no migration.
+
+- What a person, an agent, mail or a tracker closed stays closed.
+  `setStatus()` to `archived` or `ignored` on a scan-closed gig takes over
+  the outcome source for that reason.
+- A listing its source marks closed never reopens a gig; within one source's
+  results, closed wins over open.
+- A gig with an application never becomes `new`. When a scan had moved the
+  application to `expired`, the stage before it is restored from
+  `application_stage_history` (as a new `scan` row) and the gig takes the
+  status that stage implies. With no such row, or with a `posting closed`
+  event, it stays closed. These `scan` rows count neither as movement for
+  follow-ups nor as a second application.
+- The submit check refuses while the stored record is closed, and names the
+  way to reopen a posting seen live: `update_gig_status` with `status=new`,
+  which also clears `unavailableSince`.
+
 **Scan history, three levels.** `scan_cycles` keeps one row per cycle
 (how many enabled sources, which did not refresh). `source_runs` (#505)
 keeps one row per enabled source per `runRadar()` call, written by the

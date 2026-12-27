@@ -126,6 +126,22 @@ export function writeStage(db: DatabaseSync, gigKey: string, to: ApplicationStag
 }
 
 /**
+ * The stage an application was at when a scan moved it to `expired`, if that
+ * is its latest change and nothing else says the posting closed. Undefined
+ * otherwise: then there is no earlier stage that is safe to go back to.
+ */
+export function stageBeforeScanExpiry(db: DatabaseSync, gigKey: string): ApplicationStage | undefined {
+  if (currentStage(db, gigKey) !== "expired") return undefined;
+  const last = db.prepare(`SELECT from_stage, to_stage, learned_from FROM application_stage_history
+    WHERE gig_key = ? AND kind = 'stage' ORDER BY id DESC LIMIT 1`).get(gigKey) as
+    | { from_stage: string | null; to_stage: string; learned_from: string }
+    | undefined;
+  if (last?.to_stage !== "expired" || last.learned_from !== "scan" || !isApplicationStage(last.from_stage)) return undefined;
+  const closed = db.prepare("SELECT 1 FROM application_stage_history WHERE gig_key = ? AND kind = 'event' AND event = 'posting closed'").get(gigKey);
+  return closed ? undefined : last.from_stage;
+}
+
+/**
  * Records something that happened to an application without moving its
  * stage ("resume downloaded", "posting closed", "status tracked offsite").
  * One row per (application, event): seeing the same signal again on a
@@ -227,7 +243,7 @@ export function repairUndatedMailRejections(db: DatabaseSync): void {
         )))
       AND (a.stage <> 'applied' OR NOT EXISTS (
         SELECT 1 FROM application_stage_history h
-        WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.to_stage = 'applied' AND h.from_stage IS NOT NULL
+        WHERE h.gig_key = a.gig_key AND h.kind = 'stage' AND h.to_stage = 'applied' AND h.from_stage IS NOT NULL AND h.learned_from <> 'scan'
       ))
       AND f.mail_outcome = 'rejection' AND f.received_at < unixepoch(a.submitted_at, 'subsec') * 1000
       AND NOT EXISTS (
