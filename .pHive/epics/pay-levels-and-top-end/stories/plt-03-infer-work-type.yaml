@@ -1,0 +1,270 @@
+id: plt-03-infer-work-type
+epic: pay-levels-and-top-end
+title: "Work out the kind of job from title, source or pay unit, and re-place stored gigs"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-02-level-readiness]
+wave: W2
+action_id: PLT-03
+
+description: |
+  Objective: a gig with no stated type gets the right level, and gigs already in the store are placed again without anyone saving a setting.
+
+  What the owner sees after this: many gigs that had no level now have one, with a reason such as "type inferred from title", and a count per level before and after.
+
+  Context. `assignPriorityLevel()` uses `effectiveEngagementType()`: the
+  contract-to-hire flag, the stated type, then a yearly unit. Many boards never state
+  a type, so an invented gig at 100-120 an hour gets no level. The stored cause then
+  says `not-comparable`, which is wrong. Stored levels change only when a scan sees
+  the gig again or the `apply` section is saved (`src/mcp/tools/config.ts:181`).
+
+  DO:
+  - Create `src/lib/matching/engagement-type.ts`:
+
+        export type TypeBasis = "contract-to-hire" | "stated" | "title" | "yearly-unit"
+          | "source-default" | "hourly-unit" | "unknown";
+        export function inferEngagementType(gig: Gig,
+          source?: Pick<SourceConfig, "assumeEngagementType">): { type?: EngagementType; basis: TypeBasis };
+
+    Try the bases in exactly that order. Title words match whole words, any case, title
+    only: "fractional", "part-time" and "part time" give `fractional`; "interim"
+    gives `contract`. An hourly unit gives `contract` and comes last. A yearly unit
+    that is flagged as unverified gives no type, as today.
+  - Use it in `assignPriorityLevel()`. Add the reason "type inferred from title",
+    "assumed <type> (source default)" (the text used today) or "type inferred from pay unit".
+  - Name the cause: `unknown-type` when no type is known and levels were skipped for
+    that; a new `hours-unknown` for monthly pay without weekly hours; `not-comparable`
+    only for a different pay unit. Add a label for the new cause in
+    `platformLevelChart.js`.
+  - In `matchProfiles()`, when `basis` is `title` or `hourly-unit`, try today's
+    profiles and also the profiles whose `types` include the inferred type. An added
+    profile takes part only when `normalizeRate(gig, p.rateUnit)` is not null or the
+    gig has no posted rate.
+  - Create `src/lib/store/matching-rules.ts` with `MATCHING_RULES_VERSION`, a table
+    `matching_rules_runs(version INTEGER PRIMARY KEY, ran_at TEXT, before_json TEXT,
+    after_json TEXT, kept_manual INTEGER) STRICT`, and `ensureMatchingRules(config, opts)`.
+    When the newest stored version is lower than the constant, evaluate every gig with
+    status `new` in one transaction: match groups again as `setCompAnomaly()` does,
+    then set the level. Skip gigs with a manual level and count them. Store counts per
+    level before and after.
+  - Call it when the scheduler starts and at the start of `runRadar()`. A failure
+    raises one issue and stops nothing.
+  - Add a readiness check `rules-current`, and show the last before and after counts.
+
+  DO NOT:
+  - Do not change `effectiveEngagementType()`. Pay asks and floors use it
+    (`src/lib/apply/pay.ts:14,23`).
+  - Do not turn an inferred type into a stored `employmentType`.
+  - Do not convert hourly pay to yearly pay.
+  - Do not touch gigs that are applied or archived.
+  - Do not place title-only imports. Their count shows in readiness.
+
+  Overlap: #657 lets an agent save a stated type; a stated type wins here. #658 can use
+  the same function for its "type of work" part. #680 keeps the job's own terms and
+  should store them as stated facts, not as inferred ones.
+
+files_to_modify:
+  - file: src/lib/matching/engagement-type.ts
+    change: "New: inferEngagementType()"
+  - file: src/lib/matching/priority-level.ts
+    change: Use it; honest causes
+  - file: src/lib/matching/gate.ts
+    change: "matchProfiles(): added profiles for inferred types"
+  - file: src/lib/store/matching-rules.ts
+    change: "New: rules version and re-evaluation"
+  - file: src/lib/store/schema.ts
+    change: matching_rules_runs table
+  - file: src/lib/apply/runner.ts
+    change: Call ensureMatchingRules() at scan start
+  - file: src/scheduler/index.ts
+    change: Call it at start
+  - file: src/lib/status/level-readiness.ts
+    change: rules-current check and counts
+  - file: src/mcp/apps/ui/components/platformLevelChart.js
+    change: Label for hours-unknown
+  - file: docs/ARCHITECTURE.md
+    change: Matching section
+  - file: .pHive/CONTEXT.md
+    change: "Level: inferred type"
+
+acceptance_criteria:
+  - "Given an hourly gig with no stated type that clears an hourly contract level, when levels are assigned, then it gets that level with the reason that the type came from the pay unit."
+  - "Given a gig titled \"Fractional Lead\" with a stated type of full-time, when its type is worked out, then the stated type wins; and with no stated type it is `fractional`, also when pay is yearly."
+  - "Given a grid of invented gigs and profiles, when the gate runs with old and new code, then no gig changes from pass to reject."
+  - "Given an hourly gig below the hourly floor and a yearly profile that also accepts contracts, when the gate runs, then the gig is still rejected."
+  - "Given a monthly gig with no hours, when it has no level, then its cause is `hours-unknown`; a gig with no type and no unit has `unknown-type`."
+  - "Given stored gigs and an older rules version, when the scheduler starts, then open gigs get new levels once, manual levels stay, the counts are stored, and a second start changes nothing."
+  - "Given a flagged and an unflagged gig, when a pay ask is built, then it is the same as before this change."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: after the restart, `get_level_readiness` shows the new rules version with counts per level before and after. The number of open gigs with cause `unknown-type` or `not-comparable` is lower than before, and no gig that passed the gate before is now rejected."
+
+metric:
+  applies: true
+  name: levels.open_gigs_without_known_type
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.1
+  window: story integrate step
+  source:
+    kind: manual
+    ref: "get_level_readiness causes: (unknown-type + not-comparable) / open gigs"
+  verify_at: story integrate step
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read matchProfiles(), assignPriorityLevel(), recomputePriorityLevels(), setCompAnomaly() and the scheduler start. List readers of unleveledCause."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Start with the invented gigs from the research brief, then the gate grid, the causes, the version run and the ask regression."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write the function, use it in levels and gate, then the version run. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope. Compare gate output before and after on the grid."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-03-infer-work-type` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/matching/engagement-type.ts
+      purpose: "New: inferEngagementType()"
+    - path: src/lib/matching/priority-level.ts
+      purpose: Use it; honest causes
+    - path: src/lib/matching/gate.ts
+      purpose: "matchProfiles(): added profiles for inferred types"
+    - path: src/lib/store/matching-rules.ts
+      purpose: "New: rules version and re-evaluation"
+    - path: src/lib/store/schema.ts
+      purpose: matching_rules_runs table
+    - path: src/lib/apply/runner.ts
+      purpose: Call ensureMatchingRules() at scan start
+    - path: src/scheduler/index.ts
+      purpose: Call it at start
+    - path: src/lib/status/level-readiness.ts
+      purpose: rules-current check and counts
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: A new function beside the old one.
+    rationale: "The old one drives asks and private floors, where a guess would be harmful."
+  - decision: Only add profiles for an inferred type.
+    rationale: A guess may widen a match but must never narrow it.
+  - decision: A version number, not a setting.
+    rationale: Core must notice an upgrade by itself (H1).
+  - decision: Title before yearly unit.
+    rationale: "\"Fractional\" in a title says more about the work than a yearly figure does."
+
+risks:
+  - severity: high
+    description: "An added profile that cannot read the pay lets a low rate pass as \"not published\"."
+    mitigation: "Added profiles need comparable pay or no posted pay. A test covers it."
+  - severity: medium
+    description: One rules run moves many gigs at once.
+    mitigation: "Counts before and after are stored; the queue itself is not filled by this story."
+  - severity: medium
+    description: "A title word misleads, for example a product called Fractional."
+    mitigation: Whole words, title only, and the reason is shown.
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "2.0 Inference: the order is the order of the union; effectiveEngagementType() is not changed."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H1: What re-evaluates stored gigs after an upgrade, and what shows the before and after counts?"
+
+code_examples:
+  - path: src/lib/matching/gate.ts
+    note: Leave this function as it is.
+    snippet: |2
+        if (gig.contractToHire === true) return "contract-to-hire";
+        if (gig.employmentType) return gig.employmentType;
+        if (gig.compAnomaly?.status !== "flagged-unverified" && gig.rate?.unit === "year") return "full-time";
+        return undefined;
+      }
+  - path: src/lib/matching/gate.ts
+    note: A rate that cannot be compared passes as unpublished.
+    snippet: |
+      const type = effectiveEngagementType(gig);
+      const applicable = profiles.filter((p) => type ? p.types.includes(type)
+        : gig.compAnomaly?.status === "flagged-unverified" || p.rateUnit === "hour");
+
+      const matched: ProfileMatch[] = [];
+      const profileReasons: string[] = [];
+      const profileOutcomes: ProfileOutcome[] = [];
+
+      for (const p of applicable) {
+        const rate = normalizeRate(gig, p.rateUnit);
+        const unitLabel = p.rateUnit === "hour" ? "/hr" : "/yr";
+
+        if (rate == null) {
+          matched.push({ profile: p, rate: null });
+          profileReasons.push(`✓ [${p.label}] rate not published — passing, confirm on the call`);
+          profileOutcomes.push({ profile: p, kind: "rate-unpublished" });
+          continue;
+        }
+  - path: src/lib/matching/priority-level.ts
+    note: Where the type decides today.
+    snippet: |
+      const known = effectiveEngagementType(gig);
+      const type = known ?? source?.assumeEngagementType;
+      const groups = gig.matchedGroupIds ?? source?.groupIds ?? config.groups.map((group) => group.id);
+      const reasons: string[] = [];
+      if (!known && type) reasons.push(`assumed ${type} (source default)`);
+      let cause: UnleveledCause | undefined;
+      for (const level of levels) {
+        const label = words(level.label);
+        const { engagement, rate } = level;
+        if (engagement && (type ? !engagement.types.includes(type) : engagement.unknownType === "exclude")) {
+          reasons.push(`engagement type does not match ${label}`);
+          continue;
+        }
+  - path: src/lib/store/gigs.ts
+    note: The re-placement that runs only on a config save.
+    snippet: |
+      export function recomputePriorityLevels(config: Config, opts: DbOption = {}) {
+        const db = opts.db ?? getDb();
+        return withTransaction(db, () => {
+          let updated = 0, kept = 0;
+          const rows = db.prepare("SELECT * FROM gigs WHERE status != 'archived'").all() as unknown as GigRow[];
+          for (const row of rows) {
+            const gig = toStoredGig(row, db);
+            if (gig.priorityLevelSource === "manual") {
+              kept++;
+              continue;
+            }
+            setPriorityLevel(gig.key, { ...assignPriorityLevel(gig, config), source: "rule" }, { db });
+            updated++;
+          }
+          return { updated, kept };
+        });
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md, 'Match bands, rank buckets and gate reasons': type order, causes and the rules version. .pHive/CONTEXT.md: an inferred type is a guess with a basis."
+  - concern: data-migration
+    action: "One additive table. Only derived values on open gigs change, in one transaction."
+  - concern: performance
+    action: Log how long the run took and how many gigs it read.
+  - concern: rollback
+    action: "Revert, then save the apply section once so levels follow the older rules."

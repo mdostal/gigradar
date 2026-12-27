@@ -1,0 +1,229 @@
+id: plt-07-first-run-from-core
+epic: pay-levels-and-top-end
+title: The first scheduled run takes its work from core
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-06-queue-fills-by-level]
+wave: W6
+action_id: PLT-07
+
+description: |
+  Objective: one scheduled slot applies in the order core gives, on a build core has checked, with a clear pass or fail for the day.
+
+  What the owner sees after this: one real run that follows the levels.
+
+  Context. The skill `.claude/skills/gigradar-apply/SKILL.md` already works from
+  `list_apply_batch` and reserves slots. Four things stop a safe start. An old build may
+  be serving, and it cannot warn about itself. Under `submitPolicy.dryRun` every
+  passing check returns `allowed: false`, so the skill stops on each gig and nobody
+  learns why. The batch prints the raw `rankKey`, and its score adds 100 when posted
+  pay clears a masked floor, which reveals the floor. And a day with no work looks
+  like a clean day.
+
+  DO:
+  - In `previewBatch()`, stop returning `rankKey`. Return for each item:
+
+        order: { place: number; levelId: string | null; levelLabel: string | null;
+                 pay: "posted" | "check-pay" | "not-posted" }
+
+    `levelLabel` is "Pay not posted" for that position. Keep `levelId` and `levelLabel`
+    on the item for current readers.
+  - Add `core: { version, commit, configSchema, stale, restartStep? }` to the batch, from
+    `evaluateCodeFreshness()` without a remote check and a new `CONFIG_SCHEMA_VERSION`
+    constant in `src/lib/config/schema.ts`. Raise the constant whenever a key is added.
+  - Add `skippedSummary` (reason -> count) and keep at most 50 rows in `skipped`, never
+    dropping a gig that holds a level without counting it.
+  - In `evaluateAutoFire()`, make the dry-run reason read: "dry run: this would have
+    been sent under <mode>. Nothing was sent. Turn off submitPolicy.dryRun to send."
+  - Add `cutover` to `getLevelReadiness()`, with arguments `minLiveRows` (10),
+    `minFromCore` (3) and `day` (today, owner's zone):
+
+        { day, liveLeveledRowsAtStart, takenFromCore, passed, missing: string[] }
+
+    `takenFromCore` counts applications that day whose gig has a `consumed` row in
+    `apply_reservations` for the day. `liveLeveledRowsAtStart` counts live leveled rows
+    now plus those handed out that day.
+  - Update the skill: stop when the batch has no `core`, when `core.stale` is true, or
+    when `core.configSchema` is lower than the number the skill names. On a dry run,
+    list what would have been sent and go on to the next gig. Before reserving, call
+    `research_public_info` when research is required and missing. Pass every field
+    `record_application` asks for, and answer each name it lists as missing while the
+    form is still open.
+  - Check each acceptance item of #525 against the skill and docs, note the result on
+    the issue and close it.
+
+  DO NOT:
+  - Do not put an order, a floor or a level name into the skill.
+  - Do not make an owner approval part of the gate. The pass conditions decide, and the
+    result is posted as a notice.
+  - Do not retire the old prompt or move other slots. That is plt-14.
+  - Do not weaken a refusal other than the dry-run wording.
+
+  Overlap: #525 closes here. #526 and #527 get their first slot here; their owner approval
+  is replaced by the measured conditions. #657 may later split refusals into blocking and
+  missing facts; keep the `refusals` shape.
+
+files_to_modify:
+  - file: src/lib/apply/queue.ts
+    change: "previewBatch(): order, core, skip summary; no rankKey"
+  - file: src/lib/apply/autofire.ts
+    change: Dry-run wording
+  - file: src/lib/config/schema.ts
+    change: CONFIG_SCHEMA_VERSION
+  - file: src/lib/status/level-readiness.ts
+    change: cutover
+  - file: src/mcp/tools/apply.ts
+    change: Arguments and description
+  - file: .claude/skills/gigradar-apply/SKILL.md
+    change: Version stop, dry run, research, record
+  - file: src/lib/apply/__tests__/queue.test.ts
+    change: Batch shape
+  - file: src/lib/apply/__tests__/submit-policy.test.ts
+    change: Dry-run wording
+  - file: docs/ARCHITECTURE.md
+    change: Batch output
+  - file: docs/mcp-setup.md
+    change: Batch and readiness rows
+
+acceptance_criteria:
+  - "Given two configs that differ only in a private floor, when the batch is listed, then the fields of each item are equal apart from `order.place`, and no `rankKey` or score is present."
+  - "Given a process that runs older code than the checkout, when the batch is listed, then `core.stale` is true with a restart step."
+  - "Given a dry run and a gig that passes every check, when the submit check runs, then `allowed` is false and the reason says it would have been sent and which setting to change."
+  - "Given a day with no applications, when `cutover` is read, then `passed` is false and `missing` names the condition; the same holds with too few live rows."
+  - "Given enough live rows and three applications with consumed slots, when `cutover` is read, then `passed` is true."
+  - "Given the skill text, when a test reads it, then it names `core`, the lowest config schema and the dry-run branch, and it contains no level id or pay figure."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: one scheduled slot uses the batch as its only order. `get_level_readiness` reports `cutover.passed: true` for that day. If it fails, the slot repeats the next day; the story is not done until it passes. A notice with the counts is posted on #526."
+
+metric:
+  applies: true
+  name: apply_runs.first_slot_from_core
+  direction: up
+  unit: count
+  baseline: 0
+  target: 3
+  window: first cycle post-merge
+  source:
+    kind: manual
+    ref: get_level_readiness cutover.takenFromCore for the slot day
+  verify_at: first cycle post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read previewBatch(), its readers, evaluateCodeFreshness(), and the acceptance list of #525."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover the floor leak, stale build, dry run, empty day, passing day and the skill text."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Change the batch, wording and readiness, then the skill. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-07-first-run-from-core` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Move one slot only. Keep the old prompt for the others. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/apply/queue.ts
+      purpose: "previewBatch(): order, core, skip summary; no rankKey"
+    - path: src/lib/apply/autofire.ts
+      purpose: Dry-run wording
+    - path: src/lib/config/schema.ts
+      purpose: CONFIG_SCHEMA_VERSION
+    - path: src/lib/status/level-readiness.ts
+      purpose: cutover
+    - path: src/mcp/tools/apply.ts
+      purpose: Arguments and description
+    - path: src/lib/apply/__tests__/queue.test.ts
+      purpose: Batch shape
+    - path: src/lib/apply/__tests__/submit-policy.test.ts
+      purpose: Dry-run wording
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: One slot, early.
+    rationale: "A thin real run finds more than further parts would, and other slots stay safe."
+  - decision: Measured conditions instead of an approval.
+    rationale: "Progress should not wait for a person when a number can decide (U4)."
+  - decision: A missing `core` means too old.
+    rationale: A check added now cannot run in a build that predates it.
+
+risks:
+  - severity: high
+    description: The run uses an old client.
+    mitigation: The skill stops when `core` is missing or stale.
+  - severity: medium
+    description: A small install never has ten live rows.
+    mitigation: Both minimums are arguments.
+  - severity: medium
+    description: The owner's run prompt keeps its own order.
+    mitigation: "The count of applications with consumed slots shows it the same day."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/vertical-plan.md
+    relevant_excerpt: "Step 4 hard gate: at least 10 live leveled rows at the start and at least 3 applications taken from core that day."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H3: What must be true of the queue before the comparison counts, and what makes a day clean?"
+
+code_examples:
+  - path: src/lib/apply/queue.ts
+    note: rankKey leaves the process here.
+    snippet: |
+      for (const { item, levelId, rankKey, countedCheck, companyKey, remaining } of candidates) {
+        const { gigKey, platform, role: title, company, url } = item;
+        const used = taken.get(platform) ?? 0;
+        const slots = employers.get(companyKey) ?? 0;
+        const left = byPlatform.get(platform)!.remaining;
+        const refusal = plan?.refusal(gigKey, left === null ? null : left - used);
+        const reason = refusal ? refusal.reason : left !== null && used >= left && !countedCheck ? "platform cap reached"
+          : remaining !== null && slots >= remaining ? "company cap reached"
+          : selected.has(gigKey) || selectedRoles.some(other => sameCompanyRole(item, other))
+            || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
+            ? "duplicate application" : null;
+        if (reason) {
+          skipped.push({ gigKey, reason });
+          continue;
+        }
+        const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
+        items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey });
+  - path: src/lib/apply/pacing.ts
+    note: The 100-point step that reveals a floor.
+    snippet: |
+      function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
+        const groups = config.groups ?? [];
+        if (groups.length === 0) return [];
+  - path: src/lib/apply/autofire.ts
+    note: The dry-run refusal.
+    snippet: |
+      if (config.submitPolicy?.dryRun === true) {
+        const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule);
+        return { ...decision, dryRun: true };
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md: list_apply_batch and get_level_readiness rows. docs/ARCHITECTURE.md: batch fields and the version stop. The apply skill."
+  - concern: security
+    action: The score and rank key leave tool output.
+  - concern: rollback
+    action: "Point the slot at the old prompt, which is still in place, then revert."

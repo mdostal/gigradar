@@ -1,0 +1,252 @@
+id: plt-08-application-snapshot
+epic: pay-levels-and-top-end
+title: Every live application keeps what was true when it was sent
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+wave: W0
+action_id: PLT-08
+
+description: |
+  Objective: a live send stores the resume, posting, posted range, level and pay asked, and later scans cannot change them.
+
+  What the owner sees after this: `record_application` answers with the names of anything still missing, for example "ask".
+
+  Context. An application stores `resume_used` as free text and nothing about the
+  posting or the pay asked. Reports read the gig's current rate and level, which later
+  scans rewrite. Each day without a snapshot loses facts for good, so this story has no
+  dependency and may run beside plt-01 to plt-07. It touches none of their files.
+
+  DO:
+  - Create `src/lib/store/application-snapshot.ts` with the type and three functions.
+
+        interface ApplicationSnapshot {
+          v: 1; capturedAt: string;
+          resume: { id: string; sha256: string | null } | null;
+          posting: { text: string; sha256: string } | null;
+          postedRange: { min?: number; max?: number; unit?: "hour" | "month" | "year";
+            basis: "total" | "base" | "unknown"; state: "posted" | "check-pay" | "not-posted" };
+          level: { id: string | null; source: "rule" | "manual" | null } | null;
+          ask: { state: "stated"; amount: number; unit: "hour" | "month" | "year" }
+            | { state: "not-asked" } | { state: "unknown" };
+          corrections: { field: "resume" | "ask"; at: string }[];
+        }
+
+    `resolveResumeEvidence(resumeUsed, applyProfile)` finds the file and hashes it.
+    `buildApplicationSnapshot(gig, input)` builds the object. `payBasis(gig)` reads
+    "base salary" or "base pay" as `base`, and "total compensation" or "OTE" as `total`;
+    both or neither is `unknown`.
+  - Add the nullable column `applications.snapshot_json TEXT` with `ensureColumn()`.
+  - `recordApplication()` takes an optional `snapshot` and writes it in its own
+    transaction. Hash files before that transaction starts.
+  - Capture in exactly three callers: the `record_application` tool when the send is
+    live, `submit-runner.ts` and the submit path of `apply-loop.ts`. In the tool, a
+    send is live when `submittedAt` is absent, or when `liveSend: true` is given.
+  - Extend the tool with `payAsked`: `{ amount, unit }`, or `"not-asked"`, and with
+    `postingText` for a posting the agent has open and the gig does not hold. Return
+    `missing: ("resume" | "ask" | "posting")[]` and a sentence that names them.
+  - A repeated live call fills a missing resume, ask or posting text from its own
+    arguments only. With `correct: true` it replaces a wrong resume or ask and adds an
+    entry to `corrections`. It never changes a stored posting, the posted range or the level.
+  - For a `tailored:<id>` resume, use the stored `pdf_sha256`. For a stored resume, hash
+    the bytes from `loadResume()`. A missing file gives a null hash and a warning.
+
+  DO NOT:
+  - Do not capture for imports, tracker sync, inbox follow-ups, drafts marked as sent,
+    `markApplicationSent()` or `recordUndatedApplication()`.
+  - Do not fill old rows, and do not fill anything from today's posting later.
+  - Do not refuse a record because something is missing.
+  - Do not log posting text or asks.
+  - Do not edit files that plt-01 to plt-07 change, including `docs/ARCHITECTURE.md`,
+    `docs/mcp-setup.md` and the apply skill.
+
+  Overlap: this is the storage half of #666: exact resume version, posting text and the
+  warning for a missing resume. Layout and A/B fields stay in #666. #668 also wants the
+  exact text sent, which stays there. #680 can read `postedRange` and `basis`.
+
+files_to_modify:
+  - file: src/lib/store/application-snapshot.ts
+    change: "New: snapshot, hash, pay basis"
+  - file: src/lib/store/applications.ts
+    change: "recordApplication(): write snapshot_json"
+  - file: src/lib/store/db.ts
+    change: ensureColumn snapshot_json
+  - file: src/mcp/tools/applications.ts
+    change: payAsked, liveSend, correct, missing
+  - file: src/lib/apply/submit-runner.ts
+    change: Capture on send
+  - file: src/lib/apply/apply-loop.ts
+    change: Capture on submit
+  - file: src/lib/store/__tests__/application-snapshot.test.ts
+    change: New tests
+  - file: src/mcp/__tests__/record-application-config.test.ts
+    change: Tool input and warnings
+  - file: docs/application-snapshot.md
+    change: "New: contract and limits"
+
+acceptance_criteria:
+  - "Given a live send, when the gig's rate, description and level change later, then the stored snapshot is byte for byte the same."
+  - "Given an import, a tracker row, an undated row or `markApplicationSent()`, when it is stored, then `snapshot_json` is null."
+  - "Given a live record without a resume or ask, when the tool answers, then the application is stored and `missing` names both; with `payAsked: \"not-asked\"` the ask is complete."
+  - "Given a stored resume and a tailored one, when a send is recorded, then the snapshot has the id and the SHA-256 of the exact file."
+  - "Given a second call with an ask, when the first had none, then only the ask is filled; with `correct: true` a wrong resume is replaced and the correction is listed."
+  - "Given a resume file that cannot be read, when a send is recorded, then it succeeds with a null hash and a warning."
+  - "Given an existing database without the column, when it is opened, then the column is added and old rows stay null."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: new live applications on the install carry snapshots. After seven days at least 90% of them have a resume, a posting and an ask that is stated or not asked. The share is recorded, with no figures."
+
+metric:
+  applies: true
+  name: applications.snapshot_complete_ratio
+  direction: up
+  unit: ratio
+  baseline: 0
+  target: 0.9
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "SELECT over applications.snapshot_json for live sends in the window: rows with resume, posting and ask.state in ('stated','not-asked') / all live rows"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read recordApplication(), all its callers, loadResume(), the tailored resume hash and the ensureColumn() block for applications."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover drift, each caller that must not capture, warnings, hashes, retries, corrections and the upgrade."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write the module, the column and write path, then the three callers and the tool. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-08-application-snapshot` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/application-snapshot.ts
+      purpose: "New: snapshot, hash, pay basis"
+    - path: src/lib/store/applications.ts
+      purpose: "recordApplication(): write snapshot_json"
+    - path: src/lib/store/db.ts
+      purpose: ensureColumn snapshot_json
+    - path: src/mcp/tools/applications.ts
+      purpose: payAsked, liveSend, correct, missing
+    - path: src/lib/apply/submit-runner.ts
+      purpose: Capture on send
+    - path: src/lib/apply/apply-loop.ts
+      purpose: Capture on submit
+    - path: src/lib/store/__tests__/application-snapshot.test.ts
+      purpose: New tests
+    - path: src/mcp/__tests__/record-application-config.test.ts
+      purpose: Tool input and warnings
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: One JSON column.
+    rationale: "The facts are read together and never searched by field in a hot path."
+  - decision: Only a live send is captured.
+    rationale: "Today's posting is not evidence for an application sent last month."
+  - decision: '"Not asked" is complete.'
+    rationale: Agents must not be pushed to invent a figure.
+  - decision: The term is posted range.
+    rationale: '"Band" already means pay against a profile floor (V1).'
+
+risks:
+  - severity: medium
+    description: Callers leave out the ask or resume.
+    mitigation: "The answer names what is missing; plt-07 makes the skill act on it."
+  - severity: medium
+    description: Posting text and asks are private.
+    mitigation: "They stay in the local store, out of logs, and tests use invented data."
+  - severity: low
+    description: Posting text makes the store larger.
+    mitigation: "It is kept as long as the application; plt-13 reports the size."
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "2.0 Snapshot JSON: the full example and the meaning of null."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H8: Which callers must send these values, and what share of new rows must be complete?"
+
+code_examples:
+  - path: src/lib/store/applications.ts
+    note: The shared write path; add the snapshot here.
+    snippet: |
+      return withTransaction(db, () => {
+        const application = writeApplication();
+        // PANT-3180: a recorded submission closes the gig's queue rows on every platform.
+        closeApplyItemsForRecordedSubmission(details.gigKey, {
+          submittedAt: application.submittedAt,
+          evidence: opts.evidence ?? details.confirmation ?? `recorded application (${application.channel})`,
+        }, { db });
+        finishReservation(db, details.gigKey, "consumed");
+        return application;
+      });
+
+      function writeApplication() {
+        const gig = getGig(details.gigKey, { db });
+  - path: src/mcp/tools/applications.ts
+    note: The tool that records a browser send.
+    snippet: |2
+        annotations: WRITE_IDEMPOTENT,
+      }, ({ gigKey, title, company, aliasUrls, ...details }) => runTool(() => {
+        const gigMatch = gigKey
+          ? { key: gigKey, created: false, by: "gigKey" as const, sourceId: getGig(gigKey)?.sourceId ?? null, reason: "the gigKey given" }
+          : gigForApplicationUrls({ atsUrl: details.atsUrl, boardUrl: details.boardUrl, title, company }, { sources: readSourceHosts(), assess: assessFromSavedConfig() });
+        const recorded = recordApplication({ ...details, gigKey: gigMatch.key }, { timeZone: ownerTimeZone(), platformAliases: platformAliases() });
+        if (aliasUrls?.length) linkJobUrls([getGig(gigMatch.key)?.url, details.atsUrl, details.boardUrl, ...aliasUrls]);
+        return { ...recorded, gigMatch };
+      }));
+  - path: src/lib/apply/submit-runner.ts
+    note: A live send by core.
+    snippet: |2
+        if (hold) throw new Error(hold);
+      });
+      submitted = true;
+      recordApplication(
+        {
+          gigKey: key,
+          channel: `adapter:${adapter.id}`,
+          resumeUsed: resume?.id ?? null,
+          coverLetterUsed: result?.coverLetterUsed,
+          answerSetUsed: result?.answerSetUsed,
+          answersUsed: result?.answersUsed ?? null,
+          confirmation: result?.confirmation ?? null,
+          sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
+          ...splitJobUrls(gig.url),
+        },
+        { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC" },
+      );
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "New docs/application-snapshot.md: fields, when it is captured, corrections. plt-13 links it from docs/mcp-setup.md, because other stories edit that file at the same time."
+  - concern: data-migration
+    action: One nullable column; no back-fill.
+  - concern: security
+    action: "Asks and posting text never reach logs, issues or test fixtures."
+  - concern: rollback
+    action: Revert. The column stays and is not read.

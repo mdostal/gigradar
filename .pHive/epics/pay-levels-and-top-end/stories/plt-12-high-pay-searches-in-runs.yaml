@@ -1,0 +1,239 @@
+id: plt-12-high-pay-searches-in-runs
+epic: pay-levels-and-top-end
+title: "High-pay searches on signed-in boards are work items in every run"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-07-first-run-from-core, plt-11-sources-keep-pay]
+wave: W7
+action_id: PLT-12
+
+description: |
+  Objective: a run sees which high-pay searches are due, opens them in the visible browser, and a missed one shows in the daily report.
+
+  What the owner sees after this: a short list of searches with the time each was last opened.
+
+  Context. Boards such as Ladders or signed-in LinkedIn are read only in the visible
+  browser. An agent can open a search with a pay filter, but nothing asks it to, and
+  nothing shows a missed one. `record_board_worked` already stores a visit with a tab
+  URL in `source_runs`. The config tool accepts a fixed list of sections, and `search`
+  is not one of them.
+
+  DO:
+  - Extend the `search` section with `highPay: { id, label, url, sourceId?, everyHours? }[]`
+    (`everyHours` default 24, at most 20 items, unique ids). The URL must be `https`
+    without a user name or password, and on the host of `sourceId` when that is given,
+    checked as `boardSearchUrls()` does.
+  - Create `src/lib/apply/high-pay-searches.ts`:
+
+        { id, label, url, sourceId, lastOpenedAt: string | null, due: boolean, overdue: boolean }[]
+
+    Due after `everyHours`; overdue after twice that; never opened counts as due from
+    the first time the config has it.
+  - Return due items as `searches` in `list_apply_batch`, before the gigs in the ordered
+    plan.
+  - `record_board_worked` takes an optional `searchId`, checked against the config, and
+    stores it in a new nullable column `source_runs.search_id`.
+  - Show overdue items in `getDailyReport()` as `searchesOverdue`, with label and age.
+  - Add `search` to `ConfigSectionEditsSchema`, and put a masked pay floor back when the
+    shown config is saved again, as for level thresholds.
+  - In the skill, add a step: open each due search in a visible tab, import what you
+    read with the existing snapshot tool, then call `record_board_worked` with the id.
+  - For each board that `pay-support.ts` marks as `url`, open one filtered search in the
+    visible browser and check that the results respect the filter. Mark boards where it
+    fails as `no`, and add the note "set the pay filter by hand".
+  - Add a readiness check `high-pay-searches`.
+
+  DO NOT:
+  - Do not open these URLs with a headless browser or a fetch.
+  - Do not log the URL or put it into an issue. It can hold the owner's wanted pay.
+  - Do not make a due search block the applications in the batch.
+  - Do not close or skip the normal scan.
+
+  Overlap: #668 wants an alert when a priority source is quiet; it can reuse `overdue`. #527
+  retires the old prompt, so this step must be in the skill before plt-14.
+
+files_to_modify:
+  - file: src/lib/apply/high-pay-searches.ts
+    change: "New: due items"
+  - file: src/lib/apply/queue.ts
+    change: searches in the batch
+  - file: src/lib/config/schema.ts
+    change: search.highPay
+  - file: src/lib/types.ts
+    change: The same key
+  - file: src/mcp/tools/config.ts
+    change: Editable search section
+  - file: src/mcp/tools/board-health.ts
+    change: searchId
+  - file: src/lib/status/board-visits.ts
+    change: Store the search id
+  - file: src/lib/store/source-runs.ts
+    change: search_id
+  - file: src/lib/store/db.ts
+    change: ensureColumn search_id
+  - file: src/lib/status/daily-report.ts
+    change: searchesOverdue
+  - file: .claude/skills/gigradar-apply/SKILL.md
+    change: Search step
+  - file: docs/mcp-setup.md
+    change: Rows for the changed tools
+
+acceptance_criteria:
+  - "Given a search last opened 25 hours ago with a 24-hour interval, when the batch is listed, then it is due; after 49 hours it is overdue and in the daily report once."
+  - "Given a visit recorded with its `searchId`, when the batch is listed again, then the search is not due and shows the time."
+  - "Given a URL with `http`, with a password, or on another host than its source, when the config is saved, then it is rejected."
+  - "Given `save_config_section` with a `search` section taken from `get_config`, when it is saved, then the masked pay floor keeps its stored value."
+  - "Given an unknown `searchId`, when a visit is recorded, then the call is refused with a clear message."
+  - "Given due searches and gigs, when a run reads the batch, then the gigs are returned as before."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
+  - "LIVE: at least one high-pay search is in the live config. A real run opens it in the visible browser, imports what it finds and records the visit, and the batch then shows its last-opened time."
+
+metric:
+  applies: true
+  name: searches.high_pay_opened_on_time
+  direction: up
+  unit: ratio
+  baseline: 0
+  target: 0.9
+  window: 14d post-merge
+  source:
+    kind: manual
+    ref: "source_runs rows with search_id: intervals within everyHours x 2 / all intervals"
+  verify_at: 14d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read recordBoardWorked(), the snapshot import tool, dayPacing() and the masked threshold restore. Check URL filters in the visible browser."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover due and overdue, visits, URL checks, config edits, unknown ids and an unchanged gig list."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Add the section and due items, then the visit id, report, config tool and skill. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-12-high-pay-searches-in-runs` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/apply/high-pay-searches.ts
+      purpose: "New: due items"
+    - path: src/lib/apply/queue.ts
+      purpose: searches in the batch
+    - path: src/lib/config/schema.ts
+      purpose: search.highPay
+    - path: src/lib/types.ts
+      purpose: The same key
+    - path: src/mcp/tools/config.ts
+      purpose: Editable search section
+    - path: src/mcp/tools/board-health.ts
+      purpose: searchId
+    - path: src/lib/status/board-visits.ts
+      purpose: Store the search id
+    - path: src/lib/store/source-runs.ts
+      purpose: search_id
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Work items, not a fetch.
+    rationale: Signed-in boards stay in the visible browser.
+  - decision: Owner-written URLs, checked by core.
+    rationale: "A filter in a URL differs by board and can change; the owner or agent can fix one line."
+  - decision: Overdue is a report line.
+    rationale: A missed search should be seen, not stop applications.
+
+risks:
+  - severity: high
+    description: A board ignores the filter in the URL.
+    mitigation: "Each is seen working first; otherwise the plan gives a plain search and a note."
+  - severity: low
+    description: Runs spend their time on searches.
+    mitigation: An interval per search and a limit of 20.
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H5: Which run opens these searches, how often, and how is a missed run shown?"
+  - path: .pHive/epics/pay-levels-and-top-end/docs/horizontal-plan.md
+    relevant_excerpt: "L8: Open due high-pay searches."
+
+code_examples:
+  - path: src/lib/sources/job-boards.ts
+    note: Host check to reuse.
+    snippet: |
+      export function boardSearchUrls(cfg: SourceConfig, domain: string): string[] {
+        const value = cfg.settings?.searchUrls;
+        const list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+        return list.flatMap((entry) => {
+          const url = typeof entry === "string" ? URL.parse(entry) : null;
+          if (!url || url.protocol !== "https:" || url.username || url.password) return [];
+          const host = url.hostname.toLowerCase();
+          return host === domain || host.endsWith(`.${domain}`) ? [url.href] : [];
+        });
+      }
+
+      /** A browser-session, browser-preferred, incremental source over a board's signed-in pages. */
+  - path: src/mcp/tools/config.ts
+    note: The fixed list of sections.
+    snippet: |2
+          apply: ApplyConfigSchema.extend({
+            priorityLevels: priorityLevelsSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)])).optional(),
+          }).optional(),
+          autoDraftOnScan: z.boolean().optional(),
+          notifyOnGreenMatch: z.boolean().optional(),
+          autoPrepOnApply: z.boolean().optional(),
+        })
+        .strict()
+        .refine((edits) => Object.keys(edits).length > 0, { message: "pass at least one section to save" });
+
+      export type ConfigSectionEdits = z.infer<typeof ConfigSectionEditsSchema>;
+
+      /**
+       * Validates `edits` and turns them into the top-level update saveConfig()
+  - path: src/lib/status/board-visits.ts
+    note: Where a visit is stored.
+    snippet: |
+      const tabUrl = checkedUrl("tabUrl", input.tabUrl);
+      const lastListingUrl = input.lastListingUrl === undefined ? null : checkedUrl("lastListingUrl", input.lastListingUrl);
+      const hosts = platformHosts(platform);
+      if (!onPlatform(hostOf(tabUrl)!, hosts)) {
+        throw new Error(`tabUrl is not on ${platform.label}${hosts.size ? ` (${[...hosts].join(", ")})` : ": no host is known for it"}.`);
+      }
+
+      const sourceId = input.sourceId ?? platformVisitSourceId(platform.id);
+      const id = recordSourceRun({
+        sourceId,
+        outcome: "ok",
+        attestedBy: "agent",
+        tabUrl,
+        listingsSeen: input.listingsSeen,
+        lastListingUrl,
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md: list_apply_batch, record_board_worked and save_config_section rows. docs/ARCHITECTURE.md: the search section. The apply skill."
+  - concern: data-migration
+    action: One nullable column on source_runs.
+  - concern: security
+    action: Search URLs stay in config, the batch and the visible tab.
+  - concern: rollback
+    action: "Remove search.highPay from the config, restart clients, revert."

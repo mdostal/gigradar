@@ -1,0 +1,209 @@
+id: plt-11-sources-keep-pay
+epic: pay-levels-and-top-end
+title: "Sources keep the pay they see, and a report shows which ones bring top gigs"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-06-queue-fills-by-level]
+wave: W6
+action_id: PLT-11
+
+description: |
+  Objective: Himalayas gigs keep their posted pay, core asks for high pay where a source allows it, and each source shows what it yields.
+
+  What the owner sees after this: per source, how many open gigs post pay and how many reach the top positions.
+
+  Context. `readHimalayas()` builds a gig from title, company and link and drops
+  everything else. The same search accepts `salary_min` and `salary_required`
+  (`src/lib/board-mcp/search-filters.ts`). So the one source that can search by pay
+  returns no pay. No setting links a wanted pay to a source, and no report shows yield.
+
+  DO:
+  - First capture one real card with a salary from the visible browser or a manual call,
+    and replace its employer and figures with invented ones for a fixture.
+  - In `readHimalayas()`, read a salary line of the card with `parseLaddersPay()`. A card
+    without one gives a gig without a rate, as today.
+  - Add a config section `search: { payFloor?: { year?: number; hour?: number } }`. Mask
+    the figures in `get_config` like private floors.
+  - In `publicJobSearch()` for Himalayas, when `search.payFloor.year` is set and the
+    source has no own `salary_min`, run the normal search and then one more with
+    `salary_min` and `salary_required: true`. Merge by `externalId`. A failure of the
+    extra search keeps the normal results.
+  - Create `src/lib/sources/pay-support.ts`: one record per source id with
+    `searchByPay: "api" | "url" | "no"` and `returnsPay: "yes" | "sometimes" | "no"`. A
+    test fails when a registered source has no record.
+  - Create `src/lib/metrics/pay-yield.ts`: per source, open gigs, how many post pay, how
+    many are check pay, and how many sit in each position. Return it in
+    `get_source_health` as `payYield`, with the support record.
+
+  DO NOT:
+  - Do not replace the normal search. A pay filter hides gigs with no posted pay.
+  - Do not guess pay from a title or a board average.
+  - Do not fetch a signed-in board without the visible browser.
+  - Do not write `search` to a live config until every client runs this build.
+
+  Overlap: #680 story pr-02 keeps full text, hours and length for hourly boards. This story
+  keeps only the pay a card shows. #668 can use the yield to choose priority sources.
+
+files_to_modify:
+  - file: src/lib/sources/public-job-search.ts
+    change: Keep pay; extra search
+  - file: src/lib/sources/pay-support.ts
+    change: "New: source table"
+  - file: src/lib/metrics/pay-yield.ts
+    change: "New: yield per source"
+  - file: src/lib/config/schema.ts
+    change: search.payFloor
+  - file: src/lib/types.ts
+    change: The same key
+  - file: src/lib/config/raw-config-views.ts
+    change: Mask the figures
+  - file: src/mcp/tools/ops.ts
+    change: payYield in get_source_health
+  - file: src/lib/sources/__tests__/public-job-search.test.ts
+    change: Card and search cases
+  - file: src/lib/metrics/__tests__/pay-yield.test.ts
+    change: New tests
+  - file: docs/public-job-search.md
+    change: Pay line and extra search
+  - file: docs/mcp-setup.md
+    change: get_source_health row
+
+acceptance_criteria:
+  - "Given a card with a yearly salary range, when it is read, then the gig has that rate; given a card without one, then it has no rate and is still kept."
+  - "Given a pay floor for searches, when Himalayas is read, then the normal search and one filtered search run, and a gig found by both appears once."
+  - "Given a filtered search that fails, when the source returns, then the normal results are kept."
+  - "Given a source with its own `salary_min`, when it is read, then no extra search runs."
+  - "Given every registered source, when the table is checked, then each has a record."
+  - "Given stored gigs from three sources, when the yield is read, then counts per source add up to the open gigs and no pay figure appears."
+  - "Given `get_config`, when `search.payFloor` is set, then its figures are masked."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
+  - "LIVE: after a live scan, `get_source_health` shows the yield per source. New Himalayas gigs with a stated salary have a rate, or the pull request says that no live card carried one."
+
+metric:
+  applies: true
+  name: sources.himalayas_gigs_with_pay
+  direction: up
+  unit: ratio
+  baseline: 0
+  target: 0.3
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "get_source_health payYield for himalayas: gigs with posted pay / new gigs"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Capture a card with a salary, list all registered sources and read how get_source_health is built."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover cards, merged results, a failed extra search, the table, the yield and masking."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Read pay, add the search and section, then the table and yield. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-11-sources-keep-pay` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/sources/public-job-search.ts
+      purpose: Keep pay; extra search
+    - path: src/lib/sources/pay-support.ts
+      purpose: "New: source table"
+    - path: src/lib/metrics/pay-yield.ts
+      purpose: "New: yield per source"
+    - path: src/lib/config/schema.ts
+      purpose: search.payFloor
+    - path: src/lib/types.ts
+      purpose: The same key
+    - path: src/lib/config/raw-config-views.ts
+      purpose: Mask the figures
+    - path: src/mcp/tools/ops.ts
+      purpose: payYield in get_source_health
+    - path: src/lib/sources/__tests__/public-job-search.test.ts
+      purpose: Card and search cases
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: An extra search beside the normal one.
+    rationale: Unposted pay is unknown, not low.
+  - decision: One table for all sources.
+    rationale: "The next story needs to know which boards take a pay filter in the URL."
+
+risks:
+  - severity: medium
+    description: The card format has no salary line, or changes.
+    mitigation: "A real card is captured first; an unreadable line gives no rate and never drops the gig."
+  - severity: low
+    description: The table goes stale.
+    mitigation: "A test requires a record for each source; the yield shows when it is wrong."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/research-brief.md
+    relevant_excerpt: "3. High-pay sourcing: Pay-aware search and usable pay are in different paths."
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "Phase 8: high-pay searches."
+
+code_examples:
+  - path: src/lib/sources/public-job-search.ts
+    note: Pay is dropped here.
+    snippet: |
+      // Himalayas returns a single Markdown text block, including unrelated company links.
+      function readHimalayas(value: unknown, seen: number) {
+        const body = z.string().parse(value);
+        if (/^(No jobs found|Found 0 jobs)\b/i.test(body)) return { gigs: [], more: false };
+        const total = body.match(/^Found (\d+) jobs?\b/i);
+        const gigs: Gig[] = [];
+        const cards = body.split(/^🚀\s+\*\*/mu).slice(1);
+        for (const card of cards) {
+          const title = card.match(/^(.+?)\*\*/)?.[1];
+          const company = card.match(/^🏢 (.+)$/mu)?.[1];
+          const link = card.match(/^🔗 \*\*Apply on Himalayas:\*\* (https:\/\/\S+)/mu)?.[1];
+          if (!title || !link) continue;
+          const gig = listingGig("himalayas", link, title, company);
+          if (gig) gigs.push({ ...gig, remote: true, visibleBrowserOnly: true });
+        }
+        if (!gigs.length) throw new Error("Unsupported Himalayas listings");
+        return { gigs, more: !total || seen + cards.length < Number(total[1]) };
+      }
+
+      const options = z.object({ pages: z.number().int().min(1).max(5).default(1) });
+  - path: src/lib/board-mcp/search-filters.ts
+    note: The search can filter by pay.
+    snippet: |2
+        willing_to_sponsor: flag, easy_apply: flag, company_name: text,
+      }).partial().required({ keyword: true }),
+      himalayas: z.object({
+        keyword: text, page, country: text, exclude_worldwide: flag, worldwide: flag,
+        experience: text, type: text, salary_min: z.number(), salary_max: z.number(),
+        currency: text, salary_required: flag, markets: text, benefits: text,
+        companies: text, hide_ai_training: flag, languages: strings, sort: text,
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/public-job-search.md: the salary line and the extra search. docs/mcp-setup.md: payYield in get_source_health."
+  - concern: security
+    action: The wanted pay is masked in tool output and never logged.
+  - concern: rollback
+    action: Remove search from the config, restart clients, revert.

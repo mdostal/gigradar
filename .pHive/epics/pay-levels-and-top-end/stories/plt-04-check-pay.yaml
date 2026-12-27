@@ -1,0 +1,230 @@
+id: plt-04-check-pay
+epic: pay-levels-and-top-end
+title: Doubtful pay is marked "check pay" and never holds a job
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-03-infer-work-type]
+wave: W3
+action_id: PLT-04
+
+description: |
+  Objective: a gig with odd-looking pay stays near the top of its level, can still be sent, and never feeds a pay ask.
+
+  What the owner sees after this: such gigs show "check pay" in their level reason. Real top contract rates are no longer flagged.
+
+  Context. `detectCompAnomaly()` flags pay. A flagged gig then loses its pay for
+  levels (`priority-level.ts:69`), so the best-paid gig can drop out of its level.
+  The text test is too broad: "Salaried, not an hourly role" flags a real salary.
+  Yearly pay has no upper limit. The hourly limit is low enough to catch real top
+  rates. `postedAsk()` already returns nothing for a flagged gig, because
+  `normalizeRate()` returns null. That guard must stay.
+
+  DO:
+  - In `detectCompAnomaly(gig, limits?)`, use default limits of 2,500 an hour,
+    150,000 a month and 5,000,000 a year, plus today's lower limits. Read overrides
+    from a new optional `apply.payCheck` with `hourlyAbove`, `monthlyAbove` and
+    `annualAbove`. Add the triggers `hourly-over-limit` and `annual-over-limit`. Keep
+    the old trigger names readable for stored rows.
+  - Make `text-unit-mismatch` narrow: flag only when the text shows the gig's own
+    minimum or maximum figure directly followed by another unit, for example
+    "$150 per hour" for a gig stored as 150 a year.
+  - In `assignPriorityLevel()`, use a flagged figure to place the gig, with the reason
+    "check pay: placed on the posted figure". Read the posted figure through a helper
+    that ignores the flag, and leave `normalizeRate()` alone.
+  - In `buildRankKey()`, add an element after the level: 1 when pay is flagged and
+    unverified, else 0. Such a gig comes first inside its level.
+  - In `evaluateAutoFire()`, a check-pay gig in an eligible level passes the fit check
+    like any other. Add the note "pay unknown: the posted figure needs a check" to the
+    decision's reasons.
+  - When pay is confirmed or corrected through `setCompAnomaly()`, set the level again
+    unless it is manual.
+  - Raise `MATCHING_RULES_VERSION`. The run clears flags whose source is `heuristic`
+    and status is `flagged-unverified` when no trigger applies any more. It keeps
+    flags from the owner or the model.
+  - In the apply skill's per-gig step, say: when the batch marks pay as "check pay",
+    read the pay in the open posting and call `resolve_comp_anomaly`. Go on either way.
+
+  DO NOT:
+  - Do not add a refusal, hold, setting or skip for check pay in any mode.
+  - Do not build an ask, a market figure or a scale from a flagged figure.
+  - Do not put figures into rule reasons. They must stay free of digits.
+  - Do not write `apply.payCheck` to a live config before every client is restarted.
+
+  Overlap: #657 owns unknown pay in submit checks. Use its wording "pay unknown" and add
+  no second marker. #680 must leave flagged pay out of its ranges.
+
+files_to_modify:
+  - file: src/lib/matching/comp-detection.ts
+    change: New limits and narrow text test
+  - file: src/lib/matching/priority-level.ts
+    change: Provisional placement
+  - file: src/lib/apply/queue-ranking.ts
+    change: Check-pay element
+  - file: src/lib/apply/autofire.ts
+    change: levelEligibility() and the decision note
+  - file: src/lib/store/gigs.ts
+    change: "setCompAnomaly(): level again"
+  - file: src/lib/store/matching-rules.ts
+    change: Version up; clear stale heuristic flags
+  - file: src/lib/config/schema.ts
+    change: apply.payCheck
+  - file: src/lib/types.ts
+    change: payCheck and trigger names
+  - file: .claude/skills/gigradar-apply/SKILL.md
+    change: Resolve check pay from the open posting
+  - file: docs/ARCHITECTURE.md
+    change: Matching and submit policy sections
+
+acceptance_criteria:
+  - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
+  - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
+  - "Given an hourly rate of 1,400 and a monthly rate of 90,000, when they are checked with default limits, then neither is flagged; 180,000,000 a year is."
+  - "Given a flagged gig whose posted figure clears a level, when the queue is ranked, then it is first among the rows of that level that need no check and pass the floor, and below every higher level."
+  - "Given mode `auto` with that level eligible, when the submit decision is made, then nothing refuses the gig because of its pay, and the reasons say pay unknown."
+  - "Given a flagged gig, when an ask is built from the posting, then no posted figure is used."
+  - "Given a correction that puts pay below the level, when it is saved, then the level is set again at once; a manual level stays."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: after the restart, the stored rules run shows how many heuristic flags were cleared and how many remain. One gig marked check pay, if there is one, is seen in the batch at the top of its level and is not refused for its pay."
+
+metric:
+  applies: true
+  name: comp_flags.false_flag_ratio
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.1
+  window: 14d post-merge
+  source:
+    kind: manual
+    ref: "Open the posting of each newly flagged gig; count flags where the stored pay was right"
+  verify_at: 14d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the readers of compAnomaly, the refusal rules in evaluateAutoFire() and resolve_comp_anomaly."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover limits, both text cases, placement, order, automatic mode, the ask guard, corrections and stale flags."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Change detection, then placement and order, then the submit note. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-04-check-pay` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/matching/comp-detection.ts
+      purpose: New limits and narrow text test
+    - path: src/lib/matching/priority-level.ts
+      purpose: Provisional placement
+    - path: src/lib/apply/queue-ranking.ts
+      purpose: Check-pay element
+    - path: src/lib/apply/autofire.ts
+      purpose: levelEligibility() and the decision note
+    - path: src/lib/store/gigs.ts
+      purpose: "setCompAnomaly(): level again"
+    - path: src/lib/store/matching-rules.ts
+      purpose: Version up; clear stale heuristic flags
+    - path: src/lib/config/schema.ts
+      purpose: apply.payCheck
+    - path: src/lib/types.ts
+      purpose: payCheck and trigger names
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Never hold a send for odd pay.
+    rationale: "Applying to a job with a typo costs little. Skipping a real top job costs a lot (U1)."
+  - decision: Top of the level, not neutral inside it.
+    rationale: A real but unusual rate must not lose to average pay (U2).
+  - decision: Handling and levelEligibility() together.
+    rationale: "The gig enters levels and the automatic mode at the same moment, so both must be right at once."
+
+risks:
+  - severity: medium
+    description: A typo takes the first place in a level.
+    mitigation: "Accepted. The run opens the posting, which settles the pay, and no ask uses the figure."
+  - severity: medium
+    description: The narrow text test misses a real unit error.
+    mitigation: "The limits still catch extreme figures; an error in the normal range changes order only."
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
+    relevant_excerpt: "Check pay. It never blocks or holds a send. No pay ask is built from the figure."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "U1 and U2: is a hold needed when no ask may be built from the figure, and which position is intended?"
+
+code_examples:
+  - path: src/lib/matching/comp-detection.ts
+    note: Limits and text test today.
+    snippet: |
+      export function detectCompAnomaly(gig: Gig): Triggers {
+        const rate = gig.rate;
+        const amount = rate?.max ?? rate?.min;
+        const triggers: Triggers = [];
+        if (!rate || amount == null) return triggers;
+        if (rate.unit === "hour" && amount > 1000) triggers.push("hourly-over-1000");
+        if (rate.unit === "year" && amount < 20000) triggers.push("annual-under-20000");
+        if (rate.unit === "month" && (amount < 500 || amount > 50000)) triggers.push("monthly-out-of-range");
+        const text = listing(gig);
+        if (
+          (rate.unit !== "year" && /(?:\b(?:per year|annually|annual (?:salary|pay|compensation)|yearly|base salary)|\/(?:yr|year))\b/i.test(text)) ||
+          (rate.unit !== "hour" && /(?:\b(?:per hour|hourly)|\/(?:hr|hour))\b/i.test(text)) ||
+          (rate.unit !== "month" && /(?:\b(?:per month|monthly (?:salary|pay|compensation|rate))|\/(?:mo|month))\b/i.test(text))
+        ) triggers.push("text-unit-mismatch");
+        return triggers;
+      }
+
+      export function flagCompAnomaly(originalRate: Rate, triggers: Triggers): CompAnomaly {
+  - path: src/lib/matching/priority-level.ts
+    note: A flagged gig is treated as having no rate.
+    snippet: |
+      const point = rate?.compareAt ?? "upper-mid";
+      const value = bandPoint(gig.rate, point);
+      let reason = `matches ${label}`;
+      if (value == null || gig.compAnomaly?.status === "flagged-unverified") {
+        if (level.unbanded !== "include") {
+          cause ??= "no-rate";
+          reasons.push(`no verified rate for ${label}`);
+          continue;
+        }
+        reason = `${label} includes unbanded roles`;
+      } else if (rate && gig.rate) {
+  - path: src/lib/apply/autofire.ts
+    note: Level eligibility for automatic modes.
+    snippet: |
+      function levelEligibility(gig: Gig, config: Config, mode: "graduated" | "auto"): { eligible: boolean; levelId: string | null } | null {
+        const eligible = config.submitPolicy?.eligibleLevels?.[mode];
+        if (!config.apply?.priorityLevels?.length || !eligible?.length) return null;
+        const { levelId } = assignPriorityLevel(gig, config);
+        return { eligible: levelId !== null && eligible.includes(levelId), levelId };
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: pay checks in the matching section; one line in the submit policy section that check pay never refuses. Apply skill: resolve pay from the open posting."
+  - concern: rollback
+    action: "Remove apply.payCheck if set, restart clients, revert, then save the apply section once."
+  - concern: security
+    action: Reasons and notes carry no figures.

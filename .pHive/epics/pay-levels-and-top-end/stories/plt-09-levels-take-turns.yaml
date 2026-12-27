@@ -1,0 +1,246 @@
+id: plt-09-levels-take-turns
+epic: pay-levels-and-top-end
+title: "Two levels side by side take turns, the same way in the preview and in every claim"
+status: pending
+complexity: large
+methodology: tdd
+depends_on: [plt-07-first-run-from-core]
+wave: W7
+action_id: PLT-09
+
+description: |
+  Objective: levels that share a turn group alternate, and the previewed order is the order that is handed out.
+
+  What the owner sees after this: a full-time level and a part-time level going out one after the other.
+
+  Context. A lower level gets work only when a higher one is empty or at its daily
+  ceiling. There are two hand-out paths. Agents reserve with `reserveApplySlots()`
+  (`src/lib/store/apply-reservations.ts:112`). The scheduler claims with
+  `nextApplyItem()` (`src/lib/apply/queue.ts:591`). The preview simulates claims in
+  `previewBatch()`. The daily drain picks its head with `peekNextApplyItem()`, which
+  ignores level ceilings, so it can pick a head that the claim then refuses.
+  `turnGroup` is accepted since plt-06 but unused.
+
+  DO:
+  - Add the table, and `src/lib/store/apply-turns.ts` with `readTurns(db)` and
+    `advanceTurn(db, config, levelId)`:
+
+        CREATE TABLE IF NOT EXISTS apply_turns (
+          turn_group TEXT PRIMARY KEY, last_level_id TEXT NOT NULL) STRICT;
+
+  - The schema rejects levels that share a `turnGroup` but are not neighbors in the list.
+  - `levelPosition()` gives all members of a group the same rank and returns the group.
+  - `buildRankKey()` adds a turn element right after the position: the member after the
+    last one handed out is highest, the last one is lowest. With no stored turn, or a
+    stored id that is no longer a member, use config order.
+  - Advance once per gig handed out: in `reserveApplySlots()` after each granted slot; in
+    `nextApplyItem()` after the duplicate check; in `reportBrowserApply()` on the first
+    `started`, `filled` or `needs-answer` report for a gig that never had a slot. All run
+    inside the existing write transaction. If `nextApplyItem()` also inserts a slot, the
+    turn still moves once.
+  - In `previewBatch()`, keep the turn in memory and pick the head again after each
+    simulated take.
+  - Give `peekNextApplyItem()` the same `skipReason` as the claim, so ceilings and the
+    target count there too.
+  - In `company-slots.ts`, rank sibling roles by `levelPosition().rank`. In
+    `queue-fill.ts`, use the same turn order from the stored turn in memory; a fill does
+    not advance the stored turn.
+
+  DO NOT:
+  - Do not advance the turn inside `claimNextApplyItem()`. The item may be a duplicate.
+  - Do not advance it for a row that needs a check, or for a duplicate.
+  - Do not give a turn back when a slot expires.
+  - Do not promise equality across a new scan, another lane's work or another platform
+    scope. Say this in the docs.
+  - Do not change the order when no level has a `turnGroup`.
+
+  Overlap: #526 compares a would-apply list with real order; this makes that list exact for
+  one snapshot. #658 changes only the score element. #668 must use `levelPosition()` and not
+  add a second front of queue.
+
+files_to_modify:
+  - file: src/lib/store/apply-turns.ts
+    change: "New: read and advance"
+  - file: src/lib/store/schema.ts
+    change: apply_turns table
+  - file: src/lib/config/schema.ts
+    change: Neighbors rule
+  - file: src/lib/apply/queue-ranking.ts
+    change: Shared rank and turn element
+  - file: src/lib/apply/queue.ts
+    change: nextApplyItem() advances; previewBatch() re-picks
+  - file: src/lib/store/apply-reservations.ts
+    change: reserveApplySlots() advances
+  - file: src/lib/apply/browser-report.ts
+    change: First report without a slot advances
+  - file: src/lib/store/apply-queue.ts
+    change: "peekNextApplyItem(): skipReason"
+  - file: src/lib/apply/company-slots.ts
+    change: Rank by position
+  - file: src/lib/apply/queue-fill.ts
+    change: Turn order
+  - file: src/lib/apply/__tests__/turns.test.ts
+    change: New tests
+  - file: docs/ARCHITECTURE.md
+    change: Turns and the equality promise
+  - file: .pHive/CONTEXT.md
+    change: Turn group
+
+acceptance_criteria:
+  - "Given two full levels in one group, when six gigs are handed out, then the levels alternate, and the next day continues from the last one."
+  - "Given one snapshot and one platform scope, when a batch is listed and the queue is then claimed until empty, then both give the same gig keys in the same order. This holds with an empty level, a level that runs empty, a level at its ceiling, a held platform, a duplicate at the head and a row that needs a check."
+  - "Given two lanes that reserve in turn, when both finish, then no gig is granted twice and the levels alternate across the lanes."
+  - "Given a duplicate or a row that needs a check, when it is handled, then the stored turn does not move; and a claim that also inserts a slot moves it once."
+  - "Given a level at its ceiling, when the daily drain picks a head, then it picks one the claim will accept."
+  - "Given a fill limit of four and two full levels in one group, when the fill runs, then each level gets two rows."
+  - "Given no `turnGroup`, when every existing order test runs, then it passes unchanged."
+  - "Given two levels with one `turnGroup` and another level between them, when the config is saved, then it is rejected with a clear message."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: two neighboring levels on the live install share a `turnGroup`, written after all clients run this build. A listed batch alternates, and the slots reserved from it by the next run follow the listed order."
+
+metric:
+  applies: true
+  name: apply_order.preview_claim_mismatches
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "For each run in the window compare the listed batch with the slots reserved from it on the same snapshot; count differences"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Trace both hand-out paths, the report path, the drain and every reader of level index."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Write the equality test first, with all eight cases, then one test per call site."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Add the table and turn element, then the three call sites, preview, drain, slots and fill. If the pull request grows too large, ship the peekNextApplyItem() fix first, alone. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope. Look for any order code that still uses a level's index."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-09-levels-take-turns` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Write turnGroup only after every client runs this build. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/apply-turns.ts
+      purpose: "New: read and advance"
+    - path: src/lib/store/schema.ts
+      purpose: apply_turns table
+    - path: src/lib/config/schema.ts
+      purpose: Neighbors rule
+    - path: src/lib/apply/queue-ranking.ts
+      purpose: Shared rank and turn element
+    - path: src/lib/apply/queue.ts
+      purpose: nextApplyItem() advances; previewBatch() re-picks
+    - path: src/lib/store/apply-reservations.ts
+      purpose: reserveApplySlots() advances
+    - path: src/lib/apply/browser-report.ts
+      purpose: First report without a slot advances
+    - path: src/lib/store/apply-queue.ts
+      purpose: "peekNextApplyItem(): skipReason"
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Store the last level, not counts per day.
+    rationale: "A level that was empty all morning must not get a long run of turns afterwards."
+  - decision: Advance on hand-out.
+    rationale: Both paths know at that point that the gig is real work.
+  - decision: The turn comes after position and before check pay.
+    rationale: Position is the owner's rule; the turn only settles equals.
+
+risks:
+  - severity: high
+    description: One surface orders differently from the others.
+    mitigation: "One position function and an equality test that uses real claims."
+  - severity: medium
+    description: The turn moves twice for one gig.
+    mitigation: "Three call sites, one test for each, and a test for the claim that also inserts a slot."
+  - severity: low
+    description: The preview sorts again for each item.
+    mitigation: At most 100 items from a few hundred rows.
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "2.0 Turns: advanceTurn() is called in exactly three places. Part 3: eight required cases."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H4: Does the per-run limit follow the same turn-taking rule as claims?"
+
+code_examples:
+  - path: src/lib/store/apply-reservations.ts
+    note: "Agent path: advance after insert."
+    snippet: |2
+          const left = plan.budget(platform);
+          for (const gigKey of input.gigKeys) {
+            if (plan.levelOf(gigKey) === undefined) {
+              refused.push({ gigKey, limitType: "daily-target", reason: "unknown gig" });
+              continue;
+            }
+            const r = plan.refusal(gigKey, left === null ? null : left - reserved.length);
+            if (r) {
+              refused.push(r);
+              plan.hold(platform, r);
+            } else reserved.push(plan.insert(gigKey, platform, lane));
+          }
+          return { reserved, refused };
+        });
+      }
+  - path: src/lib/apply/queue.ts
+    note: "Scheduler path: advance after the duplicate check."
+    snippet: |
+      if (!item) break;
+      const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
+      if (!duplicateOf) {
+        plan?.insert(item.gigKey, platform, input.lane ?? "core");
+        return { item, reason: null, recovered, duplicates };
+      }
+
+      const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane, claimSeq: item.claimSeq }, { db, now });
+      const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
+      const company = duplicateOf.company ? ` at ${duplicateOf.company}` : "";
+  - path: src/lib/store/apply-queue.ts
+    note: The head ignores ceilings today.
+    snippet: |
+      /** Preview the first non-duplicate using the same ranking as nextApplyItem. */
+      export function peekNextApplyItem(input: { platform: string; config: ApplyConfigSource; now: string }, opts: DbOption = {}) {
+        const snapshot = { db: opts.db ?? getDb(), now: input.now, readOnly: true };
+        const { items } = peekOrderedApplyItems({ ...input, ...queueRanking(input.config, snapshot) }, snapshot);
+        for (const { item, rankKey } of items) {
+          const { gigKey, company, role, id: queueId } = item;
+          if (!findDuplicateApplication({ gigKey, company, role, queueId }, snapshot)) return { item, rankKey };
+        }
+        return null;
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md, apply queue: turns, where they move, and the limits of preview equals claims. .pHive/CONTEXT.md: Turn group."
+  - concern: data-migration
+    action: One additive table.
+  - concern: rollback
+    action: Remove turnGroup from the config, restart clients, revert.
+  - concern: concurrency
+    action: "All writes happen in the existing BEGIN IMMEDIATE transactions."

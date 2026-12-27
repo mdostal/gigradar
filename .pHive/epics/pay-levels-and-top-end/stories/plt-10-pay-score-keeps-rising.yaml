@@ -1,0 +1,223 @@
+id: plt-10-pay-score-keeps-rising
+epic: pay-levels-and-top-end
+title: "More pay always ranks higher inside a level, and unknown pay is neutral"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-09-levels-take-turns]
+wave: W8
+action_id: PLT-10
+
+description: |
+  Objective: inside one level, more pay always counts for more, unknown pay sits in the middle, and one typo cannot flatten a list.
+
+  What the owner sees after this: the best-paid gigs of a level lead it, and good gigs without posted pay are no longer at its end.
+
+  Context. `scoreQueueCandidate()` caps pay at one anchor, so invented gigs at 400,000 and
+  800,000 score the same. Missing pay scores zero. The function also adds 100 points
+  when posted pay clears a private floor, so inside a level known pay always beats
+  unknown pay, whatever the curve says. Flagged pay still counts as real
+  (`pacing.ts:385`). The daily brief and company slots divide by the best pay in the set.
+
+  DO:
+  - Create `src/lib/matching/pay-curve.ts`:
+
+        export const NEUTRAL_RATIO = 1.5;
+        export function payPart(pay: number | null, reference: number): number {
+          const r = pay !== null && pay > 0 && reference > 0 ? pay / reference : NEUTRAL_RATIO;
+          return r / (r + 1);
+        }
+
+  - With levels configured, compute pay and reference in the level's own unit: the
+    posted figure at the level's `compareAt` point, against the level's floor. A level
+    without a floor uses `ranking.payAnchorAnnual` for yearly work and a new optional
+    `ranking.payAnchorHourly` for hourly work, default `payAnchorAnnual / 2080`.
+    Pay that cannot be read in that unit is unknown.
+  - With levels configured, leave out the 100-point step in the score. The rank key
+    already compares the floor before the level.
+  - Treat flagged pay as unknown in the score, with and without levels: it gets the neutral
+    value, never zero. Its place at the top of a level comes from the check-pay element,
+    not from the figure.
+  - Without levels, keep today's pay formula for verified pay and for no posted pay.
+  - In `daily/brief.ts` and `company-slots.ts`, use `payPart(pay, median)` where the
+    median is that of the known pay in the set. With no known pay, all are equal.
+  - In `src/scheduler/index.ts:397`, sort with `effectiveAnnualPostedPay()`.
+  - Before starting, comment on #658: its compensation part should reuse `payPart()`.
+
+  DO NOT:
+  - Do not cap pay anywhere, and do not reject or skip on high pay.
+  - Do not use the hourly anchor to gate, to choose a level or to quote pay.
+  - Do not return the score from a tool.
+  - Do not build the five-part score. That is #658.
+
+  Overlap: #657 wants unknown pay below pay known to be good, and #658 wants it above pay
+  known to be low. A neutral value of 1.5 times the floor meets both. #658 reuses this file.
+  #680 does not use this curve for prices.
+
+files_to_modify:
+  - file: src/lib/matching/pay-curve.ts
+    change: "New: payPart()"
+  - file: src/lib/apply/pacing.ts
+    change: "scoreQueueCandidate(): curve, neutral, no step with levels"
+  - file: src/lib/daily/brief.ts
+    change: Median reference
+  - file: src/lib/apply/company-slots.ts
+    change: Median reference
+  - file: src/scheduler/index.ts
+    change: Auto-draft sort uses effective pay
+  - file: src/lib/config/schema.ts
+    change: ranking.payAnchorHourly
+  - file: src/lib/types.ts
+    change: The same key
+  - file: src/lib/matching/__tests__/pay-curve.test.ts
+    change: New tests
+  - file: src/lib/apply/__tests__/pacing.test.ts
+    change: Order inside a level
+  - file: docs/ARCHITECTURE.md
+    change: Pacing score
+
+acceptance_criteria:
+  - "Given gigs in one level that differ only in pay, when they are ranked, then each higher figure ranks higher, also at 400,000, 800,000 and 2,000,000 a year."
+  - "Given gigs at 1.1 times the floor, at 2 times the floor and with no posted pay, when they are ranked, then the order is 2 times, unknown, 1.1 times; a private floor on the profile does not change this."
+  - "Given an hourly level and a yearly level, when each is scored, then no hourly figure is turned into a yearly one for a level that has a floor."
+  - "Given one gig at 180,000,000 in a brief of ten, when the brief is ranked, then the other nine keep the order and spacing they have without it, within the change of the median."
+  - "Given no levels in the config, when the queue is ranked, then the order is the same as before, except that flagged pay no longer counts as real."
+  - "Given the auto-draft list with a flagged gig, when it is sorted, then the flagged figure is not used."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: on the live install, the order inside the top level is compared before and after. Gigs with unknown pay are not all at the end of their level, and the top gig of the level is its best paid or a check-pay gig when fit and age are similar. Only positions are recorded."
+
+metric:
+  applies: true
+  name: apply_order.unknown_pay_last_ratio
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.5
+  window: story integrate step
+  source:
+    kind: manual
+    ref: "In each level with known and unknown pay, share of unknown-pay gigs ranked below all known-pay gigs"
+  verify_at: story integrate step
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read scoreQueueCandidate() and its callers, the brief, company slots and the auto-draft sort. Comment on #658."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover strict increase, the neutral order with a private floor, units, an outlier and installs without levels."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write payPart(), then use it in the four places. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-10-pay-score-keeps-rising` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/matching/pay-curve.ts
+      purpose: "New: payPart()"
+    - path: src/lib/apply/pacing.ts
+      purpose: "scoreQueueCandidate(): curve, neutral, no step with levels"
+    - path: src/lib/daily/brief.ts
+      purpose: Median reference
+    - path: src/lib/apply/company-slots.ts
+      purpose: Median reference
+    - path: src/scheduler/index.ts
+      purpose: Auto-draft sort uses effective pay
+    - path: src/lib/config/schema.ts
+      purpose: ranking.payAnchorHourly
+    - path: src/lib/types.ts
+      purpose: The same key
+    - path: src/lib/matching/__tests__/pay-curve.test.ts
+      purpose: New tests
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: r / (r + 1).
+    rationale: It always rises, never reaches 1, and needs no upper limit.
+  - decision: Neutral is 1.5 times the floor.
+    rationale: "0.5, the value at the floor itself, would still put unknown pay last in its level."
+  - decision: Median, not maximum.
+    rationale: "One wrong figure can move a maximum by a factor of a thousand; it barely moves a median."
+  - decision: After check pay and turns.
+    rationale: "Raising the cap earlier would let errors lead and would move the order plt-09 has to prove."
+
+risks:
+  - severity: medium
+    description: The order changes for installs that did not ask for it.
+    mitigation: "The curve applies only with levels; a test pins the order without them. The brief changes for all, and the docs say so."
+  - severity: medium
+    description: "#658 builds a second pay score."
+    mitigation: "A comment on the issue before work starts, and one shared file."
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "2.0 Pay curve. Part 7, item 4: why the neutral value is 1.5."
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
+    relevant_excerpt: "Slice 7: The 100-point floor step is dropped for installs with levels."
+
+code_examples:
+  - path: src/lib/apply/pacing.ts
+    note: The cap, the zero for missing pay, and flagged pay.
+    snippet: |
+      // 2. Pay component (0..1)
+      const annualPay = gig?.rate ? annualPostedPay(gig.rate) : item.payTop ?? undefined;
+      const payPart = annualPay !== undefined && annualPay > 0 ? Math.min(1, annualPay / ranking.payAnchorAnnual) : 0;
+  - path: src/lib/apply/pacing.ts
+    note: The 100-point step.
+    snippet: |2
+          weightSum > 0
+            ? (ranking.fitWeight * fitPart + ranking.payWeight * payPart + ranking.freshnessWeight * freshnessPart) / weightSum
+            : fitPart;
+
+        // Floor priority (1 for above private floor) outranks draft bonus so verified-eligible items always lead unknown-pay items.
+        return floorPriority * 100 + draftBonus + weighted - stalePenalty;
+      }
+
+      function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
+        const groups = config.groups ?? [];
+        if (groups.length === 0) return [];
+  - path: src/lib/daily/brief.ts
+    note: One typo flattens the rest.
+    snippet: |
+      const topPay = Math.max(0, ...candidates.map((g) => effectiveAnnualPostedPay(g) ?? 0));
+      const { weights } = settings;
+      const weightSum = weights.pay + weights.fit + weights.closing;
+      const windowMs = settings.closingWindowDays * DAY_MS;
+
+      const picks = candidates.map((gig): DailyPick => {
+        const pay = effectiveAnnualPostedPay(gig);
+        const fit = lineFit(gig, groupId);
+        const closes = closesAtMs(gig.closesAt);
+        const slot = companySlots?.get(gig.key);
+        const parts = {
+          pay: pay !== null && topPay > 0 ? pay / topPay : 0,
+          fit: fit ?? 0,
+          // 1 when it closes now, 0 at the edge of the window or with no stated date.
+          closing: closes === undefined ? 0 : Math.min(1, Math.max(0, 1 - (closes - nowMs) / windowMs)),
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: the pay part of the pacing score, the neutral value and the median in the brief and company slots."
+  - concern: rollback
+    action: Remove payAnchorHourly if set, restart clients, revert.

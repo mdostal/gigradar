@@ -1,0 +1,239 @@
+id: plt-05-good-gigs-keep-their-place
+epic: pay-levels-and-top-end
+title: "Good gigs keep their place: unposted pay has a position, and one red word does not evict"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on: [plt-04-check-pay]
+wave: W4
+action_id: PLT-05
+
+description: |
+  Objective: a good gig is not lost because its pay is not posted, its title has one red word, or it was evicted before it had a level.
+
+  What the owner sees after this: a visible "pay not posted" position in the batch, just before the lowest level.
+
+  Context. A level says how it treats unposted pay with `unbanded: "include"`. When no
+  level includes it, the gig has no level and ranks below all of them, or waits
+  forever under `apply.unleveled: "hold"`. Queue cleanup also evicts a leveled gig for
+  a red title, a low fit score or age (`pacing.ts:515-526`). Only the pay-band rule
+  respects a level. An evicted row never comes back.
+
+  DO:
+  - Add `levelPosition(gig, config)` and `PAY_NOT_POSTED = "pay-not-posted"` to
+    `src/lib/apply/queue-ranking.ts`:
+
+        { rank: number; levelId: string | null; slot: "level" | "pay-not-posted" | "none"; turnGroup?: string }
+
+    `rank` is higher for a better place and 0 for none. Use it in `buildRankKey()`.
+  - A gig takes the "pay not posted" slot when it has no level, is not a title-only
+    import, its best group tier is green, and either no rate is posted or its cause is
+    `hours-unknown` or `not-comparable`.
+  - That slot sits just before the last level. With one level it sits after it.
+    `apply.payNotPostedBefore` (a level id) places it before another level. The schema
+    rejects an id that is not a configured level.
+  - In `orderedCandidates()`, `unleveled: "hold"` does not hold a gig in that slot.
+  - In `rescoreAndPruneApplyQueue()`, a gig with a level is not evicted for low fit or
+    age. A red tier evicts it only when no core title and no keyword of its groups
+    matches. Otherwise it stays, and `last_note` says "kept: red title word, but a
+    core title or keyword also matches". A private pay floor, a closed gig and an
+    unavailable listing still evict.
+  - Add `reviveEvictedApplyItems(config, { db, now })` to `src/lib/store/apply-queue.ts`:
+    rows in state `parked`, `last_status` `skipped` and a note that starts with
+    "evicted before apply" go back to `queued` when the gig is open and now has a
+    position. Call it after a rules run and after `rescoreAndPruneApplyQueue()`.
+
+  DO NOT:
+  - Do not store the position. It is computed from config each time.
+  - Do not add a reserved level id to `apply.priorityLevels`, or save
+    "pay-not-posted" as a gig's level.
+  - Do not weaken a real hard limit in Needs. The gate still rejects.
+  - Do not revive a row the owner skipped by hand.
+
+  Overlap: #657 asks that unknown pay ranks below pay known to be good; the default
+  place does that. #658 changes the score inside a position, never the position. #668
+  should put its priority sources through `levelPosition()`.
+
+files_to_modify:
+  - file: src/lib/apply/queue-ranking.ts
+    change: levelPosition() and the new slot
+  - file: src/lib/store/apply-queue.ts
+    change: Hold rule; reviveEvictedApplyItems()
+  - file: src/lib/apply/pacing.ts
+    change: Eviction respects levels
+  - file: src/lib/store/matching-rules.ts
+    change: Revive after a rules run
+  - file: src/lib/config/schema.ts
+    change: apply.payNotPostedBefore
+  - file: src/lib/types.ts
+    change: The same key
+  - file: src/lib/apply/__tests__/queue.test.ts
+    change: Position cases
+  - file: src/lib/apply/__tests__/pacing.test.ts
+    change: Eviction and revival cases
+  - file: docs/ARCHITECTURE.md
+    change: Apply queue section
+  - file: .pHive/CONTEXT.md
+    change: Position; pay not posted
+
+acceptance_criteria:
+  - "Given three levels and a green gig with no posted pay that no level includes, when the queue is ranked, then it comes after the second level and before the third."
+  - "Given a level with `unbanded: \"include\"` that matches, when the gig is placed, then it takes that level and not the new position."
+  - "Given `unleveled: \"hold\"`, when a green gig with no posted pay is queued, then it is claimable; a yellow gig with no level is still held."
+  - "Given a leveled gig with a red title word and a matching keyword, when the queue is cleaned, then it stays with a note; with no matching core title or keyword it is evicted."
+  - "Given a row evicted for low fit whose gig now has a level, when the queue is cleaned, then the row is `queued` again; a row the owner skipped stays skipped."
+  - "Given no levels in the config, when the queue is ranked and cleaned, then the result is the same as before this change."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: on the live install, `list_apply_batch` or `get_level_readiness` shows how many open gigs sit in the \"pay not posted\" position, and the number of revived rows is recorded."
+
+metric:
+  applies: true
+  name: apply_queue.good_gigs_without_position
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: story integrate step
+  source:
+    kind: manual
+    ref: "Count open green gigs with no posted pay that have no position"
+  verify_at: story integrate step
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read tier() and bestGroupTier(), all eviction reasons and who writes last_status skipped."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover the slot place with one, two and three levels, include, hold, red words, revival and no levels."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write levelPosition(), then the hold rule, eviction and revival. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-05-good-gigs-keep-their-place` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/apply/queue-ranking.ts
+      purpose: levelPosition() and the new slot
+    - path: src/lib/store/apply-queue.ts
+      purpose: Hold rule; reviveEvictedApplyItems()
+    - path: src/lib/apply/pacing.ts
+      purpose: Eviction respects levels
+    - path: src/lib/store/matching-rules.ts
+      purpose: Revive after a rules run
+    - path: src/lib/config/schema.ts
+      purpose: apply.payNotPostedBefore
+    - path: src/lib/types.ts
+      purpose: The same key
+    - path: src/lib/apply/__tests__/queue.test.ts
+      purpose: Position cases
+    - path: src/lib/apply/__tests__/pacing.test.ts
+      purpose: Eviction and revival cases
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: A position, not a level.
+    rationale: "The owner did not write this rule, so it must not look like one of theirs or appear in level counts by mistake."
+  - decision: Partial pay goes there too.
+    rationale: "A monthly figure without hours is unknown to every level. Leaving it with no place would punish it."
+  - decision: Keep a red word visible.
+    rationale: The owner can see why the gig stayed and remove it.
+
+risks:
+  - severity: medium
+    description: Weak gigs without pay crowd the queue.
+    mitigation: "Only green gigs qualify, and the place is before the lowest level only."
+  - severity: low
+    description: Revival returns something the owner no longer wants.
+    mitigation: Only rows evicted by core are considered.
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "2.0 Ordering: the 'pay not posted' position and its conditions."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H2 and V2: where does a good gig with unknown pay sit, and should one title word remove a leveled gig?"
+
+code_examples:
+  - path: src/lib/apply/queue-ranking.ts
+    note: Position is an index today.
+    snippet: |
+      export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
+        const levels = config.apply?.priorityLevels ?? [];
+        const nowMs = new Date(opts.now ?? Date.now()).getTime();
+        return (key, needsCheck, meta) => {
+          const gig = getGig(key, opts);
+          const index = levels.findIndex(level => level.id === gig?.priorityLevel);
+          return [
+            needsCheck ? 1 : 0,
+            gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
+            index < 0 ? 0 : levels.length - index,
+            scoreQueueCandidate({ ...meta, needsCheck }, gig, config, nowMs),
+          ];
+        };
+      }
+  - path: src/lib/apply/pacing.ts
+    note: Only the band rule respects a level.
+    snippet: |
+      } else if (!latestDraft) {
+        const tier = bestGroupTier(refreshedGig);
+        const band = bestGroupBand(refreshedGig);
+        const fit = bestGroupFit(refreshedGig);
+        const queueAgeDays = Math.max(0, (nowMs - Date.parse(item.createdAt)) / DAY_MS);
+
+        if (ranking.evictRedAndOutOfBand && tier === "red") {
+          evictReason = "evicted before apply: gig re-tiered red against current criteria";
+        } else if (ranking.evictRedAndOutOfBand && band === "out-of-band" && refreshedGig.priorityLevel == null) {
+          evictReason = "evicted before apply: gig rate is out-of-band";
+        } else if (fit !== null && fit < ranking.minFitScore) {
+          evictReason = `evicted before apply: fit score ${fit.toFixed(2)} is below minFitScore ${ranking.minFitScore.toFixed(2)}`;
+        } else if (queueAgeDays >= ranking.evictAfterDays && (fit === null || fit < 0.75)) {
+          evictReason = `evicted before apply: stale in queue for ${Math.floor(queueAgeDays)}d (limit ${ranking.evictAfterDays}d)`;
+        }
+      }
+  - path: src/lib/matching/tiering.ts
+    note: "A core title already wins over a red word; a keyword does not."
+    snippet: |
+      // ---- 1. coreTitles in TITLE -> GREEN, wins over everything ----
+      const coreHit = firstWholeWordMatch(title, config.coreTitles);
+      if (coreHit) {
+        reasons.push(`✓ GREEN — title matches core title "${coreHit}"`);
+        const redAlsoPresent = firstWholeWordMatch(title, config.redKeywords);
+        if (redAlsoPresent) {
+          reasons.push(`(red keyword "${redAlsoPresent}" also present in title — core title wins)`);
+        }
+        return { tier: "green", reasons, match: { kind: "coreTitle", term: coreHit } };
+      }
+
+      // ---- 2. redKeywords in TITLE (no coreTitles hit) -> RED ----
+      const redHit = firstWholeWordMatch(title, config.redKeywords);
+      if (redHit) {
+        reasons.push(`✗ RED — title matches red keyword "${redHit}"`);
+        return { tier: "red", reasons, match: { kind: "redKeyword", term: redHit } };
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md, apply queue: positions, eviction and revival. .pHive/CONTEXT.md: Position and pay not posted."
+  - concern: rollback
+    action: "Remove apply.payNotPostedBefore if set, restart clients, revert."
