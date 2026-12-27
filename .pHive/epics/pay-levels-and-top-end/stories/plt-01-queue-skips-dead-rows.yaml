@@ -44,6 +44,11 @@ description: |
     closed, not as deferred (F6).
   - The row of a gig that reopens is handled in plt-15.
 
+  REWORK 2 (review-r2.yaml R2-1):
+  - A second figure without a dollar sign never takes the `k` of the first. It is dropped
+    when it is lower than the first, or when the first is an hourly rate and it is 10,000
+    or more. A number of people, a postal code or a year is never read as pay.
+
   DO NOT:
   - Do not delete or park rows from the preview. It is read-only.
   - Do not change `scoreQueueCandidate()` (`pacing.ts:385`). Flagged pay still counts
@@ -78,6 +83,7 @@ acceptance_criteria:
   - "Given a row that needs a check and whose gig is archived, when a claim is made, then that row is still handed out."
   - "Given the text `$150,000 - $180,000k/yr`, when it is parsed, then the range is 150,000 to 180,000 a year; and `$150K - $200K` still gives 150,000 to 200,000."
   - "Given the text `$150K - 180,000`, when it is parsed, then the range is 150,000 to 180,000."
+  - "Given `$150K - 1,000 employees`, `$150K - 5,000+ employees` or `$95/hr - 94105`, when it is parsed, then there is no maximum; `$5K - 7,500 per month` never gives more than 7,500 a month."
   - "Given an archived gig, when it is reserved by key, then the call is refused with `gig is archived` and no place is used."
   - "Given a queued gig at 120 an hour, when the queue is rescored, then `pay_top` holds the same yearly figure that `enqueueGigForApply()` would store."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."

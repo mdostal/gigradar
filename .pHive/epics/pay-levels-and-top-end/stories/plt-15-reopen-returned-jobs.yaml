@@ -45,6 +45,8 @@ description: |
     whose note tells neither counts as said closed. (Corrected: an earlier version of this
     spec treated all old rows as said closed. That would have left every stuck live job
     closed, which is the fault this story exists for.)
+  - An old "disappeared" note proves nothing for a source that reads posting pages, because
+    such a source used to drop closed postings from its list. There a page reading decides.
   - Merging two gigs carries the closing kind along with the status and outcome it belongs to.
   - When a person or an agent archives or ignores a gig, also one a scan had closed as
     `withdrawn`, that choice and its note stay after a new sighting (F2).
@@ -53,8 +55,10 @@ description: |
     again, once, with no second row (plt-01 review F1, F4 here).
   - Each of these cases gets a test that runs the real source code on a stored page, not a
     `closed` flag set by hand (F7).
-  - Accepted: a gig that a person archived before outcome sources were stored, with no
-    reason, cannot be told from a scan's closing. It now stays closed. Say so in the docs.
+  - Accepted limits, to be named in the docs. A row with no outcome source stays closed,
+    whatever its note says. A gig that a scan closed and a person archived again before
+    this change, without a reason, looks like the scan's own closing and may reopen once;
+    archived again after this change, it stays closed.
 
   DO NOT:
   - Do not reopen what a person or an agent archived or ignored.
@@ -86,6 +90,7 @@ acceptance_criteria:
   - "Given a gig with an application on record, when it is seen again, then it never becomes `new`."
   - "Given a gig whose source page said closed, when six more scans see it in the list without reading its page, then it stays archived in all six."
   - "Given a gig closed before this change whose note says it disappeared, when a scan of any source sees it again, then it is reopened; with a note that says it was marked closed, it is not."
+  - "Given an old closing with a disappeared note on a source that reads pages, when the gig is only seen in a list, then it stays closed until its page shows it open."
   - "Given a merge that copies a scan's closing from one gig to the other, when it is done, then the closing kind is copied too."
   - "Given such a gig, when a later reading of its page shows it open, then it is reopened."
   - "Given an applied gig that a scan closed and a person then archived with a note, when it is seen again, then status and note do not change."

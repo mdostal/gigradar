@@ -68,6 +68,16 @@ description: |
   - Recording again with another resume and without `correct` changes neither
     `resume_used` nor the snapshot, and says so (F6).
 
+  REWORK 2 (review-r2.yaml):
+  - The readable copy of a resume is deleted as soon as the page is closed, whatever the
+    outcome of the run. Only a page that is really left open for a person keeps its copy.
+    All copies are in one private folder (folder 700, files 600), and a run first deletes
+    copies there that no open page needs (R2-1).
+  - When the readable copy cannot be made, nothing is uploaded and nothing is sent. The run
+    ends as `needs-human` with the reason. The stored, encrypted file is never uploaded (R2-2).
+  - When a merge keeps one application's resume and the other's snapshot, both name the
+    same resume afterwards (R2-3).
+
   DO NOT:
   - Do not capture for imports, tracker sync, inbox follow-ups, drafts marked as sent,
     `markApplicationSent()` or `recordUndatedApplication()`.
@@ -111,6 +121,9 @@ acceptance_criteria:
   - "Given two applied gigs of which only the duplicate has a snapshot, when they are merged, then the active application has it."
   - "Given a posting of 150,000 characters or an ask of 0, when a live send is recorded, then the application is stored, and the answer names what was cut or left out."
   - "Given a resume file that is replaced while the form is filled, when the send is recorded, then the hash is that of the uploaded bytes."
+  - "Given a run that closes its page as `filled` or `needs-human`, when it ends, then no readable copy is left; also through the scheduled run."
+  - "Given a copy left by a run that crashed, when the next run starts, then it is deleted."
+  - "Given a temp folder that cannot be written, when a stored resume is needed, then no file is uploaded, nothing is submitted, and the run is `needs-human`."
   - "Given a resume file that cannot be read, when a send is recorded, then it succeeds with a null hash and a warning."
   - "Given an existing database without the column, when it is opened, then the column is added and old rows stay null."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
