@@ -2,6 +2,7 @@ id: plt-12-high-pay-searches-in-runs
 epic: pay-levels-and-top-end
 title: "High-pay searches on signed-in boards are work items in every run"
 status: pending
+tracker_id: mdostal/gigradar#693
 complexity: medium
 methodology: tdd
 depends_on: [plt-07-first-run-from-core, plt-11-sources-keep-pay]

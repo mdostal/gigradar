@@ -2,6 +2,7 @@ id: plt-11-sources-keep-pay
 epic: pay-levels-and-top-end
 title: "Sources keep the pay they see, and a report shows which ones bring top gigs"
 status: pending
+tracker_id: mdostal/gigradar#692
 complexity: medium
 methodology: tdd
 depends_on: [plt-06-queue-fills-by-level]

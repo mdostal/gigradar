@@ -2,6 +2,7 @@ id: plt-07-first-run-from-core
 epic: pay-levels-and-top-end
 title: The first scheduled run takes its work from core
 status: pending
+tracker_id: mdostal/gigradar#688
 complexity: medium
 methodology: tdd
 depends_on: [plt-06-queue-fills-by-level]

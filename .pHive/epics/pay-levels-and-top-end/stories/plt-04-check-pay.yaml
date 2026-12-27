@@ -2,6 +2,7 @@ id: plt-04-check-pay
 epic: pay-levels-and-top-end
 title: Doubtful pay is marked "check pay" and never holds a job
 status: pending
+tracker_id: mdostal/gigradar#685
 complexity: medium
 methodology: tdd
 depends_on: [plt-03-infer-work-type]

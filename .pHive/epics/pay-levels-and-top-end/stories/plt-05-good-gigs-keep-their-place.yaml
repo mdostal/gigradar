@@ -2,6 +2,7 @@ id: plt-05-good-gigs-keep-their-place
 epic: pay-levels-and-top-end
 title: "Good gigs keep their place: unposted pay has a position, and one red word does not evict"
 status: pending
+tracker_id: mdostal/gigradar#686
 complexity: medium
 methodology: tdd
 depends_on: [plt-04-check-pay]

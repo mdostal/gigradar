@@ -2,6 +2,7 @@ id: plt-09-levels-take-turns
 epic: pay-levels-and-top-end
 title: "Two levels side by side take turns, the same way in the preview and in every claim"
 status: pending
+tracker_id: mdostal/gigradar#690
 complexity: large
 methodology: tdd
 depends_on: [plt-07-first-run-from-core]

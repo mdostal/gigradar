@@ -2,6 +2,7 @@ id: plt-08-application-snapshot
 epic: pay-levels-and-top-end
 title: Every live application keeps what was true when it was sent
 status: pending
+tracker_id: mdostal/gigradar#689
 complexity: medium
 methodology: tdd
 depends_on: []

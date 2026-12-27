@@ -2,6 +2,7 @@ id: plt-13-market-check
 epic: pay-levels-and-top-end
 title: "Market check, first version: what we know about pay, and what we do not"
 status: pending
+tracker_id: mdostal/gigradar#694
 complexity: medium
 methodology: tdd
 depends_on: [plt-08-application-snapshot, plt-11-sources-keep-pay]

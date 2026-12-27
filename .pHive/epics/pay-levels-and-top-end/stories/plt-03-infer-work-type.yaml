@@ -2,6 +2,7 @@ id: plt-03-infer-work-type
 epic: pay-levels-and-top-end
 title: "Work out the kind of job from title, source or pay unit, and re-place stored gigs"
 status: pending
+tracker_id: mdostal/gigradar#684
 complexity: medium
 methodology: tdd
 depends_on: [plt-02-level-readiness]

@@ -2,6 +2,7 @@ id: plt-14-all-slots-on-core
 epic: pay-levels-and-top-end
 title: "Every scheduled run works from core, and a standing measure keeps proving it"
 status: pending
+tracker_id: mdostal/gigradar#695
 complexity: medium
 methodology: tdd
 depends_on: [plt-07-first-run-from-core, plt-09-levels-take-turns, plt-10-pay-score-keeps-rising, plt-12-high-pay-searches-in-runs, plt-13-market-check]

@@ -2,6 +2,7 @@ id: plt-10-pay-score-keeps-rising
 epic: pay-levels-and-top-end
 title: "More pay always ranks higher inside a level, and unknown pay is neutral"
 status: pending
+tracker_id: mdostal/gigradar#691
 complexity: medium
 methodology: tdd
 depends_on: [plt-09-levels-take-turns]
