@@ -9,8 +9,20 @@ import { getDb, withTransaction } from "./db.js";
 export const DEFAULT_RESERVATION_MS = 30 * 60_000;
 type Settings = Pick<Config, "apply"> & Partial<Pick<Config, "profile">>;
 type Options = { db?: DatabaseSync; now?: string; config: Settings };
-type Refusal = { gigKey: string; limitType: "daily-target" | "platform-day" | "level-ceiling"; reason: string };
+type Refusal = { gigKey: string; limitType: "daily-target" | "platform-day" | "level-ceiling" | "gig-closed"; reason: string };
 type Slot = { gigKey: string; reservationId: number; expiresAt: string };
+
+/**
+ * Why a stored gig is no longer work, in the words orderedCandidates() uses
+ * in apply-queue.ts, or undefined when it is open or not in the store.
+ * A queue row that needs a check is exempt; callers test that first.
+ */
+export function closedGigReason(db: DatabaseSync, gigKey: string): string | undefined {
+  const gig = db.prepare("SELECT status, unavailable_since FROM gigs WHERE key=?").get(gigKey);
+  if (!gig) return undefined;
+  if (gig.status !== "new") return `gig is ${gig.status}`;
+  return gig.unavailable_since === null ? undefined : "listing unavailable";
+}
 
 export function finishReservation(db: DatabaseSync, key: string, state: "consumed" | "released") {
   db.prepare("UPDATE apply_reservations SET state=? WHERE gig_key=? AND state='live'").run(state, key);
@@ -120,9 +132,15 @@ export function reserveApplySlots(input: { platform: string; gigKeys: string[]; 
     sweepReservations(db, now);
     const plan = reservationPlan(opts.config, db, now);
     const left = plan.budget(platform);
+    const needsCheck = db.prepare("SELECT 1 FROM apply_queue WHERE gig_key=? AND platform=? AND needs_check=1");
     for (const gigKey of input.gigKeys) {
       if (plan.levelOf(gigKey) === undefined) {
         refused.push({ gigKey, limitType: "daily-target", reason: "unknown gig" });
+        continue;
+      }
+      const closed = needsCheck.get(gigKey, platform) ? undefined : closedGigReason(db, gigKey);
+      if (closed) {
+        refused.push({ gigKey, limitType: "gig-closed", reason: closed });
         continue;
       }
       const r = plan.refusal(gigKey, left === null ? null : left - reserved.length);

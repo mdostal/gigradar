@@ -75,11 +75,19 @@ describe("Ladders job ids and URLs", () => {
     ["$150,000k - $180,000k", 150_000, 180_000],
     ["$150K - $180,000", 150_000, 180_000],
     ["$150K - $200K", 150_000, 200_000],
+    ["$150K - 180,000", 150_000, 180_000],
+    ["$150,000 - 180,000k/yr", 150_000, 180_000],
+    ["$150K to 180000 per year", 150_000, 180_000],
     ["$150K - $200", 150_000, 200_000],
     ["$1.2M - $1,500,000", 1_200_000, 1_500_000],
   ])("applies a suffix only to a figure that is not already in full: %s", (text, min, max) => {
     expect(parseLaddersPay(text)).toEqual({ unit: "year", min, max });
   });
+
+  it.each(["$150K - 401k match", "$150K - 40 hours a week", "$150K - 2026 start"])(
+    "does not read a number without a dollar sign as pay unless it is written in full: %s", (text) => {
+      expect(parseLaddersPay(text)).toEqual({ unit: "year", min: 150_000 });
+    });
 });
 
 describe("Ladders matches page", () => {

@@ -110,7 +110,7 @@ export interface EnqueueApplicationInput {
   url: string;
   company?: string | null;
   role: string;
-  /** Top of the pay range, in whatever one unit the caller ranks by. */
+  /** Top of the posted pay as a yearly figure, from effectiveAnnualPostedPay(). */
   payTop?: number | null;
   hasDraft?: boolean;
   /** Hold the item back until this ISO datetime. */

@@ -56,10 +56,14 @@ export function canonicalLaddersUrl(value: string): string | undefined {
   return path ? `${LADDERS_ORIGIN}${path}` : `${LADDERS_ORIGIN}/job/${laddersJobId(url.href)}`;
 }
 
-const MONEY = String.raw`\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
+const FIGURE = String.raw`(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
+const MONEY = String.raw`\$\s?${FIGURE}`;
+// The second figure may drop its dollar sign when it is written in full
+// ("$150K - 180,000"), so "401k" or "40 hours" after a dash is not read as pay.
+const SECOND = String.raw`(?:\$\s?|(?=\d{1,3}(?:,\d{3})+(?!\d)|\d{5,}))${FIGURE}`;
 const UNIT = String.raw`(?:\s*(?:/|per|an?)\s*(hr|hour|yr|year|annum|month|mo)\b)?`;
 // Each figure may carry its own unit ("$220,000.00/yr - $260,000.00/yr").
-const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${MONEY}${UNIT})?`, "i");
+const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${SECOND}${UNIT})?`, "i");
 
 /**
  * A pay range as Ladders prints it: "$150K - $200K", "$180K+", "$95/hr",
