@@ -217,6 +217,17 @@ describe("a repeated live call", () => {
     });
   });
 
+  it("keeps the hash of the file that was sent when that resume is replaced later", () => {
+    const profile = profileWith("sent");
+    const key = scan("c2");
+    send(key, { resumeUsed: "resume-a", profile });
+    profileWith("replaced since");
+    send(key, { resumeUsed: "resume-a", profile, correct: true, ask: { state: "not-asked" } });
+    expect(getApplicationSnapshot(key, { db: temp.db() })).toMatchObject({
+      resume: { id: "resume-a", sha256: sha("sent") }, ask: { state: "not-asked" }, corrections: [],
+    });
+  });
+
   it("keeps a snapshot recorded under an unknown channel when the channel is learned", () => {
     const key = scan("u1");
     send(key, { channel: "unknown" });

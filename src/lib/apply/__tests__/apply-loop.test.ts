@@ -2,6 +2,7 @@
 // queue -> Greenhouse driver over saved fixtures -> answer memory ->
 // needs-answer inbox -> result log -> applications. Real temp SQLite db, a
 // fixture actuator instead of a browser, invented data throughout.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -204,6 +205,25 @@ describe("runNextApplication", () => {
 
       expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: "resume-platform" } });
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
+    });
+
+    it("keeps the hash of the file it sent when that resume is replaced during the run (#689)", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      const file = saveResume(Buffer.from("%PDF invented, sent"), "application/pdf", "resume-platform");
+      const cfg = config({ default: "auto" });
+      cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-platform", label: "Platform", path: file.path, uploadedAt: NOW }] };
+      const { opts, actuator } = loop(cfg);
+      const openActuator = () => {
+        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
+        return actuator;
+      };
+
+      expect(await runNextApplication({ ...opts, openActuator })).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(getApplicationSnapshot(key, { db })?.resume).toEqual({
+        id: "resume-platform", sha256: createHash("sha256").update("%PDF invented, sent").digest("hex"),
+      });
     });
 
     it("uses the owner's pick for this gig over the rules", async () => {

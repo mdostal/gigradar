@@ -59,7 +59,8 @@ is today. A value already stored is kept.
 
 With `correct: true` the call replaces a wrong resume or ask and adds an entry
 to `corrections`. The application's own `resume_used` follows a corrected
-resume. A stored posting, the posted range and the level never change.
+resume. The same resume id keeps its stored hash, because its file may have been
+replaced since. A stored posting, the posted range and the level never change.
 
 ## Privacy
 

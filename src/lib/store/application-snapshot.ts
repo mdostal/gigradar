@@ -148,7 +148,8 @@ export function mergeApplicationSnapshot(stored: ApplicationSnapshot, later: App
   if (resume) {
     if (!stored.resume) {
       merged.resume = resume;
-    } else if (retry.correct && (resume.id !== stored.resume.id || (resume.sha256 !== null && resume.sha256 !== stored.resume.sha256))) {
+    } else if (retry.correct && resume.id !== stored.resume.id) {
+      // The same id is the same resume: its file may have been replaced since, so today's hash proves nothing.
       merged.resume = resume;
       merged.corrections.push({ field: "resume", at: later.capturedAt });
     }

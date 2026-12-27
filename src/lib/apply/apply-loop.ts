@@ -424,6 +424,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
     return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
   }
+  // Hashed before the run (#689): a stored file replaced while the form is open is not the one sent. Never throws.
+  const chosenEvidence = resolveResumeEvidence(resume?.id, config.applyProfile, { db });
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
@@ -495,7 +497,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     try {
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
       const resumeUsed = result.resumeUsed ?? resume?.id ?? null;
-      const evidence = resolveResumeEvidence(resumeUsed, config.applyProfile, { db });
+      const evidence = resumeUsed === (resume?.id ?? null) ? chosenEvidence : resolveResumeEvidence(resumeUsed, config.applyProfile, { db });
       if (evidence.warning) result.reasons.push(evidence.warning);
       recordApplication(
         { gigKey: item.gigKey, channel: platform, resumeUsed,
