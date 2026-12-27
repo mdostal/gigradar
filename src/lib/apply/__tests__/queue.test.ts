@@ -68,7 +68,7 @@ function cfg(apply?: Config["apply"]): Pick<Config, "apply"> {
   return { apply };
 }
 
-function enqueue(id: string, platform = "greenhouse", extra: { payTop?: number; hasDraft?: boolean } = {}) {
+function enqueue(id: string, platform = "greenhouse", extra: { payTop?: number; hasDraft?: boolean; notBefore?: string } = {}) {
   return enqueueApplication(
     { gigKey: `src:${id}`, platform, url: `https://example.test/jobs/${id}`, company: `Example Co ${id}`, role: "Staff Engineer", ...extra },
     { db, now: at(-60) },
@@ -352,6 +352,21 @@ describe("nextApplyItem", () => {
     enqueue("1", "lever");
     expect(nextApplyItem({ platform: "greenhouse", lane: "lane-1", config: cfg(), now: at(0) }, { db }).item?.platform).toBe("greenhouse");
     expect(nextApplyItem({ platform: "lever", lane: "lane-2", config: cfg(), now: at(1) }, { db })).toMatchObject({ item: null, reason: "in-flight" });
+  });
+
+  it("calls a platform with only closed gigs empty, not in flight or held back", () => {
+    const gigs = ["1", "2"].map((id) => ({ sourceId: "src", externalId: id, title: `Role ${id}`, url: `https://example.test/${id}` }));
+    recordScan([{ sourceId: "src", gigs }], { db, now: at(0) });
+    enqueue("1", "greenhouse");
+    enqueue("2", "greenhouse", { notBefore: at(60) });
+    db.prepare("UPDATE gigs SET status = 'archived' WHERE key = 'src:1'").run();
+    db.prepare("UPDATE gigs SET unavailable_since = ? WHERE key = 'src:2'").run(at(0));
+    expect(nextApplyItem({ platform: "greenhouse", config: cfg(), now: at(1) }, { db })).toMatchObject({
+      item: null, reason: "empty", detail: expect.stringContaining("2 passed over"), availableAt: null,
+    });
+    expect(listApplyBatch(cfg(), {}, { db, now: at(1) })).toMatchObject({
+      items: [], skipped: [{ gigKey: "src:1", reason: "gig is archived" }, { gigKey: "src:2", reason: "listing unavailable" }],
+    });
   });
 });
 
@@ -674,7 +689,8 @@ describe("priority claim and batch", () => {
   function add(id: string, levelId: string | null, draft = false, pay = 100000) {
     const gig = { employmentType: "full-time" as const, sourceId: "src", externalId: id, company: "Firm " + id, title: id,
       url: "https://example.test/jobs/" + id, rate: { unit: "year" as const, max: pay } };
-    recordScan([{ sourceId: "src", gigs: [gig] }], { db, now });
+    // One gig at a time, so not a full scan: that would archive the gigs added before it.
+    recordScan([{ sourceId: "src", gigs: [gig], isFullScan: false }], { db, now });
     const item = enqueue(id, platform, { hasDraft: draft, payTop: pay });
     setPriorityLevel(item.gigKey, { source: "manual", levelId, reasons: [] }, { db });
     return item;

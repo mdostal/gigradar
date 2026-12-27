@@ -2673,7 +2673,11 @@ drain order. Without levels the existing optional numeric priority still applies
 Claims skip active holds, future retries, leased stuck work, employer caps and
 slot holds before ranking. Exhausted platforms allow only eligible verification
 checks. Unleveled roles drain last within their floor band or wait under
-`apply.unleveled = "hold"`. `list_apply_batch` previews the same selection without
+`apply.unleveled = "hold"`. Claims also skip a row whose stored gig is no longer
+`new` (reason `gig is <status>`) or whose listing is gone (`listing unavailable`).
+The row itself is untouched, so setting the gig back to `new` makes it claimable
+again. A row that needs a check on an earlier attempt is still handed out, and so
+is one whose gig is not in the store. `list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
 
 Browser lanes reserve in that order before opening forms. The advisory
@@ -2716,7 +2720,8 @@ that was never applied to.
 `apply_queue` copies `url`, `company`, `role`, `pay_top` and `has_draft` in
 at enqueue, so a drain orders and dedupes without joining `gigs`, and a
 posting can be queued whether or not a scan stored it. `gig_key` is
-therefore not a foreign key on these tables.
+therefore not a foreign key on these tables. `pay_top` is always the posted
+pay as a yearly figure (`effectiveAnnualPostedPay()`), whichever unit was posted.
 
 `apply_attempts.answers_used` holds `{label, source}` pairs: which question
 was answered and where the answer came from. `finishApplyAttempt()` rebuilds

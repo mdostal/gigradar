@@ -247,7 +247,9 @@ export interface ClaimApplyItemInput {
  * nothing is claimable. Candidates are `queued` items, and `deferred`
  * items whose hold has passed, with `not_before` null or not in the
  * future, on a platform with no active hold (deferPlatform()), whose gig
- * is not already running on another platform. Rank ties prefer a draft first,
+ * is not already running on another platform. A row whose gig is no longer
+ * `new`, or whose listing is unavailable, is passed over unless it needs a
+ * check; a gig that is not in the store does not hold its row back. Rank ties prefer a draft first,
  * then highest pay, then oldest. The item becomes `running`, its attempt
  * is counted and it carries a lease: keep it alive with extendApplyLease()
  * for work that may outlast `leaseMs`.
@@ -301,6 +303,9 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
   const rows = db.prepare(`
     SELECT q.*, g.company AS employer, g.priority_level,
       CASE
+        -- A closed gig is no longer work, unless an earlier attempt still needs checking.
+        WHEN q.needs_check = 0 AND g.status <> 'new' THEN 'gig is ' || g.status
+        WHEN q.needs_check = 0 AND g.unavailable_since IS NOT NULL THEN 'listing unavailable'
         WHEN EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform=q.platform AND h.until > :now) THEN 'platform hold'
         WHEN q.not_before > :now THEN 'not before ' || q.not_before
         WHEN EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key=q.gig_key AND r.state='running') THEN 'already running'
@@ -308,7 +313,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       END AS reason,
       q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id=q.id
         AND (a.status='interrupted' OR a.outcome_unknown=1) AND a.finished_at > :since) AS counted
-    FROM apply_queue q LEFT JOIN (SELECT key,company,priority_level FROM gigs) g ON g.key=q.gig_key
+    FROM apply_queue q LEFT JOIN (SELECT key,company,priority_level,status,unavailable_since FROM gigs) g ON g.key=q.gig_key
     WHERE q.state IN ('queued','deferred') AND (:platform IS NULL OR q.platform=:platform)
     ORDER BY ${DRAIN_ORDER}`).all({
       now, platform: input.platform ?? null, since: new Date(Date.parse(now) - DAY_MS).toISOString(),

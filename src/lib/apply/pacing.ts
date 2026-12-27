@@ -14,6 +14,7 @@
 // Every knob lives under `Config.apply` (`rateLimits`, `pacing`, `ranking`);
 // the constants exported here are the defaults when fields are omitted.
 import { annualPostedPay } from "../daily/brief.js";
+import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
 import { tier as classifyTier } from "../matching/tiering.js";
 import { setMatchBand } from "../store/gigs.js";
@@ -495,9 +496,11 @@ export function rescoreAndPruneApplyQueue(
 
       // Sync queue row's pay_top and has_draft from the latest gig/draft records.
       const latestDraft = getDraft(item.gigKey, { db }) !== undefined;
-      const latestPayTop = refreshedGig.rate?.max ?? refreshedGig.rate?.min ?? item.payTop;
+      // pay_top is yearly, as at enqueue. A gig with no posted rate keeps the stored figure.
+      const hasRate = (refreshedGig.rate?.max ?? refreshedGig.rate?.min) !== undefined;
+      const latestPayTop = hasRate ? effectiveAnnualPostedPay(refreshedGig) : item.payTop;
       if (latestDraft !== item.hasDraft || latestPayTop !== item.payTop) {
-        updateQueueMeta.run(latestPayTop ?? null, latestDraft ? 1 : 0, nowIso, item.id);
+        updateQueueMeta.run(latestPayTop, latestDraft ? 1 : 0, nowIso, item.id);
         updated += 1;
       }
 
