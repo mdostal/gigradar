@@ -24,6 +24,7 @@ import { nextApplyItem } from "../queue.js";
 import { createFixtureActuator } from "../engine/testing/fixture-actuator.js";
 import { applyKnowledgeFromConfig } from "../apply-loop.js";
 import { addCareerEvidence, linkCareerNodes, listAllCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import { getApplicationSnapshot } from "../../store/application-snapshot.js";
 import { listTailoredResumes } from "../../store/tailored-resumes.js";
 import { saveResume } from "../../documents/resume-store.js";
 import type { FillAction, FormQuestion } from "../engine/types.js";
@@ -268,6 +269,10 @@ describe("runNextApplication", () => {
       expect(tailored).toMatchObject({ status: "ready" });
       expect(step).toMatchObject({ ran: true, result: { status: "submitted", resumeUsed: `tailored:${tailored!.id}` } });
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, channel: "greenhouse", resumeUsed: `tailored:${tailored!.id}`, tailoredResumeId: tailored!.id }]);
+      // What was true at the send is kept with it (#689).
+      expect(getApplicationSnapshot(key, { db })).toMatchObject({
+        capturedAt: NOW, resume: { id: `tailored:${tailored!.id}`, sha256: tailored!.pdfSha256 }, posting: { text: LISTING }, ask: { state: "unknown" },
+      });
     });
 
     it("follows apply.tailorResumePerApplication over applyProfile.tailoring, and a run's own choice over both (#463)", async () => {

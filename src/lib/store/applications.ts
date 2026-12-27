@@ -12,6 +12,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
+import { mergeApplicationSnapshot, readSnapshotJson, type ApplicationSnapshot, type SnapshotRetry } from "./application-snapshot.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
@@ -153,7 +154,13 @@ interface ConfirmationEmailRow {
   received_at: string;
 }
 
-const APPLICATION_QUERY = `SELECT applications.*, gigs.title, gigs.company, gigs.url
+/** Every column of ApplicationRow. `snapshot_json` is left out: it holds the whole posting, and lists never need it. */
+const APPLICATION_COLUMNS = [
+  "gig_key", "channel", "resume_used", "cover_letter_used", "answer_set_used", "answers_used", "confirmation", "submitted_at",
+  "stage", "stage_updated_at", "date_known", "submitted_precision", "sent_from", "ats_url", "board_url", "tailored_resume_id",
+  "discovery_board", "apply_platforms", "tags_provenance",
+].map((column) => `applications.${column}`).join(", ");
+const APPLICATION_QUERY = `SELECT ${APPLICATION_COLUMNS}, gigs.title, gigs.company, gigs.url
   FROM applications JOIN gigs ON gigs.key = applications.gig_key`;
 
 function readCoverLetter(value: string | null): string | false | null {
@@ -300,6 +307,14 @@ export function recordApplication(
      * only when this is given.
      */
     timeZone?: string;
+    /**
+     * What was true at the send (#689). Only a caller that just sent the
+     * application passes it. Stored with a new row; on a row that has one it
+     * fills what is missing, and a row without one stays without.
+     */
+    snapshot?: ApplicationSnapshot;
+    /** What a repeated call may do to a stored snapshot. */
+    snapshotRetry?: SnapshotRetry;
   } = {},
 ) {
   const db = opts.db ?? getDb();
@@ -342,19 +357,21 @@ export function recordApplication(
     const urls = applicationUrls(details.atsUrl, details.boardUrl);
     const tailoredResumeId = sentTailoredResume(db, details);
     const resumeUsed = details.resumeUsed;
+    const snapshot = nextSnapshot(existing !== undefined);
     const answersUsed = details.answersUsed === null ? null : JSON.stringify(details.answersUsed);
     const coverLetterUsed = details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null;
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
       // A retry never rewrites the evidence, but it may supply any of it nobody knew.
+      // The one exception is a resume the caller says it is correcting.
       const evidence = {
         confirmation: existing.confirmation ?? details.confirmation,
-        resume_used: existing.resume_used ?? resumeUsed,
+        resume_used: snapshot.resumeCorrected ? resumeUsed : existing.resume_used ?? resumeUsed,
         answers_used: existing.answers_used ?? answersUsed,
         cover_letter_used: existing.cover_letter_used ?? coverLetterUsed,
         sent_from: existing.sent_from ?? sentFrom,
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
-        tailored_resume_id: existing.tailored_resume_id ?? tailoredResumeId,
+        tailored_resume_id: snapshot.resumeCorrected ? tailoredResumeId : existing.tailored_resume_id ?? tailoredResumeId,
       };
       const tags = existing.tags_provenance === null
         ? recordedTags({ ...details, channel: existing.channel }, gig, { atsUrl: evidence.ats_url, boardUrl: evidence.board_url }, opts.platformAliases)
@@ -365,6 +382,7 @@ export function recordApplication(
         apply_platforms: tags?.apply_platforms ?? existing.apply_platforms,
         tags_provenance: tags?.tags_provenance ?? existing.tags_provenance,
       };
+      if (snapshot.changed) db.prepare("UPDATE applications SET snapshot_json = ? WHERE gig_key = ?").run(snapshot.json, details.gigKey);
       const columns = Object.keys(fill) as (keyof typeof fill)[];
       if (columns.every((column) => fill[column] === existing![column])) return toApplication(existing);
       db.prepare(`UPDATE applications SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE gig_key = ?`)
@@ -389,8 +407,8 @@ export function recordApplication(
     }, opts.platformAliases);
     const precision = !existing && !draft?.submitted_at && details.dateKnown !== false ? submitted.precision : "instant";
     // Over a row of unknown channel the sender's evidence is taken, and what it does not say is kept.
-    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision, discovery_board, apply_platforms, tags_provenance)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision, discovery_board, apply_platforms, tags_provenance, snapshot_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel,
         resume_used = coalesce(excluded.resume_used, applications.resume_used),
         answers_used = coalesce(excluded.answers_used, applications.answers_used),
@@ -402,7 +420,7 @@ export function recordApplication(
         board_url = coalesce(excluded.board_url, applications.board_url),
         tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id),
         discovery_board = excluded.discovery_board, apply_platforms = excluded.apply_platforms,
-        tags_provenance = excluded.tags_provenance`).run(
+        tags_provenance = excluded.tags_provenance, snapshot_json = excluded.snapshot_json`).run(
         details.gigKey,
         details.channel,
         resumeUsed,
@@ -420,6 +438,7 @@ export function recordApplication(
         tags.discovery_board,
         tags.apply_platforms,
         tags.tags_provenance,
+        snapshot.json,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -434,6 +453,21 @@ export function recordApplication(
       setStatus(details.gigKey, "applied", { db });
     }
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
+  }
+
+  /** The `snapshot_json` this call leaves (#689). Read inside the transaction, so two calls cannot lose each other's fill. */
+  function nextSnapshot(exists: boolean): { json: string | null; changed: boolean; resumeCorrected: boolean } {
+    if (!exists) return { json: opts.snapshot ? JSON.stringify(opts.snapshot) : null, changed: true, resumeCorrected: false };
+    const { json } = db.prepare("SELECT snapshot_json AS json FROM applications WHERE gig_key = ?").get(details.gigKey) as { json: string | null };
+    const stored = opts.snapshot && readSnapshotJson(json);
+    if (!opts.snapshot || !stored) return { json, changed: false, resumeCorrected: false };
+    const merged = mergeApplicationSnapshot(stored, opts.snapshot, opts.snapshotRetry);
+    const next = JSON.stringify(merged);
+    return {
+      json: next,
+      changed: next !== json,
+      resumeCorrected: merged.corrections.slice(stored.corrections.length).some((entry) => entry.field === "resume"),
+    };
   }
 }
 

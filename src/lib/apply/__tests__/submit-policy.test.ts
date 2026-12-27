@@ -1,6 +1,7 @@
 // The owner's submit policy (Config.submitPolicy): every mode from "manual"
 // to "auto" is a setting, resolved per gig, and evaluateAutoFire() is the
 // one place that decides. Real temp SQLite db, same setup as autofire.test.ts.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { closeDb, getDb } from "../../store/db.js";
 import { getDraft, listAutoFireDecisions, saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { getGig, recordScan } from "../../store/gigs.js";
 import { recordApplication } from "../../store/applications.js";
+import { getApplicationSnapshot } from "../../store/application-snapshot.js";
+import { saveResume } from "../../documents/resume-store.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
@@ -249,6 +252,24 @@ describe("attemptSubmit", () => {
     expect(submit).toHaveBeenCalledTimes(1);
     expect(getDraft(key)?.status).toBe("submitted");
     expect(getGig(key)?.status).toBe("applied");
+  });
+
+  it("keeps a snapshot of the posting and the exact resume it sent (#689)", async () => {
+    const file = saveResume(Buffer.from("%PDF invented"), "application/pdf", "resume-a");
+    const resumes = [{ id: "resume-a", label: "A", path: file.path, uploadedAt: NOW }];
+    let shown: string | null = null;
+    registerSubmitAdapter({ id: "policy-test-snapshot", prepare: async (_gig, _draft, _profile, attachment) => {
+      shown = attachment?.fileName ?? null;
+      return { readResumeFileName: async () => shown, submit };
+    } });
+    const own = seed("snap", { description: "Invented posting.", rate: { max: 5, unit: "hour" } }, "policy-test-snapshot");
+    saveDraft(own, { ...GOOD, resumeId: "resume-a" }, { db, now: NOW });
+
+    expect((await attemptSubmit(own, cfg({ default: "auto" }), { ...APPLY_PROFILE, resumes })).status).toBe("submitted");
+    expect(getApplicationSnapshot(own, { db })).toMatchObject({
+      resume: { id: "resume-a", sha256: createHash("sha256").update("%PDF invented").digest("hex") },
+      posting: { text: "Invented posting." }, postedRange: { max: 5, unit: "hour", state: "posted" }, ask: { state: "unknown" },
+    });
   });
 
   it("manual: sends nothing and reports the reasons", async () => {
