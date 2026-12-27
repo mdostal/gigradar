@@ -1,9 +1,10 @@
 import { expect, it } from "vitest";
 import { mergeGigs, undoGigMerge } from "../gig-merges.js";
 import {
-  ensureGig, getDraft, getPerson, listApplicationLedger, listGigs, listStageHistory,
+  ensureGig, getDraft, getGig, getPerson, listApplicationLedger, listGigs, listStageHistory,
   recordApplication, recordScan, saveDraft, setApplicationStage, upsertPerson,
 } from "../index.js";
+import { buildApplicationSnapshot, getApplicationSnapshot } from "../application-snapshot.js";
 import { getResumeOverride, setResumeOverride } from "../resume-overrides.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
@@ -77,6 +78,28 @@ it("keeps both applications' history and restores an overlapping draft from the 
   undoGigMerge(id, { db });
   expect(getDraft(duplicate, { db })?.content.coverText).toBe("Second draft");
   expect(listApplicationLedger({ db })).toHaveLength(2);
+});
+
+it.each([
+  ["only the duplicate's", false, "duplicate"],
+  ["its own when both have one", true, "keep"],
+])("keeps a send's snapshot on the active application (#689): %s", (_, keepHasOne, expected) => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  const send = (gigKey: string, postingText: string) => recordApplication(
+    { gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(5) },
+    { db, snapshot: buildApplicationSnapshot(getGig(gigKey, { db })!, { resume: null, postingText, now: at(5) }) },
+  );
+  if (keepHasOne) send(keep, "keep");
+  else apply(keep);
+  send(duplicate, "duplicate");
+  const before = [keep, duplicate].map((key) => getApplicationSnapshot(key, { db }));
+
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(getApplicationSnapshot(keep, { db })?.posting?.text).toBe(expected);
+  undoGigMerge(id, { db });
+  expect([keep, duplicate].map((key) => getApplicationSnapshot(key, { db }))).toEqual(before);
 });
 
 it.each([false, true])("moves and restores a resume override (kept gig has override: %s)", (hasKeptOverride) => {

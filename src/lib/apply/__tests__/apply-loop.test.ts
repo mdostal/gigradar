@@ -207,7 +207,7 @@ describe("runNextApplication", () => {
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
     });
 
-    it("keeps the hash of the file it sent when that resume is replaced during the run (#689)", async () => {
+    it("records the hash of the bytes the page uploads when that resume is replaced during the run (#689)", async () => {
       const key = seedGig("4000001");
       remember();
       enqueueGigForApply(key, { db, now: NOW });
@@ -215,15 +215,43 @@ describe("runNextApplication", () => {
       const cfg = config({ default: "auto" });
       cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-platform", label: "Platform", path: file.path, uploadedAt: NOW }] };
       const { opts, actuator } = loop(cfg);
-      const openActuator = () => {
-        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
-        return actuator;
+      // Like a real browser, this page reads the file only when the form is sent.
+      let fileRef = "";
+      let uploaded: Buffer | undefined;
+      const perform = actuator.perform.bind(actuator);
+      actuator.perform = async (action) => {
+        if (action.type === "upload") {
+          fileRef = action.fileRef;
+          saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
+        }
+        if (action.selector === SUBMIT) uploaded = fs.readFileSync(fileRef);
+        return perform(action);
       };
 
-      expect(await runNextApplication({ ...opts, openActuator })).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(uploaded?.toString()).toBe("%PDF invented, sent");
       expect(getApplicationSnapshot(key, { db })?.resume).toEqual({
-        id: "resume-platform", sha256: createHash("sha256").update("%PDF invented, sent").digest("hex"),
+        id: "resume-platform", sha256: createHash("sha256").update(uploaded!).digest("hex"),
       });
+      expect(path.extname(fileRef)).toBe(".pdf");
+      // The readable copy does not outlive the send.
+      expect(fs.existsSync(fileRef)).toBe(false);
+    });
+
+    it("keeps the uploaded copy while a filled form waits for a person (#689)", async () => {
+      const key = seedGig("4000001");
+      remember();
+      enqueueGigForApply(key, { db, now: NOW });
+      const file = saveResume(Buffer.from("%PDF invented"), "application/pdf", "resume-platform");
+      const cfg = config({ default: "auto", dryRun: true });
+      cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-platform", label: "Platform", path: file.path, uploadedAt: NOW }] };
+      const { opts, actuator } = loop(cfg);
+
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status: "filled" } });
+      const upload = actuator.performed.find((action) => action.type === "upload");
+      if (upload?.type !== "upload") throw new Error("expected an upload");
+      expect(fs.readFileSync(upload.fileRef, "utf8")).toBe("%PDF invented");
+      fs.rmSync(path.dirname(upload.fileRef), { recursive: true });
     });
 
     it("uses the owner's pick for this gig over the rules", async () => {

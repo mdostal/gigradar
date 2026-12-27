@@ -55,6 +55,8 @@ function scan(externalId: string, extra: Partial<Gig> = {}): string {
 const stored = (key: string) =>
   (temp.db().prepare("SELECT snapshot_json AS json FROM applications WHERE gig_key = ?").get(key) as { json: string | null }).json;
 
+const application = (key: string) => listApplications({ db: temp.db() }).find((row) => row.gigKey === key);
+
 function send(key: string, opts: { resumeUsed?: string | null; ask?: PayAsk; postingText?: string; correct?: boolean; profile?: ApplyProfileConfig; channel?: string } = {}) {
   const db = temp.db();
   const resumeUsed = opts.resumeUsed ?? null;
@@ -114,6 +116,16 @@ describe("a live send", () => {
     const full = scan("p2", { title: "Other Lead" });
     send(full, { postingText: "Something else." });
     expect(getApplicationSnapshot(full, { db: temp.db() })?.posting?.text).toBe(POSTING);
+  });
+
+  it("cuts a posting that is too long, and marks it", () => {
+    const own = scan("x1", { description: "p".repeat(150_000) });
+    send(own);
+    const given = scan("x2", { title: "Other Lead", description: undefined });
+    send(given, { postingText: "q".repeat(150_000) });
+    for (const [key, text] of [[own, "p".repeat(100_000)], [given, "q".repeat(100_000)]] as const) {
+      expect(getApplicationSnapshot(key, { db: temp.db() })?.posting).toEqual({ text, sha256: sha(text), cut: true });
+    }
   });
 
   it("does not put posting text on the application rows that lists return", () => {
@@ -236,9 +248,61 @@ describe("a repeated live call", () => {
     expect(getApplicationSnapshot(key, { db: temp.db() })).toMatchObject({ posting: { text: POSTING }, ask: { state: "not-asked" } });
   });
 
-  it("does not fill a row that was recorded without a snapshot", () => {
+  it("keeps the resume on record when another is named without correct, under an unknown channel too", () => {
+    const profile = { resumes: [...profileWith("one", "resume-a", "A.pdf").resumes!, ...profileWith("two", "resume-b", "B.pdf").resumes!] } as ApplyProfileConfig;
+    for (const channel of ["unknown", "greenhouse"]) {
+      const key = scan(`k-${channel}`, { title: `Lead ${channel}` });
+      send(key, { resumeUsed: "resume-a", profile, channel });
+      const before = stored(key);
+      send(key, { resumeUsed: "resume-b", profile });
+      expect(stored(key)).toBe(before);
+      expect(application(key)).toMatchObject({ channel: "greenhouse", resumeUsed: "resume-a" });
+      send(key, { resumeUsed: "resume-b", profile, correct: true });
+      expect(application(key)?.resumeUsed).toBe("resume-b");
+      expect(getApplicationSnapshot(key, { db: temp.db() })?.resume?.id).toBe("resume-b");
+    }
+  });
+
+  it("takes a corrected resume off its tailored link when the channel was unknown", () => {
+    const key = scan("k-tailored");
+    const { id } = saveTailoredResume({ gigKey: key, template: "classic", status: "ready", markdown: "# Invented", pdf: Buffer.from("%PDF t"), citations: [], grounding: { problems: [], warnings: [] } as never, requirements: {} as never }, { db: temp.db() });
+    send(key, { resumeUsed: `tailored:${id}`, channel: "unknown" });
+    send(key, { resumeUsed: "resume-b", correct: true });
+    expect(application(key)).toMatchObject({ resumeUsed: "resume-b", tailoredResumeId: null });
+  });
+
+  it("does not link a tailored resume it did not accept", () => {
+    const key = scan("k-refused");
+    const { id } = saveTailoredResume({ gigKey: key, template: "classic", status: "ready", markdown: "# Invented", pdf: Buffer.from("%PDF t"), citations: [], grounding: { problems: [], warnings: [] } as never, requirements: {} as never }, { db: temp.db() });
+    send(key, { resumeUsed: "resume-a" });
+    send(key, { resumeUsed: `tailored:${id}` });
+    expect(application(key)).toMatchObject({ resumeUsed: "resume-a", tailoredResumeId: null });
+  });
+
+  it.each([["just under a day", 23, true], ["just over a day", 25, false]])("captures for a row without a snapshot sent %s ago: %s hours", (_, hours, captured) => {
+    const key = scan("o2");
+    recordApplication({ gigKey: key, channel: "mail", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: new Date(Date.parse(NOW) - hours * 3_600_000).toISOString() }, { db: temp.db() });
+    send(key, { ask: { state: "not-asked" } });
+    if (captured) expect(getApplicationSnapshot(key, { db: temp.db() })).toMatchObject({ posting: { text: POSTING }, ask: { state: "not-asked" }, corrections: [] });
+    else expect(stored(key)).toBeNull();
+  });
+
+  it("captures for a row a status change made, without a resume the row does not name", () => {
+    const status = scan("o3", { title: "One" });
+    recordUndatedApplication(temp.db(), status, { source: "manual", at: NOW });
+    send(status);
+    expect(getApplicationSnapshot(status, { db: temp.db() })?.posting?.text).toBe(POSTING);
+
+    const named = scan("o4", { title: "Two" });
+    recordApplication({ gigKey: named, channel: "manual", resumeUsed: "resume-a", answersUsed: null, confirmation: null, submittedAt: NOW }, { db: temp.db() });
+    send(named, { resumeUsed: "resume-b" });
+    expect(application(named)?.resumeUsed).toBe("resume-a");
+    expect(getApplicationSnapshot(named, { db: temp.db() })).toMatchObject({ resume: null, posting: { text: POSTING } });
+  });
+
+  it("does not fill an old row that was recorded without a snapshot", () => {
     const key = scan("o1");
-    recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null }, { db: temp.db() });
+    recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2030-01-08T12:00:00.000Z" }, { db: temp.db() });
     send(key, { ask: { state: "not-asked" }, correct: true });
     expect(stored(key)).toBeNull();
   });

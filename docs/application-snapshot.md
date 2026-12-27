@@ -13,7 +13,7 @@ moment. It is one JSON value in `applications.snapshot_json`. The code is
 | `v` | The version of this shape, `1` |
 | `capturedAt` | When the snapshot was made |
 | `resume` | The resume's id and the SHA-256 of the exact file, or `null` when nobody said which resume went |
-| `posting` | The posting's text and its SHA-256, or `null` when there is none |
+| `posting` | The posting's text and its SHA-256, or `null` when there is none. A text over 100,000 characters is cut to that length and has `cut: true`; the hash is of the part kept |
 | `postedRange` | The posted pay: `min`, `max`, `unit`, `basis` and `state` |
 | `level` | The gig's pay level and whether a rule or a person set it. A `null` id means it was judged and has no level. A `null` level means it was never judged |
 | `ask` | The pay asked for: `stated` with an amount and unit, `not-asked`, or `unknown` |
@@ -28,6 +28,11 @@ moment. It is one JSON value in `applications.snapshot_json`. The code is
   (`tailored:<id>`) uses the hash stored with it. When the file cannot be read
   or the name is not a stored resume, the hash is `null` and a warning says
   so. The application is recorded all the same.
+- When gigradar sends a stored resume itself, it reads the file once. The hash
+  is of the bytes it uploads, also when the stored resume is replaced while the
+  form is open. The apply loop uploads a readable copy from a private temporary
+  folder. It deletes the copy after the run, unless a filled page is left for
+  you to finish: the browser may still need the file then.
 
 ## When it is captured
 
@@ -39,10 +44,16 @@ Only by a live send:
 
 Everything else leaves the column `NULL`, which means "not captured": imports,
 tracker rows, confirmation mail, a draft or queue item marked as sent, and
-undated rows. An application already on record without a snapshot never gets
-one later, because today's posting does not prove what was sent then. This
-includes an application whose confirmation mail was read before the agent
-recorded it.
+undated rows.
+
+One of those can make the row before the live call arrives, for example when
+the confirmation mail is read first. A live call then still captures a
+snapshot if the application was sent within the last 24 hours. For an older
+row it stores none, because today's posting does not prove what was sent then.
+
+When two gigs are merged and both have an application, the active application
+keeps its own snapshot, or takes the duplicate's when it has none. Undoing the
+merge puts both back.
 
 The submit adapters and the apply loop do not know the pay asked, so they store
 `unknown`. A live `record_application` call for the same gig can fill it.
@@ -50,12 +61,15 @@ The submit adapters and the apply loop do not know the pay asked, so they store
 ## Filling and correcting it
 
 `record_application` returns `missing`, which can name `resume`, `ask` and
-`posting`, and `snapshotNote`, which says the same in a sentence. An ask of
-`"not-asked"` is complete. Nothing is refused because something is missing.
+`posting`, and `snapshotNote`, which says the same in a sentence. `missing` is
+`["snapshot"]` when the application has no snapshot at all. An ask of
+`"not-asked"` is complete. Nothing is refused because something is missing. An
+ask or posting text that cannot be stored is left out, and `warnings` says so.
 
 Call the tool again with the missing values to fill them. It uses only what
 that call gives (`resumeUsed`, `payAsked`, `postingText`), never the gig as it
-is today. A value already stored is kept.
+is today. A value already stored is kept. Another resume without `correct` changes
+neither the application's `resume_used` nor the snapshot, and `warnings` says so.
 
 With `correct: true` the call replaces a wrong resume or ask and adds an entry
 to `corrections`. The application's own `resume_used` follows a corrected

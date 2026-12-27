@@ -25,6 +25,9 @@ import { activeCompanyHolds, deferForCompany } from "../store/company-policies.j
 //   daily cap see it on every channel;
 // - an item whose earlier attempt was interrupted is never re-opened unchecked;
 // - every attempt has a row in the result log from the moment it starts.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
 import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
@@ -83,9 +86,10 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
-import { buildApplicationSnapshot, resolveResumeEvidence } from "../store/application-snapshot.js";
+import { buildApplicationSnapshot, resolveResumeEvidence, resumeEvidence, type ResumeEvidence } from "../store/application-snapshot.js";
 import { platformLimitsByPlatform, type PlatformLimits } from "../store/platform-limits.js";
-import type { Config, Gig } from "../types.js";
+import { readResumeAttachment } from "../submit/adapter.js";
+import type { Config, Gig, ResumeRecord } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
   platform: string;
@@ -303,7 +307,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     tailoredResumeId: null,
     reason: null,
   };
+  let upload: ResumeUpload | undefined;
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
+    // A filled page left for a person still reads the file when it is sent by hand.
+    if (reported.status !== "filled" && reported.status !== "needs-human") upload?.remove();
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
     // twice, so the queue keeps it flagged for the owner to check.
@@ -411,7 +418,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   }
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
-  const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
+  if (!tailored && stored) upload = resumeUpload(stored);
+  const resume = tailored ?? (stored && upload ? { id: stored.id, fileRef: upload.fileRef } : undefined);
   if (storedResumes.length > 0 && !resume) {
     await raiseIssue(
       {
@@ -424,8 +432,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
     return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
   }
-  // Hashed before the run (#689): a stored file replaced while the form is open is not the one sent. Never throws.
-  const chosenEvidence = resolveResumeEvidence(resume?.id, config.applyProfile, { db });
+  const chosenEvidence = upload?.evidence ?? resolveResumeEvidence(resume?.id, config.applyProfile, { db });
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
@@ -527,6 +534,40 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+interface ResumeUpload {
+  fileRef: string;
+  evidence: ResumeEvidence;
+  remove(): void;
+}
+
+/**
+ * A stored resume as the page uploads it (#689): a private, readable copy
+ * of the encrypted file, hashed from the same bytes. The browser reads the
+ * file only when the form is filled or sent, so replacing the stored resume
+ * meanwhile must not change what goes out. A file that cannot be read is
+ * handed over as it is, without a hash.
+ */
+function resumeUpload(stored: ResumeRecord): ResumeUpload {
+  let dir: string | undefined;
+  const remove = () => {
+    try {
+      if (dir) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // A copy the browser still holds must not stop the result from being recorded.
+    }
+  };
+  try {
+    const { data, fileName } = readResumeAttachment(stored);
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-resume-"));
+    const fileRef = path.join(dir, fileName);
+    fs.writeFileSync(fileRef, data, { mode: 0o600 });
+    return { fileRef, evidence: resumeEvidence(stored.id, data), remove };
+  } catch {
+    remove();
+    return { fileRef: stored.path, evidence: resumeEvidence(stored.id, null), remove: () => {} };
+  }
 }
 
 /**

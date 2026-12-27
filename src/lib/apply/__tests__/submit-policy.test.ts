@@ -272,6 +272,31 @@ describe("attemptSubmit", () => {
     });
   });
 
+  it("takes the resume hash from the bytes it hands to the adapter, not from a second read (#689)", async () => {
+    const file = saveResume(Buffer.from("%PDF invented, sent"), "application/pdf", "resume-a");
+    const resumes = [{ id: "resume-a", label: "A", path: file.path, uploadedAt: NOW }];
+    let uploaded: Buffer | undefined;
+    registerSubmitAdapter({ id: "policy-test-one-read", prepare: async (_gig, _draft, _profile, attachment) => {
+      uploaded = attachment?.data;
+      return { readResumeFileName: async () => attachment?.fileName ?? null, submit };
+    } });
+    const own = seed("one-read", {}, "policy-test-one-read");
+    saveDraft(own, { ...GOOD, resumeId: "resume-a" }, { db, now: NOW });
+    // The stored file is replaced right after its first read.
+    const read = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((target: fs.PathOrFileDescriptor, options?: never) => {
+      const content = read(target, options);
+      if (target === file.path) {
+        spy.mockRestore();
+        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-a");
+      }
+      return content;
+    }) as typeof fs.readFileSync);
+
+    expect((await attemptSubmit(own, cfg({ default: "auto" }), { ...APPLY_PROFILE, resumes })).status).toBe("submitted");
+    expect(getApplicationSnapshot(own, { db })?.resume).toEqual({ id: "resume-a", sha256: createHash("sha256").update(uploaded!).digest("hex") });
+  });
+
   it("manual: sends nothing and reports the reasons", async () => {
     const key = seed("s2");
     const outcome = await attemptSubmit(key, cfg({ default: "manual" }), APPLY_PROFILE);
