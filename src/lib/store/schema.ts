@@ -223,7 +223,9 @@ CREATE TABLE IF NOT EXISTS gigs (
   first_seen        TEXT NOT NULL,      -- ISO datetime, set once, never overwritten
   last_seen         TEXT NOT NULL,      -- ISO datetime, bumped every scan the gig appears in
   unavailable_since TEXT,               -- ISO datetime, null while believed available
-  reappeared_at     TEXT                -- ISO datetime of the most recent reappearance, if any
+  reappeared_at     TEXT,               -- ISO datetime of the most recent reappearance, if any
+  closed_as         TEXT,               -- how a scan closed this gig (#700): 'missing', or 'said-closed:<source id>' for the source whose page said so; NULL = not known; see db.ts's ensureColumn()
+  page_read_at      TEXT                -- ISO datetime a scan last asked for the posting's own page to learn whether it is open (#700); see db.ts's ensureColumn()
 ) STRICT;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_gigs_source_external ON gigs(source_id, external_id);

@@ -211,7 +211,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("excludes a listing whose DETAIL page shows the real, confirmed Closed signal, and the existing archival sweep then correctly archives it", async () => {
+  it("marks a listing closed whose DETAIL page shows the real, confirmed Closed signal, and recordScan then archives it (#700)", async () => {
     const closedDetailHtml = fs.readFileSync(path.join(fixturesDir, "fractionaljobs-job-detail-closed.html"), "utf8");
     const listHtml = jobsHomepageHtml(
       fractionalJobsCard({ slug: "cfo-advisor-at-a-saas-for-accounting-firms", company: "A SaaS For Accounting Firms", title: "CFO Advisor" }) +
@@ -241,7 +241,7 @@ describe("fractionalJobsSource: detail-page fetch + closed-detection", () => {
     ]);
 
     const gigs = await fractionalJobsSource.fetch(cfg2, profile2);
-    expect(gigs.find((g) => g.externalId === "cfo-advisor-at-a-saas-for-accounting-firms")).toBeUndefined();
+    expect(gigs.find((g) => g.externalId === "cfo-advisor-at-a-saas-for-accounting-firms")?.closed).toBe(true);
 
     recordScan([{ sourceId: "fractionaljobs", gigs }]);
     const stored = getGig("fractionaljobs:cfo-advisor-at-a-saas-for-accounting-firms");

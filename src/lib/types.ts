@@ -1305,6 +1305,14 @@ export interface Gig {
    */
   closed?: boolean;
   /**
+   * Set when this scan asked for the posting's own page and it did not say
+   * closed (that is `closed: true`): "open" when the page was recognized and
+   * takes applications, "unclear" when it failed to load or was not
+   * recognized. Unset when no page was read. Only "open" reopens a stored gig
+   * whose page had said closed; a place in a list does not (#700).
+   */
+  pageRead?: "open" | "unclear";
+  /**
    * True when the board that listed this gig required payment to see it or
    * to apply (a subscription, a trial, a "premium" upsell; PANT-1965).
    * gigradar never pays: the gig is kept so the owner sees it and so the

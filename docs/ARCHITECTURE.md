@@ -45,25 +45,46 @@ inserted if it was not already stored (PANT-1960, see "Ladders").
 
 **A gig that comes back is open again (#700).** A scan that stops seeing a
 `new` gig archives it with outcome source `scan` and reason
-`expired_unapplied`. The next scan that sees it live sets it back to `new`
-and clears the outcome (`reopenIfScanClosed()`). The test is how the row was
-closed, not whether it was unavailable just before, so a row that came back
-in an earlier scan heals on its next sighting, with no migration.
+`expired_unapplied`. `gigs.closed_as` stores which of two closings it was:
+
+- `missing`: the scan no longer saw the gig. The next scan that sees it sets
+  it back to `new` and clears the outcome (`reopenIfScanClosed()`). The test is
+  how the row was closed, not whether it was unavailable just before.
+- `said-closed:<source id>`: that source returned it with `closed: true`. A
+  place in a list proves nothing then. It opens again only when a scan reads
+  the posting's own page and finds it open (`Gig.pageRead: "open"`). A page that
+  fails to load or is not recognized is `"unclear"` and changes nothing.
+- NULL: closed before the column existed. It counts as said closed.
+
+`fractionaljobs` and the LinkedIn sources give listed gigs that wait for such a
+reading up to 3 of their 15 page reads per scan, oldest reading first
+(`listAwaitingPageRead()`, `gigs.page_read_at`). Other sources read no page for
+this, so there a gig that was said closed, or closed before the column existed,
+stays closed until someone sets it to `new`.
 
 - What a person, an agent, mail or a tracker closed stays closed.
-  `setStatus()` to `archived` or `ignored` on a scan-closed gig takes over
-  the outcome source for that reason.
-- A listing its source marks closed never reopens a gig; within one source's
-  results, closed wins over open.
+  `setStatus()` to `archived` or `ignored` takes over the outcome source from
+  the scan, whatever the reason was.
+- Accepted limit: a gig that a person archived before outcome sources were
+  stored, with no reason, cannot be told from one a scan closed. Such a row has
+  no outcome source and stays closed. A person's archive from the short time
+  between that and #700 can still carry the scan's source; like any row whose
+  kind is not known, it opens only when a reading of its page shows it open.
+- Within one source's results, closed wins over open. A listing merged into
+  another source's gig can take back only its own "closed".
+- When a gig is `new` again, by a scan or by hand, the queue row that was parked
+  because the gig was closed is queued again (`reviveReopenedApplyItem()`): one
+  row per gig, and none when an application is on record. Rows parked for any
+  other reason stay parked.
 - A gig with an application never becomes `new`. When a scan had moved the
   application to `expired`, the stage before it is restored from
   `application_stage_history` (as a new `scan` row) and the gig takes the
   status that stage implies. With no such row, or with a `posting closed`
   event, it stays closed. These `scan` rows count neither as movement for
   follow-ups nor as a second application.
-- The submit check refuses while the stored record is closed, and names the
-  way to reopen a posting seen live: `update_gig_status` with `status=new`,
-  which also clears `unavailableSince`.
+- The submit check refuses while the stored record is closed. When no
+  application is on record it names the way to reopen a posting seen live:
+  `update_gig_status` with `status=new`, which also clears `unavailableSince`.
 
 **Scan history, three levels.** `scan_cycles` keeps one row per cycle
 (how many enabled sources, which did not refresh). `source_runs` (#505)
@@ -2992,7 +3013,8 @@ drain are unchanged.
   (`rescoreBeforeApply`): waiting items are re-tiered and re-banded
   against current criteria, and those that are closed, below the floor,
   red, out of band, under `minFitScore` or stale past `evictAfterDays`
-  without a draft are parked as `skipped`.
+  without a draft are parked as `skipped`. A row parked because its gig was
+  closed is queued again when the gig reopens (#700).
 
 - **No counter.** `remainingToday()` is the automated cap minus the
   applications sent on the platform in its window (the rolling 24 hours,
