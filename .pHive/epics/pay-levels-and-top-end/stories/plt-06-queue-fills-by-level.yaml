@@ -5,7 +5,7 @@ status: pending
 tracker_id: mdostal/gigradar#687
 complexity: medium
 methodology: tdd
-depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs]
+depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs, plt-18-scan-keeps-the-text]
 wave: W5
 action_id: PLT-06
 

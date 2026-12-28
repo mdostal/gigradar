@@ -1,0 +1,117 @@
+id: plt-18-scan-keeps-the-text
+epic: pay-levels-and-top-end
+title: "A scan judges a known job with the text it already has"
+status: pending
+tracker_id: mdostal/gigradar#711
+complexity: low
+methodology: tdd
+depends_on: [plt-04-check-pay]
+wave: W3
+action_id: PLT-18
+
+description: |
+  Objective: seeing a job again in a feed never makes GigRadar think less of it only because the feed card is short.
+
+  What the owner sees after this: good jobs keep their match, colour and level from one scan to the next.
+
+  Context and answers to the grill: docs/addendum-scan-without-text.md.
+
+  DO:
+  - In `runRadar()`, when a listing has no description and the store has one for the same key, put the stored text on
+    the listing before the pay check and `assessGig()`. The gate, AI check, level, draft and `assessment` use it.
+  - With no text in either place and a stored match without any stored score, keep the match and only add, with the
+    helper from plt-04. Levels use the kept groups.
+  - With no text and a stored score, judge again as today.
+  - Do the same in every other path that judges a listing and writes it over a stored gig (snapshot import, tracker
+    reconcile). List the paths you checked.
+
+  DO NOT:
+  - Do not judge or change a listing marked closed.
+  - Do not add a setting or a column.
+  - Do not read the store once per gig when one read per source will do.
+
+files_to_modify:
+  - file: src/lib/apply/runner.ts
+    change: Fill in the stored text; keep an outside match
+  - file: src/lib/store/gigs.ts
+    change: Read stored text and match for a list of keys
+  - file: docs/ARCHITECTURE.md
+    change: Matching section
+
+acceptance_criteria:
+  - "Given a green gig stored with its description, when a scan lists it without one, then match, tier, score and level are the same as with the text, and `assessment` is `full`."
+  - "Given a gig without text whose match came from an import, when a scan lists it without text, then group, tier, band, profiles and level stay, a newly matching group is added, and still no score is stored for the kept match."
+  - "Given a gig without text that a scan matched, when the owner's criteria become stricter and a scan lists it again, then it loses the match as today."
+  - "Given a listing with new text, when a scan lists it, then the new text decides."
+  - "Given 500 listings without text, when a source is scanned, then the stored texts are read with one query or a fixed small number."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: compared row by row before and after one full scan, no open gig whose listing had no text lost a matched group or a tier, unless a scan had matched it by title before. Record counts."
+
+metric:
+  applies: true
+  name: scan.matches_lost_without_text
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: first full scan post-merge
+  source:
+    kind: manual
+    ref: "row-by-row comparison of the store before and after the scan"
+  verify_at: first full scan post-merge
+  owner: tester
+
+steps:
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason."
+    agent: tester
+  - id: implement
+    description: "Green, then tidy. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy and scope. Compare stores row by row, with gigs of every origin."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-18-scan-keeps-the-text` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy, back up the store, run one full scan, then do the LIVE criterion. Counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/apply/runner.ts
+      purpose: "runRadar(): judges each listing and hands it to recordScan()"
+    - path: src/lib/store/gigs.ts
+      purpose: "upsertOne() writes; addToMatch() and rematchGroups() hold the plt-04 rule"
+  tech_stack: "TypeScript, node:sqlite, vitest"
+
+design_decisions:
+  - decision: '"No score stored" marks a match made outside a scan.'
+    rationale: "Every scan stores a score, and it lets stricter criteria still work on matches a scan made."
+
+risks:
+  - severity: medium
+    description: Old text hides that a listing changed.
+    mitigation: "The next reading with text replaces it, as today."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/reviews/integration/w3-live.md
+    relevant_excerpt: "None of those has a stored description. Their match came from an importer or agent that had read the posting."
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md, matching section: what a scan does with a listing that has no text."
+  - concern: rollback
+    action: "Revert. No stored data changes shape."

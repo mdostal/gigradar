@@ -1,6 +1,6 @@
 entries:
   - id: t-039
-    state: prioritized
+    state: plan-ready
     kind: bug
     title: "A scan that lists a known job without its text judges it by title and overwrites the match"
     description: |
@@ -12,6 +12,8 @@ entries:
     reported_at: "2026-12-28T12:20:00Z"
     priority: p1
     severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-18-scan-keeps-the-text
     state_history:
       - state: inbox
         at: "2026-12-28T12:20:00Z"
@@ -19,6 +21,8 @@ entries:
         at: "2026-12-28T12:20:00Z"
       - state: prioritized
         at: "2026-12-28T12:20:00Z"
+      - state: plan-ready
+        at: "2026-12-28T12:30:00Z"
 
   - id: t-038
     state: prioritized
