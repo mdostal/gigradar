@@ -37,7 +37,7 @@ description: |
     dropping a gig that holds a level without counting it.
   - In `evaluateAutoFire()`, make the dry-run reason read: "dry run: this would have
     been sent under <mode>. Nothing was sent. Turn off submitPolicy.dryRun to send."
-  - Add a readiness check `dry-run`. While `submitPolicy.dryRun` is on it is not ready,
+  - Extend the readiness check `dry-run-off` from plt-02; do not add a second one. While `submitPolicy.dryRun` is on it is not ready,
     and it says: "runs that work from core will send nothing". No run may move to core
     until this check is ready.
   - Add `cutover` to `getLevelReadiness()`, with arguments `minLiveRows` (10),
@@ -107,7 +107,7 @@ acceptance_criteria:
   - "Given enough live rows and three applications with consumed slots, when `cutover` is read, then `passed` is true."
   - "Given one application and two gigs closed with a reason, all from core, when `cutover` is read, then `passed` is true; with no application it is false."
   - "Given an application of the day without a snapshot, when `cutover` is read, then `passed` is false and `missing` names it."
-  - "Given `submitPolicy.dryRun` on, when readiness is read, then `dry-run` is not ready and says that nothing will be sent."
+  - "Given `submitPolicy.dryRun` on, when readiness is read, then `dry-run-off` is not ok and says that nothing will be sent."
   - "Given the skill text, when a test reads it, then it names `core`, the lowest config schema and the dry-run branch, and it contains no level id or pay figure."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
   - "LIVE: one scheduled slot uses the batch as its only order. `get_level_readiness` reports `cutover.passed: true` for that day. If it fails, the slot repeats the next day; the story is not done until it passes. A notice with the counts is posted on #526."
@@ -181,7 +181,7 @@ design_decisions:
 risks:
   - severity: high
     description: "`dryRun` is on when the run moves, so a day of real applications stops without an error (H9)."
-    mitigation: "The `dry-run` readiness check blocks the move, and the old prompt stays in use until the owner has decided."
+    mitigation: "The `dry-run-off` readiness check blocks the move, and the old prompt stays in use until the owner has decided."
   - severity: high
     description: The run uses an old client.
     mitigation: The skill stops when `core` is missing or stale.
