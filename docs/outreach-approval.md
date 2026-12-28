@@ -79,7 +79,7 @@ Keep this order.
    Only the token that filed a message can use it. After a new `opener.token`, file open messages again.
 3. Switch it on. This refuses if Votum doesn't answer:
    ```bash
-   npm run outreach:approval -- on --person <you, as in the policy> --socket <log>.service/votum.sock --token-file <path>/opener.token
+   npm run outreach:approval -- on --person <you, as in the policy> --socket <log>.service/votum.sock --opener-file <path>/opener.token
    ```
    The plugin card now says **on**.
 4. File a trial message to yourself and approve it. In `shadow` it must end with `shadow-mode`. Then set the policy to `live` and try once more.

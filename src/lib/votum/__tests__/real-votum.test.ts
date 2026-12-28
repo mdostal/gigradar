@@ -49,10 +49,10 @@ describe.skipIf(!repo)("against the real Votum", () => {
 if (q.proof.signed !== q.payloadHash) process.exit(1);
 console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person: q.person, userVerified: true }));`);
     fs.writeFileSync(path.join(dir, "verifiers.json"), JSON.stringify({ fake: { command: [process.execPath, verifier] } }), { mode: 0o600 });
-    const tokenFile = token("opener");
+    const openerFile = token("opener");
     relayToken = fs.readFileSync(token("relay"), "utf8");
-    guard = guardIn({ socket: socket(), tokenFile: token("reader") });
-    config = { sources: [], groups: [], profile: { name: "Alice", roles: [], skills: [], timezone: "UTC" }, outreachApproval: { enabled: true, person: PERSON, socket: socket(), tokenFile } };
+    guard = guardIn({ socket: socket(), openerFile: token("reader") });
+    config = { sources: [], groups: [], profile: { name: "Alice", roles: [], skills: [], timezone: "UTC" }, outreachApproval: { enabled: true, person: PERSON, socket: socket(), openerFile } };
     await start();
   }, 60_000);
   afterAll(async () => { if (!repo) return; await stop(); guard.close(); fs.rmSync(dir, { recursive: true, force: true }); });

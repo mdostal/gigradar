@@ -111,7 +111,7 @@ describe("the Votum client", () => {
     expect(await kindOf(open())).toBe("unreachable:shared-path");
     fs.chmodSync(votum.settings.socket, 0o600);
 
-    fs.chmodSync(votum.settings.tokenFile, 0o644);
+    fs.chmodSync(votum.settings.openerFile, 0o644);
     expect(await kindOf(open())).toBe("unreachable:bad-token-file");
     expect(votum.calls).toEqual(["GET /health"]);
   });

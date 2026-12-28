@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openMessage, useMessage, type MessageOpening } from "../../src/lib/votum/client.js";
 import { fakeVotum, type FakeVotum } from "../../src/lib/votum/testing/fake-votum.js";
 import { guardIn, READ } from "./harness.js";
+
+// Every event starts a Python process, which takes long on a busy machine.
+vi.setConfig({ testTimeout: 120_000 });
 
 const ACT = "mcp__t3-code__preview_act";
 const EVALUATE = "mcp__t3-code__preview_evaluate";
@@ -204,7 +207,7 @@ describe("what does not count as a release", () => {
   it("anything on LinkedIn, or without the owner's set-up", async () => {
     const good = await released();
     await stays("The owner does", { ...good, site: "www.linkedin.com" });
-    guard.setUp({ ...votum.settings, sites: [] });
+    guard.allow([]);
     await stays("has not allowed", good);
     fs.rmSync(path.join(guard.state, "votum.json"));
     await stays("not set the guard up", good);

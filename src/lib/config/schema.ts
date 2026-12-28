@@ -508,7 +508,7 @@ export const OutreachApprovalSchema = z.strictObject({
   person: z.string().trim().min(1).max(200),
   seat: z.string().trim().min(1).max(100).optional(),
   socket: z.string().startsWith("/", "Use an absolute path"),
-  tokenFile: z.string().startsWith("/", "Use an absolute path"),
+  openerFile: z.string().startsWith("/", "Use an absolute path"),
 });
 
 export const CalendarWritePolicySchema = z.object({

@@ -244,7 +244,7 @@ export interface OutreachApprovalConfig {
   /** Votum's Unix socket. */
   socket: string;
   /** A file (mode 0600) with a Votum token of the scope `opener`. */
-  tokenFile: string;
+  openerFile: string;
 }
 
 /** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */

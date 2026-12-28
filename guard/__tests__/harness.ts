@@ -11,10 +11,11 @@ export const { expression: READ, click: CLICK } = JSON.parse(execFileSync("pytho
 
 const T3 = "mcp__t3-code__preview_";
 
-export function guardIn(votum?: { socket: string; tokenFile: string; sites?: string[] }) {
+export function guardIn(votum?: { socket: string; openerFile: string }) {
   const state = fs.mkdtempSync(path.join(os.tmpdir(), "gr-guard-"));
   const setUp = (value: unknown) => fs.writeFileSync(path.join(state, "votum.json"), JSON.stringify(value));
-  if (votum) setUp({ sites: ["mail.google.com"], ...votum });
+  const allow = (sites: string[]) => votum && setUp({ socket: votum.socket, tokenFile: votum.openerFile, sites });
+  allow(["mail.google.com"]);
   let calls = 0;
 
   const run = (event: Record<string, unknown>) => new Promise<{ blocked: boolean; says: string }>((resolve, reject) => {
@@ -32,7 +33,7 @@ export function guardIn(votum?: { socket: string; tokenFile: string; sites?: str
   const content = (value: unknown) => [{ type: "text", text: JSON.stringify(value) }];
 
   return {
-    state, setUp, pre, post, content,
+    state, allow, pre, post, content,
     atPage: (url: string, tab = "tab-1") => post(`${T3}status`, { tabId: tab }, content({ tabId: tab, url })),
     release: (release: object, session = "s1", tab = "tab-1") =>
       post("mcp__gigradar__release_outreach", { id: 1, tabId: tab }, content({ released: true, release }), session, "r1"),

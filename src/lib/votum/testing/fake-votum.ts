@@ -30,8 +30,8 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
   const folder = path.join(root, "log.service");
   fs.mkdirSync(folder, { mode: 0o700 });
   const socket = path.join(folder, "votum.sock");
-  const tokenFile = path.join(root, "opener.token");
-  fs.writeFileSync(tokenFile, "fake-opener-token\n", { mode: 0o600 });
+  const openerFile = path.join(root, "opener.token");
+  fs.writeFileSync(openerFile, "fake-opener-token\n", { mode: 0o600 });
 
   const ballots = new Map<string, Ballot>();
   const calls: string[] = [];
@@ -122,7 +122,7 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
   };
 
   return {
-    settings: { socket, tokenFile }, folder, root, ballots, calls, state, stop,
+    settings: { socket, openerFile }, folder, root, ballots, calls, state, stop,
     start: listen,
     only: () => { if (ballots.size !== 1) throw new Error(`${ballots.size} ballots`); return [...ballots.values()][0]!; },
     answer(answer: "approve" | "reject", reason = "", ballot: Ballot = [...ballots.values()].at(-1)!) {

@@ -12,7 +12,7 @@ export interface VotumSettings {
   /** Votum's socket, `<log>.service/votum.sock`. */
   socket: string;
   /** A file only the owner can read, holding a token with the scope `opener`. */
-  tokenFile: string;
+  openerFile: string;
 }
 
 export interface OutgoingMessage {
@@ -191,7 +191,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 async function ask(settings: VotumSettings, call: Omit<Call, "token">, expected: number): Promise<Record<string, unknown>> {
-  const { status, json } = await request(settings.socket, { ...call, token: readToken(settings.tokenFile) });
+  const { status, json } = await request(settings.socket, { ...call, token: readToken(settings.openerFile) });
   if (status === expected) return record(json);
   const { code, message } = record(record(json).error);
   // A 5xx can come after the event was written, so it says nothing for sure.

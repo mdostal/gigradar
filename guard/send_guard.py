@@ -456,7 +456,8 @@ def main():
         ev = json.load(sys.stdin)
         post = ev.get("hook_event_name") == "PostToolUse"
         if post:
-            remember(ev)
+            if not is_read(ev):  # That one holds text of the message.
+                remember(ev)
             tell = after_tool(ev)
             if tell:
                 print(tell, file=sys.stderr)
