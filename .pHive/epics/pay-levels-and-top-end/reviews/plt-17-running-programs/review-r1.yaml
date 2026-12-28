@@ -1,0 +1,58 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-17-running-programs
+round: 1
+pr: 709
+head: f9252087273474e4358fb6b8dc7b5984def9ad73
+audit: "audit-first walk: complete (12/13 ACs evidenced, LIVE waits for the deploy; 1/1 refs re-read)"
+change_verdict: passed
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: pass
+earlier_findings: []
+merge_condition: "CI must run and pass on this head first. The red run got no macOS runner and tested nothing. Only CI covers macOS and Node 22.12, and this change is about signals and process exit."
+findings:
+  - id: F1
+    severity: low
+    category: spec-fidelity
+    location: src/lib/status/code-freshness.ts:305
+    must_fix_before_merge: false
+    problem: "The dashboard records the commit on disk at its start, not the commit it was built from. Reproduced: build, move the commit, start without a new build. The row carries the new commit and nothing warns, while old built code runs. Grill H5 asked about this; the addendum and the Limits in docs/ARCHITECTURE.md do not mention it."
+    why: "Existed before this change, and the update script always builds before it restarts. No criterion covers it."
+    suggestion: "Add the limit to docs/ARCHITECTURE.md now or in a follow-up; later store the commit at build time."
+  - id: F2
+    severity: low
+    category: security
+    location: src/lib/status/code-freshness.ts:392
+    must_fix_before_merge: false
+    problem: "A client name that is only a home folder, such as /home/someone, becomes `someone`: the last folder name is kept, and here that is a user name. A file:///home/someone/client name becomes `filclient`."
+    why: "The client chooses its name and normal clients send a product name. The table stays on the owner's machine."
+    suggestion: "Store null when the name starts with a slash, a drive, a tilde or file:, and add both cases to the test."
+  - id: F3
+    severity: low
+    category: performance
+    location: src/lib/status/code-freshness.ts:346
+    must_fix_before_merge: false
+    problem: "When the heartbeat connection cannot be opened, openConnection() throws without closing the handle. Measured: two more open files with each failed beat, so a store that stays unusable costs about 240 an hour until memory is cleaned up."
+    why: "Needs a store that is locked or broken from the start of the program and stays so. After one good open nothing leaks."
+    suggestion: "Close the handle in openConnection() when its setup fails."
+  - id: F4
+    severity: low
+    category: architecture
+    location: src/lib/status/code-freshness.ts:363
+    must_fix_before_merge: false
+    problem: "A handler added with process.once() before the heartbeat is already gone from the listener count when onSignal() counts, so the program ends at once and the other handler's graceful stop is cut. Reproduced: exit 143 at once instead of its own exit 7."
+    why: "No entry point has such a handler today; Next and Playwright use process.on(), and that path is tested and works."
+    suggestion: "Say in the comment that a graceful stop must use process.on()."
+  - id: F5
+    severity: note
+    category: architecture
+    location: src/lib/status/code-freshness.ts:428
+    must_fix_before_merge: false
+    problem: "The program that started last sets the intended code. A new MCP server from an old copy, for example each time a client opens a session, therefore puts the updated dashboard and scheduler on different code, and isCurrentProcessStale() is true for every updated program."
+    why: "This is the planned rule and the story names the risk, but only for a developer's test checkout. A client set up with an old folder does it on every new session."
+    suggestion: "At the activate step, check that every client starts from the deployed folder. In plt-07, decide whether core.stale may stop a run in this case."
