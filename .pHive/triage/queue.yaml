@@ -8,9 +8,10 @@ entries:
       interim CTO, technical cofounder, founding or principal engineer; LinkedIn first, then other public places.
       Tell hiring apart from selling, job seeking and agency ads: in a first sample 1 of 7 posts was a real hire, so this
       check matters most. Keep author, link, date, text, wanted contact way, equity-only or paid, country. Dedupe
-      reposts. Research company and founder before ranking. Then draft a message that waits for approval (t-044).
+      reposts. Research company and founder before ranking. Then draft a message and hand it to the approval route that
+      PANT-3743 builds; build no second one.
       Limits: signed-in pages only in the visible browser, at a person's pace. Phrases and limits live in config,
-      core stays generic, fixtures are invented. Plan after t-044; the finding part does not depend on it.
+      core stays generic, fixtures are invented. Only the hand-over of drafts waits for PANT-3743.
     reporter: "owner request"
     reported_at: "2026-12-28T17:05:00Z"
     priority: p1
@@ -23,26 +24,19 @@ entries:
       - state: prioritized
         at: "2026-12-28T17:05:00Z"
   - id: t-044
-    state: prioritized
+    state: closed
     kind: feature
-    title: "Outgoing messages go through Human Review, later also Votum's rules"
+    title: "Outgoing messages go through Human Review and Votum"
     description: |
-      Rule: an agent may send a message only when the owner approved that exact text. No approval, or any later change to
-      the text, means no send. Pattern to follow: src/lib/scheduling/send.ts. Applications keep their submit policy.
-      Likely first slice: GigRadar plus Human Review; Votum's rules join when its open work is merged. The plan confirms it.
-      To settle in the plan: Human Review needs a running service, and signing commands that are not merged yet.
-      The present send block outside this repository stays on until the replacement passed its refusal tests and one
-      real approval. Plan this first, once plt-18 is live.
-      One design with Cardea's plan of 2026-12-27 (Cardea branch feat/cardea-s30-linked-reviews, docs/linked-reviews.md).
-      GigRadar files the request with the exact text, waits for the result, checks it against the text and sends once.
-      Approval happens only on Human Review's own page, with a passkey. Cardea may read the request, explain it, keep a
-      "no, because" and link to that page; it never approves. Votum's requests reach the person through Human Review.
-      So GigRadar builds no approval page, call or notice of its own, and a spoken yes never counts as approval.
-      That plan says to start Human Review only when a sending app exists: this item is that app.
+      Rule: an agent may send a message only when the owner approved that exact text. Not planned or built in this
+      epic: PANT-3743 builds GigRadar's part against the Votum message contract, so there is one approval route.
+      This epic's thread reviews that pull request where it touches GigRadar code, and keeps the merge order clear.
     reporter: "owner request"
     reported_at: "2026-12-28T17:05:00Z"
     priority: p1
     severity: major
+    closed_reason: "moved to PANT-3743, which was already in progress"
+    closed_at: "2026-12-28T19:00:00Z"
     state_history:
       - state: inbox
         at: "2026-12-28T17:05:00Z"
@@ -50,6 +44,8 @@ entries:
         at: "2026-12-28T17:05:00Z"
       - state: prioritized
         at: "2026-12-28T17:05:00Z"
+      - state: closed
+        at: "2026-12-28T19:00:00Z"
   - id: t-043
     state: prioritized
     kind: bug
