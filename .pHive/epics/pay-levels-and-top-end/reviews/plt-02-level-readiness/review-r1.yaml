@@ -1,0 +1,109 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-02-level-readiness
+epic_id: pay-levels-and-top-end
+round: 1
+pull_request: 706
+reviewed_commit: 15e9f85fed0158776443d9af9ec19732f99cb346
+verify_report: verify-r1.md
+audit: "audit-first walk: complete (6/7 ACs evidenced, none failed, AC-7 is LIVE and absent before a deploy; 1/1 refs re-read)"
+change_verdict: needs_optimization
+verdict_note: >
+  Nothing blocks the merge. Every criterion that can be checked before a deploy holds. The tool can say `ready` while
+  an old MCP client is still serving. The cause is older than this story, but the wording should state the limit.
+
+rubric:
+  source: "hive/agents/reviewer.md default rubric (the workflow passed no other one)"
+  criteria:
+    - {id: spec-fidelity, severity: critical, outcome: pass, evidence: "All DO items as written; the current-build check uses the function the story names."}
+    - {id: domain-compliance, severity: critical, outcome: pass, evidence: "Six files, exactly those in files_to_modify."}
+    - {id: security, severity: critical, outcome: pass, evidence: "Raw config only; fixed texts without digits (level-readiness.test.ts:160); fixed SQL."}
+    - {id: architecture, severity: critical, outcome: pass, evidence: "Core module in src/lib/status, thin MCP tool, no src/app import, no owner data."}
+    - {id: convention-adherence, severity: improvement, outcome: pass, evidence: "Reuses closedGigReason(), listApplyQueue(), evaluateCodeFreshness() and LEGACY_DEFAULT_SUBMIT_MODE."}
+    - {id: performance, severity: improvement, outcome: pass, evidence: "Two keyed reads per gig, on demand only; well under a second for thousands of gigs."}
+    - {id: test-coverage, severity: improvement, outcome: fail, evidence: "R1-F1 and R1-F2: no test covers two processes of one role or a leftover row, and the text does not state the limit."}
+
+developer_questions:
+  no_policy_means_graduated: >
+    Right. resolveSubmitMode() runs the graduated fit check then, and without eligible levels it ignores levels. An ok
+    here would be a false "all is well". See R1-F3 for the fix text.
+  closed_row_that_needs_a_check: >
+    Right. The spec counts rows "whose gig is open", and such a row is a check of an earlier attempt, not new work.
+    Counting it could make queued-gigs-in-levels pass with nothing to apply to. The test pins it.
+  hidden_old_mcp_client: >
+    A real false "all is well", but not one to fix in this pull request. It needs one row per process and a sign of
+    life, so a store change with its own tests. It must be done before plt-06 writes a new config key, because
+    that step is only safe once every client runs the new build. The text can be made honest now (R1-F1).
+
+findings:
+  - id: R1-F1
+    severity: improvement
+    category: test-coverage
+    must_fix_before_merge: false
+    why: "Existing behavior outside the story's files; the store part is a follow-up. The one-line text change is recommended in this pull request."
+    file: src/lib/status/level-readiness.ts:88
+    related: [src/lib/store/process-runtime.ts:57, docs/mcp-setup.md:172]
+    summary: "`current-build` and `ready` pass while an old MCP client is still serving, once a newer client has started."
+    detail: >
+      process_runtime keeps one row per role. Several MCP clients run at once, and the caller of this tool is usually
+      the newest. So the check can hardly ever see the case the story names. Reproduced with invented rows: the old
+      client alone fails the check; after a current client starts, `ready` is true. The ok text, "Every recorded
+      process runs the current code", is correct word for word, but a reader will take it as "every process".
+    suggestion: >
+      Now: "The last started dashboard, scheduler and MCP client run the current code. Older MCP clients that are still
+      open are not seen; restart them after an update." Say the same in docs/mcp-setup.md, and pin it with a test.
+      Follow-up, before plt-06: one row per process with a sign of life, so the check can name each old client.
+
+  - id: R1-F2
+    severity: improvement
+    category: test-coverage
+    must_fix_before_merge: false
+    why: "Existing behavior, on the safe side, and it belongs to the same follow-up."
+    file: src/lib/status/level-readiness.ts:89
+    related: [src/lib/store/process-runtime.ts:49]
+    summary: "A process that stopped long ago can fail the check for good, with the words \"a running process\"."
+    detail: >
+      Rows are never removed and carry no sign of life. A dashboard started once and then closed keeps its old commit,
+      so after the next update the check asks for the restart of something that is not running. With no row at all the
+      check passes; over MCP the server records itself first, so that needs a direct call.
+    suggestion: "Cover it in the same follow-up. Until then: \"A recorded process ran different code when it started\"."
+
+  - id: R1-F3
+    severity: improvement
+    category: clarity
+    must_fix_before_merge: false
+    why: "Only for an install with no submit policy, and the config check explains the error."
+    file: src/lib/status/level-readiness.ts:79
+    related: [src/lib/config/schema.ts:307]
+    summary: "With no submit policy, following the fix as written gives an invalid config."
+    detail: "The fix says to list ids in submitPolicy.eligibleLevels.graduated. `submitPolicy.default` is required, so a policy with only eligibleLevels is refused."
+    suggestion: "When no policy is set, add: \"and set submitPolicy.default\"."
+
+  - id: R1-F4
+    severity: improvement
+    category: correctness
+    must_fix_before_merge: false
+    why: "Not in the story's list of checks."
+    file: src/lib/status/level-readiness.ts:49
+    related: [src/lib/store/apply-reservations.ts:124]
+    summary: "`ready` is true when every level has a ceiling of zero, although every reservation is then refused."
+    detail: "Reproduced: target set, one level, ceiling 0. All checks pass, and reserveApplySlots() answers \"level ceiling reached\"."
+    suggestion: "Add a check in a later story. A zero for some levels is a valid choice; only \"all are zero\" is a stop."
+
+  - id: R1-F5
+    severity: improvement
+    category: test-coverage
+    must_fix_before_merge: false
+    why: "Tiny; the code is right today."
+    file: src/lib/status/__tests__/level-readiness.test.ts:21
+    related: [src/lib/status/level-readiness.ts:86, src/lib/store/apply-queue.ts:336]
+    summary: "Two behaviors without a test."
+    detail: >
+      (a) No test fails if includeRemote becomes true, because the tests run as a packaged build. (b) For a gig whose
+      stored reasons cannot be read, the tool counts "no level" while list_apply_batch still shows the stored level id.
+      The queue order also uses "no level", so the tool agrees with the order.
+    suggestion: "(a) Assert the argument. (b) Accept; it needs a damaged row."
+
+tried_without_a_fault:
+  - "18 mutations of level-readiness.ts: 16 failed a test. includeRemote stayed green (R1-F5), and so did a fixed digit in the text for a missing daily target, where there is no figure to show."
+  - "Queue row whose gig is not in the store: not counted, as its gig cannot be open. The batch still offers it, without a level."
+  - "Damaged config (levels as an object or a string): the tool returns an error. Such a config cannot be saved."

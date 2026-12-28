@@ -50,6 +50,14 @@ description: |
   - Do not change a setting, and do not raise issues from this tool.
   - Do not import `src/app` from `src/mcp`.
 
+  REWORK after review (reviews/plt-02-level-readiness/review-r1.yaml), all small:
+  - F1: the ok text of `current-build` and `docs/mcp-setup.md` say that an older MCP client
+    that is still open may not be seen, so restart every client after an update.
+  - F3: with no submit policy, the fix text of `eligible-levels` also names `submitPolicy.default`,
+    so that following it gives a valid config. Test: apply the named settings and parse the config.
+  - F5: a test proves that the tool uses no network.
+  Not here: F1's cause and F2 (triage t-034), F4 (plt-07).
+
   Overlap: #519 asks the owner to review the share of gigs with no level. The `counts`
   and `causes` here give that number, so #519 can close once levels are set.
 
