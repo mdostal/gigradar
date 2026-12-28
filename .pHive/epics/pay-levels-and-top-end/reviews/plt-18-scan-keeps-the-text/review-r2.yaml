@@ -1,0 +1,105 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-18-scan-keeps-the-text
+round: 2
+pr: 713
+head: 5e769e4c34c84937f5bfebcef2d4988156d3b95e
+change_verdict: needs_optimization
+must_fix_before_merge: 0
+audit: "audit-first walk: complete (7/7 testable ACs evidenced, LIVE absent until deploy, 3/3 refs re-read)"
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: pass
+  correctness: fail  # improvement, G2, G3
+earlier_findings:
+  - id: F1
+    status: "open, accepted as t-042"
+    must_fix_before_merge: false
+    judgement: >
+      The decision holds. A missing pay can mean "not shown" or "removed", so it needs its own rule. Dev overwrites the pay in the same way, the DO list names only the text, and the docs say so.
+      This change makes it better, not worse: on dev such a gig loses group, tier and level, here only the level.
+      The stated result "level stays from one scan to the next" is not reached for feeds whose cards show no pay. t-042 counts about 50 open gigs at risk, so do it soon.
+      At the LIVE step count lost pay and lost levels too. The rehearsal gives every card its pay, so it cannot show this.
+  - id: F2
+    status: fixed
+    judgement: "hasScore() is used by both the scan and the rules run. T:112 now fails when either part is undone."
+  - id: F3
+    status: "open, accepted"
+    must_fix_before_merge: false
+    judgement: "Follows the addendum. If the 4 live gigs were matched by a scan, they fall under the exception in the LIVE criterion."
+  - id: F4
+    status: "plan is right, not complete, see G1"
+    must_fix_before_merge: false
+  - id: F5
+    status: "open nits, no change needed"
+findings:
+  - id: G1
+    severity: improvement
+    category: correctness
+    where: "the script clear-outside-scores.py (deploy step, not in the pull request); src/lib/store/gigs.ts:867"
+    must_fix_before_merge: false
+    must_fix_before_deploy: true
+    finding: >
+      Clearing both score fields before the rules run and the first scan is right. Version 1 wrote both on every open gig without a manual level; version 2 would add to a stored score, and the scan would then judge by title.
+      Run on an invented store the script clears what it means to clear and leaves gigs with text, without a group, or with a score in the backup. It misses two kinds:
+      (a) Gigs that are not `new` now. A gig whose listing was missing after the version 1 run is archived with its score. When it is listed again it opens and loses the imported match in that same scan (reproduced).
+      (b) Gigs listed between the version 1 run and the repair about 25 minutes later. They have the repaired group and a scan's score, but `last_seen` is after the cut-off.
+      A scan also stored `assessment: title-only` for (b), which the repair did not put back. With only the score cleared, group and tier stay but the level is still null (reproduced).
+    why: "Their match came from the backup, not from a scan, so the first scan takes it: the loss this story is to prevent."
+    suggestion: >
+      Drop `g.status='new'`. For (b) move the cut-off to the time of the repair and put `assessment` back from the backup for the same gigs; first count how many there are, it may be none.
+      Stop every program that uses the store, take the backup, clear, then start the new code. Old code that scans or changes pay after the clearing stores scores again.
+  - id: G2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:867, :884
+    must_fix_before_merge: false
+    finding: >
+      A group that a scan adds by title to an imported match can never leave again. The gig has no score, so the next scan treats every stored group as imported.
+      Reproduced: group B is added by title and pay; the owner raises B's minimum rate; the scan keeps B. On dev the gig loses it.
+    why: >
+      The grill answered "would this stop stricter criteria from working?" with "not for a match a scan made". For added groups it does. One wrong card can add a group for good.
+      Not blocking: AC-3 asks for the group to be added without a score, the rules run of plt-04 does the same, and no column may be added. Text ends it.
+    suggestion: "Say it in ARCHITECTURE.md (\"an added group also stays\") and file a triage item. A fix needs a mark per group for who matched it."
+  - id: G3
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/runner.ts:376, :519 with src/lib/store/gigs.ts:394
+    must_fix_before_merge: false
+    finding: >
+      The filled-in text is also written back. All sources are read first and stored at the end, so when another scan stores newer text in between, this scan puts the older text back.
+      Reproduced with two sources: here the old text and its green tier are stored, on dev the newer text stays.
+    why: >
+      The addendum says "the last write wins, as today", but today a card without text never replaces a text. If the feed never shows the text, the newer one is lost.
+      Not blocking: it needs two scans of one source at the same time and a changed posting.
+    suggestion: "Give the batch the listing's own (empty) description and keep the filled one only for judging and drafting, or accept it in the addendum."
+  - id: G4
+    severity: nit
+    category: correctness
+    where: src/lib/apply/runner.ts:512, :533
+    must_fix_before_merge: false
+    finding: >
+      When every imported group is gone or out of scope, the first scan reports "match kept" for a gig that did not pass, and the flat tier, band and level stay for that scan. The second scan puts it right.
+    why: "One scan long, and the gig is not in the passed list."
+    suggestion: "Use `kept` only when it still has a group."
+  - id: G5
+    severity: nit
+    category: convention-adherence
+    where: "pull request text"
+    must_fix_before_merge: false
+    finding: "It still says that #710 must merge first and that the diff shows its commits. Both are out of date."
+    why: "It becomes the record of the merge."
+    suggestion: "Update it before the merge."
+checked_without_a_finding:
+  - "Rules run and then up to three scans: nothing changes after the first scan (1,500 invented gigs)."
+  - "Fewer groups for a source: only groups out of scope go. Null list: judged by title in a scan, as the docs say, and it stays null in the rules run."
+  - "AI: a kept group is not asked about, an earlier no stays also when no credential is there, and a turned-down group is not added."
+  - "Manual pay stays. Merged gigs: the raw key is the right one, because a merged duplicate has no row and its listing updates nothing."
+  - "200,000 keys, some with quotes, in one bound parameter: 0.2 s."
+  - "All callers of addToMatch() and rematchGroups(), and every other statement that updates match fields: none stores a score for a kept match."
+  - "Auto-draft sees kept matches as passed, which follows from keeping them; the pay floor check before a draft still applies."
+note: "The live store and config were not opened. G1(b) is a question about the data."

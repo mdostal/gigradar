@@ -1,0 +1,89 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-18-scan-keeps-the-text
+round: 1
+pr: 713
+head: 4fbfd37eea7f694e672d9d62db9a527b1c2944e8
+also_tested: "This commit cherry-picked on plt-04 head caec1bb5, without conflict. Same result in every compared field."
+change_verdict: needs_optimization
+audit: "audit-first walk: complete (7/7 testable ACs evidenced, LIVE absent until deploy, 3/3 refs re-read)"
+earlier_findings: none, first round
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: fail  # improvement, F2
+  correctness: fail  # improvement, F1, F2
+findings:
+  - id: F1
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/runner.ts:376 (the stored pay is overwritten in src/lib/store/gigs.ts, upsertOne)
+    must_fix_before_merge: false
+    finding: >
+      A card that has no pay either still takes the level away. Only the text is filled in; pay, engagement type, weekly hours and remote are overwritten with nothing.
+      Reproduced: an imported gig at 120 an hour with a level, then a card with title and company only: group and tier stay, the pay is gone and the level is null ("no-rate").
+      In the store test this hit 32 of 48 kept imports per kind and 48 of 72 gigs with stored text per kind.
+    why: >
+      The cards of `linkedin-feed.ts` never have pay, and imported gigs are the population of w3-live.md. AC-3 says "level stay" and the story's objective says levels stay from one scan to the next, but every test puts the pay on the card.
+      Not blocking: the DO list names only the text, plt-04 does the same without this change, and group and tier do stay.
+    suggestion: >
+      Let the owner of the story decide: carry the stored pay and type forward when the card has none, as `fractionaljobs.ts` and `fractionus.ts` already do for themselves, or file it as its own story and say so in the docs.
+      Compare levels and pay, not only groups and tiers, at the LIVE step.
+  - id: F2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:897 (addScores), used by src/lib/apply/runner.ts:425
+    must_fix_before_merge: false
+    finding: >
+      An imported match whose score map is stored but empty is protected in a scan, but not after the rules run. When the rules run adds a group to such a gig, it stores a score for that group.
+      The gig then looks like one a scan matched, and the next scan by title takes the imported group, the green tier and the level. In the store test 136 of 208 such gigs lost their group.
+      The test at `scan-without-text.test.ts:112` misses it, because its rules run has no second group to add.
+    why: >
+      It undoes a case the change means to cover. Every deploy with a new rules version runs the rules before the scan. It needs an empty map instead of null; no importer in this repository writes one, so it is probably rare.
+    suggestion: "In `addToMatch()` treat an empty map as no score. Then the runner need not pass `matchedGroupScores: undefined`. Run the test's rules run with the wider config."
+  - id: F3
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:865
+    must_fix_before_merge: false
+    finding: >
+      A gig without text that has a tier but no group list (null) or an empty one is judged by its title, and a green tier goes to yellow and the level goes. In the store test 184 of 208 of each kind.
+      The pull request and the docs say so.
+    why: >
+      It follows the addendum, but plt-04 protects the null list in the rules run, so what one step keeps the next scan takes. The LIVE criterion counts tiers too and has no exception for these gigs, so it can fail.
+    suggestion: >
+      Before the deploy, count the open gigs without text, without score and with a green tier but no group. If there are any, decide: keep the higher tier with `recheckedTier()`, or put the exception in the criterion.
+  - id: F4
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:865
+    must_fix_before_merge: false
+    finding: >
+      The marker "no score" may be missing on the very gigs the story is about. Rules version 1 stored a score for every open gig. The repair in w3-live.md lists match, tier, band and profile fields, not scores,
+      and any scan since then has stored scores too. Such a gig is judged by its title and loses its match.
+    why: "A question about the live data, not a fault in the code. The live store was not opened for this review."
+    suggestion: >
+      Before the first scan after the deploy, count the repaired gigs that have a group and a score but no text. Put their score fields back from the same backup if the backup had none.
+  - id: F5
+    severity: nit
+    category: correctness
+    where: src/lib/apply/runner.ts:425, :532
+    must_fix_before_merge: false
+    finding: >
+      (a) When the AI turns down the primary group on a gig kept for another group, the flat tier stays green, while `rematchGroups()` makes it yellow in the same case.
+      (b) For a kept match that has groups but no stored profile list, the returned `matchedProfiles` come from the title and differ from the row (420 results in the store test).
+      (c) Rank buckets of a kept match are worked out again from the title.
+    why: "Small and rare. (a) has a matching group that is green, (b) is not stored, (c) is as before and not in the story."
+    suggestion: None needed.
+checked_without_a_finding:
+  - "Store test, 11,900 invented gigs in two sources, two scans through runRadar(). Scan with the text against scan without: 0 differences in 6,528 gigs with stored text that are not closed, except the time stamp of a manual level."
+  - "Imported matches without text and without score, with pay on the card: 0 of 1,736 lost a group in scope, a tier or a level, and none got a score. On plt-04 alone 1,420 lost a group, 1,336 a tier and 956 a level; and of 5,304 gigs with text 1,812 lost a group and 14 a pay flag."
+  - "The second scan changes nothing. Manual levels (1,020), owner and employer pay (1,700), closed listings (1,020) and applied or ignored status (2,040) are unchanged."
+  - "Gigs without text that this change does not cover come out exactly as on plt-04."
+  - "Every path that updates a stored gig goes through runRadar(). `ensureGig()` returns before it writes when the gig exists."
+  - "Two listings with one id in one fetch: the first wins, as before, also when only the second has text."
+  - "The live store and config were not opened."
+note: "The branch must be rebuilt on the final plt-04 head, and CI must run on that before the merge. Both go live in one deploy."

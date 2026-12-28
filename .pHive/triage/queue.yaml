@@ -1,4 +1,41 @@
 entries:
+  - id: t-048
+    state: prioritized
+    kind: bug
+    title: "Text filled in for a scan can overwrite newer text from another scan"
+    description: |
+      plt-18 G3. runRadar() fills in the stored text and recordScan() writes it back. When another scan stored newer text
+      meanwhile, the older text wins. Rare: it needs two overlapping scans and a changed posting. Write the text only
+      when the listing itself brought it. With it G4: when every imported group is gone, the first scan still says "kept".
+    reporter: "reviewer (plt-18 round 2)"
+    reported_at: "2026-12-28T20:50:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:50:00Z"
+      - state: clarified
+        at: "2026-12-28T20:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:50:00Z"
+  - id: t-047
+    state: prioritized
+    kind: bug
+    title: "A group a scan adds to an imported match never leaves"
+    description: |
+      plt-18 G2. An imported match without text only gains. So a group added later by title alone stays, also when the
+      owner tightens that group's criteria. It follows the plt-04 rule. Needs a mark of which groups came from the title.
+    reporter: "reviewer (plt-18 round 2)"
+    reported_at: "2026-12-28T20:50:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:50:00Z"
+      - state: clarified
+        at: "2026-12-28T20:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:50:00Z"
   - id: t-046
     state: prioritized
     kind: feature
