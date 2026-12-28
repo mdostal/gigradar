@@ -15,7 +15,9 @@ All notable changes to this project are documented in this file.
   (`guard/send_guard.py`, not installed by itself), and a Votum card that
   asks Votum instead of an environment variable. Switching it off
   keeps replies held that were put up for approval, and a setting that
-  vanishes from the config stops sending. Update every GigRadar process
+  vanishes from the config stops sending. While it is on, contracts are not
+  sent through DocuSeal unless the owner allows it, and older builds refuse
+  the config. Update every GigRadar process
   before switching it on: see `docs/outreach-approval.md`.
 
 - **Scheduling backlog triage and application approach (PANT-3577).**

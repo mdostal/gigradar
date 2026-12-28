@@ -5,8 +5,7 @@
  * hardcoding user-specific endpoints or credentials in OSS core.
  */
 import { peekRawConfig } from "../config/save.js";
-import { OutreachApprovalSchema } from "../config/schema.js";
-import { approvalOn } from "../outreach/marker.js";
+import { currentApproval } from "../outreach/marker.js";
 import type { DbOption } from "../store/gigs.js";
 import { votumHealth } from "../votum/client.js";
 
@@ -38,21 +37,20 @@ export interface PluginRegistrySnapshot {
 /** Off, on, lost, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
 export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig, opts: DbOption = {}):
   Promise<Pick<PluginSlotDescriptor, "health" | "healthLabel" | "statusDetail">> {
-  let setting: unknown;
+  let raw: Record<string, unknown>;
   try {
-    setting = readConfig().outreachApproval;
+    raw = readConfig();
   } catch {
     return { health: "fail_closed", healthLabel: "unknown", statusDetail: "The config can't be read, so it is not known whether Votum is on." };
   }
-  const parsed = OutreachApprovalSchema.optional().safeParse(setting);
-  if (!parsed.success) return { health: "fail_closed", healthLabel: "not set up", statusDetail: "The outreachApproval setting is not valid. Nothing is sent." };
+  let approval: ReturnType<typeof currentApproval>;
   try {
-    approvalOn({ outreachApproval: parsed.data }, opts);
+    approval = currentApproval(opts, raw);
   } catch (e) {
     return { health: "fail_closed", healthLabel: "needs repair", statusDetail: (e as Error).message };
   }
-  if (!parsed.data?.enabled) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
-  const health = await votumHealth(parsed.data.socket);
+  if (!approval.on) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
+  const health = await votumHealth(approval.setting!.socket);
   return health.ok
     ? { health: "connected", healthLabel: "on", statusDetail: "On, and Votum answers. Outreach goes out only after the owner approved that text with a passkey." }
     : { health: "fail_closed", healthLabel: "can't be reached", statusDetail: `On, but nothing is sent. ${health.why}` };

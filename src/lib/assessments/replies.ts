@@ -12,12 +12,12 @@ import { assessmentRequestId, listAssessmentRequests, type AssessmentRequestRow 
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
-import { openRequestFor, replyHold, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
+import { replyHold, shouldResume, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
 import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread, type GmailReplyTarget } from "../scheduling/gmail.js";
 
-/** `resume` goes on with a request that was filed with Votum before, and never files one. */
+/** `resume` goes on with a reply that was put up for approval before, also when the conversation changed since. */
 export type AssessmentSendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
 export type AssessmentSendResult = "sent" | "unavailable" | "draft-changed" | "policy" | "answered" | "check-send" | "not-released" | "held" | "dropped" | OutreachState;
 
@@ -101,12 +101,11 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   if (thread.replied) return markAnswered();
   let approval: OutreachRow | undefined;
   if (needsOwner) {
-    const resume = intent.mode === "on-approval" && intent.resume;
     approval = await replyApproval(config(), {
       source: "assessment", ref: requestId, mode: intent.mode,
       why: `${mailboxAddress(to.sender) ?? "Somebody"} sent an assessment that your rules decline. This is the reply GigRadar drafted.`,
-    }, to, thread, { db, resume, again: intent.mode === "on-approval" && !resume });
-    if (approval?.state !== "approved") return approval?.state ?? "unavailable";
+    }, to, thread, { db, again: intent.mode === "on-approval" && !intent.resume });
+    if (approval.state !== "approved") return approval.state;
   }
   const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, to, thread.original, signal, config().outbound?.asciiOnlyDomains);
   if (approval) {
@@ -176,7 +175,7 @@ export async function runAssessmentReplies(config: Config, opts: AssessmentReply
   for (const request of listAssessmentRequests({ db, policy: config.assessmentPolicy, timezone })) {
     if (request.verdict.verdict !== "decline" || request.replyState || request.decision === "declined" || !target(request)) continue;
     const id = assessmentRequestId(request.source, request.key);
-    const resume = needsOwner && request.draft && openRequestFor("assessment", id, { db });
+    const resume = needsOwner && request.draft && shouldResume("assessment", id, { db });
     if (!resume && !auto) continue;
     try {
       await sendAssessmentReply(id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, { getConfig: () => config, ...opts, db });

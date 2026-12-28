@@ -136,7 +136,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_warm_leads` | read-only | List warm leads with person, relationship context, status and plan; filter by gig, person or status. |
 | `suggest_warm_outreach` | read-only | Relationship-calibrated outreach options for one warm lead (referral ask, hiring-team note, soft reconnect, 2nd-degree connect note) with drafts, or the questions to ask the owner first, with the public research check for the gig behind the lead. Sends nothing. |
 | `update_warm_lead` | write, idempotent | Set a warm lead's approach, desired outcome or channel, dismiss or reopen it, or record the outcome after sending. |
-| `approve_warm_outreach` | write, idempotent | Record the owner's explicit approval of one exact message (`owner_approved: true`). Nothing may be sent before this. |
+| `approve_warm_outreach` | write, idempotent | Record the owner's explicit approval of one exact message (`owner_approved: true`). Nothing may be sent before this. While outreach approval is on, this alone allows nothing: `next` in the answer leads to `file_outreach` and `release_outreach`. |
 | `record_warm_outreach_sent` | write, idempotent | Record that the approved message went out; adds it to the person's timeline and a networking follow-up. Refused without approval or if the text differs. |
 | `run_scan` | write, open-world | One sweep across every enabled source. Slow; don't loop it. |
 | `reconcile_statuses` | write, open-world | Read one board's own applications page (`sourceId`: any registered status tracker, e.g. `gofractional`, `wellfound`) and reconcile it into the applications ledger: what moved, what was newly found, what it could not place, labels it does not know. |
@@ -233,7 +233,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `get_engagement` | read-only | Get one engagement with its contracts, obligations, invoices, retainer burn, and drift findings. |
 | `draft_contract` | write | Create a new versioned contract draft (MSA, SOW, retainer continuation, or change order) with optional Markdown and bracket values. |
 | `render_contract_pdf` | write | Compile contract brackets (refusing unresolved brackets), render a signable PDF, and record `renderedPdfPath`. |
-| `send_contract_for_signature` | write, open-world | Dispatch a rendered contract PDF via DocuSeal or the manual fallback and record the e-sign envelope. |
+| `send_contract_for_signature` | write, open-world | Dispatch a rendered contract PDF via DocuSeal or the manual fallback and record the e-sign envelope. DocuSeal is refused while outreach approval is on, unless the owner allowed it. |
 | `log_engagement_time` | write | Log retainer hours against an engagement for a `YYYY-MM` period and return updated retainer burn. |
 | `list_invoices` | read-only | List invoices in the canonical invoice ledger filtered by engagement, period, status, or provider. |
 | `sync_invoices` | write, open-world | Sync invoices from Stripe or the manual ledger, optionally stage a human-gated monthly draft on `billing_day`, and refresh drift flags. |

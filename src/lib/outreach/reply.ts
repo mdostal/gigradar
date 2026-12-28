@@ -28,7 +28,7 @@ function conversationOf(target: GmailReplyTarget, thread: ReplyThread) {
 
 /** The reply's request with Votum, up to date. Go on only when its state is `approved`. */
 export async function replyApproval(config: Config, reply: ReplyRequest, target: GmailReplyTarget, thread: ReplyThread,
-  opts: DbOption & { again?: boolean; resume?: boolean }): Promise<OutreachRow | undefined> {
+  opts: DbOption & { again?: boolean }): Promise<OutreachRow> {
   const to = mailboxAddress(target.sender);
   if (!to || !target.draft) throw new Error("The reply has no recipient or no text.");
   const subject = thread.original.payload?.headers?.find((h) => h.name.toLowerCase() === "subject")?.value?.replace(/[\r\n]/g, " ");

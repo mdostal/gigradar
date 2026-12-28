@@ -228,6 +228,8 @@ export interface SchedulingPolicy {
   mode?: "manual" | "on-approval" | "auto";
   autoSenders?: string[];
   autoStages?: string[];
+  /** Stops builds that don't know outreach approval. Kept by saveConfig(), never set by hand. */
+  outreachApproval?: true;
 }
 
 /**
@@ -245,6 +247,8 @@ export interface OutreachApprovalConfig {
   socket: string;
   /** A file (mode 0600) with a Votum token of the scope `opener`. */
   openerFile: string;
+  /** Contracts go to DocuSeal without the owner's approval. Omitted => they are refused while approval is on. */
+  contractsWithoutApproval?: boolean;
 }
 
 /** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */

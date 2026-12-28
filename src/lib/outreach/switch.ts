@@ -5,7 +5,7 @@ import { OutreachApprovalSchema } from "../config/schema.js";
 import type { OutreachApprovalConfig } from "../types.js";
 import { votumHealth } from "../votum/client.js";
 import { chooseReply, heldReplies, type OutreachRow } from "./approval.js";
-import { approvalOn, clearMarker, readMarker, setMarker } from "./marker.js";
+import { clearMarker, currentApproval, readMarker, setMarker } from "./marker.js";
 
 const USAGE = "Say on, off, held, release <number> or drop <number>.";
 
@@ -13,12 +13,12 @@ function markerOrNull(): OutreachApprovalConfig | null {
   try { return readMarker(); } catch { return null; }
 }
 
-function save(setting: unknown): void {
-  const saved = saveConfig({ outreachApproval: setting });
+function save(setting: Record<string, unknown> | undefined, off = false): void {
+  const saved = saveConfig(setting ? { outreachApproval: setting } : {}, { outreachApprovalOff: off });
   if (!saved.ok) throw new Error(saved.error);
 }
 
-async function switchOn(given: Record<string, string | undefined>): Promise<string> {
+async function switchOn(given: Record<string, string | boolean | undefined>): Promise<string> {
   const before = markerOrNull();
   const parsed = OutreachApprovalSchema.safeParse({
     ...before, ...(peekRawConfig().outreachApproval as object | undefined),
@@ -35,13 +35,14 @@ async function switchOn(given: Record<string, string | undefined>): Promise<stri
     if (before) setMarker(before); else clearMarker();
     throw e;
   }
-  return "Outreach approval is on.";
+  return `Outreach approval is on. Contracts for signature are ${parsed.data.contractsWithoutApproval ? "sent without approval" : "not sent"}.`;
 }
 
 function switchOff(): string {
-  const old = peekRawConfig().outreachApproval;
+  const { outreachApproval: old, schedulingPolicy } = peekRawConfig();
   // The mark last, for the same reason.
-  if (old !== undefined) save({ ...(old as object), enabled: false });
+  if (old !== undefined) save({ ...(old as object), enabled: false }, true);
+  else if ((schedulingPolicy as { outreachApproval?: unknown } | undefined)?.outreachApproval) save(undefined, true);
   clearMarker();
   const held = heldReplies();
   return ["Outreach approval is off.", ...(held.length ? [describe(held)] : ["No replies are held."])].join("\n");
@@ -57,15 +58,18 @@ function describe(held: OutreachRow[]): string {
 export async function outreachApprovalCommand(args: string[]): Promise<string> {
   const { positionals: [action, number], values } = parseArgs({
     args, allowPositionals: true,
-    options: { person: { type: "string" }, seat: { type: "string" }, socket: { type: "string" }, "opener-file": { type: "string" } },
+    options: { person: { type: "string" }, seat: { type: "string" }, socket: { type: "string" }, "opener-file": { type: "string" }, contracts: { type: "string" } },
   });
   switch (action) {
-    case "on": return switchOn({ person: values.person, seat: values.seat, socket: values.socket, openerFile: values["opener-file"] });
+    case "on":
+      if (values.contracts !== undefined && !["send", "refuse"].includes(values.contracts)) throw new Error("Say --contracts send or --contracts refuse.");
+      return switchOn({ person: values.person, seat: values.seat, socket: values.socket, openerFile: values["opener-file"],
+        contractsWithoutApproval: values.contracts === undefined ? undefined : values.contracts === "send" });
     case "off": return switchOff();
     case "held": { const held = heldReplies(); return held.length ? describe(held) : "No replies are held."; }
     case "release": case "drop": {
       if (!/^\d+$/.test(number ?? "")) throw new Error(USAGE);
-      return chooseReply(Number(number), action, approvalOn({ outreachApproval: OutreachApprovalSchema.optional().parse(peekRawConfig().outreachApproval) }));
+      return chooseReply(Number(number), action, currentApproval().on);
     }
     default: throw new Error(USAGE);
   }

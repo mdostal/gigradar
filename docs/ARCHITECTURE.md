@@ -4408,11 +4408,15 @@ before the owner approved that exact text with a passkey in Votum; see
 - **Switching** (`outreach/switch.ts`, `outreach/marker.ts`): `on` also writes
   `outreach_approval_marker`, and only `off` empties it. `approvalOn()` throws
   when the mark is there and the config says off, so a setting that an older
-  build dropped sends nothing. `replyHold()` keeps a reply that has a row in
+  build dropped sends nothing. `saveConfig()` keeps
+  `schedulingPolicy.outreachApproval` while it is on, which builds without
+  approval refuse to load. `replyHold()` keeps a reply that has a row in
   `outreach_messages` from going out while the setting is off, until the
   owner's choice is in `owner_choice`.
 - **Drafts of agents** (`outreach/drafts.ts`, `src/mcp/tools/outreach.ts`):
   filed and released here, sent by the agent under `guard/send_guard.py`.
+- **Contracts** (`outreach/contracts.ts`): the DocuSeal provider refuses to
+  send while approval is on, unless `contractsWithoutApproval` is set.
 - Applications do not use any of this. A new way to send outreach has to.
 
 ## Apply loop (`src/lib/apply/apply-loop.ts`)

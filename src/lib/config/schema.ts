@@ -500,6 +500,12 @@ export const SchedulingPolicySchema = z.object({
   mode: z.enum(["manual", "on-approval", "auto"]).optional(),
   autoSenders: z.array(z.email()).optional(),
   autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
+  /**
+   * Written by saveConfig() while outreach approval is on (PANT-3743). A build
+   * that doesn't know approval refuses this key, and so the whole config,
+   * instead of sending without asking.
+   */
+  outreachApproval: z.literal(true).optional(),
 }).strict();
 
 /** Mirrors `OutreachApprovalConfig` in src/lib/types.ts (PANT-3743). */
@@ -509,6 +515,7 @@ export const OutreachApprovalSchema = z.strictObject({
   seat: z.string().trim().min(1).max(100).optional(),
   socket: z.string().startsWith("/", "Use an absolute path"),
   openerFile: z.string().startsWith("/", "Use an absolute path"),
+  contractsWithoutApproval: z.boolean().optional(),
 });
 
 export const CalendarWritePolicySchema = z.object({

@@ -7,7 +7,8 @@ import { loadConfig } from "../../config/load.js";
 import { peekRawConfig, saveConfig } from "../../config/save.js";
 import { closeDb, getDb } from "../../store/db.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
-import { approvalOn, readMarker } from "../marker.js";
+import { warmOutreachNextStep } from "../../../mcp/tools/warm-leads.js";
+import { approvalOn, clearMarker, readMarker } from "../marker.js";
 import { outreachApprovalCommand as run } from "../switch.js";
 
 const EXAMPLE = { ...JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../../../config.example.json"), "utf8")) as Record<string, unknown>, sources: [] };
@@ -35,7 +36,7 @@ const on = () => run(["on", "--person", "alice@example.com", "--socket", votum.s
 describe("npm run outreach:approval", () => {
   it("switches on and off, and leaves the mark only while it is on", async () => {
     expect([approvalOn(loadConfig()), readMarker()]).toEqual([false, null]);
-    expect(await on()).toBe("Outreach approval is on.");
+    expect(await on()).toBe("Outreach approval is on. Contracts for signature are not sent.");
     expect(readMarker()).toEqual(loadConfig().outreachApproval);
     expect(approvalOn(loadConfig())).toBe(true);
     expect(await run(["off"])).toBe("Outreach approval is off.\nNo replies are held.");
@@ -49,7 +50,7 @@ describe("npm run outreach:approval", () => {
       writeConfig(lost);
       expect(() => approvalOn(loadConfig())).toThrow("npm run outreach:approval -- on");
       // The mark knows the options, so the repair needs none.
-      expect(await run(["on"])).toBe("Outreach approval is on.");
+      expect(await run(["on"])).toBe("Outreach approval is on. Contracts for signature are not sent.");
       expect(loadConfig().outreachApproval).toEqual(setting);
     }
     writeConfig(EXAMPLE);
@@ -64,7 +65,7 @@ describe("npm run outreach:approval", () => {
       expect(() => approvalOn(loadConfig())).toThrow("can't read");
       expect(() => approvalOn({})).toThrow("can't read");
     }
-    expect(await on()).toBe("Outreach approval is on.");
+    expect(await on()).toBe("Outreach approval is on. Contracts for signature are not sent.");
     expect(approvalOn(loadConfig())).toBe(true);
     getDb().exec("DROP TABLE outreach_approval_marker");
     expect(() => approvalOn({})).toThrow("can't read");
@@ -107,9 +108,42 @@ describe("npm run outreach:approval", () => {
     await expect(run(["release", "4"])).rejects.toThrow("only your approval in Votum");
   });
 
+  it("keeps the key that stops older builds, whoever writes the policy, until off", async () => {
+    const policy = () => peekRawConfig().schedulingPolicy;
+    await on();
+    expect(policy()).toEqual({ outreachApproval: true });
+    expect(saveConfig({ schedulingPolicy: { mode: "auto", autoSenders: ["priya@example.com"] } }).ok).toBe(true);
+    expect(policy()).toEqual({ mode: "auto", autoSenders: ["priya@example.com"], outreachApproval: true });
+    // Not the owner's command, so the key stays, and nothing is sent.
+    expect(saveConfig({ outreachApproval: { ...loadConfig().outreachApproval!, enabled: false }, schedulingPolicy: { mode: "manual" } }).ok).toBe(true);
+    expect(policy()).toEqual({ mode: "manual", outreachApproval: true });
+    clearMarker();
+    expect(() => approvalOn(loadConfig())).toThrow("the setting is missing or off");
+    await run(["off"]);
+    expect(policy()).toEqual({ mode: "manual" });
+    expect(saveConfig({ schedulingPolicy: { mode: "auto", outreachApproval: true } }).ok).toBe(true);
+    expect(policy()).toEqual({ mode: "auto" });
+  });
+
+  it("removes the key also when the setting itself is gone", async () => {
+    await on();
+    writeConfig({ ...EXAMPLE, schedulingPolicy: { outreachApproval: true } });
+    await run(["off"]);
+    expect([peekRawConfig().schedulingPolicy, approvalOn(loadConfig())]).toEqual([{}, false]);
+  });
+
+  it("sends an agent with approved warm outreach on to the release, not to the send button", async () => {
+    expect(warmOutreachNextStep()).toContain("may be sent now");
+    await on();
+    expect(warmOutreachNextStep()).toMatch(/^Do not send it yet.*file_outreach.*release_outreach/);
+    writeConfig(EXAMPLE);
+    expect(warmOutreachNextStep()).toMatch(/^Do not send it\. Nothing is sent/);
+  });
+
   it("explains itself when it is called wrongly", async () => {
     await expect(run([])).rejects.toThrow("Say on, off");
     await expect(run(["on"])).rejects.toThrow("Give --person");
+    await expect(run(["on", "--contracts", "yes"])).rejects.toThrow("--contracts send");
     await expect(run(["release", "x"])).rejects.toThrow("Say on, off");
     await expect(run(["drop", "7"])).rejects.toThrow("no reply with the number 7");
     expect(await run(["held"])).toBe("No replies are held.");

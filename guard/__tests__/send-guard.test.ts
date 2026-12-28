@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +44,24 @@ async function released(more: Partial<MessageOpening> = {}) {
 }
 
 describe("a released message", () => {
+  it("blocks within the hook's time when another process holds the lock", async () => {
+    await guard.release(await released());
+    await guard.read(page);
+    const holder = spawn("python3", ["-c", "import fcntl,sys,time\nf=open(sys.argv[1],'w')\nfcntl.flock(f,fcntl.LOCK_EX)\nprint('held',flush=True)\ntime.sleep(300)", path.join(guard.state, "releases.lock")]);
+    try {
+      await once(holder.stdout, "data");
+      const start = Date.now();
+      expect(await guard.click()).toMatchObject({ blocked: true, says: expect.stringContaining("TimeoutError") });
+      expect(Date.now() - start).toBeLessThan(9_000);
+    } finally {
+      holder.kill("SIGKILL");
+      await once(holder, "exit");
+    }
+    // Nothing was used up, so it works once the lock is free.
+    await guard.read(page);
+    expect((await guard.click()).blocked).toBe(false);
+  });
+
   it("lets exactly one click through, after the guard saw the compose box", async () => {
     expect(await guard.release(await released())).toEqual({ blocked: false, says: "" });
     expect(await guard.read(page)).toEqual({ blocked: false, says: "" });

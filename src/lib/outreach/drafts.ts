@@ -72,7 +72,7 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
     source: "draft", ref, mode: "on-approval", thread, contactType, why,
     message: outgoing({ channel, account, to, ...(cc?.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains),
   }, { db: opts.db, again: input.again });
-  return view(row!);
+  return view(row);
 }
 
 function draft(id: number, opts: DbOption): OutreachRow {

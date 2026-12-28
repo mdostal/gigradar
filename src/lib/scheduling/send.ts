@@ -4,13 +4,13 @@ import { loadConfig } from "../config/load.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
-import { openRequestFor, replyHold, wasRefused, type OutreachRow } from "../outreach/approval.js";
+import { replyHold, shouldResume, wasRefused, type OutreachRow } from "../outreach/approval.js";
 import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread } from "./gmail.js";
 import { getSchedulingRequest, hasSchedulingReply, listSchedulingRequests, markSchedulingAnswered, prepareSchedulingRequests } from "./requests.js";
 
-/** `resume` goes on with a request that was filed with Votum before, and never files one. */
+/** `resume` goes on with a reply that was put up for approval before, also when the conversation changed since. */
 type SendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
 
 interface Options extends DbOption {
@@ -59,12 +59,11 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   if (answered(thread.replied)) return "answered";
   let approval: OutreachRow | undefined;
   if (needsOwner) {
-    const resume = intent.mode === "on-approval" && intent.resume;
     approval = await replyApproval(config(), {
       source: "scheduling", ref: String(id), mode: intent.mode,
       why: `${mailboxAddress(request.sender) ?? "Somebody"} asked for a time to talk. This is the reply GigRadar drafted.`,
-    }, request, thread, { db, resume, again: intent.mode === "on-approval" && !resume });
-    if (approval?.state !== "approved") return approval?.state ?? "unavailable";
+    }, request, thread, { db, again: intent.mode === "on-approval" && !intent.resume });
+    if (approval.state !== "approved") return approval.state;
   }
   const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, request, thread.original, signal, config().outbound?.asciiOnlyDomains);
   if (approval) {
@@ -142,7 +141,7 @@ export async function runSchedulingReview(config: Config, opts: Options = {}, no
   const auto = config.schedulingPolicy?.mode === "auto";
   for (const request of listSchedulingRequests(opts)) {
     // Votum's answer comes later than the approval on Today, so the review sends what the owner approved meanwhile.
-    const resume = needsOwner && request.draft && openRequestFor("scheduling", String(request.id), opts);
+    const resume = needsOwner && request.draft && shouldResume("scheduling", String(request.id), opts);
     if (!resume && !auto) continue;
     try {
       await sendSchedulingReply(request.id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, opts);

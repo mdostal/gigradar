@@ -10,7 +10,8 @@ import { ensureGig } from "../../store/gigs.js";
 import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { AssessmentPolicy, Config } from "../../types.js";
-import { chooseReply, heldReplies, latestFor } from "../approval.js";
+import { listDailyActions } from "../../daily/actions.js";
+import { approvalNote, chooseReply, heldReplies, latestFor } from "../approval.js";
 import { clearMarker, setMarker } from "../marker.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 
@@ -245,6 +246,39 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     expect([...votum.ballots.values()].map((ballot) => ballot.over)).toEqual(["superseded", null]);
   });
 
+  it.each(["before", "during"])("asks the owner again when the conversation changed %s the use of an approved reply", async (when) => {
+    await flow.approve();
+    const change = () => { thread = [...thread, mail("message-2", "Friday would be best.")]; };
+    votum.answer("approve");
+    if (when === "before") change();
+    else {
+      votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } }, { run: change });
+      await flow.review();
+      expect(votum.only().over).toBe("thread-changed");
+    }
+    await flow.review();
+    const [old, now] = [...votum.ballots.values()];
+    expect([votum.ballots.size, old!.used, now!.answer, deliver.mock.calls.length, flow.state()]).toEqual([2, false, null, 0, flow.idle]);
+    expect(temp.db().prepare("SELECT state FROM outreach_messages ORDER BY id").all().map((row) => row.state)).toEqual(["ended", "waiting"]);
+    await flow.review();
+    expect(votum.ballots.size).toBe(2);
+    votum.answer("approve");
+    await flow.review();
+    expect([deliver.mock.calls.length, now!.used, old!.used]).toEqual([1, true, false]);
+  });
+
+  it("says that a request which ended needs attention, and does not file it again by itself", async () => {
+    await flow.approve();
+    votum.only().over = "approval-expired";
+    await flow.review();
+    await flow.review();
+    const { source_ref: ref } = temp.db().prepare("SELECT source_ref FROM outreach_messages").get()!;
+    expect(approvalNote(name, String(ref), { db: temp.db() })).toMatchObject({ state: "ended", needsAttention: expect.stringContaining("approval-expired") });
+    expect([votum.ballots.size, deliver.mock.calls.length]).toEqual([1, 0]);
+    const today = listDailyActions({ groupId: "line", lines: [{ id: "line", label: "Work" }], assessmentPolicy: policy, timezone: "UTC", now: new Date(now) }, { db: temp.db() });
+    expect(JSON.stringify(today)).toContain("approval-expired");
+  });
+
   it("does not send when a message arrives between the check and the use", async () => {
     await flow.approve();
     votum.answer("approve");
@@ -321,6 +355,21 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     expect(votum.calls).toEqual([]);
   });
 });
+
+it("gives up on a Votum that takes the use and never answers, and never asks for it again", async () => {
+  const flow = flows.scheduling;
+  flow.seed();
+  await flow.review();
+  await flow.approve();
+  votum.answer("approve");
+  votum.trap(/use$/, "silent");
+  const start = Date.now();
+  await flow.review();
+  expect(Date.now() - start).toBeLessThan(40_000);
+  await flow.review();
+  expect([flow.state(), deliver.mock.calls.length, votum.only().result?.outcome]).toEqual(["check-send", 0, "unknown"]);
+  expect(votum.calls.filter((call) => call.endsWith("/use"))).toHaveLength(1);
+}, 90_000);
 
 it("keeps a line in the send log for a refused release", async () => {
   const flow = flows.scheduling;

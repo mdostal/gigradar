@@ -62,10 +62,25 @@ export function getOutreach(id: number, { db = getDb() }: DbOption = {}): Outrea
   return toRow(db.prepare(`${SELECT} WHERE id = ?`).get(id));
 }
 
-/** The request the owner or an agent made for this source and that is still open, if any. */
-export function openRequestFor(source: OutreachSource, ref: string, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
-  return toRow(db.prepare(`${SELECT} WHERE source = ? AND source_ref = ? AND mode = 'on-approval'
-    AND state IN ('filing', 'waiting', 'approved') ORDER BY id DESC LIMIT 1`).get(source, ref));
+/** Whether to go on with a reply that was put up for approval: it still waits, or the conversation changed, so the owner has to see it again. */
+export function shouldResume(source: OutreachSource, ref: string, opts: DbOption = {}): boolean {
+  const last = latestFor(source, ref, opts);
+  return last?.mode === "on-approval" && (["filing", "waiting", "approved"].includes(last.state) || (last.state === "ended" && last.reason === "thread-changed"));
+}
+
+/** A reply's request in short, for the lists. `needsAttention`: nothing more happens by itself. */
+export function approvalNote(source: OutreachSource, ref: string, opts: DbOption = {}): { id: number; state: OutreachState; reason: string | null; needsAttention?: string } | undefined {
+  const last = latestFor(source, ref, opts);
+  if (!last) return undefined;
+  const { id, state, reason, ownerChoice } = last;
+  const needsAttention = ownerChoice === "drop" ? "The owner dropped this reply. GigRadar never sends it."
+    : state === "ended" ? `The request to approve this reply ended without a release (${reason ?? "no reason given"}). Ask again, or answer by hand.`
+    : state === "refused" ? `The owner refused this reply: ${reason ?? "no reason given"}`
+    : state === "failed" ? "The reply was approved but not sent. Ask again, or answer by hand."
+    : state === "unknown" ? "It is not known whether this reply was sent. Look in the mailbox."
+    : reason === "check-failed" ? "Approved, but a check fails in Votum now. It goes out once that passes."
+    : undefined;
+  return { id, state, reason, ...(needsAttention ? { needsAttention } : {}) };
 }
 
 export function latestFor(source: OutreachSource, ref: string, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
@@ -136,10 +151,11 @@ const reread = (row: OutreachRow, opts: DbOption) => getOutreach(row.id, opts)!;
 /**
  * Files the draft, or finds the request it already has, and brings it up to
  * date. `again` allows a new request after one that ended without an answer
- * or failed. `resume` never files: it returns undefined when there is nothing.
+ * or failed. A new request ends the open one before it: that one was about
+ * another text or another state of the conversation.
  */
 export async function requestApproval(config: Pick<Config, "outreachApproval">, draft: OutreachDraft,
-  opts: DbOption & { again?: boolean; resume?: boolean } = {}): Promise<OutreachRow | undefined> {
+  opts: DbOption & { again?: boolean } = {}): Promise<OutreachRow> {
   const settings = approvalSettings(config);
   if (!settings) throw new Error("Outreach approval is off.");
   const db = opts.db ?? getDb();
@@ -147,7 +163,6 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
   const row = withTransaction(db, () => {
     const last = latest(key, { db });
     if (last && !(opts.again && (last.state === "ended" || last.state === "failed"))) return last;
-    if (opts.resume) return undefined;
     const attempt = (last?.attempt ?? 0) + 1;
     const opening: MessageOpening = {
       ballotId: `gigradar-${key.slice(0, 40)}-${attempt}`,
@@ -155,12 +170,14 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
       message: draft.message, thread: draft.thread, contactType: draft.contactType, why: draft.why,
     };
     const now = new Date().toISOString();
+    db.prepare(`UPDATE outreach_messages SET state = 'ended', reason = 'superseded', updated_at = ?
+      WHERE source = ? AND source_ref = ? AND state IN ('filing', 'waiting', 'approved')`).run(now, draft.source, draft.ref);
     const { lastInsertRowid } = db.prepare(`INSERT INTO outreach_messages
       (draft_key, attempt, source, source_ref, mode, opening, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'filing', ?, ?)`)
       .run(key, attempt, draft.source, draft.ref, draft.mode, JSON.stringify(opening), now, now);
-    return getOutreach(Number(lastInsertRowid), { db });
+    return getOutreach(Number(lastInsertRowid), { db })!;
   });
-  return row && refreshApproval(config, row, { db });
+  return refreshApproval(config, row, { db });
 }
 
 /** Finishes a filing that was cut off, asks Votum for the answer, and delivers a result it did not get yet. */

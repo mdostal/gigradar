@@ -156,6 +156,7 @@ def decide(ev, tabs):
 
 GMAIL = "mail.google.com"
 RELEASE_SECONDS = 120
+LOCK_SECONDS = 2
 KEEP_SECONDS = 14 * 86400
 # Exactly one Send button on the page, and this click is the only one that can pass.
 GMAIL_SEND = 'div[role="button"][data-tooltip^="Send "]'
@@ -213,7 +214,16 @@ def releases():
     os.makedirs(STATE, exist_ok=True)
     path = os.path.join(STATE, "releases.json")
     with open(os.path.join(STATE, "releases.lock"), "w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        # Claude Code stops waiting for a hook after 10 s and then lets the tool run, so never wait long.
+        give_up = time.monotonic() + LOCK_SECONDS
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= give_up:
+                    raise TimeoutError("another guard holds the lock")
+                time.sleep(0.05)
         try:
             with open(path) as f:
                 before = f.read()
