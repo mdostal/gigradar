@@ -303,9 +303,9 @@ describe("board-mcp (PANT-2531 / #413)", () => {
     // Verify the stored token file on disk is encrypted (no plaintext tokens)
     const tokenDir = path.join(tmpDir, "gigradar", "oauth-tokens");
     const files = fs.readdirSync(tokenDir);
-    const openerFile = files.find((f) => f.includes("board-mcp-gofractional"));
-    expect(openerFile).toBeDefined();
-    const rawDisk = fs.readFileSync(path.join(tokenDir, openerFile!), "utf8");
+    const tokenFile = files.find((f) => f.includes("board-mcp-gofractional"));
+    expect(tokenFile).toBeDefined();
+    const rawDisk = fs.readFileSync(path.join(tokenDir, tokenFile!), "utf8");
     expect(rawDisk).not.toContain(secretAccess);
     expect(rawDisk).not.toContain(secretRefresh);
 
