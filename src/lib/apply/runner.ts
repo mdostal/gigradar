@@ -23,7 +23,7 @@ import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import { addToMatch, getCompAnomaly, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
 import { SessionAuthError } from "../auth/browser-session.js";
@@ -127,6 +127,8 @@ export const RANK_BUCKET_AI_OVERLAY_CAP = 10;
  * call site directly in this loop).
  */
 export const AI_VERIFY_CAP = 10;
+
+const KEPT_MATCH_REASON = "— match kept — it was made outside a scan, and there is no text to judge it by";
 
 /** Thrown by {@link fetchWithTimeout} when `SOURCE_FETCH_TIMEOUT_MS` elapses before `src.fetch()` settles — distinguishable from a real thrown error (never confused with e.g. a bad-login `Error` in the catch block below) by its own `name` and a message that always contains "timed out after". */
 export class SourceFetchTimeoutError extends Error {
@@ -353,6 +355,11 @@ export async function runRadar(
     // mode never gets a DB query.
     const scorePopulations = scorePopulationsFor(scopedGroups, storeOpts);
 
+    // A feed card often has no description. What the store knows about those
+    // gigs is read once per source, so they are not judged by their title alone.
+    const withoutText = (g: Gig) => !g.description?.trim();
+    const readings = listStoredReadings(gigs.filter((g) => !g.closed && withoutText(g)).map((g) => gigKey(g.sourceId, g.externalId)), storeOpts);
+
     // Dedup this source's own fetch by key (defends against a single fetch
     // call returning the same externalId twice) before gating and persisting.
     const seenInBatch = new Set<string>();
@@ -365,6 +372,10 @@ export async function runRadar(
       // A posting its source shows as closed is never matched or drafted;
       // recordScan only uses it to mark the stored gig unavailable.
       if (g.closed) { deduped.push(g); continue; }
+      const reading = withoutText(g) ? readings.get(key) : undefined;
+      if (reading?.description?.trim()) g.description = reading.description;
+      // Without text anywhere, a match made outside a scan is kept: this scan only adds to it.
+      const outside = reading && withoutText(g) && isOutsideMatch(reading) ? reading : undefined;
 
       // Only the owner tool can confer manual status, never the incoming source.
       delete g.compAnomaly;
@@ -399,9 +410,10 @@ export async function runRadar(
       // RANK_BUCKET_AI_OVERLAY_CAP's below) — `callsMade` reports back how
       // many real calls it actually made, so this cycle's running counter
       // stays accurate across every gig/source this loop still has left.
-      const { matchedGroupIds, aiFlags, callsMade: aiVerifyCallsMade } = await applyAiVerification(
+      // A kept group is not asked about again: the AI would see only the title.
+      const { matchedGroupIds, aiFlags: newAiFlags, callsMade: aiVerifyCallsMade } = await applyAiVerification(
         g,
-        heuristicMatchedGroupIds,
+        heuristicMatchedGroupIds.filter((id) => !outside?.matchedGroupIds?.includes(id)),
         scopedGroupsById,
         config.profile,
         config.applyProfile,
@@ -409,6 +421,8 @@ export async function runRadar(
         Math.max(0, AI_VERIFY_CAP - aiVerifyCallsThisCycle),
       );
       aiVerifyCallsThisCycle += aiVerifyCallsMade ?? 0;
+      const aiFlags = { ...outside?.aiFlags, ...newAiFlags };
+      const kept = outside && addToMatch({ ...outside, aiFlags, matchedGroupScores: undefined }, assessed, matchedGroupIds, primaryGroup?.id ?? "");
       // The flat/legacy Gig.tier stays anchored to the primary group's OWN
       // tier result (customizable-tier-scoring epic: respects that group's
       // own tierScoring mode now, not always the keyword classifier) —
@@ -495,6 +509,7 @@ export async function runRadar(
         matchedGroupBands: groupBands,
         matchedGroupProfileIds: groupProfileIds,
         assessment: assessed.assessment,
+        ...(kept && { ...kept, assessment: outside.assessment }),
         ...(Object.keys(aiFlags).length > 0 ? { aiFlags } : {}),
         ...(Object.keys(matchedRankBuckets).length > 0 ? { matchedRankBuckets } : {}),
         ...(flatRankBucket ? { rankBucket: flatRankBucket } : {}),
@@ -510,11 +525,12 @@ export async function runRadar(
         // match in ANY of the owner's groups, not just whichever happens
         // to be first. Byte-identical to before for a single-group install
         // (there IS only one group to check).
-        pass: matchedGroupIds.length > 0,
+        pass: (kept?.matchedGroupIds ?? matchedGroupIds).length > 0,
         gig: gigWithTier,
-        tier: flatTier,
-        matchBand: flatMatchBand,
-        reasons: [...gateResult.reasons, ...flatReasons],
+        tier: gigWithTier.tier,
+        matchBand: gigWithTier.matchBand,
+        ...(kept?.matchedProfileIds && { matchedProfiles: kept.matchedProfileIds }),
+        reasons: [...gateResult.reasons, ...(kept ? [KEPT_MATCH_REASON] : flatReasons)],
       });
     }
     return { gigs: deduped, matches };

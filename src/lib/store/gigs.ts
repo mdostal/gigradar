@@ -827,17 +827,59 @@ export interface DbOption {
 
 type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedGroupScores" | "matchedGroupBands" |
   "matchedGroupProfileIds" | "tier" | "matchScore" | "matchBand" | "matchedProfileIds">;
+/** What a match rests on: the text that was read, and what the AI check said. */
+type MatchBasis = StoredMatch & Pick<Gig, "description" | "aiFlags" | "assessment">;
+
+/**
+ * What is stored for each of `keys`, read with one query, for a scan whose
+ * listings carry no text. A key that is not stored is absent.
+ */
+export function listStoredReadings(keys: string[], opts: DbOption = {}): Map<string, MatchBasis> {
+  if (keys.length === 0) return new Map();
+  const rows = (opts.db ?? getDb()).prepare(`SELECT key, description, assessment, ai_flags, tier, match_score, match_band, matched_profile_ids,
+    matched_group_ids, matched_group_tiers, matched_group_scores, matched_group_bands, matched_group_profile_ids
+    FROM gigs WHERE key IN (SELECT value FROM json_each(?))`).all(JSON.stringify(keys)) as unknown as GigRow[];
+  const parse = (json: string | null) => json === null ? undefined : JSON.parse(json);
+  return new Map(rows.map((row) => [row.key, {
+    description: row.description ?? undefined,
+    assessment: (row.assessment as GigAssessmentKind | null) ?? undefined,
+    aiFlags: parse(row.ai_flags),
+    tier: (row.tier as Gig["tier"] | null) ?? undefined,
+    matchScore: row.match_score ?? undefined,
+    matchBand: (row.match_band as Gig["matchBand"] | null) ?? undefined,
+    matchedProfileIds: parse(row.matched_profile_ids),
+    matchedGroupIds: parse(row.matched_group_ids),
+    matchedGroupTiers: parse(row.matched_group_tiers),
+    matchedGroupScores: parse(row.matched_group_scores),
+    matchedGroupBands: parse(row.matched_group_bands),
+    matchedGroupProfileIds: parse(row.matched_group_profile_ids),
+  }]));
+}
+
+/**
+ * True when a matched group is stored but no score. Every scan stores a score,
+ * so this match was made outside one, by someone who had read the posting. A
+ * tier alone says nothing: a rules run also gives one to a gig nobody matched.
+ */
+export function isOutsideMatch(stored: StoredMatch): boolean {
+  return stored.matchScore === undefined && Object.keys(stored.matchedGroupScores ?? {}).length === 0 && !!stored.matchedGroupIds?.length;
+}
+
+const acceptedByAi = (gig: Pick<Gig, "aiFlags">, groupId: string) => gig.aiFlags?.[groupId]?.confirmed !== false;
 
 /**
  * A gig without a description was matched by someone who had read the posting,
- * and its title cannot overrule that. So groups in `added` get what
+ * and its title cannot overrule that. So groups in `matched` that are new get what
  * `computed` says about them, with no lower tier, and the rest stays as stored.
  * No stored list means "every group of the source" to the levels, so it stays
  * unset, and a group that matches only fills in what is not stored.
  * Only entries of groups that `computed` does not know, because they are gone
- * or out of the source's scope, are dropped.
+ * or out of the source's scope, and groups the AI check turned down, are dropped.
  */
-function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[], kept: string[], primary: string): StoredMatch {
+export function addToMatch(gig: MatchBasis, computed: GroupMatchResult, matched: string[], primary: string): StoredMatch {
+  const before = gig.matchedGroupIds ?? [];
+  const added = matched.filter((id) => acceptedByAi(gig, id) && !before.includes(id));
+  const kept = before.filter((id) => acceptedByAi(gig, id) && id in computed.groupTiers);
   const listed = gig.matchedGroupIds !== undefined;
   const merge = <T>(stored: Record<string, T> | undefined, flat: T | undefined, fresh: Record<string, T>) => {
     const inScope = stored && Object.entries(stored).filter(([id]) => id in computed.groupTiers);
@@ -882,21 +924,20 @@ export function rematchGroups(
   const scoped = groups.filter(g => !ids || ids.includes(g.id));
   const result = matchGroups(gig, scoped, profile, populations);
   const primary = scoped[0]?.id ?? "";
-  const accepted = (id: string) => gig.aiFlags?.[id]?.confirmed !== false;
   const before = gig.matchedGroupIds ?? [];
-  const matched = result.matchedGroupIds.filter(accepted);
+  const matched = result.matchedGroupIds.filter((id) => acceptedByAi(gig, id));
   const next: StoredMatch = gig.description?.trim() ? {
     matchedGroupIds: matched, matchedGroupTiers: result.groupTiers, matchedGroupScores: result.groupScores,
     matchedGroupBands: result.groupBands, matchedGroupProfileIds: result.groupProfileIds,
     tier: result.groupTiers[primary], matchScore: result.groupScores[primary], matchBand: result.groupBands[primary],
     matchedProfileIds: result.groupProfileIds[primary] ?? [],
-  } : addToMatch(gig, result, matched.filter((id) => !before.includes(id)), before.filter((id) => accepted(id) && scoped.some((g) => g.id === id)), primary);
+  } : addToMatch(gig, result, matched, primary);
   const { matchedGroupIds } = next;
   const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
   db.prepare(`UPDATE gigs SET matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
     matched_group_profile_ids=?, tier=?, match_score=?, match_band=?, matched_profile_ids=? WHERE key=?`).run(
     json(matchedGroupIds), json(next.matchedGroupTiers), json(next.matchedGroupScores), json(next.matchedGroupBands),
-    json(next.matchedGroupProfileIds), next.tier === "green" && !accepted(primary) ? "yellow" : next.tier ?? null,
+    json(next.matchedGroupProfileIds), next.tier === "green" && !acceptedByAi(gig, primary) ? "yellow" : next.tier ?? null,
     next.matchScore ?? null, next.matchBand ?? null, json(next.matchedProfileIds), gig.key,
   );
   return {
