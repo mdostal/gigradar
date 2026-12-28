@@ -67,7 +67,7 @@ import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { keepaliveTargets, keepAliveSession, storedSource, probeSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
-import { formatStaleSourceIssueNote, registerCurrentProcess, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
+import { formatStaleSourceIssueNote, startProcessHeartbeat, type StaleSourceIssueNote } from "../lib/status/code-freshness.js";
 import type { ApplyProfileConfig, Config, Gig, MatchResult, SourceConfig } from "../lib/types.js";
 import { BackoffTracker, DEFAULT_MAX_BACKOFF_MS } from "./backoff.js";
 
@@ -526,8 +526,6 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   const keepAliveSessionFn = options.keepAliveSessionFn ?? probeSession;
   const keepaliveIntervalCron = options.keepaliveIntervalCron ?? DEFAULT_KEEPALIVE_INTERVAL_CRON;
   const staleIssueNoteFn = options.staleIssueNoteFn ?? (() => formatStaleSourceIssueNote("scheduler", { now: nowFn }));
-
-  registerCurrentProcess("scheduler", { now: nowFn });
 
   let stopped = false;
   let idleTimer: TimeoutHandle | undefined;
@@ -1093,6 +1091,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
 // ids — a top-level import here would collide with "duplicate source id"
 // in that same test process).
 async function main(): Promise<void> {
+  startProcessHeartbeat("scheduler");
   await registerAllSources();
   registerAllTrackers();
 

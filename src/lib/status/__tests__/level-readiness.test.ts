@@ -6,10 +6,10 @@ import { ConfigSchema } from "../../config/schema.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { enqueueApplication, peekOrderedApplyItems } from "../../store/apply-queue.js";
 import { recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
-import { recordProcessRuntime } from "../../store/process-runtime.js";
+import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
 import type { UnleveledCause } from "../../matching/priority-level.js";
 import type { Config, SubmitPolicyConfig } from "../../types.js";
-import { resetCodeFreshnessCache } from "../code-freshness.js";
+import { registerCurrentProcess, resetCodeFreshnessCache } from "../code-freshness.js";
 import { getLevelReadiness } from "../level-readiness.js";
 
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -28,11 +28,22 @@ beforeEach(() => {
   // A packaged build compares versions only, so no git state decides these tests.
   vi.stubEnv("GIGRADAR_PACKAGED", "1");
   vi.stubEnv("GIGRADAR_APP_VERSION", "9.9.9");
+  // An install where the dashboard runs the current build. `current-build` never passes on an empty table.
+  running({ role: "dashboard", pid: 5001 });
 });
 afterEach(() => {
   vi.unstubAllEnvs();
   resetCodeFreshnessCache();
 });
+
+/** A program seen just now. The later the `minute`, the later it started. */
+function running(extra: Partial<ProcessInstance>, minute = 0) {
+  writeProcessInstance({
+    id: String(extra.pid), role: "mcp", copyId: "copy", version: "9.9.9", commit: null, startedAt: at(minute),
+    launchMode: "terminal", packaged: true, pid: 5000, clientName: null, ...extra,
+  }, new Date().toISOString(), { db: t.db() });
+}
+const nothingRuns = () => t.db().exec("DELETE FROM process_instances");
 
 function config(overrides: Partial<Config> = {}): Partial<Config> {
   return {
@@ -79,7 +90,7 @@ describe("getLevelReadiness", () => {
   it("is ready when levels, target, gigs, queue, eligible levels, policy and build are all in place", () => {
     addGig("a", "lead");
     enqueue("a");
-    recordProcessRuntime({ role: "mcp", version: "9.9.9", commit: null, startedAt: at(0), launchMode: "terminal", packaged: true }, { db: t.db() });
+    running({ pid: 5002, clientName: "client-one" }, 1);
     expect(failing()).toEqual([]);
     expect(read()).toMatchObject({ ready: true, checks: CHECK_IDS.map((id) => ({ id, ok: true })) });
   });
@@ -178,19 +189,40 @@ describe("getLevelReadiness", () => {
     expect(failing()).toEqual(["open-gigs-in-levels", "queued-gigs-in-levels"]);
   });
 
-  it("reports a process that still runs an older build, with the restart step", () => {
+  it("names a client on different code, with its process number, start time and restart step, also when it is the only one", () => {
     addGig("a", "lead");
     enqueue("a");
-    recordProcessRuntime({ role: "scheduler", version: "1.0.0", commit: null, startedAt: at(0), launchMode: "terminal", packaged: true }, { db: t.db() });
+    running({ pid: 5002, version: "1.0.0", clientName: "client-one", startedAt: at(-7) });
     expect(failing()).toEqual(["current-build"]);
-    expect(check("current-build")?.fix).toContain("npm run scheduler");
+    const { why, fix } = check("current-build")!;
+    for (const part of ["different code", "mcp", "client-one", "5002", at(-7), "5001"]) expect(why).toContain(part);
+    expect(why).not.toMatch(/older/i);
+    expect(fix).toContain("Restart your MCP client");
   });
 
-  it("says that an older MCP client may not be seen when the last started one is current", () => {
-    for (const [version, minute] of [["1.0.0", 0], ["9.9.9", 1]] as const) {
-      recordProcessRuntime({ role: "mcp", version, commit: null, startedAt: at(minute), launchMode: "terminal", packaged: true }, { db: t.db() });
+  it("lists every program that was seen when all run the same code", () => {
+    running({ pid: 5002, clientName: "client-one" }, 1);
+    running({ pid: 5003, clientName: "client-two" }, 2);
+    running({ role: "scheduler", pid: 5004 }, 3);
+    const { ok, why } = check("current-build")!;
+    expect(ok).toBe(true);
+    for (const pid of ["5001", "5002", "5003", "5004"]) expect(why).toContain(pid);
+  });
+
+  it("on an empty table names only the program that answers, does not pass and does not claim that all run the current code", () => {
+    nothingRuns();
+    expect(check("current-build")).toMatchObject({ ok: false, why: expect.stringMatching(/No running program was seen/), fix: expect.stringMatching(/\w/) });
+    const self = registerCurrentProcess("mcp", { db: t.db() });
+    const alone = check("current-build")!;
+    // Its own row is a sign of life, so the check can pass, but only for itself.
+    expect(alone).toMatchObject({ ok: true, why: expect.stringMatching(/Only the program that answers was seen/) });
+    nothingRuns();
+    const unseen = check("current-build")!;
+    expect(unseen).toMatchObject({ ok: false, why: expect.stringMatching(/Only the program that answers was seen/) });
+    for (const { why } of [alone, unseen]) {
+      expect(why).toContain(String(self.pid));
+      expect(why).not.toMatch(/every|all /i);
     }
-    expect(check("current-build")).toMatchObject({ ok: true, why: expect.stringMatching(/older MCP client .*may not be seen.*restart every client after an update/) });
   });
 
   it("uses no network: git is asked only for the local commit, and nothing connects", () => {
@@ -216,6 +248,7 @@ describe("getLevelReadiness", () => {
   });
 
   it("returns no threshold, floor, ceiling or target figure", () => {
+    nothingRuns(); // a process number or start time is a figure, but not one of these
     addGig("a", "lead");
     addGig("b", null, "below-floors");
     const c = config({ groups: [{ id: "g", label: "G", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [

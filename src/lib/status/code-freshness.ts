@@ -1,17 +1,22 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { openIsolatedDb } from "../store/db.js";
 import {
-  listProcessRuntimes,
-  recordProcessRuntime,
+  listProcessInstances,
+  pruneProcessInstances,
+  removeProcessInstance,
+  writeProcessInstance,
   type DbOption,
+  type ProcessInstance,
   type ProcessLaunchMode,
   type ProcessRole,
-  type StoredProcessRuntime,
 } from "../store/index.js";
+import { getDefaultDbPath } from "../store/path.js";
 
-export type { ProcessLaunchMode, ProcessRole, StoredProcessRuntime };
+export type { ProcessInstance, ProcessLaunchMode, ProcessRole };
 
 export interface CheckoutState {
   version: string;
@@ -20,13 +25,10 @@ export interface CheckoutState {
   remoteBehind: number | null;
 }
 
-export interface ProcessFreshnessEntry {
-  role: ProcessRole;
-  version: string;
-  commit: string | null;
-  startedAt: string;
-  launchMode: ProcessLaunchMode;
-  packaged: boolean;
+export interface ProcessFreshnessEntry extends Omit<ProcessInstance, "id" | "copyId"> {
+  /** The program that answers. */
+  self: boolean;
+  /** Runs different code than the program that started last, or than its own copy on disk. */
   stale: boolean;
   restartStep?: string;
 }
@@ -34,13 +36,17 @@ export interface ProcessFreshnessEntry {
 export interface CodeFreshnessWarning {
   kind: "stale-process" | "version-mismatch" | "checkout-behind";
   role?: ProcessRole;
+  pid?: number;
   message: string;
   restartStep?: string;
 }
 
 export interface CodeFreshnessReport {
   current: CheckoutState;
+  /** Programs seen in the last 2 minutes plus the one that answers, in start order. */
   processes: ProcessFreshnessEntry[];
+  /** How many programs have a recent row in the store. 0 also when the store cannot be read. */
+  signsOfLife: number;
   warnings: CodeFreshnessWarning[];
   hasWarnings: boolean;
 }
@@ -62,6 +68,8 @@ export interface CodeFreshnessDeps {
   now?: () => number;
   env?: Record<string, string | undefined>;
   platform?: NodeJS.Platform;
+  /** Stands in for the hash of the folder this code was loaded from. */
+  copyId?: string;
   getCheckoutState?: (opts?: { includeRemote?: boolean }) => CheckoutState;
   checkRemoteBehind?: () => number | null;
 }
@@ -69,13 +77,42 @@ export interface CodeFreshnessDeps {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const REMOTE_CACHE_TTL_MS = 5 * 60 * 1000;
 
-let cachedRemoteCheck: { checkedAt: number; behind: number | null } | null = null;
-const loadedProcessByRole = new Map<ProcessRole, StoredProcessRuntime>();
+export const PROCESS_HEARTBEAT_MS = 30_000;
+const SEEN_WINDOW_MS = 2 * 60 * 1000;
+const FORGET_AFTER_MS = 24 * 60 * 60 * 1000;
+/** A beat may hold the program up this long when the store is busy; then it is skipped. */
+const HEARTBEAT_BUSY_TIMEOUT_MS = 50;
 
-/** Test helper: clears in-memory process & remote caches between test cases. */
+let cachedRemoteCheck: { checkedAt: number; behind: number | null } | null = null;
+
+/**
+ * What this process is, read once at its start. On `globalThis`, because a
+ * Next.js build holds several copies of this module in one process, and each
+ * would otherwise read the commit on disk at its own first use.
+ */
+interface CurrentProcess {
+  record: ProcessInstance;
+  heartbeat?: { beat: () => void; stop: () => void };
+}
+const CURRENT = Symbol.for("gigradar.current-process");
+const shared = globalThis as { [CURRENT]?: CurrentProcess };
+
+/** Test helper: forgets the current process, ends its heartbeat and clears the remote cache. */
 export function resetCodeFreshnessCache(): void {
   cachedRemoteCheck = null;
-  loadedProcessByRole.clear();
+  shared[CURRENT]?.heartbeat?.stop();
+  delete shared[CURRENT];
+}
+
+/** Names the folder this code runs from without revealing it. */
+function readCopyId(): string {
+  let root = REPO_ROOT;
+  try {
+    root = realpathSync(REPO_ROOT);
+  } catch {
+    // A packaged server's build folder is not on this machine; its name still tells copies apart.
+  }
+  return createHash("sha256").update(root).digest("hex").slice(0, 12);
 }
 
 export function isPackagedBuild(env: Record<string, string | undefined> = process.env): boolean {
@@ -242,24 +279,26 @@ function formatCodeRef(version: string, commit: string | null, packaged: boolean
   return `v${version} (${commit})`;
 }
 
-function isProcessStale(proc: StoredProcessRuntime, current: CheckoutState): boolean {
-  if (current.packaged || proc.packaged || !current.commit || !proc.commit) {
-    return proc.version !== current.version;
-  }
-  return proc.commit !== current.commit || proc.version !== current.version;
+type CodeRef = Pick<ProcessInstance, "version" | "commit" | "packaged">;
+
+function runsDifferentCode(a: CodeRef, b: CodeRef): boolean {
+  if (a.packaged || b.packaged || !a.commit || !b.commit) return a.version !== b.version;
+  return a.commit !== b.commit || a.version !== b.version;
+}
+
+/** Which program this is, so the owner can find its window. */
+export function describeProcess(proc: Pick<ProcessInstance, "role" | "clientName" | "pid" | "startedAt">): string {
+  const client = proc.clientName ? ` for "${proc.clientName}"` : "";
+  return `${proc.role}${client} (pid ${proc.pid}, started ${proc.startedAt})`;
 }
 
 /**
- * Records the current process's loaded version, commit, start time, role, and
- * launch mode once at startup. Returns the recorded snapshot (never includes
- * file paths or personal data).
+ * Records what this process is and writes its row. The first call in a
+ * process decides; later ones, also from another copy of this module, return
+ * the same record. Starts no timer: see startProcessHeartbeat().
  */
-export function registerCurrentProcess(
-  role: ProcessRole,
-  deps: CodeFreshnessDeps = {},
-): StoredProcessRuntime {
-  const existing = loadedProcessByRole.get(role);
-  if (existing) return existing;
+export function registerCurrentProcess(role: ProcessRole, deps: CodeFreshnessDeps = {}): ProcessInstance {
+  if (shared[CURRENT]) return shared[CURRENT].record;
 
   const env = deps.env ?? process.env;
   const nowIso = new Date((deps.now ?? Date.now)()).toISOString();
@@ -267,28 +306,101 @@ export function registerCurrentProcess(
     ? deps.getCheckoutState({ includeRemote: false })
     : readCheckoutState({ includeRemote: false, env, now: deps.now });
 
-  const entry: StoredProcessRuntime = {
+  const record: ProcessInstance = {
+    id: randomUUID(),
     role,
+    copyId: deps.copyId ?? readCopyId(),
     version: checkout.version,
     commit: checkout.commit,
     startedAt: nowIso,
     launchMode: detectLaunchMode(env),
     packaged: checkout.packaged,
-    updatedAt: nowIso,
+    pid: process.pid,
+    clientName: null,
   };
-
-  loadedProcessByRole.set(role, entry);
+  shared[CURRENT] = { record };
   try {
-    recordProcessRuntime(entry, { db: deps.db });
+    writeProcessInstance(record, nowIso, { db: deps.db });
   } catch {
-    // Store may be unavailable in isolated unit tests; keep in-memory record.
+    // The store may be busy or missing; a later beat writes the row.
   }
-  return entry;
+  return record;
 }
 
 /**
- * Evaluates all recorded processes against the current checkout and each other,
- * returning warnings and launch-mode-aware restart instructions.
+ * Registers this process and shows every 30 seconds that it still runs, until
+ * it ends. For real entry points only: it keeps a timer, signal handlers and a
+ * store connection. None of them keeps the process alive.
+ */
+export function startProcessHeartbeat(role: ProcessRole): void {
+  const record = registerCurrentProcess(role);
+  const current = shared[CURRENT]!;
+  if (current.heartbeat) return;
+
+  // The same store as getDb(), but a busy one costs a beat, not 5 seconds.
+  const dbPath = process.env.GIGRADAR_DB_PATH ?? getDefaultDbPath();
+  let db: ReturnType<typeof openIsolatedDb> | undefined;
+  const quietly = (use: (opts: Required<DbOption>) => void) => {
+    try {
+      if (!db) {
+        db = openIsolatedDb(dbPath, HEARTBEAT_BUSY_TIMEOUT_MS);
+        db.exec("PRAGMA synchronous = NORMAL"); // a beat need not survive a power cut, so do not wait for the disk
+      }
+      use({ db });
+    } catch {
+      // Skipped without a log line. The next beat tries again.
+    }
+  };
+  const beat = () => quietly((opts) => writeProcessInstance(record, new Date().toISOString(), opts));
+  const remove = () => quietly((opts) => removeProcessInstance(record.id, opts));
+
+  // A handler switches off Node's default end, so end by the same signal again
+  // when nothing else handles it. When something does (Next's graceful stop),
+  // the end is up to that, and a beat puts the row back if it takes long.
+  const onSignal = (signal: NodeJS.Signals) => {
+    remove();
+    process.off(signal, onSignal);
+    if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+    else process.on(signal, onSignal);
+  };
+
+  const timer = setInterval(beat, PROCESS_HEARTBEAT_MS);
+  timer.unref();
+  process.on("exit", remove);
+  process.on("SIGTERM", onSignal);
+  process.on("SIGINT", onSignal);
+  current.heartbeat = {
+    beat,
+    stop: () => {
+      clearInterval(timer);
+      process.off("exit", remove);
+      process.off("SIGTERM", onSignal);
+      process.off("SIGINT", onSignal);
+      db?.close();
+    },
+  };
+  beat();
+  quietly((opts) => pruneProcessInstances(new Date(Date.now() - FORGET_AFTER_MS).toISOString(), opts));
+}
+
+/** Keeps the MCP client's own name for itself: one line, no folder, at most 60 characters. */
+export function setCurrentClientName(name: string | undefined): void {
+  const current = shared[CURRENT];
+  if (!current) return;
+  const clean = (name ?? "")
+    .replace(/\p{C}+/gu, " ")
+    .replace(/(?:~|[A-Za-z]:)?[\\/](?:[^\\/]*[\\/])+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  current.record.clientName = [...clean].slice(0, 60).join("") || null;
+  current.heartbeat?.beat();
+}
+
+/**
+ * Judges every program seen in the last 2 minutes, and the one that answers.
+ * The code that should run is that of the program that started last, in any
+ * copy. A program runs different code when it differs from that, or when it
+ * belongs to this copy and this copy on disk has moved since.
  */
 export function evaluateCodeFreshness(
   deps: CodeFreshnessDeps & { includeRemote?: boolean } = {},
@@ -304,52 +416,46 @@ export function evaluateCodeFreshness(
         checkRemoteBehind: deps.checkRemoteBehind,
       });
 
-  let stored: StoredProcessRuntime[] = [];
+  let seen: ProcessInstance[] = [];
   try {
-    stored = listProcessRuntimes({ db: deps.db });
+    seen = listProcessInstances(new Date((deps.now ?? Date.now)() - SEEN_WINDOW_MS).toISOString(), { db: deps.db });
   } catch {
-    stored = [...loadedProcessByRole.values()];
+    // Without the store only the answering program is known.
   }
+  const self = shared[CURRENT]?.record;
+  const running = (self ? [...seen.filter((proc) => proc.id !== self.id), self] : seen)
+    .sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id));
+  const intended = running.at(-1);
+  const copyId = deps.copyId ?? readCopyId();
+  const codeRef = (code: CodeRef) => formatCodeRef(code.version, code.commit, code.packaged);
 
   const warnings: CodeFreshnessWarning[] = [];
-  const processes: ProcessFreshnessEntry[] = stored.map((proc) => {
-    const stale = isProcessStale(proc, current);
-    const restartStep = stale ? formatRestartStep(proc.role, proc.launchMode, platform) : undefined;
-    if (stale) {
-      const runningRef = formatCodeRef(proc.version, proc.commit, proc.packaged);
-      const currentRef = formatCodeRef(current.version, current.commit, current.packaged);
-      warnings.push({
-        kind: "stale-process",
-        role: proc.role,
-        message: `Running ${proc.role} is on older code (${runningRef}, started ${proc.startedAt}) than the current checkout (${currentRef}).`,
-        restartStep,
-      });
-    }
-    return {
+  let disagree = false;
+  const processes = running.map((proc): ProcessFreshnessEntry => {
+    const { id: _id, copyId: procCopyId, ...shown } = proc;
+    const notIntended = runsDifferentCode(proc, intended!);
+    const stale = notIntended || (procCopyId === copyId && runsDifferentCode(proc, current));
+    disagree ||= notIntended;
+    const entry = { ...shown, self: proc === self, stale };
+    if (!stale) return entry;
+    const restartStep = formatRestartStep(proc.role, proc.launchMode, platform);
+    const other = notIntended ? `the program that started last (${codeRef(intended!)})` : `its own copy on disk (${codeRef(current)})`;
+    warnings.push({
+      kind: "stale-process",
       role: proc.role,
-      version: proc.version,
-      commit: proc.commit,
-      startedAt: proc.startedAt,
-      launchMode: proc.launchMode,
-      packaged: proc.packaged,
-      stale,
-      ...(restartStep ? { restartStep } : {}),
-    };
+      pid: proc.pid,
+      message: `Running ${describeProcess(proc)} is on different code (${codeRef(proc)}) than ${other}.`,
+      restartStep,
+    });
+    return { ...entry, restartStep };
   });
 
-  if (processes.length > 1) {
-    const distinctRefs = new Set(
-      processes.map((p) => formatCodeRef(p.version, p.commit, p.packaged)),
-    );
-    if (distinctRefs.size > 1) {
-      const summary = processes
-        .map((p) => `${p.role}=${formatCodeRef(p.version, p.commit, p.packaged)}`)
-        .join(", ");
-      warnings.push({
-        kind: "version-mismatch",
-        message: `Running processes disagree on code version (${summary}). Restart stale processes so they match.`,
-      });
-    }
+  if (disagree) {
+    const summary = running.map((proc) => `${describeProcess(proc)}=${codeRef(proc)}`).join(", ");
+    warnings.push({
+      kind: "version-mismatch",
+      message: `Running processes disagree on code version (${summary}). Restart the ones on different code so they match.`,
+    });
   }
 
   if (typeof current.remoteBehind === "number" && current.remoteBehind > 0) {
@@ -362,9 +468,15 @@ export function evaluateCodeFreshness(
   return {
     current,
     processes,
+    signsOfLife: seen.length,
     warnings,
     hasWarnings: warnings.length > 0,
   };
+}
+
+/** Whether the program that answers runs different code, by the rules of evaluateCodeFreshness(). */
+export function isCurrentProcessStale(deps: CodeFreshnessDeps = {}): boolean {
+  return evaluateCodeFreshness({ ...deps, includeRemote: false }).processes.some((proc) => proc.self && proc.stale);
 }
 
 /**
@@ -376,8 +488,8 @@ export function formatStaleSourceIssueNote(
   role: ProcessRole,
   deps: CodeFreshnessDeps = {},
 ): StaleSourceIssueNote | null {
-  const loaded = loadedProcessByRole.get(role);
-  if (!loaded) return null;
+  const loaded = shared[CURRENT]?.record;
+  if (loaded?.role !== role) return null;
 
   const env = deps.env ?? process.env;
   const platform = deps.platform ?? process.platform;
@@ -385,7 +497,7 @@ export function formatStaleSourceIssueNote(
     ? deps.getCheckoutState({ includeRemote: false })
     : readCheckoutState({ includeRemote: false, env, now: deps.now });
 
-  if (!isProcessStale(loaded, current)) return null;
+  if (!runsDifferentCode(loaded, current)) return null;
 
   const restartStep = formatRestartStep(role, loaded.launchMode, platform);
   const loadedRef = formatCodeRef(loaded.version, loaded.commit, loaded.packaged);

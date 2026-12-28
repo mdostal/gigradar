@@ -11,7 +11,6 @@ import "./globals.css";
 import { resolveAppIcon } from "@/lib/app-icons";
 import { readRawConfig } from "@/lib/config/save";
 import { listIssues } from "@/lib/notify/issues";
-import { registerCurrentProcess } from "@/lib/status/code-freshness";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { getPluginRegistrySnapshot } from "@/lib/plugins/registry";
 import { listEngagements } from "@/lib/store/engagements";
@@ -66,7 +65,6 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  registerCurrentProcess("dashboard");
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
