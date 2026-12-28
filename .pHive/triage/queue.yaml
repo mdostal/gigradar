@@ -1,4 +1,24 @@
 entries:
+  - id: t-036
+    state: prioritized
+    kind: feature
+    title: "Pull requests wait for a Mac that is often not available"
+    description: |
+      The whole ci workflow runs on macos-latest because one test starts real Chrome the Mac way. On 2026-12-28 three of
+      twelve runs ended after 15 minutes without a single step. Wanted: typecheck, tests, evals and e2e on Linux, only
+      the real Chrome test on a Mac, and no full run for a change that touches only .pHive.
+    reporter: "orchestrator"
+    reported_at: "2026-12-28T08:50:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T08:50:00Z"
+      - state: clarified
+        at: "2026-12-28T08:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T08:50:00Z"
+
   - id: t-035
     state: prioritized
     kind: bug
