@@ -47,13 +47,15 @@ entries:
   - id: t-030
     state: prioritized
     kind: bug
-    title: "Three small gaps in reopening jobs by page reading"
+    title: "Four small gaps in reopening jobs by page reading"
     description: |
       A listing merged into another gig of the same source can hold one of the three page reads forever.
       `linkedin` and `linkedin-feed` do not accept each other's readings, so a live gig can stay closed.
       Both are on the safe side. Detail: review-r2.yaml of plt-15.
       Third gap (R3-F1, review-r3.yaml): an applied gig closed by the application-due rule does not
       reopen when its page shows it open. Accept that exact note with a test, or name the limit in the docs.
+      Fourth gap: merging an open, queued duplicate into a gig closed by a scan hides it until the kept
+      gig's own source lists it (gigs.ts, apply-queue.ts).
     reporter: "reviewer (plt-15 round 2)"
     reported_at: "2026-12-28T01:15:00Z"
     priority: p3
@@ -75,6 +77,7 @@ entries:
       them closed on purpose, so about a third of the stuck jobs stay hidden and its metric does not count
       them. Wanted: reopen the ones whose note is exactly the scan's own and that have no choice by a
       person, with the same rules as plt-15. Plan it after plt-15 is live.
+      All 64 queued rows whose gig is archived are in this state too, so the queue passes over them.
     reporter: "reviewer (plt-15 round 2)"
     reported_at: "2026-12-28T01:15:00Z"
     priority: p1
