@@ -1,0 +1,12 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-02-level-readiness
+round: 2
+head: fc378028adcc6834fb41df2add1bc1e3452e85fa
+change_verdict: passed
+earlier_findings:
+  - {id: F1, status: text_done, note: "The cause is triage t-034."}
+  - {id: F2, status: follow_up, note: "Triage t-034."}
+  - {id: F3, status: closed}
+  - {id: F4, status: follow_up, note: "Added to plt-07 as `levels-have-room`."}
+  - {id: F5, status: closed}
+findings: []
