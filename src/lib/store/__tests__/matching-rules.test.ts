@@ -321,3 +321,13 @@ it("takes the match from a gig whose text no longer matches, or that the AI chec
   expect(gig("text")).toMatchObject({ matchedGroupIds: [], tier: "yellow", matchBand: "out-of-band" });
   expect(gig("ai")).toMatchObject({ matchedGroupIds: [], tier: "yellow" });
 });
+
+it("puts back a row that was evicted before its gig had a level", () => {
+  for (const id of ["a", "low"]) {
+    addGig(id, { rate: { unit: "hour", min: id === "a" ? 120 : 20 } });
+    enqueueApplication({ gigKey: `src:${id}`, platform: "example", url: `https://example.com/${id}`, role: "Lead" }, { db: t.db(), now: at(0) });
+  }
+  t.db().prepare("UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = 'evicted before apply: gig rate is out-of-band'").run();
+  expect(run()).toMatchObject({ revived: 1 });
+  expect(listApplyQueue({ state: "queued" }, { db: t.db() }).map((item) => item.gigKey)).toEqual(["src:a"]);
+});

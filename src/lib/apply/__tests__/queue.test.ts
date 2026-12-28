@@ -13,7 +13,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordApplication } from "../../store/applications.js";
 import { closeDb, getDb } from "../../store/db.js";
-import { recordScan, setPriorityLevel } from "../../store/gigs.js";
+import { getGig, recordScan, setPriorityLevel } from "../../store/gigs.js";
 import {
   enqueueApplication,
   extendApplyLease,
@@ -27,11 +27,13 @@ import {
   listApplyQueue,
   startApplyAttempt,
 } from "../../store/index.js";
-import type { Config } from "../../types.js";
+import type { StoredGig } from "../../store/types.js";
+import type { Config, Gig } from "../../types.js";
 import { applyKnowledgeFromConfig } from "../apply-loop.js";
 import { resolveAnswers } from "../engine/answers.js";
 import { smartRecruitersDriver } from "../engine/drivers/smartrecruiters.js";
 import { explainGate, gate } from "../../matching/gate.js";
+import { assignPriorityLevel } from "../../matching/priority-level.js";
 import { findDuplicateApplication } from "../dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
@@ -42,6 +44,7 @@ import {
   recordApplyResult,
   remainingToday,
 } from "../queue.js";
+import { levelPosition, PAY_NOT_POSTED } from "../queue-ranking.js";
 
 const HOUR = 60;
 const DAY = 24 * HOUR;
@@ -865,5 +868,85 @@ describe("priority claim and batch", () => {
     expect(batch.budgets).toEqual([{ platform, cap: 1, remaining: 1, holdUntil: null }]);
     expect(nextApplyItem({ platform, config, now }, { db }).item?.gigKey).toBe("src:first");
     expect(nextApplyItem({ platform, config, now }, { db }).item).toBeNull();
+  });
+});
+
+describe("the pay not posted position", () => {
+  const now = at(0);
+  const levels = (...ids: string[]) => ids.map((id) => ({ id, label: id.toUpperCase() }));
+  const green = { tier: "green" as const };
+
+  function add(id: string, levelId: string | null, gig: Partial<Gig> = {}, decision: { source?: "manual"; cause?: StoredGig["unleveledCause"] } = {}) {
+    recordScan([{ sourceId: "src", isFullScan: false, gigs: [{
+      sourceId: "src", externalId: id, company: "Firm " + id, title: id, url: "https://example.test/jobs/" + id, ...gig,
+    }] }], { db, now });
+    setPriorityLevel("src:" + id, { source: "rule", levelId, reasons: [], ...decision }, { db });
+    return enqueue(id);
+  }
+  const batchOf = (apply: Config["apply"]) => listApplyBatch(cfg(apply), {}, { db, now });
+  const order = (apply: Config["apply"]) => batchOf(apply).items.map((i) => i.gigKey.slice(4));
+  const claims = (apply: Config["apply"], n: number) =>
+    Array.from({ length: n }, () => nextApplyItem({ platform: "greenhouse", config: cfg(apply), now }, { db }).item?.gigKey.slice(4));
+
+  it.each([
+    ["one level", ["a"], undefined, ["a", "unposted", "none"]],
+    ["two levels", ["a", "b"], undefined, ["a", "unposted", "b", "none"]],
+    ["three levels", ["a", "b", "c"], undefined, ["a", "b", "unposted", "c", "none"]],
+    ["a configured place", ["a", "b", "c"], "b", ["a", "unposted", "b", "c", "none"]],
+    ["a configured place before the only level", ["a"], "a", ["unposted", "a", "none"]],
+  ])("sits before the last level, after a single one, or where the config says: %s", (_name, ids, payNotPostedBefore, expected) => {
+    add("none", null, { rate: { unit: "year", max: 900_000 } }, { cause: "below-floors" });
+    for (const id of [...ids].reverse()) add(id, id);
+    add("unposted", null, green, { cause: "no-rate" });
+    const apply = { priorityLevels: levels(...ids), payNotPostedBefore };
+    expect(order(apply)).toEqual(expected);
+    expect(batchOf(apply).items.filter((i) => i.position === PAY_NOT_POSTED)).toEqual([expect.objectContaining({ gigKey: "src:unposted", levelId: null, levelLabel: null })]);
+    expect(claims(apply, expected.length)).toEqual(expected);
+  });
+
+  it.each<[string, Partial<Gig>, Parameters<typeof add>[3], string]>([
+    ["no posted pay", green, { cause: "no-rate" }, PAY_NOT_POSTED],
+    ["no posted pay and an unknown type", green, { cause: "unknown-type" }, PAY_NOT_POSTED],
+    ["monthly pay without hours", { ...green, rate: { unit: "month", max: 9000 } }, { cause: "hours-unknown" }, PAY_NOT_POSTED],
+    ["pay in another unit", { ...green, rate: { unit: "year", max: 90_000 } }, { cause: "not-comparable" }, PAY_NOT_POSTED],
+    ["green in one of its groups", { tier: "red", matchedGroupTiers: { x: "red", y: "green" } }, { cause: "no-rate" }, PAY_NOT_POSTED],
+    ["pay below the floors", { ...green, rate: { unit: "hour", max: 5 } }, { cause: "below-floors" }, "none"],
+    ["a title-only import", { ...green, assessment: "title-only" }, { cause: "title-only" }, "none"],
+    ["yellow", { tier: "yellow" }, { cause: "no-rate" }, "none"],
+    ["red", { tier: "red" }, { cause: "no-rate" }, "none"],
+    ["no tier", {}, { cause: "no-rate" }, "none"],
+    ["the owner's pin to no level", green, { source: "manual" }, "none"],
+  ])("takes only a green gig whose pay is unknown: %s", (_name, gig, decision, slot) => {
+    add("x", null, gig, decision);
+    expect(levelPosition(getGig("src:x", { db }), cfg({ priorityLevels: levels("a", "b") }))).toEqual({ rank: slot === "none" ? 0 : 2, levelId: null, slot });
+  });
+
+  it("leaves a gig in the level that includes unposted pay", () => {
+    const priorityLevels = [{ id: "a", label: "A", rate: { atLeast: 10, unit: "hour" as const } }, { id: "b", label: "B", unbanded: "include" as const }, { id: "c", label: "C" }];
+    const config = { apply: { priorityLevels }, sources: [], groups: [] };
+    recordScan([{ sourceId: "src", isFullScan: false, gigs: [{ sourceId: "src", externalId: "x", title: "x", url: "https://example.test/jobs/x", ...green }] }], { db, now });
+    const assignment = assignPriorityLevel(getGig("src:x", { db })!, config);
+    setPriorityLevel("src:x", { ...assignment, source: "rule" }, { db });
+    expect(levelPosition(getGig("src:x", { db }), config)).toEqual({ rank: 3, levelId: "b", slot: "level" });
+  });
+
+  it("is claimable under hold, unlike a yellow gig without a level", () => {
+    add("yellow", null, { tier: "yellow" }, { cause: "no-rate" });
+    add("unposted", null, green, { cause: "no-rate" });
+    const apply = { priorityLevels: levels("a", "b"), unleveled: "hold" as const };
+    const batch = batchOf(apply);
+    expect(batch.items.map((i) => i.gigKey)).toEqual(["src:unposted"]);
+    expect(batch.skipped).toEqual([{ gigKey: "src:yellow", reason: "unleveled: held by config" }]);
+    expect(claims(apply, 2)).toEqual(["unposted", undefined]);
+  });
+
+  it("does nothing without levels", () => {
+    add("unposted", null, green, { cause: "no-levels" });
+    add("second", null, { rate: { unit: "year", max: 90_000 } }, { cause: "no-levels" });
+    db.prepare("UPDATE apply_queue SET pay_top = 90000 WHERE gig_key = 'src:second'").run();
+    const { items, skipped } = batchOf({ unleveled: "hold" });
+    expect(items.map((i) => [i.gigKey, i.rankKey, "position" in i])).toEqual([["src:second", [], false], ["src:unposted", [], false]]);
+    expect(skipped).toEqual([]);
+    expect(levelPosition(getGig("src:unposted", { db }), cfg({}))).toEqual({ rank: 0, levelId: null, slot: "none" });
   });
 });

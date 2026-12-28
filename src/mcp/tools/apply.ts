@@ -78,7 +78,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("list_apply_batch", {
     title: "Preview the next applications",
-    description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. Reserves nothing.",
+    description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. `position: \"pay-not-posted\"` marks a good gig in no level because its pay is unknown. Reserves nothing.",
     inputSchema: {
       platform: z.string().trim().min(1).optional(),
       limit: z.number().int().min(1).max(100).default(20),
@@ -88,7 +88,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("get_level_readiness", {
     title: "Check whether priority levels take effect",
-    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level, and shows the counts per level before and after core last placed stored gigs again. Names settings, never their values. Changes nothing.",
+    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level, and how many stand in the \"pay not posted\" position, and shows the counts per level before and after core last placed stored gigs again. Names settings, never their values. Changes nothing.",
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(() => getLevelReadiness(peekRawConfig() as Partial<Config>)));

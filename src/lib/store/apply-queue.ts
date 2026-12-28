@@ -1,4 +1,5 @@
-import { queueRanking, type ApplyConfigSource } from "../apply/queue-ranking.js";
+import { KEPT_RED_NOTE, keptDespiteRed, queueEvictionReason, refreshStoredMatch } from "../apply/pacing.js";
+import { levelPosition, queueRanking, type ApplyConfigSource, type LevelPosition } from "../apply/queue-ranking.js";
 import { findDuplicateApplication } from "../apply/dedupe.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
@@ -30,7 +31,9 @@ import { deferForCompany } from "./company-policies.js";
 import type { DatabaseSync } from "node:sqlite";
 import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
-import type { DbOption } from "./gigs.js";
+import { getDraft } from "./drafts.js";
+import { getGig, type DbOption } from "./gigs.js";
+import { reviveEvictedRow } from "./queue-revive.js";
 import type { ApplyAttemptStatus, ApplyQueueLastStatus, ApplyQueueState, StoredApplyQueueItem } from "./types.js";
 
 /** How many claims an item gets before a `failed` (or interrupted) result parks it. */
@@ -321,7 +324,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       employer: string | null; priority_level: string | null; reason: string | null; counted: number;
     })[];
   const skipped: { gigKey: string; reason: string }[] = [];
-  const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null;
+  const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null; slot: LevelPosition["slot"];
     countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
   const plans = new Map<string, CompanySlotPlan>();
   // listSlotCandidates scans all open gigs. Group once for the entire claim.
@@ -334,8 +337,9 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
     const { gigKey, needsCheck } = item;
     const countedCheck = row.counted === 1;
     const levelId = levels.find(l => l.id === row.priority_level)?.id ?? null;
+    const slot = levelId ? "level" : levels.length ? levelPosition(getGig(gigKey, { db, readOnly: !claiming }), config).slot : "none";
     const reason = row.reason ?? (input.needsCheckOnly && !countedCheck ? "platform cap reached"
-      : levels.length && !levelId && config.apply?.unleveled === "hold" ? "unleveled: held by config"
+      : levels.length && slot === "none" && config.apply?.unleveled === "hold" ? "unleveled: held by config"
       : input.skipReason?.(item, countedCheck));
     if (reason) {
       skipped.push({ gigKey, reason });
@@ -352,16 +356,16 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       continue;
     }
     if (!needsCheck) {
-      const slot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
-      if (!slot.allowed) {
-        skipped.push({ gigKey, reason: slot.reason! });
+      const companySlot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
+      if (!companySlot.allowed) {
+        skipped.push({ gigKey, reason: companySlot.reason! });
         continue;
       }
     }
     const meta = { payTop: item.payTop, hasDraft: item.hasDraft, createdAt: item.createdAt };
     const rankKey = input.rankKey?.(gigKey, needsCheck, meta)
       ?? (input.priority ? [input.priority(gigKey, needsCheck, meta)] : []);
-    items.push({ item, rankKey, levelId, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
+    items.push({ item, rankKey, levelId, slot, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
   }
   items.sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey));
   return { items, skipped };
@@ -374,6 +378,31 @@ function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, 
        claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue) WHERE id = ?`,
   ).run(lane ?? null, leaseExpiresAt, now, now, id);
   return requireItem(id, { db });
+}
+
+/**
+ * Puts rows that cleanup evicted back to `queued` when their gig is open and
+ * now has a position (levelPosition()), for example because it gained a level.
+ * A row that cleanup would evict again stays parked, and so does one parked for
+ * any other reason, or whose draft the owner rejected. At most one row per gig comes
+ * back, the first in drain order.
+ */
+export function reviveEvictedApplyItems(config: ApplyConfigSource, opts: NowOption = {}): StoredApplyQueueItem[] {
+  if (!config.apply?.priorityLevels?.length) return [];
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  return withTransaction(db, () => listApplyQueue({ state: "parked" }, { db }).filter((item) => {
+    if (item.lastStatus !== "skipped" || !item.lastNote?.startsWith("evicted before apply")) return false;
+    const stored = getGig(item.gigKey, { db });
+    if (!stored || stored.status !== "new") return false;
+    // Judged by the current config, as cleanup judges a waiting row.
+    const gig = refreshStoredMatch(stored, config, db);
+    if (levelPosition(gig, config).slot === "none") return false;
+    const draft = getDraft(item.gigKey, { db });
+    if (draft?.status === "rejected") return false; // the owner turned this application down
+    if (queueEvictionReason(gig, { createdAt: item.createdAt, hasDraft: draft !== undefined }, config, Date.parse(now))) return false;
+    return reviveEvictedRow(db, item, keptDespiteRed(gig, config) ? KEPT_RED_NOTE : "back in the queue: the gig has a position now", now);
+  }).map((item) => requireItem(item.id, { db })));
 }
 
 /** Claims an idle row only to record work that already happened outside the queue. */

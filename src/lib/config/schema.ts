@@ -448,6 +448,7 @@ export const ApplyConfigSchema = z
   .object({
     priorityLevels: priorityLevelsSchema(PrivateFloorSchema).optional(),
     unleveled: z.enum(["drain-last", "hold"]).optional(),
+    payNotPostedBefore: z.string().optional(),
     payCheck: z.object({
       hourlyAbove: z.number().positive().optional(),
       monthlyAbove: z.number().positive().optional(),
@@ -752,6 +753,9 @@ export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
     }
   }
   const levelIds = new Set((config.apply?.priorityLevels ?? []).map((level) => level.id));
+  if (config.apply?.payNotPostedBefore !== undefined && !levelIds.has(config.apply.payNotPostedBefore)) {
+    ctx.addIssue({ code: "custom", path: ["apply", "payNotPostedBefore"], message: "Select a configured priority level" });
+  }
   for (const mode of ["graduated", "auto"] as const) {
     for (const [index, id] of (config.submitPolicy?.eligibleLevels?.[mode] ?? []).entries()) {
       if (!levelIds.has(id)) {

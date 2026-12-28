@@ -97,6 +97,16 @@ describe("getLevelReadiness", () => {
     expect(read()).toMatchObject({ ready: true, checks: CHECK_IDS.map((id) => ({ id, ok: true })) });
   });
 
+  it("counts the gigs in the pay not posted position apart from the levels", () => {
+    addGig("green", null, "no-rate");
+    addGig("yellow", null, "no-rate");
+    t.db().prepare("UPDATE gigs SET tier = 'green' WHERE key = 'src:green'").run();
+    enqueue("green");
+    expect(read().payNotPosted).toEqual({ openGigs: 1, queued: 1 });
+    expect(read().counts.at(-1)).toEqual({ levelId: null, openGigs: 2, queued: 1 });
+    expect(read({}).payNotPosted).toEqual({ openGigs: 0, queued: 0 });
+  });
+
   it("fails only the setting that is missing", () => {
     addGig("a", "lead");
     enqueue("a");
