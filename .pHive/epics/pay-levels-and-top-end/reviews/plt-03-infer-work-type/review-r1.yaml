@@ -1,0 +1,97 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-03-infer-work-type
+round: 1
+pr: 708
+head: e536b5a513eb45c9e35170bfb27471d61dca61cc
+change_verdict: needs_optimization
+audit: "audit-first walk: complete (8/8 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read)"
+earlier_findings: []
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: fail
+  correctness: fail  # improvement: F1, F2
+findings:
+  - id: F1
+    severity: improvement
+    category: correctness
+    where: src/lib/matching/priority-level.ts:50
+    must_fix_before_merge: false
+    decide_before_deploy: true
+    finding: >
+      A guessed type can move a gig out of a better level, or out of every level. Seen by running old and new code on
+      the same invented gigs. (a) A yearly gig titled "Fractional", "Part-time" or "Interim" was `full-time` and stood
+      in a yearly full-time level. It is now `fractional` or `contract`, hourly levels cannot compare its pay, and it
+      has no level. (b) A level with `unknownType: include` took an hourly gig without a type. The gig now counts as
+      `contract`, so a fractional-only level drops it to a lower level or to none.
+    why: >
+      The story fixes the order of the bases, so the type itself is right, and the pull request says that this can happen.
+      But the story's own design decision says that a guess may widen a match and must never narrow it. The gate keeps
+      that rule and levels do not. Case (a) hits well-paid yearly jobs. The stored counts are net totals per level, so they do not show it.
+    suggestion: >
+      For a guess from the title or an hourly unit, let a level accept the gig when it accepts the guess or when it
+      accepted the gig without it. If the owner wants the present behaviour, compare levels per gig with the backup at the
+      LIVE step, not only the totals.
+  - id: F2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/matching-rules.ts:46
+    must_fix_before_merge: false
+    finding: >
+      The issue "Matching rules could not run" can stay open for good. It is cleared only by the run that does the work.
+      When one program waits longer than the 5 second lock limit while another completes the run, it raises the issue
+      after the work is done, and every later call returns at line 46 without clearing it. Reproduced with two processes and a 9 second lock.
+    why: >
+      A false warning only, no data is wrong. The run took 1.6 s for 1,700 gigs and 4.5 s for 6,000 on a busy machine, so a large store can reach the limit.
+    suggestion: In the catch, read the version again and raise nothing when it is current. Or clear the open issue on the early return.
+  - id: F3
+    severity: improvement
+    category: test-coverage
+    where: src/lib/apply/runner.ts:232, src/mcp/tools/ops.ts:121, src/app/issues/actions.ts:332
+    must_fix_before_merge: false
+    finding: >
+      No test protects `fullConfig` in three callers. With it removed from the snapshot import, all 896 related tests still
+      pass; no test names it for `retry_source` or the retry button on the issues page.
+    why: >
+      Without it, the one run per version would judge gigs of every other source by the wrong groups and default type, and
+      would not run again. The code is right today.
+    suggestion: One test per caller, or make `fullConfig` required whenever `sources` is narrowed.
+  - id: F4
+    severity: improvement
+    category: correctness
+    where: src/lib/store/matching-rules.ts:56
+    must_fix_before_merge: false
+    finding: >
+      The before and after counts include gigs with status `new` whose listing is gone. `counts` in the same readiness
+      answer leaves those out (`closedGigReason()`), yet both are called open gigs, so the numbers will not agree.
+    why: The story asks for every gig with status `new`, so evaluating them is right. The LIVE step compares these numbers and may mislead.
+    suggestion: Count only gigs with a live listing, or say in the tool text what the run counts.
+  - id: F5
+    severity: improvement
+    category: test-coverage
+    where: src/lib/matching/__tests__/fixtures/gate-grid.ts:30
+    must_fix_before_merge: false
+    finding: >
+      The grid does not notice the fault it is there for. With the guessed profiles used instead of the normal ones, all grid tests pass; two tests in `gate.test.ts` fail.
+    why: No profile set has an added profile that is stricter than the normal one.
+    suggestion: Add a set with a higher floor on the added yearly profile, and record it with 2548d370.
+  - id: F6
+    severity: improvement
+    category: test-coverage
+    where: src/lib/store/matching-rules.ts:49
+    must_fix_before_merge: false
+    finding: The second version check, inside the transaction, has no test. With it removed, `matching-rules.test.ts` still passes.
+    why: It is what stops two programs from both doing the run. It works - checked with 4 processes.
+changed_existing_tests:
+  - {file: src/lib/matching/__tests__/priority-level.test.ts, verdict: justified, note: "Two old assertions contradict AC-1 and AC-5. The rest of the old file passes on the new code."}
+  - {file: src/lib/status/__tests__/level-readiness.test.ts, verdict: justified, note: "8 old tests fail only because the list of checks grew by `rules-current`, which the story asks for."}
+  - {file: src/scheduler/__tests__/index.test.ts, verdict: justified, note: "One assertion added, none loosened. The old file passes."}
+  - {file: src/lib/apply/__tests__/runner.test.ts, verdict: justified, note: "Additions only. The old file passes."}
+notes:
+  - "Files outside the story's list (ops.ts, issues/actions.ts, gigs.ts) are needed for the change and named in the pull request."
+  - "`setCompAnomaly()` still behaves the same after the shared `rematchGroups()` was taken out."
+  - "No owner values, and no pay figures in reasons, logs, counts or the issue text."

@@ -61,6 +61,18 @@ description: |
   - Do not touch gigs that are applied or archived.
   - Do not place title-only imports. Their count shows in readiness.
 
+  REWORK 1 after round 1 (reviews/plt-03-infer-work-type/review-r1.yaml). A guess may widen, never narrow, also for levels:
+  - F1: when `basis` is `title` or `hourly-unit`, a level's engagement rule passes when it includes the guessed type
+    or when it would have passed by the rule used before this story (`effectiveEngagementType()`, else the source
+    default, else `unknownType`). So a yearly job titled "Fractional" can still take a yearly full-time level, and an
+    hourly gig without a type stays in a level that accepts unknown types. Order of levels is unchanged: the first
+    that fits wins. The reason names the type that made it fit. A stated type and a source default work as before.
+  - F2: a program that waited on the lock and then finds the run done by another raises no issue, and a later
+    successful check clears an open "Matching rules could not run" issue.
+  - F3, F5, F6: tests for `fullConfig` in the three other callers, for a grid that fails when guessed profiles
+    replace the normal ones, and for the second version check.
+  - F4: the run counts the same gigs as readiness does, or its text says what it counts.
+
   Overlap: #657 lets an agent save a stated type; a stated type wins here. #658 can use
   the same function for its "type of work" part. #680 keeps the job's own terms and
   should store them as stated facts, not as inferred ones.
@@ -92,6 +104,7 @@ files_to_modify:
 acceptance_criteria:
   - "Given an hourly gig with no stated type that clears an hourly contract level, when levels are assigned, then it gets that level with the reason that the type came from the pay unit."
   - "Given a gig titled \"Fractional Lead\" with a stated type of full-time, when its type is worked out, then the stated type wins; and with no stated type it is `fractional`, also when pay is yearly."
+  - "Given a grid of invented gigs without a stated type and level sets, when levels are assigned by old and new code, then no gig that had a level loses it or gets a lower one. The old results are recorded from 2548d370."
   - "Given a grid of invented gigs and profiles, when the gate runs with old and new code, then no gig changes from pass to reject."
   - "Given an hourly gig below the hourly floor and a yearly profile that also accepts contracts, when the gate runs, then the gig is still rejected."
   - "Given a monthly gig with no hours, when it has no level, then its cause is `hours-unknown`; a gig with no type and no unit has `unknown-type`."
