@@ -16,7 +16,7 @@ The grill was asked to answer its findings and revise the plan, which the skill 
 - Unresolved tensions: 4 findings
 - Convention violations: 3 findings
 - Posture mismatches: 2 findings
-- Result: 12 stories became 5, 7 tables became 3, 12 tools became 6
+- Result: 12 stories became 5, 7 tables became 3, 15 tools became 6
 
 ## Vocabulary mismatches
 
@@ -33,7 +33,7 @@ The grill was asked to answer its findings and revise the plan, which the skill 
   - Evidence: recomputed. At 70% found, one wrong in 120 gives 0.93 and two give 0.88. The 95% range for one in 120 reaches 4.6% wrong, which is a precision of 0.72. So a pass doesn't show 0.90. The posts are invented too.
   - Answer: holds. **Changed:** a blind trial of 40 posts with a fresh agent, none of 30 others read as hiring and 8 of 10 found. The point estimate is above the old marks, and the plan says it is a smoke test with a true error rate of up to about 10% possible. The measured thing is now the reader that is really used. Not kept: a check on every pull request. The skill can change without a new trial, unless the story that changes it repeats it.
 - **H3 — The stop rule decides** (line 68).
-  - Evidence: 20 shown and judged posts need about 200 posts read, at 1 in 7 and 70% found. No draft would exist before that. A reader that is truly 70% right falls under 60% in 11% of cases and passes 80% in 24%. 60 to 80% had no rule. Hacker News posts would fill the count and flatter it, as the draft says itself.
+  - Evidence: 20 shown and judged posts need nearly 200 posts read, at 1 in 7 and 70% found. No draft would exist before that. A reader that is truly 70% right falls under 60% in 11% of cases and passes 80% in 24%. 60 to 80% had no rule. Hacker News posts would fill the count and flatter it, as the draft says itself.
   - Answer: holds. **Changed:** drafts come first. The review is after four weeks or 20 answers, has a rule for the middle, and also stops the searches when fewer than 2 real hires came.
 - **H4 — A post as a gig fails for ten reasons** (lines 33-45).
   - Evidence: two are wrong. `incremental` sources are never marked as gone (`runner.ts:643`), and `visibleBrowserOnly` keeps research off the signed-in page (`public-info.ts`). The cost named in line 49 is wrong as well: networking follow-ups show in the due list and daily brief (`application-due.ts:205`, `daily/actions.ts:232`).
