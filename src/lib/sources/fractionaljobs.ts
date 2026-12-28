@@ -1,7 +1,7 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
-import { listGigs } from "../store/index.js";
+import { listAwaitingPageRead, listGigs } from "../store/index.js";
 import type { StoredGig } from "../store/index.js";
 
 /**
@@ -62,9 +62,8 @@ import type { StoredGig } from "../store/index.js";
  * words "closed"/"filled" appear on EVERY FractionalJobs detail page
  * regardless of that listing's real status — a naive text search is a
  * false-positive trap this adapter does NOT fall into). A detected-closed
- * listing is simply OMITTED from this function's returned `Gig[]`, feeding
- * the EXISTING `recordScan()` delisting sweep (store/gigs.ts) exactly the
- * same way fractionus.ts's own mechanism does — no new archival mechanism.
+ * listing is returned with `closed: true`, so `recordScan()` (store/gigs.ts)
+ * stores that its page said closed and not only that it was missing (#700).
  * "Compensation Range" (list card or detail page) is FREQUENTLY the
  * literal text "Unknown" (live-verified: roughly half of a real 40-listing
  * sample), confirming the legacy tool's own `_flagOnly: true` caution was
@@ -409,6 +408,8 @@ async function fetchFractionalJobsDetail(url: string): Promise<FractionalJobsDet
  * `MAX_DETAIL_FETCHES_PER_SCAN`.
  */
 const MAX_DETAIL_FETCHES_PER_SCAN = 15;
+/** The share of that budget for listed gigs a scan had closed: only their own page can open them again (#700). */
+const MAX_CLOSED_GIG_FETCHES_PER_SCAN = 3;
 /**
  * A second, separate budget for listings that still lack the detail page's
  * description: new listings (never stored) and stored ones whose
@@ -439,6 +440,9 @@ function storedCardSummary(g: StoredGig): string | undefined {
 }
 
 function selectDetailFetchCandidates(items: FractionalJobsItem[], stored: ReadonlyMap<string, StoredGig>): FractionalJobsItem[] {
+  const awaiting = listAwaitingPageRead(items.map((item) => ({ sourceId: "fractionaljobs", externalId: item.externalId, item })))
+    .slice(0, MAX_CLOSED_GIG_FETCHES_PER_SCAN)
+    .map(({ item }) => item);
   const closedChecks = items
     .filter((item) => {
       const g = stored.get(item.externalId);
@@ -446,12 +450,12 @@ function selectDetailFetchCandidates(items: FractionalJobsItem[], stored: Readon
       if (g.status === "archived" || g.status === "ignored") return false;
       return g.tier === "green" || g.tier === "yellow";
     })
-    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
-  const chosen = new Set(closedChecks.map((item) => item.externalId));
+    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN - awaiting.length);
+  const chosen = new Set([...awaiting, ...closedChecks].map((item) => item.externalId));
   const descriptionFetches = items
     .filter((item) => !chosen.has(item.externalId) && needsDescription(item, stored.get(item.externalId)))
     .slice(0, MAX_DESCRIPTION_FETCHES_PER_SCAN);
-  return [...closedChecks, ...descriptionFetches];
+  return [...awaiting, ...closedChecks, ...descriptionFetches];
 }
 
 /**
@@ -562,6 +566,7 @@ export const fractionalJobsSource: Source = {
   id: "fractionaljobs",
   label: "FractionalJobs",
   auth: "none",
+  readsClosedGigPages: true,
   // application-format-coverage-per-source story — REAL research, live
   // `curl` against several real `/jobs/<slug>` detail pages: EVERY one
   // checked carries the platform's own disclaimer verbatim — "This job was
@@ -601,19 +606,15 @@ export const fractionalJobsSource: Source = {
     const candidates = selectDetailFetchCandidates(dedupedItems, storedByExternalId);
     const details = candidates.length > 0 ? await fetchDetailsBounded(candidates) : new Map<string, FractionalJobsDetail | undefined>();
 
-    // A listing whose detail page confirms Closed is simply omitted here —
-    // the EXISTING recordScan() delisting sweep (store/gigs.ts) treats
-    // "returned by the source but missing from this scan's own results" as
-    // a real closure signal and does the actual archival; see file-level
-    // comment.
-    const openItems = dedupedItems.filter((item) => details.get(item.externalId)?.status !== "closed");
-
     // cards.length === 0 (container present, genuinely zero listings right
     // now) falls through here too, correctly returning [] rather than
     // throwing.
-    return openItems.map((item) =>
-      toGig(item, mergeEnrichment(item, details.get(item.externalId), storedByExternalId.get(item.externalId))),
-    );
+    return dedupedItems.map((item) => {
+      const detail = details.get(item.externalId);
+      const gig = toGig(item, mergeEnrichment(item, detail, storedByExternalId.get(item.externalId)));
+      if (!details.has(item.externalId)) return gig;
+      return detail?.status === "closed" ? { ...gig, closed: true } : { ...gig, pageRead: detail?.status ?? "unclear" };
+    });
   },
 };
 

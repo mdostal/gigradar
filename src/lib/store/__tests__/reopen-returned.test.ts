@@ -47,6 +47,27 @@ describe("a gig the scan closed before we applied", () => {
     expect(stored()).toMatchObject({ ...OPEN, reappearedAt: T(3) });
   });
 
+  it.each(["board", "another-board", "my boards: b2b (eu)"])("opens an older row whose note says it disappeared from %s", (source) => {
+    closedByScan();
+    // Closed and seen again before the closing kind was stored.
+    temp.db().prepare("UPDATE gigs SET closed_as = NULL, unavailable_since = NULL, reappeared_at = ?, outcome_note = ? WHERE key = ?")
+      .run(T(3), `Listing disappeared from ${source} before we ever applied.`, KEY);
+    scan([gig("1"), other], 4);
+    expect(stored()).toMatchObject(OPEN);
+  });
+
+  it.each([
+    "Listing was marked closed on another-board before we ever applied.",
+    "Listing expired before we ever applied.",
+    "Not a fit. Listing disappeared from board before we ever applied.",
+    null,
+  ])("keeps an older row whose note does not say it disappeared: %s", (note) => {
+    closedByScan();
+    temp.db().prepare("UPDATE gigs SET closed_as = NULL, outcome_note = ? WHERE key = ?").run(note, KEY);
+    scan([gig("1"), other], 3);
+    expect(stored()).toMatchObject({ status: "archived", outcomeNote: note });
+  });
+
   it("closes again when it goes away again", () => {
     closedByScan();
     scan([gig("1"), other], 3);

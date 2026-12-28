@@ -7,8 +7,10 @@ import { raiseIssue } from "../notify/issues.js";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
+import { getSource } from "../sources/source.js";
 import type { DatabaseSync } from "node:sqlite";
 import { refreshQueuePay } from "./queue-pay.js";
+import { reviveReopenedApplyItem } from "./queue-revive.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
@@ -72,6 +74,8 @@ interface GigRow {
   last_seen: string;
   unavailable_since: string | null;
   reappeared_at: string | null;
+  closed_as: string | null;
+  page_read_at: string | null;
 }
 
 type PriorityDecision = PriorityAssignment & { source: "manual" | "rule" };
@@ -294,7 +298,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
       if (gig.boardMatchScore !== undefined) {
         db.prepare("UPDATE gigs SET board_match_score = ?, board_match_source = ? WHERE key = ?").run(gig.boardMatchScore, gig.sourceId, canonical);
       }
-      return { key: canonical, inserted: false, reappeared: false };
+      return { key: canonical, inserted: false, reappeared: reopenFromMirror(db, canonical, gig, now) };
     }
   }
 
@@ -461,7 +465,8 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
     was_unavailable: wasUnavailable ? 1 : 0,
   });
 
-  reopenIfScanClosed(db, key, now);
+  if (gig.pageRead) stampPageRead(db, key, now);
+  reopenIfScanClosed(db, key, now, gig.pageRead === "open");
   refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
   return { key, inserted: false, reappeared: wasUnavailable };
 }
@@ -473,32 +478,98 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
  * earlier scan heals on its next sighting. Only an outcome the scan wrote is
  * undone; what a person, an agent, mail or a tracker decided stays.
  *
+ * A gig that was only missing opens on any sighting. One whose page said
+ * closed, or whose kind is not known, opens only when `pageOpen`: this scan
+ * read its page and it takes applications. A list alone proves nothing there.
+ *
  * An application on record always wins: such a gig takes the status its
- * ledger stage implies, or stays closed, and never becomes "new".
+ * ledger stage implies, or stays closed, and never becomes "new". Returns
+ * whether the gig was reopened.
  */
-function reopenIfScanClosed(db: DatabaseSync, key: string, now: string): void {
-  const row = db.prepare(`SELECT outcome_reason, outcome_note FROM gigs
+function reopenIfScanClosed(db: DatabaseSync, key: string, now: string, pageOpen: boolean): boolean {
+  const row = db.prepare(`SELECT outcome_reason, outcome_note, closed_as FROM gigs
     WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`).get(key) as
-    | Pick<GigRow, "outcome_reason" | "outcome_note">
+    | Pick<GigRow, "outcome_reason" | "outcome_note" | "closed_as">
     | undefined;
-  if (!row) return;
+  if (!row || (closingKind(row) !== "missing" && !pageOpen)) return false;
 
   let status: GigStatus | undefined;
   if (row.outcome_reason === "expired_unapplied") {
     // Before #700 an archive by a person kept the scan's source; the reason they gave replaced its note.
-    if (!/^Listing .* before we ever applied\.$/.test(row.outcome_note ?? "")) return;
+    if (!/^Listing .* before we ever applied\.$/.test(row.outcome_note ?? "")) return false;
     const stage = currentStage(db, key);
     if (stage) status = gigStatusForStage(stage);
     else if (!db.prepare("SELECT 1 FROM application_drafts WHERE gig_key = ? AND status = 'submitted'").get(key)) status = "new";
   } else if (row.outcome_reason === "withdrawn") {
+    // The same check, on the one sentence scans have ever written for an applied gig.
+    if (!/^Listing .* while our application was in progress — likely withdrawn, filled, or cancelled by the company\.$/.test(row.outcome_note ?? "")) return false;
     const stage = stageBeforeScanExpiry(db, key);
     if (stage) {
       writeStage(db, key, stage, { source: "scan", at: now, evidence: "Listing seen again" });
       status = gigStatusForStage(stage);
     }
   }
-  if (!status || status === "archived") return;
-  db.prepare("UPDATE gigs SET status = ?, outcome_source = NULL, outcome_reason = NULL, outcome_note = NULL WHERE key = ?").run(status, key);
+  if (!status || status === "archived") return false;
+  db.prepare("UPDATE gigs SET status = ?, outcome_source = NULL, outcome_reason = NULL, outcome_note = NULL, closed_as = NULL WHERE key = ?").run(status, key);
+  if (status === "new") reviveReopenedApplyItem(db, key, now);
+  return true;
+}
+
+const saidClosedBy = (sourceId: string) => `said-closed:${sourceId}`;
+
+/**
+ * How a scan closed this row: "missing", `said-closed:<source id>`, or null
+ * when nothing tells. A row closed before `closed_as` existed has only the
+ * note flagOneUnavailable() wrote, which names the source; any other text
+ * tells nothing. There "disappeared" from a source that reads the pages of
+ * closed gigs counts as said closed: it used to drop closed postings from
+ * its list, so only its page can tell.
+ */
+function closingKind(row: Pick<GigRow, "closed_as" | "outcome_note">): string | null {
+  if (row.closed_as) return row.closed_as;
+  const note = /^Listing (disappeared from|was marked closed on) (.+) (?:before we ever applied\.$|while our application was in progress)/.exec(row.outcome_note ?? "");
+  if (!note) return null;
+  const sourceId = note[2]!;
+  return note[1] === "disappeared from" && !getSource(sourceId)?.readsClosedGigPages ? "missing" : saidClosedBy(sourceId);
+}
+
+function stampPageRead(db: DatabaseSync, key: string, now: string): void {
+  db.prepare("UPDATE gigs SET page_read_at = ? WHERE key = ?").run(now, key);
+}
+
+/**
+ * A listing stored under another source's gig (a LinkedIn repost of a
+ * Ladders job) does not change that gig's availability, except to take back
+ * its own word: when this source's page had said closed and now shows open.
+ */
+function reopenFromMirror(db: DatabaseSync, key: string, gig: Gig, now: string): boolean {
+  const row = db.prepare("SELECT closed_as, outcome_note FROM gigs WHERE key = ?").get(key) as Pick<GigRow, "closed_as" | "outcome_note"> | undefined;
+  if (!gig.pageRead || !row || closingKind(row) !== saidClosedBy(gig.sourceId)) return false;
+  stampPageRead(db, key, now);
+  if (gig.pageRead !== "open" || !reopenIfScanClosed(db, key, now, true)) return false;
+  return Number(db.prepare("UPDATE gigs SET unavailable_since = NULL, reappeared_at = ? WHERE key = ? AND unavailable_since IS NOT NULL").run(now, key).changes) > 0;
+}
+
+/**
+ * Which of `gigs` (listings a source just saw) are stored as closed by a scan
+ * and need a reading of their own page before they can open again, oldest
+ * reading first, never-read before all. A source gives these a small share of
+ * its page budget. See reopenIfScanClosed().
+ */
+export function listAwaitingPageRead<T extends Pick<Gig, "sourceId" | "externalId">>(gigs: T[], opts: DbOption = {}): T[] {
+  const db = opts.db ?? getDb();
+  const find = db.prepare(`SELECT source_id, page_read_at, closed_as, outcome_note FROM gigs
+    WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`);
+  return gigs
+    .flatMap((gig) => {
+      const key = resolveGigKey(gigKey(gig.sourceId, gig.externalId), { db });
+      const row = find.get(key) as Pick<GigRow, "source_id" | "page_read_at" | "closed_as" | "outcome_note"> | undefined;
+      const kind = row && closingKind(row);
+      if (!row || kind === "missing" || (row.source_id !== gig.sourceId && kind !== saidClosedBy(gig.sourceId))) return [];
+      return [{ gig, readAt: row.page_read_at ?? "" }];
+    })
+    .sort((a, b) => (a.readAt < b.readAt ? -1 : a.readAt > b.readAt ? 1 : 0))
+    .map(({ gig }) => gig);
 }
 
 /**
@@ -540,7 +611,7 @@ function flagUnavailableForSource(
   const flagged: string[] = [];
   const flagOnlyStmt = db.prepare("UPDATE gigs SET unavailable_since = :now WHERE key = :key");
   const flagAndArchiveStmt = db.prepare(
-    `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
+    `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note, closed_as = 'missing' WHERE key = :key`,
   );
   for (const row of stillAvailable) {
     if (seenKeys.has(row.key)) continue;
@@ -585,6 +656,7 @@ function flagOneUnavailable(
 /**
  * A gig its source shows as closed (Gig.closed): flag the stored row, or
  * the row it is an alias of, unavailable. Never inserts a closed gig.
+ * Records that its source said closed, not only that it was missing (#700).
  * Returns the flagged key, if one was flagged.
  */
 function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplications: boolean): string | undefined {
@@ -604,14 +676,26 @@ function flagClosedGig(db: DatabaseSync, gig: Gig, now: string, closeApplication
     key = same[0]!.key;
     row = db.prepare("SELECT key, status, unavailable_since FROM gigs WHERE key = ?").get(key) as typeof row;
   }
-  if (!row || row.unavailable_since !== null) return undefined;
-  flagOneUnavailable(db, row, now, closeApplications, `was marked closed on ${gig.sourceId}`, {
+  if (!row) return undefined;
+  const available = row.unavailable_since === null;
+  if (available) flagOneUnavailable(db, row, now, closeApplications, `was marked closed on ${gig.sourceId}`, {
     flagOnlyStmt: db.prepare("UPDATE gigs SET unavailable_since = :now WHERE key = :key"),
     flagAndArchiveStmt: db.prepare(
-      `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note WHERE key = :key`,
+      `UPDATE gigs SET unavailable_since = :now, status = 'archived', outcome_source = 'scan', outcome_reason = :outcome_reason, outcome_note = :outcome_note, closed_as = NULL WHERE key = :key`,
     ),
   });
-  return row.key;
+  // Also for a gig a scan closed earlier, as missing or for a reason not
+  // known. The gig's own source has the last word over a mirror's.
+  const closed = db.prepare(`SELECT source_id, closed_as, outcome_note FROM gigs
+    WHERE key = ? AND status = 'archived' AND outcome_source = 'scan'`).get(row.key) as
+    | Pick<GigRow, "source_id" | "closed_as" | "outcome_note">
+    | undefined;
+  if (closed) {
+    const own = saidClosedBy(closed.source_id);
+    db.prepare("UPDATE gigs SET page_read_at = ?, closed_as = ? WHERE key = ?")
+      .run(now, closingKind(closed) === own ? own : saidClosedBy(gig.sourceId), row.key);
+  }
+  return available ? row.key : undefined;
 }
 
 /**
@@ -672,7 +756,7 @@ export interface RecordScanOptions {
  *
  * For every batch: upserts each gig (see upsertOne — status/firstSeen are
  * preserved, unavailableSince is cleared on reappearance, and a gig the scan
- * itself had closed is reopened, see reopenIfScanClosed). Then, ONLY for
+ * itself had closed may be reopened, see reopenIfScanClosed). Then, ONLY for
  * batches that contained >=1 gig, flags every previously-available gig from
  * that same source that didn't reappear this scan as `unavailableSince`.
  *
@@ -849,10 +933,11 @@ export function listGroupScores(groupId: string, opts: DbOption = {}): number[] 
  * the key doesn't exist. `note`, when given, is stored as the gig's
  * `outcomeNote` (e.g. why it was ignored); `outcomeReason` is left as is.
  *
- * One exception, for a gig a scan had closed as `expired_unapplied` (#700):
- * "new" clears that outcome, and "archived"/"ignored" make it the caller's
- * own, so a later sighting never undoes a decision. "new" also clears
- * `unavailableSince`: whoever sets it says the posting is open.
+ * One exception, for a gig a scan had closed (#700): "archived"/"ignored"
+ * make the outcome the caller's own, whatever its reason, so a later sighting
+ * never undoes a decision. "new" clears an `expired_unapplied` outcome and
+ * `unavailableSince` (whoever sets it says the posting is open), and brings
+ * back the queue row that was parked because the gig was closed.
  */
 export function setStatus(key: string, status: GigStatus, opts: DbOption & StageLearned & { note?: string } = {}): void {
   const db = opts.db ?? getDb();
@@ -864,12 +949,13 @@ export function setStatus(key: string, status: GigStatus, opts: DbOption & Stage
       throw new Error(`gigradar store: setStatus: no gig with key "${key}"`);
     }
     const meta = stageMeta(opts);
-    const scanClosed = "outcome_source = 'scan' AND outcome_reason = 'expired_unapplied'";
     if (status === "new") {
       db.prepare("UPDATE gigs SET unavailable_since = NULL WHERE key = ?").run(key);
-      db.prepare(`UPDATE gigs SET outcome_source = NULL, outcome_reason = NULL, outcome_note = ? WHERE key = ? AND ${scanClosed}`).run(opts.note ?? null, key);
+      db.prepare(`UPDATE gigs SET outcome_source = NULL, outcome_reason = NULL, outcome_note = ?
+        WHERE key = ? AND outcome_source = 'scan' AND outcome_reason = 'expired_unapplied'`).run(opts.note ?? null, key);
+      reviveReopenedApplyItem(db, key, new Date().toISOString());
     } else if (status === "archived" || status === "ignored") {
-      db.prepare(`UPDATE gigs SET outcome_source = ? WHERE key = ? AND ${scanClosed}`).run(meta.source === "mail" ? "email" : meta.source, key);
+      db.prepare("UPDATE gigs SET outcome_source = ? WHERE key = ? AND outcome_source = 'scan'").run(meta.source === "mail" ? "email" : meta.source, key);
     }
     if (status === "applied" || status === "interview") recordUndatedApplication(db, key, meta);
     syncStageFromGigStatus(db, key, status, meta);

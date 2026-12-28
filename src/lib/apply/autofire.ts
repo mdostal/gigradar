@@ -16,7 +16,7 @@ import { applicationProblems } from "../outbound/application.js";
 // `adapter.submit(...)` through the registry's opaque interface.
 import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, SubmitRefusal, SubmitRule, Tier } from "../types.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { countRecentApplications, getDb, getDraft, getGig, recordAutoFireDecision } from "../store/index.js";
+import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import { passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode, type ResolvedSubmitMode } from "./submit-policy.js";
@@ -361,13 +361,15 @@ function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode)
 }
 
 /** The listing can take an application: fresh, and not behind a paywall. Applies on every route. */
-function listingProblems(gig: Gig & { status: string; unavailableSince: string | null }): SubmitRefusal[] {
+function listingProblems(gig: Gig & { status: string; unavailableSince: string | null }, applied: boolean): SubmitRefusal[] {
   const problems: SubmitRefusal[] = [];
   if (!checkGigIsFresh(gig.status, gig.unavailableSince)) {
-    // Applied and ignored are decisions, so only a closed record is told how to reopen.
+    // Applied and ignored are decisions, and an application on record must not
+    // be followed by a second one: only the other closed records are told how to reopen.
     const closed = gig.status === "archived" || gig.status === "new";
     problems.push(refusal("fresh", null, `freshness check failed: status="${gig.status}", unavailableSince=${gig.unavailableSince ?? "null"}${
-      closed ? ". The stored record is closed. If you see the posting live and no application was sent, reopen it with update_gig_status status=new, then check again" : ""}`));
+      !closed ? "" : applied ? ". The stored record is closed, and an application is on record for it"
+        : ". The stored record is closed. If you see the posting live, reopen it with update_gig_status status=new, then check again"}`));
   }
   // PANT-1965: gigradar never pays a board. A gig whose board required
   // payment to apply goes only to the employer's own ATS, when one is known.
@@ -393,12 +395,14 @@ function draftProblems(gig: Gig, draft: ReturnType<typeof getDraft>, config: Con
 
 /** The draft (on the `draft` route) and the listing are ready: a sane, unsent draft for a fresh gig that is not behind a paywall. */
 function readinessProblems(
-  gig: Gig & { status: string; unavailableSince: string | null },
+  gig: Gig & { key: string; status: string; unavailableSince: string | null },
   draft: ReturnType<typeof getDraft>,
   config: Config,
   route: SubmitRoute,
+  opts: DbOption,
 ): SubmitRefusal[] {
-  return [...(route === "draft" ? draftProblems(gig, draft, config) : []), ...listingProblems(gig)];
+  const applied = draft?.status === "submitted" || gigsWithRecordedApplication([gig.key], opts).size > 0;
+  return [...(route === "draft" ? draftProblems(gig, draft, config) : []), ...listingProblems(gig, applied)];
 }
 
 export interface SubmitFit {
@@ -428,7 +432,7 @@ export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption
   }
   const refusals = [
     ...tierFitProblems(gig, config, resolveSubmitMode(gig, config)),
-    ...readinessProblems(gig, getDraft(gigKey, { db: opts.db }), config, opts.route ?? "draft"),
+    ...readinessProblems(gig, getDraft(gigKey, { db: opts.db }), config, opts.route ?? "draft", { db: opts.db }),
   ];
   return { allowed: refusals.length === 0, reasons: refusals.map((r) => r.reason), refusals };
 }
@@ -600,7 +604,7 @@ export function evaluateAutoFire(
     return stop([refusal("submit-adapter", "sources", `no SubmitAdapter registered for source "${gig.sourceId}"`)], rule);
   }
 
-  failedChecks.push(...readinessProblems(gig, draft, config, route));
+  failedChecks.push(...readinessProblems(gig, draft, config, route, { db: opts.db }));
   // The daily cap counts observed submissions from every source and channel
   // in the trailing 24h, in every mode.
   if (cap !== undefined && countRecentApplications(now, { db: opts.db, timeZone: config.profile?.timezone }) >= cap) {
