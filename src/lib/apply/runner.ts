@@ -422,7 +422,7 @@ export async function runRadar(
       );
       aiVerifyCallsThisCycle += aiVerifyCallsMade ?? 0;
       const aiFlags = { ...outside?.aiFlags, ...newAiFlags };
-      const kept = outside && addToMatch({ ...outside, aiFlags, matchedGroupScores: undefined }, assessed, matchedGroupIds, primaryGroup?.id ?? "");
+      const kept = outside && addToMatch({ ...outside, aiFlags }, assessed, matchedGroupIds, primaryGroup?.id ?? "");
       // The flat/legacy Gig.tier stays anchored to the primary group's OWN
       // tier result (customizable-tier-scoring epic: respects that group's
       // own tierScoring mode now, not always the keyword classifier) —

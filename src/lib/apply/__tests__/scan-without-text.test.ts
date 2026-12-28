@@ -110,7 +110,9 @@ it("only adds to a match that came from an import, in every later scan", async (
 });
 
 it("still keeps an imported match whose score map is stored but empty", async () => {
-  store(listing("a", { ...imported, matchedGroupScores: {} }));
+  // Also when the rules run before the scan adds a group: that must not store a score.
+  store(listing("a", { ...imported, matchedGroupScores: {} }), wider);
+  expect(stored("a")).toMatchObject({ matchedGroupIds: ["g", "easy"], matchScore: undefined, matchedGroupScores: undefined });
   for (const minute of [1, 2]) await scan([listing("a", { rate: imported.rate })], minute, wider);
   expect(stored("a")).toMatchObject({ matchedGroupIds: ["g", "easy"], tier: "green", matchedGroupScores: undefined });
 });

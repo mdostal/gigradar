@@ -856,13 +856,16 @@ export function listStoredReadings(keys: string[], opts: DbOption = {}): Map<str
   }]));
 }
 
+/** Whether any score is stored; an empty map holds none. */
+const hasScore = (stored: StoredMatch) => stored.matchScore !== undefined || Object.keys(stored.matchedGroupScores ?? {}).length > 0;
+
 /**
  * True when a matched group is stored but no score. Every scan stores a score,
  * so this match was made outside one, by someone who had read the posting. A
  * tier alone says nothing: a rules run also gives one to a gig nobody matched.
  */
 export function isOutsideMatch(stored: StoredMatch): boolean {
-  return stored.matchScore === undefined && Object.keys(stored.matchedGroupScores ?? {}).length === 0 && !!stored.matchedGroupIds?.length;
+  return !hasScore(stored) && !!stored.matchedGroupIds?.length;
 }
 
 const acceptedByAi = (gig: Pick<Gig, "aiFlags">, groupId: string) => gig.aiFlags?.[groupId]?.confirmed !== false;
@@ -894,7 +897,7 @@ export function addToMatch(gig: MatchBasis, computed: GroupMatchResult, matched:
     [id, recheckedTier(gig.description, gig.matchedGroupTiers?.[id] ?? (id === primary ? gig.tier : undefined), computed.groupTiers[id]!)]));
   const primaryAdded = added.includes(primary);
   // Without a stored score the tier stands in for the fit; a title-only score would replace it.
-  const addScores = (listed && !kept.length) || gig.matchedGroupScores !== undefined || gig.matchScore !== undefined;
+  const addScores = (listed && !kept.length) || hasScore(gig);
   return {
     matchedGroupIds: listed ? [...kept, ...added] : undefined,
     matchedGroupTiers: merge(gig.matchedGroupTiers && { ...gig.matchedGroupTiers, ...tiers }, gig.tier, tiers),
