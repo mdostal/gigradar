@@ -1,0 +1,9 @@
+skill_invoked: skills/review/SKILL.md
+round: 1
+head: e1d09db380b9282924859c92e0ea1dd33a4ce3b9
+change_verdict: passed
+findings:
+  - severity: nit
+    file: .github/workflows/ci-macos.yml
+    must_fix_before_merge: false
+    note: "Changes to the workflow file itself, or to package-lock.json, do not start the Mac run."
