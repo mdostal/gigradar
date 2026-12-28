@@ -1,7 +1,7 @@
 id: hp-01-post-to-draft
 epic: hiring-posts-source
 title: "One hiring post becomes a checked record, researched, with a message draft"
-status: pending
+status: in_progress
 complexity: high
 methodology: tdd
 depends_on: []
