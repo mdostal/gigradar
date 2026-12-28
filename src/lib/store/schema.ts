@@ -1456,5 +1456,20 @@ CREATE TABLE IF NOT EXISTS platform_inbox_cursors (
   PRIMARY KEY (platform_id, account_id)
 ) STRICT;
 
+-- so-07: where Sosia's answer about a staged draft's requirement differed
+-- from GigRadar's own. The draft used GigRadar's; the switch (so-15) reads
+-- these to judge whether Sosia is ready.
+CREATE TABLE IF NOT EXISTS sosia_differences (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL,
+  requirement TEXT NOT NULL,
+  gigradar TEXT NOT NULL CHECK (gigradar IN ('direct', 'cross_knowledge', 'unknown')),
+  sosia TEXT NOT NULL,
+  sosia_link TEXT,
+  matters INTEGER NOT NULL CHECK (matters IN (0, 1)),
+  asked_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
