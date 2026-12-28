@@ -5,10 +5,10 @@ entries:
     title: "The top-end job list runs dry by the last slot of the day"
     description: |
       Only slot 1 refills the high-pay list, by pay alone. By slot 4 one open row was left, so that slot
-      judged 9 jobs outside his field (clinical, call centre, network hardware, ML research) and sent none.
+      judged 9 jobs, most outside the owner's field (clinical, call centre, network hardware, ML research) and sent none.
       The slot check passed it, because 8 judged counts as good as 4 sent.
       Wanted: any slot refills when fewer than 8 rows are open; the refill filters by role before a job
-      goes on the list; the check counts only judged jobs in his field.
+      goes on the list; the check counts only judged jobs in the owner's field.
     reporter: "daily run check 2026-12-27"
     reported_at: "2026-12-28T00:50:00Z"
     priority: p1
