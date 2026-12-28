@@ -1373,6 +1373,36 @@ correctness, the FK relationship genuinely enforced, and the
 `markDraftSubmitted()` atomic-transaction guarantee under a simulated
 failure).
 
+### Asking Sosia (`src/lib/sosia/compare.ts`, so-07)
+
+Step 2 of moving the twin out of GigRadar (Sosia's own
+`docs/ARCHITECTURE.md`, "Moving out of GigRadar"). With `Config.sosia`
+set to `{ enabled: true, command: [...] }`, `stageApplication()` puts every
+requirement the draft matched (`DraftContent.careerGraph`) to Sosia's
+`prove`, by running `<command...> prove <requirement>` and reading the JSON
+it prints. GigRadar never learns where a twin lives: the owner's command and
+environment decide that.
+
+- **The draft does not change.** It is written from GigRadar's own graph
+  before Sosia is asked, and stays that way until the switch (so-15).
+- **Differences are written down** in `sosia_differences`, one row per
+  requirement where the answers disagree (`direct` against `proven`,
+  `cross_knowledge` against `not proven yet`, `unknown` against `unknown`
+  agree). `matters` is set when the two would let a draft claim different
+  things, or when Sosia holds a dispute or the owner's denial: the switch
+  waits for two weeks without one of those. `listSosiaDifferences()` reads
+  them.
+- **A Sosia that is down is said, not hidden.** All questions go out at
+  once (`timeoutMs`, default 5000, bounds the wait). If any fails, nothing is
+  compared and the draft carries `sosia.note`: "Sosia did not answer
+  (<reason>). GigRadar used its own answer." The reason never repeats
+  Sosia's output, which may hold the owner's material.
+- **Off is off.** Absent or `enabled: false`, nothing is asked and the
+  draft is byte-for-byte what it was.
+
+The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
+directly and does not ask Sosia.
+
 ### The draft review/approve UI (`draft-review-ui` story)
 
 > PANT-1559: `/drafts` was removed. Drafts are reviewed, edited and
@@ -2765,12 +2795,12 @@ releases its slot immediately. Other stuck roles release after
 With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissions and live slots on the owner’s local day under BEGIN IMMEDIATE. Optional `levelCeilings` limit each level. The ranked queue fills remaining slots from lower levels. Reopened and owner-cleared work bypasses the goal and level ceilings while respecting platform limits. Slots expire after 30 minutes. Submissions consume them, and blocked, needs-answer or abandoned work releases them. Recording a send always counts even without a slot. Submit policy caps remain independent.
 
 With priority levels configured, claims compare `rankKey` descending by needs-check,
-above or unknown pay floor, level rank, check pay (flagged pay first inside its
+above or unknown pay floor, position, check pay (flagged pay first inside its
 level), then pacing score. Ties keep the SQL drain order. `list_apply_batch`
 marks such a gig with `pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
 Claims skip active holds, future retries, leased stuck work, employer caps and
 slot holds before ranking. Exhausted platforms allow only eligible verification
-checks. Unleveled roles drain last within their floor band or wait under
+checks. Roles without a position drain last within their floor band or wait under
 `apply.unleveled = "hold"`. Claims also skip a row whose stored gig is no longer
 `new` (reason `gig is <status>`) or whose listing is gone (`listing unavailable`).
 The row itself is untouched, so setting the gig back to `new` makes it claimable
@@ -2781,6 +2811,35 @@ makes the same exception for a row that needs a check. The daily apply summary
 counts closed rows that are still waiting as `closed`, not as `deferred`.
 `list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
+
+**Position.** `levelPosition()` (`apply/queue-ranking.ts`) says where a gig
+stands: its level, the "pay not posted" position, or none. It is worked out from
+the config each time and never stored. "Pay not posted" is not a level: it has no
+id in `apply.priorityLevels`, and `submitPolicy.eligibleLevels` cannot name it. A
+gig takes it when no level does, its best group tier is green, it is not a
+title-only import, and it posts no pay or its cause is `hours-unknown` or
+`not-comparable`. A gig the owner pinned to no level (`set_priority_level` with
+null) does not take it. The position sits just before the last level, or after the
+level when there is only one; `apply.payNotPostedBefore` names another level to
+stand in front of, and must be a configured id. `apply.unleveled = "hold"` does not
+hold a gig there. `list_apply_batch` marks it with `position: "pay-not-posted"`,
+and `get_level_readiness` counts it as `payNotPosted`. Company slots do not use the
+position yet: between roles at one employer, one in a level goes first. Older code rejects a config
+with `apply.payNotPostedBefore`: remove it before a rollback.
+
+**Eviction and return.** `rescoreAndPruneApplyQueue()` does not evict a gig in a
+configured level for low fit or age. A red word in its title evicts it only when no
+core title (in the title) and no keyword (in the title or description) of its own
+groups matches (red that comes from a low score counts as low fit); otherwise the row stays with the note "kept: red title word, but a core
+title or keyword also matches". A row that waits for a date keeps the note that
+says why. A closed gig, a listing that is gone and pay below a private floor still
+evict. "Pay not posted" protects from age only. `reviveEvictedApplyItems()`
+puts a row evicted earlier back to `queued` when its gig is open, now has a position
+and would not be evicted again (`queueEvictionReason()` decides both). It runs at
+the end of `rescoreAndPruneApplyQueue()` and of a matching rules run. It touches
+only rows whose note starts with "evicted before apply", never one the owner
+skipped, and never a gig with an application on record, a row that needs a check or
+another active row. The daily apply summary says how many came back.
 
 Browser lanes reserve in that order before opening forms. The advisory
 `check_submit.pacing` counts free slots after reservations. A live slot
@@ -3072,8 +3131,9 @@ drain are unchanged.
   (`rescoreBeforeApply`): waiting items are re-tiered and re-banded
   against current criteria, and those that are closed, below the floor,
   red, out of band, under `minFitScore` or stale past `evictAfterDays`
-  without a draft are parked as `skipped`. A row parked because its gig was
-  closed is queued again when the gig reopens (#700).
+  without a draft are parked as `skipped`. A gig in a level is spared some of
+  these, and evicted rows can come back: see "Eviction and return" above. A row
+  parked because its gig was closed is queued again when the gig reopens (#700).
 
 - **No counter.** `remainingToday()` is the automated cap minus the
   applications sent on the platform in its window (the rolling 24 hours,

@@ -31,6 +31,8 @@ import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
+import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
+import { recordSosiaDifferences } from "../store/sosia-differences.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -779,6 +781,8 @@ export async function stageApplication(
   credential: LlmCredential,
   storeOpts: DbOption = {},
   resumeId?: string,
+  /** so-07: overrides the client built from `config.sosia.command` (tests). */
+  sosiaClient?: SosiaClient,
 ): Promise<ApplicationDraft> {
   if (r.tier === "red") {
     throw new Error(
@@ -813,11 +817,19 @@ export async function stageApplication(
     // What public research there is (PANT-2754). Read-only: drafting itself fetches nothing.
     researchPromptBlock(key, storeOpts),
   );
-  const content = choice.resumeId ? {
+  let content: DraftContent = choice.resumeId ? {
     ...generated,
     resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
   } : generated;
+  // so-07: behind the setting, ask Sosia the same questions and write down
+  // where it differs. The draft stays GigRadar's own either way.
+  const requirements = config.sosia?.enabled ? draftRequirements(content) : [];
+  const comparison = requirements.length
+    ? await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!))
+    : undefined;
+  if (comparison) content = { ...content, sosia: sosiaNote(comparison) };
   saveDraft(key, content, storeOpts);
+  if (comparison?.status === "asked") recordSosiaDifferences(key, comparison.differences, storeOpts);
 
   return { gig: r.gig, content, status: "draft" };
 }

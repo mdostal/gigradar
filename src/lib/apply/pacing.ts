@@ -16,7 +16,8 @@
 import { annualPostedPay } from "../daily/brief.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
-import { recheckedTier, tier as classifyTier } from "../matching/tiering.js";
+import { firstWholeWordMatch, recheckedTier, tier as classifyTier } from "../matching/tiering.js";
+import { reviveEvictedApplyItems } from "../store/apply-queue.js";
 import { setMatchBand } from "../store/gigs.js";
 import {
   getDb,
@@ -40,6 +41,7 @@ import type {
   Tier,
 } from "../types.js";
 import { privatePayPriority } from "./pay.js";
+import { levelPosition } from "./queue-ranking.js";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 86_400_000;
@@ -133,6 +135,8 @@ export interface RescoreQueueReport {
   rescored: number;
   updated: number;
   evicted: QueueEviction[];
+  /** Rows evicted earlier that are back in the queue, on any platform. */
+  revived: number;
 }
 
 function iso(value: string | undefined): string {
@@ -338,7 +342,7 @@ function bestGroupFit(gig: StoredGig): number | null {
   return null;
 }
 
-function bestGroupTier(gig: StoredGig): Tier | null {
+export function bestGroupTier(gig: StoredGig): Tier | null {
   const tiers = gig.matchedGroupTiers ? Object.values(gig.matchedGroupTiers) : [];
   if (tiers.includes("green")) return "green";
   if (tiers.includes("yellow")) return "yellow";
@@ -422,12 +426,105 @@ function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupCo
   return groups.filter((g) => scopedGroupIds.includes(g.id));
 }
 
+/** Works out a stored gig's tier (keyword groups) and bands again from the current config, and stores what changed. */
+export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
+  const scopedGroups = resolveScopedGroups(gig, config);
+  const primaryGroup = scopedGroups[0];
+  if (!primaryGroup) return gig;
+  const refreshed = { ...gig };
+
+  if (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword") {
+    refreshed.tier = recheckedTier(gig.description, gig.tier,
+      classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
+    if (refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
+  }
+
+  const groupBands: Record<string, MatchBand> = {};
+  for (const group of scopedGroups) {
+    groupBands[group.id] = computeMatchBand(gig, group.needs.engagementProfiles, resolveNearBandTolerancePct(group)).band;
+  }
+  const flatBand = groupBands[primaryGroup.id]!;
+  if (flatBand !== gig.matchBand || JSON.stringify(groupBands) !== JSON.stringify(gig.matchedGroupBands ?? {})) {
+    setMatchBand(gig.key, flatBand, groupBands, { db });
+    refreshed.matchBand = flatBand;
+    refreshed.matchedGroupBands = groupBands;
+  }
+  return refreshed;
+}
+
+/** The note on a queue row that stays although its title has a red word. */
+export const KEPT_RED_NOTE = "kept: red title word, but a core title or keyword also matches";
+
+/**
+ * What a red tier does to a waiting gig, or null when it does nothing. In a
+ * level only a red title word counts, and not when a core title or keyword of
+ * the gig's own groups also matches. Without such a word red comes from a low
+ * score, and a low score never takes a gig in a level out.
+ */
+function redVerdict(gig: StoredGig, config: ApplyPolicyConfig): "evict" | "keep" | null {
+  if (!resolveApplyRanking(config).evictRedAndOutOfBand || bestGroupTier(gig) !== "red") return null;
+  if (levelPosition(gig, config).slot !== "level") return "evict";
+  const matched = (config.groups ?? []).filter((g) => gig.matchedGroupIds?.includes(g.id));
+  // No match stored, or only groups that are gone: judge by the groups of its source.
+  const groups = matched.length ? matched : resolveScopedGroups(gig, config);
+  const areas = groups.flatMap(({ roleArea }) => roleArea ?? []);
+  if (!areas.some((area) => firstWholeWordMatch(gig.title, area.redKeywords))) return null;
+  return areas.some((area) => firstWholeWordMatch(gig.title, area.coreTitles) ?? firstWholeWordMatch(`${gig.title} ${gig.description ?? ""}`, area.keywords))
+    ? "keep" : "evict";
+}
+
+/** A gig in a level that stays although its title has a red word. */
+export function keptDespiteRed(gig: StoredGig, config: ApplyPolicyConfig): boolean {
+  return redVerdict(gig, config) === "keep";
+}
+
+/**
+ * Why cleanup takes a waiting row out of the queue, or null when it stays.
+ * reviveEvictedApplyItems() asks the same, so a row never comes back only to
+ * be evicted again.
+ */
+export function queueEvictionReason(
+  gig: StoredGig,
+  row: Pick<StoredApplyQueueItem, "createdAt" | "hasDraft">,
+  config: ApplyPolicyConfig,
+  nowMs: number,
+): string | null {
+  if (gig.status !== "new") return `evicted before apply: gig status is "${gig.status}"`;
+  if (gig.unavailableSince) return `evicted before apply: listing marked unavailable since ${gig.unavailableSince}`;
+  if (privatePayPriority(gig, config) < 0) return "evicted before apply: posted pay is below configured floor";
+  if (row.hasDraft) return null;
+
+  const ranking = resolveApplyRanking(config);
+  const fit = bestGroupFit(gig);
+  const queueAgeDays = Math.max(0, (nowMs - Date.parse(row.createdAt)) / DAY_MS);
+  if (redVerdict(gig, config) === "evict") {
+    return "evicted before apply: gig re-tiered red against current criteria";
+  }
+  if (ranking.evictRedAndOutOfBand && bestGroupBand(gig) === "out-of-band" && gig.priorityLevel == null) {
+    return "evicted before apply: gig rate is out-of-band";
+  }
+  // The owner's level says the gig is wanted: neither a low score nor its age takes it out.
+  const { slot } = levelPosition(gig, config);
+  if (slot === "level") return null;
+  if (fit !== null && fit < ranking.minFitScore) {
+    return `evicted before apply: fit score ${fit.toFixed(2)} is below minFitScore ${ranking.minFitScore.toFixed(2)}`;
+  }
+  // A good gig is not lost because its pay is not posted: its place is near the end, so it waits longest.
+  if (slot === "none" && queueAgeDays >= ranking.evictAfterDays && (fit === null || fit < 0.75)) {
+    return `evicted before apply: stale in queue for ${Math.floor(queueAgeDays)}d (limit ${ranking.evictAfterDays}d)`;
+  }
+  return null;
+}
+
 /**
  * Re-evaluates every waiting (`queued` / `deferred`) item in `apply_queue`
  * against the latest gig state and config, refreshes its `pay_top`/`has_draft`,
  * re-tiers/re-bands its gig where applicable, and evicts (parks as `skipped`)
  * stale, closed, below-floor, red-tier, out-of-band, or low-fit items so they
- * stop clogging repeat apply runs.
+ * stop clogging repeat apply runs. A gig in a level is not evicted for low fit
+ * or age, nor for a red title word when a core title or keyword also matches.
+ * A gig in the "pay not posted" position is not evicted for age.
+ * Rows evicted earlier whose gig now has a position go back to `queued`.
  */
 export function rescoreAndPruneApplyQueue(
   config: ApplyPolicyConfig,
@@ -436,10 +533,10 @@ export function rescoreAndPruneApplyQueue(
   const db = opts.db ?? getDb();
   const nowIso = iso(opts.now);
   const nowMs = Date.parse(nowIso);
-  const ranking = resolveApplyRanking(config);
   const evicted: QueueEviction[] = [];
   let rescored = 0;
   let updated = 0;
+  let revived = 0;
 
   withTransaction(db, () => {
     const items = listApplyQueue(
@@ -453,6 +550,8 @@ export function rescoreAndPruneApplyQueue(
       "UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = ?, not_before = NULL, updated_at = ? WHERE id = ?",
     );
 
+    const setNote = db.prepare("UPDATE apply_queue SET last_note = ?, updated_at = ? WHERE id = ?");
+
     for (const item of items) {
       if (item.needsCheck) continue;
       rescored += 1;
@@ -460,40 +559,7 @@ export function rescoreAndPruneApplyQueue(
       const gig = getGig(item.gigKey, { db });
       if (!gig) continue;
 
-      // Refresh tier + matchBand for keyword-tiered groups against current config.
-      const scopedGroups = resolveScopedGroups(gig, config);
-      const primaryGroup = scopedGroups[0];
-      let currentTier = gig.tier;
-      let currentBand = gig.matchBand;
-      let currentGroupBands = gig.matchedGroupBands;
-
-      if (primaryGroup && (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword")) {
-        const recomputed = recheckedTier(gig.description, gig.tier,
-          classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
-        if (recomputed !== gig.tier) {
-          setTier(gig.key, recomputed, { db });
-          currentTier = recomputed;
-        }
-      }
-      if (scopedGroups.length > 0) {
-        const nextGroupBands: Record<string, MatchBand> = {};
-        for (const group of scopedGroups) {
-          nextGroupBands[group.id] = computeMatchBand(gig, group.needs.engagementProfiles, resolveNearBandTolerancePct(group)).band;
-        }
-        const nextFlatBand: MatchBand = primaryGroup ? nextGroupBands[primaryGroup.id]! : "out-of-band";
-        if (nextFlatBand !== gig.matchBand || JSON.stringify(nextGroupBands) !== JSON.stringify(gig.matchedGroupBands ?? {})) {
-          setMatchBand(gig.key, nextFlatBand, nextGroupBands, { db });
-          currentBand = nextFlatBand;
-          currentGroupBands = nextGroupBands;
-        }
-      }
-
-      const refreshedGig: StoredGig = {
-        ...gig,
-        tier: currentTier,
-        matchBand: currentBand,
-        matchedGroupBands: currentGroupBands,
-      };
+      const refreshedGig = refreshStoredMatch(gig, config, db);
 
       // Sync queue row's pay_top and has_draft from the latest gig/draft records.
       const latestDraft = getDraft(item.gigKey, { db }) !== undefined;
@@ -506,36 +572,19 @@ export function rescoreAndPruneApplyQueue(
       }
 
       // Decide whether this queued item should be evicted from repeat apply.
-      let evictReason: string | null = null;
-      if (refreshedGig.status !== "new") {
-        evictReason = `evicted before apply: gig status is "${refreshedGig.status}"`;
-      } else if (refreshedGig.unavailableSince) {
-        evictReason = `evicted before apply: listing marked unavailable since ${refreshedGig.unavailableSince}`;
-      } else if (privatePayPriority(refreshedGig, config) < 0) {
-        evictReason = "evicted before apply: posted pay is below configured floor";
-      } else if (!latestDraft) {
-        const tier = bestGroupTier(refreshedGig);
-        const band = bestGroupBand(refreshedGig);
-        const fit = bestGroupFit(refreshedGig);
-        const queueAgeDays = Math.max(0, (nowMs - Date.parse(item.createdAt)) / DAY_MS);
-
-        if (ranking.evictRedAndOutOfBand && tier === "red") {
-          evictReason = "evicted before apply: gig re-tiered red against current criteria";
-        } else if (ranking.evictRedAndOutOfBand && band === "out-of-band" && refreshedGig.priorityLevel == null) {
-          evictReason = "evicted before apply: gig rate is out-of-band";
-        } else if (fit !== null && fit < ranking.minFitScore) {
-          evictReason = `evicted before apply: fit score ${fit.toFixed(2)} is below minFitScore ${ranking.minFitScore.toFixed(2)}`;
-        } else if (queueAgeDays >= ranking.evictAfterDays && (fit === null || fit < 0.75)) {
-          evictReason = `evicted before apply: stale in queue for ${Math.floor(queueAgeDays)}d (limit ${ranking.evictAfterDays}d)`;
-        }
-      }
-
+      const evictReason = queueEvictionReason(refreshedGig, { createdAt: item.createdAt, hasDraft: latestDraft }, config, nowMs);
       if (evictReason) {
         evictQueueItem.run(evictReason, nowIso, item.id);
         evicted.push({ id: item.id, gigKey: item.gigKey, platform: item.platform, reason: evictReason });
+      } else if (keptDespiteRed(refreshedGig, config)) {
+        // The note of a row that waits for a date says why it waits.
+        if (item.lastNote !== KEPT_RED_NOTE && !(item.notBefore && item.notBefore > nowIso)) setNote.run(KEPT_RED_NOTE, nowIso, item.id);
+      } else if (item.lastNote === KEPT_RED_NOTE) {
+        setNote.run(null, nowIso, item.id);
       }
     }
+    revived = reviveEvictedApplyItems(config, { db, now: nowIso }).length;
   });
 
-  return { rescored, updated, evicted };
+  return { rescored, updated, evicted, revived };
 }

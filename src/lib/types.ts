@@ -698,6 +698,13 @@ export interface Config {
   };
   outbound?: { asciiOnlyDomains?: string[] };
   /**
+   * so-07 (Sosia's twin-of-its-own epic): ask Sosia about every requirement
+   * a staged draft matched and log where it differs from GigRadar's own
+   * answer (`src/lib/sosia/compare.ts`). The draft never changes. Absent or
+   * `enabled: false` changes nothing.
+   */
+  sosia?: SosiaConfig;
+  /**
    * The history import's mail rules (#442, `src/lib/history/`). Both lists
    * add to the built-in ones; see `HistoryImportConfig`.
    */
@@ -1163,6 +1170,11 @@ export interface ApplyConfig {
   priorityLevels?: PriorityLevel[];
   /** Defaults to drain-last. */
   unleveled?: "drain-last" | "hold";
+  /**
+   * The level id that good gigs with unknown pay go just before. Defaults to
+   * the last level; with one level they go after it.
+   */
+  payNotPostedBefore?: string;
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
   stuckLeaseMinutes?: number;
@@ -1455,6 +1467,15 @@ export type GigAssessmentKind = "full" | "title-only";
 export const TITLE_ONLY_ASSESSMENT_REASON =
   "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove <skill>` and prints JSON. */
+export interface SosiaConfig {
+  enabled: boolean;
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. */
+  command: string[];
+  /** Per question; default 5000. */
+  timeoutMs?: number;
+}
+
 /**
  * One LLM-drafted application: a cover message plus any structured answers
  * to application-specific questions the gig listing implies (keyed by
@@ -1516,6 +1537,12 @@ export interface DraftContent {
     crossKnowledge: Array<{ from: string; to: string; rationale: string }>;
     unknown: string[];
   };
+  /**
+   * so-07: what asking Sosia found, stamped only when `Config.sosia` is
+   * enabled. The draft is GigRadar's own either way; `note` says when Sosia
+   * could not be asked. The differences themselves are in `sosia_differences`.
+   */
+  sosia?: { asked: number; differences: number; note?: string };
 }
 
 /**

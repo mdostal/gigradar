@@ -52,12 +52,14 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
 
   const killSwitchedAtStart = initialConfig.autoFire?.killSwitch === true;
   let evictedCount = 0;
+  let revivedCount = 0;
   // Rescoring and eviction come with pacing or ranking: a plain daily drain
   // with neither configured leaves the queue as it is.
   const pruneBeforeApply = isPaced || initialConfig.apply?.ranking !== undefined;
   if (!killSwitchedAtStart && pruneBeforeApply && ranking.rescoreBeforeApply) {
     const rescored = rescoreAndPruneApplyQueue(initialConfig, { db, now: startedAt });
     evictedCount = rescored.evicted.length;
+    revivedCount = rescored.revived;
   }
 
   const waiting = () => listApplyQueue({ state: ["queued", "deferred", "running"] }, { db });
@@ -79,7 +81,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     return createPlaywrightActuator(page as unknown as PageLike);
   });
 
-  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0, closed: 0, evicted: evictedCount };
+  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0, closed: 0, evicted: evictedCount, revived: revivedCount };
   let stopped: "kill-switch" | "error" | undefined;
   try {
     if (killSwitchedAtStart || options.config().autoFire?.killSwitch) stopped = "kill-switch";
@@ -149,7 +151,8 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     const slotSuffix = isPaced ? ` Slot ${slotIndex}/${pacing.runsPerDay}.` : "";
     const closedSuffix = summary.closed > 0 ? ` Closed: ${summary.closed}.` : "";
     const evictedSuffix = summary.evicted > 0 ? ` Evicted: ${summary.evicted}.` : "";
-    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.${closedSuffix}${evictedSuffix}${slotSuffix}`;
+    const revivedSuffix = summary.revived > 0 ? ` Back in the queue: ${summary.revived}.` : "";
+    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.${closedSuffix}${evictedSuffix}${revivedSuffix}${slotSuffix}`;
     await raiseIssue({
       severity: stopped === "error" ? "error" : "warning",
       source: `scheduled-apply:${claimKey}`,
