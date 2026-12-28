@@ -12,6 +12,13 @@ entries:
       PANT-3743 builds; build no second one.
       Limits: signed-in pages only in the visible browser, at a person's pace. Phrases and limits live in config,
       core stays generic, fixtures are invented. Only the hand-over of drafts waits for PANT-3743.
+      Steps: post found, research, message draft, optional short public comment under the post. The comment comes after
+      the message was sent, and message and comment are approved one by one through PANT-3743. The message contract has no form for a
+      public comment yet; settle that with PANT-3743.
+      Contact routes are recorded per person: direct when connected, shared group, connection request without a note,
+      email. A free LinkedIn plan has a monthly limit on notes with a request: record the limit and its use, never
+      suggest a paid plan. A message through a shared group worked, free and with the full text.
+      Follow-on, open: a link to the owner's content engine. Which one is not decided; do not plan it before it is.
     reporter: "owner request"
     reported_at: "2026-12-28T17:05:00Z"
     priority: p1
