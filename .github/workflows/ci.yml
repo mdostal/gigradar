@@ -9,20 +9,27 @@ name: ci
 
 on:
   pull_request:
+    # A plan-only change runs nothing that can fail. Not on push: every
+    # commit on dev needs a result.
+    paths-ignore: [".pHive/**"]
   push:
     branches: [dev, main]
 
 permissions:
   contents: read
 
+# A new commit on a pull request cancels the older run. A push is its own
+# group, so every commit on dev and main keeps its result.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
-    # macOS, not ubuntu: src/lib/auth/real-chrome.ts's spawn-then-attach
-    # mechanism is macOS-only by design (see that file's own
-    # resolveRealChromePath()), and real-chrome.test.ts genuinely exercises
-    # it for real -- confirmed live on this workflow's first real PR run,
-    # which failed hard on ubuntu-latest with exactly that platform guard.
-    runs-on: macos-latest
+    # Linux, so a run does not wait for a Mac runner. real-chrome.test.ts
+    # sets the platform itself. Changes to code that is only real on a Mac
+    # also run ci-macos.yml.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
