@@ -95,6 +95,18 @@ description: |
   - R2-F3 needs no code here: plt-18 puts the stored text on the listing before the pay check. plt-04 and plt-18 go
     live together, in one deploy.
 
+  REWORK 3 after round 3 (review-r3.yaml). Replaces the high-figure rule of REWORK 2 (R2-F1). It must not read sentences:
+  - An hourly figure above 500 or a monthly one above 30,000 is flagged when the title or description holds any word or
+    short form of another unit (day, daily, week, weekly, month, monthly, year, yearly, annual, hour, hourly for monthly
+    pay, and short forms such as wk, mo, yr, pcm, p.a.), wherever it stands and whatever it means there, "5 years of
+    experience" included, unless the description ties the figure to the gig's own unit. No list of exceptions.
+    That is wide on purpose: such figures are rare, the gig stays first in its level, and the run reads the posting.
+  - R3-F1: raw data never proves the gig's own unit when there is a description. Without a description, a raw `unit`
+    counts as text for both sides.
+  - R3-F2: solved by the rule above; no spelling list for high figures. Hyphens count as spaces.
+  - R3-F3: linear time also for long white space between figures; test each gap pattern with 100,000 characters.
+  - Below those figures nothing changes. "Salaried, not an hourly role" on a yearly gig stays unflagged.
+
   DO NOT:
   - Do not add a refusal, hold, setting or skip for check pay in any mode.
   - Do not build an ask, a market figure or a scale from a flagged figure.
