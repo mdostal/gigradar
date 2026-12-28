@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { kinds, listAvenues, saveAvenue, saveInput } from "../../lib/store/avenues.js";
+import { closedStages, kinds, listAvenues, saveAvenue, saveInput } from "../../lib/store/avenues.js";
 import { READ_ONLY, WRITE, runTool } from "../tool-kit.js";
 
 export function registerAvenueTools(server: McpServer) {
@@ -26,7 +26,7 @@ export function registerAvenueTools(server: McpServer) {
             (!followUpBy ||
               (row.followUp &&
                 row.followUp <= followUpBy &&
-                !["done", "cancelled", "declined"].includes(row.stage))),
+                !closedStages.includes(row.stage))),
         ),
       })),
   );
@@ -36,7 +36,7 @@ export function registerAvenueTools(server: McpServer) {
     {
       title: "Save Other Avenues entry",
       description:
-        "Create a local lead, event (months repeats including first), channel or contact. For RSVP use attendee, eventId and stage. Replace with complete record including id and revision. Never contacts anyone.",
+        "Create a local lead, event (months repeats including first), channel, contact or creator deal (paid post, UGC, sponsored series). For a creator deal, put pay, next steps and links to the content tool in notes; production itself happens there. For RSVP use attendee, eventId and stage. Replace with complete record including id and revision. Never contacts anyone.",
       inputSchema: saveInput,
       annotations: WRITE,
     },

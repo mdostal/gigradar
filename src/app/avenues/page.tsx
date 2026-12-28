@@ -142,11 +142,25 @@ function Editor({ row, events }: { row?: Entry; events: Entry[] }) {
   );
 }
 
+/** Notes as typed, with web links clickable. */
+function NoteText({ text }: { text: string }) {
+  return text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)])/).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer" className="underline">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 export default async function Avenues({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
   const rows = listAvenues();
   const events = rows.filter((r) => isEvent(r.kind));
   const groups = [
+    ["Creator deals", rows.filter((r) => r.kind === "creator deal")],
     ["Monthly meetups & workshops", events],
     [
       "Community & channels",
@@ -171,7 +185,7 @@ export default async function Avenues({ searchParams }: { searchParams: Promise<
     <main className="mx-auto max-w-6xl space-y-6 p-5 text-brand-text">
       <h1 className="text-3xl font-semibold">Other Avenues</h1>
       <p>
-        Plan teaching, training and local events. Each month has its own guest list. Saving here sends no
+        Plan creator deals, teaching, training and local events. Each month has its own guest list. Saving here sends no
         invitations.
       </p>
       <details>
@@ -221,6 +235,11 @@ export default async function Avenues({ searchParams }: { searchParams: Promise<
                     {r.kind} · {r.title} · {r.stage}
                   </p>
                 ))}
+                {row.notes && (
+                  <p className="mt-2 whitespace-pre-wrap text-sm">
+                    <NoteText text={row.notes} />
+                  </p>
+                )}
                 <Editor row={row} events={events} />
               </details>
             );

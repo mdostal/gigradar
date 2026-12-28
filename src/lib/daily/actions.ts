@@ -19,8 +19,9 @@ import { isMailLink, listInboxFollowups, mailThreadUrl } from "../store/inbox-fo
 import type { StoredInterviewRound } from "../store/interview-rounds.js";
 import { ROUND_TYPE_LABELS } from "../store/round-types.js";
 import { listNeedsAnswer } from "../store/needs-answer.js";
+import { closedStages, listAvenues } from "../store/avenues.js";
 import type { StoredGig } from "../store/types.js";
-import type { WorkLine } from "./settings.js";
+import { localDay, type WorkLine } from "./settings.js";
 
 export type DailyActionKind = "question" | "verification" | "unsent" | "interview" | "deadline" | "reply" | "follow-up";
 
@@ -283,6 +284,24 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
       actions.push({ ...base, key: `due|needs-reply|${subject}|${due.at}`, kind: "reply", title: "They are waiting on your reply", overdue: false, ackable: true });
     } else if (due.kind === "waiting" && due.quiet) {
       actions.push({ ...base, key: `due|follow-up|${subject}|${due.at}`, kind: "follow-up", title: "No word since you applied: follow up", overdue: true, ackable: false });
+    }
+  }
+
+  // Other Avenues entries (creator deals, teaching, events) have no gig, so they go to the first line.
+  if (inLine(null)) {
+    const today = localDay(now, input.timezone ?? "UTC");
+    for (const row of listAvenues(opts)) {
+      if (!row.followUp || row.followUp > today || closedStages.includes(row.stage)) continue;
+      actions.push({
+        key: `avenue|${row.id}|${row.followUp}`,
+        kind: "follow-up",
+        title: `${row.kind[0]!.toUpperCase()}${row.kind.slice(1)}: ${row.title}`,
+        ...(row.notes ? { detail: row.notes.split("\n")[0] } : {}),
+        gigKey: null,
+        at: row.followUp,
+        overdue: row.followUp < today,
+        ackable: true,
+      });
     }
   }
 
