@@ -84,6 +84,9 @@ describe("createT3PreviewActuator", () => {
     await actuator.open("https://jobs.example.com/apply/1");
 
     expect(await revealOnHandOff(actuator)()).toBe(true);
+    await actuator.close();
+    expect(actuator.leavesOpen).toEqual({ kind: "tab", tabId: actuator.tabId });
+    expect(actuator.tabId).toBeDefined();
     expect(calls.at(-1)).toEqual({ tool: "preview_open", args: { tabId: "tab-1", open: true } });
     expect(calls.filter((c) => c.tool === "preview_open" && c.args.open === true)).toHaveLength(1);
   });

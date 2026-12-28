@@ -30,9 +30,28 @@ moment. It is one JSON value in `applications.snapshot_json`. The code is
   so. The application is recorded all the same.
 - When gigradar sends a stored resume itself, it reads the file once. The hash
   is of the bytes it uploads, also when the stored resume is replaced while the
-  form is open. The apply loop uploads a readable copy from a private temporary
-  folder. It deletes the copy after the run, unless a filled page is left for
-  you to finish: the browser may still need the file then.
+  form is open.
+
+## The readable copy of a resume
+
+Stored resumes are encrypted on disk, so the apply loop uploads a readable
+copy. The copies are in `resume-uploads/` in the data folder, which only your
+account can open (folders 700, files 600). The code is
+`src/lib/apply/resume-copies.ts`.
+
+- A copy is deleted as soon as the run has closed its page, whatever the
+  outcome.
+- It stays only while a page is left open for you to finish, because the
+  browser reads the file when the form is sent. That is a page of
+  `apply:drain --headed`, until you close it or the browser, or a T3 tab.
+- gigradar cannot see that a T3 tab was closed. The first run after one of
+  these deletes its copy: the application no longer waits for you, another run
+  uses the tab, or a day has passed.
+- Every run first deletes copies that no open page needs, such as those of a
+  run that crashed.
+- When the resume cannot be read or the copy cannot be written, nothing is
+  opened or sent. The application waits for you as `needs-human`, with the
+  reason. The encrypted file is never uploaded.
 
 ## When it is captured
 
@@ -52,8 +71,9 @@ snapshot if the application was sent within the last 24 hours. For an older
 row it stores none, because today's posting does not prove what was sent then.
 
 When two gigs are merged and both have an application, the active application
-keeps its own snapshot, or takes the duplicate's when it has none. Undoing the
-merge puts both back.
+keeps its own snapshot, or takes the duplicate's when it has none. It then also
+takes the resume of that send, so both name the same one. Undoing the merge
+puts everything back.
 
 The submit adapters and the apply loop do not know the pay asked, so they store
 `unknown`. A live `record_application` call for the same gig can fill it.

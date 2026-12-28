@@ -102,6 +102,32 @@ it.each([
   expect([keep, duplicate].map((key) => getApplicationSnapshot(key, { db }))).toEqual(before);
 });
 
+it.each([
+  ["the duplicate's, with its snapshot", false, "resume-second", "resume-second"],
+  ["its own when it has a snapshot", true, "resume-second", "resume-first"],
+  ["its own when the duplicate's send named none", false, null, "resume-first"],
+])("names one resume in the active application and its snapshot (#689): %s", (_, keepHasSnapshot, duplicateResume, expected) => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  const send = (gigKey: string, id: string | null, withSnapshot: boolean) => recordApplication(
+    { gigKey, channel: "manual", resumeUsed: id, answersUsed: null, confirmation: null, submittedAt: at(5) },
+    { db, ...(withSnapshot && { snapshot: buildApplicationSnapshot(getGig(gigKey, { db })!, { resume: id ? { id, sha256: null } : null, now: at(5) }) }) },
+  );
+  send(keep, "resume-first", keepHasSnapshot);
+  send(duplicate, duplicateResume, true);
+  db.prepare("UPDATE applications SET tailored_resume_id = CASE gig_key WHEN ? THEN 1 ELSE 2 END WHERE resume_used IS NOT NULL").run(keep);
+  const rows = () => db.prepare("SELECT gig_key, resume_used, tailored_resume_id, snapshot_json FROM applications ORDER BY gig_key").all();
+  const before = rows();
+
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(db.prepare("SELECT resume_used, tailored_resume_id FROM applications").all())
+    .toEqual([{ resume_used: expected, tailored_resume_id: expected === "resume-first" ? 1 : 2 }]);
+  expect(getApplicationSnapshot(keep, { db })?.resume?.id ?? expected).toBe(expected);
+  undoGigMerge(id, { db });
+  expect(rows()).toEqual(before);
+});
+
 it.each([false, true])("moves and restores a resume override (kept gig has override: %s)", (hasKeptOverride) => {
   const db = temp.db();
   const keep = seed("board", "first", "https://jobs.example.test/one");

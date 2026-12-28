@@ -25,13 +25,11 @@ import { activeCompanyHolds, deferForCompany } from "../store/company-policies.j
 //   daily cap see it on every channel;
 // - an item whose earlier attempt was interrupted is never re-opened unchecked;
 // - every attempt has a row in the result log from the moment it starts.
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } from "./answer-memory.js";
 import { answerQuestionKey } from "./answer-question.js";
 import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { sweepResumeCopies, writeResumeCopy, type ResumeCopy } from "./resume-copies.js";
 import { chooseResume, tailorsResumePerApplication } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
 import { resumeHeaderFromConfig, tailoredResumeFile, tailorResume, tailoringFallbackReason, type ResumeHeader } from "../documents/tailored-resume.js";
@@ -46,6 +44,7 @@ import {
   type ApplyKnowledge,
   type ApplyResult,
   type FormActuator,
+  type OpenPage,
 } from "./engine/index.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
@@ -287,6 +286,7 @@ export function recordApplyQuestion(
 export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyLoopStep> {
   const { platform, lane, db } = opts;
   const config = typeof opts.config === "function" ? opts.config() : opts.config;
+  sweepResumeCopies({ db });
   if (config.autoFire?.killSwitch === true) {
     return { ran: false, reason: "kill-switch", detail: "kill switch enabled: nothing is claimed, opened or sent", availableAt: null };
   }
@@ -308,9 +308,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     reason: null,
   };
   let upload: ResumeUpload | undefined;
+  /** The page this run leaves open, if any. */
+  let openPage: OpenPage | undefined;
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
-    // A filled page left for a person still reads the file when it is sent by hand.
-    if (reported.status !== "filled" && reported.status !== "needs-human") upload?.remove();
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
     // twice, so the queue keeps it flagged for the owner to check.
@@ -319,6 +319,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     const flagged: ApplyResult = outcomeUnknown
       ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
+    // A page left open for a person still reads the file when it is sent by hand.
+    if (openPage && (flagged.status === "filled" || flagged.status === "needs-human")) upload?.keepFor(openPage, item.id);
+    else upload?.remove();
     // The form offered to sign in to the ATS to reuse a saved profile: say
     // so, and whether the accounts list has that account. Appended, so the
     // note (the first reason) stays the outcome.
@@ -353,6 +356,16 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         source: `apply:${item.gigKey}`,
         title: "Check whether this application was sent",
         message: `${item.role}${item.company ? ` at ${item.company}` : ""}: an attempt stopped after it may have sent the application. Check ${item.url}, then on the Apply page mark it sent or say it was not.`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
+  const raiseNeedsYouIssue = (reason: string): Promise<unknown> =>
+    raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Application needs you",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${reason}. Open ${item.url} to finish it.`,
       },
       { db, now: nowIso(opts) },
     ).catch(() => undefined);
@@ -418,7 +431,14 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   }
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
-  if (!tailored && stored) upload = resumeUpload(stored);
+  if (!tailored && stored) {
+    const made = resumeUpload(stored);
+    if ("problem" in made) {
+      await raiseNeedsYouIssue(made.problem);
+      return finish(stopped("needs-human", made.problem));
+    }
+    upload = made;
+  }
   const resume = tailored ?? (stored && upload ? { id: stored.id, fileRef: upload.fileRef } : undefined);
   if (storedResumes.length > 0 && !resume) {
     await raiseIssue(
@@ -440,6 +460,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   } catch (e) {
     return finish(stopped("failed", `could not open a browser for this item: ${e instanceof Error ? e.message : String(e)}`));
   }
+  const usedTab = actuator.leavesOpen?.kind === "tab" ? actuator.leavesOpen.tabId : undefined;
+  if (usedTab) sweepResumeCopies({ db, reusedTabId: usedTab });
+  let handedOff = false;
 
   let result: ApplyResult;
   try {
@@ -458,7 +481,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
-      ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
+      ...(opts.handOff ? { handOff: async (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => (handedOff = (await opts.handOff!(item, verification, live)) === true) } : {}),
       findDuplicate: (_: unknown, landedUrl?: string) => {
         // The same job reached through another channel counts too: matched on the item's, the gig's and the landed URL's job identities (#367).
         const urls = [item.url, gig.url, landedUrl];
@@ -493,9 +516,12 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // the page may have been touched. Recorded as a failed attempt rather
     // than left running.
     await actuator.close().catch(() => undefined);
+    openPage = actuator.leavesOpen;
     // Where it stopped is unknown, so it is treated as possibly sent.
     return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
   }
+
+  openPage = actuator.leavesOpen ?? (handedOff ? { kind: "page" } : undefined);
 
   if (result.status === "filled" && opts.policyRetryAt) {
     return finish({ ...result, status: "blocked" });
@@ -523,50 +549,32 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // click: the item stays parked and the issue opens the co-pilot on it.
     await raiseHumanVerificationIssue(item, result.humanVerification, result.submitAttempted, { db, now: nowIso(opts) });
   } else if (result.status === "needs-human" && !result.submitAttempted) {
-    await raiseIssue(
-      {
-        severity: "warning",
-        source: `apply:${item.gigKey}`,
-        title: "Application needs you",
-        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${result.reasons[0] ?? "human verification"}. Open ${item.url} to finish it.`,
-      },
-      { db, now: nowIso(opts) },
-    ).catch(() => undefined);
+    await raiseNeedsYouIssue(result.reasons[0] ?? "human verification");
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
 }
 
-interface ResumeUpload {
-  fileRef: string;
-  evidence: ResumeEvidence;
-  remove(): void;
-}
+type ResumeUpload = ResumeCopy & { evidence: ResumeEvidence };
 
 /**
  * A stored resume as the page uploads it (#689): a private, readable copy
  * of the encrypted file, hashed from the same bytes. The browser reads the
  * file only when the form is filled or sent, so replacing the stored resume
- * meanwhile must not change what goes out. A file that cannot be read is
- * handed over as it is, without a hash.
+ * meanwhile must not change what goes out. Without a copy there is nothing
+ * to upload: the encrypted file itself is never handed over.
  */
-function resumeUpload(stored: ResumeRecord): ResumeUpload {
-  let dir: string | undefined;
-  const remove = () => {
-    try {
-      if (dir) fs.rmSync(dir, { recursive: true, force: true });
-    } catch {
-      // A copy the browser still holds must not stop the result from being recorded.
-    }
-  };
+function resumeUpload(stored: ResumeRecord): ResumeUpload | { problem: string } {
+  let file: ReturnType<typeof readResumeAttachment>;
   try {
-    const { data, fileName } = readResumeAttachment(stored);
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-resume-"));
-    const fileRef = path.join(dir, fileName);
-    fs.writeFileSync(fileRef, data, { mode: 0o600 });
-    return { fileRef, evidence: resumeEvidence(stored.id, data), remove };
+    file = readResumeAttachment(stored);
   } catch {
-    remove();
-    return { fileRef: stored.path, evidence: resumeEvidence(stored.id, null), remove: () => {} };
+    // The errors name paths, so they are not passed on.
+    return { problem: "the stored resume could not be read, so nothing was opened or sent" };
+  }
+  try {
+    return { ...writeResumeCopy(file), evidence: resumeEvidence(stored.id, file.data) };
+  } catch {
+    return { problem: "a readable copy of the resume could not be made, so nothing was opened or sent: check free space and access to the data folder" };
   }
 }
 

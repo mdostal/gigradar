@@ -1,5 +1,5 @@
 import type { Page } from "playwright";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPlaywrightActuator, type LocatorLike, type PageLike } from "../playwright-actuator.js";
 
 // Compile-time check only: a real Playwright Page is accepted as-is.
@@ -113,5 +113,18 @@ describe("createPlaywrightActuator", () => {
     const kept = fakePage();
     await createPlaywrightActuator(kept.page, { keepOpen: true }).close();
     expect(kept.calls).toEqual([]);
+  });
+
+  it("says that a kept page stays open, and when it closes", () => {
+    const { page } = fakePage();
+    let closed = () => {};
+    const kept = createPlaywrightActuator({ ...page, once: (_event, listener) => { closed = listener; } }, { keepOpen: true });
+    const listener = vi.fn();
+    if (kept.leavesOpen?.kind !== "page") throw new Error("expected a page");
+    kept.leavesOpen.onClosed?.(listener);
+    expect(listener).not.toHaveBeenCalled();
+    closed();
+    expect(listener).toHaveBeenCalledOnce();
+    expect(createPlaywrightActuator(page).leavesOpen).toBeUndefined();
   });
 });
