@@ -464,8 +464,9 @@ export const KEPT_RED_NOTE = "kept: red title word, but a core title or keyword 
 function redVerdict(gig: StoredGig, config: ApplyPolicyConfig): "evict" | "keep" | null {
   if (!resolveApplyRanking(config).evictRedAndOutOfBand || bestGroupTier(gig) !== "red") return null;
   if (levelPosition(gig, config).slot !== "level") return "evict";
-  const ids = gig.matchedGroupIds;
-  const groups = ids ? (config.groups ?? []).filter((g) => ids.includes(g.id)) : resolveScopedGroups(gig, config);
+  const matched = (config.groups ?? []).filter((g) => gig.matchedGroupIds?.includes(g.id));
+  // No match stored, or only groups that are gone: judge by the groups of its source.
+  const groups = matched.length ? matched : resolveScopedGroups(gig, config);
   const areas = groups.flatMap(({ roleArea }) => roleArea ?? []);
   if (!areas.some((area) => firstWholeWordMatch(gig.title, area.redKeywords))) return null;
   return areas.some((area) => firstWholeWordMatch(gig.title, area.coreTitles) ?? firstWholeWordMatch(`${gig.title} ${gig.description ?? ""}`, area.keywords))

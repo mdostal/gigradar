@@ -461,8 +461,10 @@ describe("cleanup keeps gigs that have a place", () => {
 
   it("still evicts for low fit and age when the level is not configured, or there is none", () => {
     add("lowfit", { matchScore: 0.2 }, "gone");
-    add("stale", { title: "Engineer", description: "Text.", matchScore: 0.55, rate: undefined }, null, old);
-    expect(clean().evicted.map((e) => e.gigKey).sort()).toEqual(["src:lowfit", "src:stale"]);
+    add("stale", { title: "Engineer", description: "Text.", matchScore: 0.55, rate: undefined, employmentType: "full-time" }, null, old);
+    expect(clean().evicted.map((e) => [e.gigKey, e.reason]).sort()).toEqual([
+      ["src:lowfit", expect.stringContaining("fit score")], ["src:stale", expect.stringContaining("stale in queue")],
+    ]);
   });
 
   it.each([[undefined], [0.7]])("does not evict a good gig for age because its pay is not posted (fit %s)", (matchScore) => {
@@ -511,6 +513,14 @@ describe("cleanup keeps gigs that have a place", () => {
     const others = add("others", { title: "Junior Pilot", description: "Fly.", matchedGroupIds: ["main"] });
     clean(config);
     expect([row(own).state, row(others).state]).toEqual(["queued", "parked"]);
+  });
+
+  it.each([[[]], [["gone"]]])("judges a red title word by the source's groups when none of the matched ones exist: %j", (matchedGroupIds) => {
+    const evictedId = add("red", { title: "Junior Engineer", description: "Text.", matchedGroupIds });
+    const kept = add("kept", { title: "Junior TypeScript Engineer", description: "Text.", matchedGroupIds });
+    clean();
+    expect(row(evictedId).state).toBe("parked");
+    expect(row(kept)).toMatchObject({ state: "queued", lastNote: KEPT });
   });
 
   it("evicts a gig without a level for a red title word, also with a keyword", () => {
