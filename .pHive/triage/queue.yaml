@@ -9,16 +9,16 @@ entries:
       own store connection cannot be opened, each failed beat leaves two files open. An earlier once-only stop
       handler would be cut off (none exists today).
     reporter: "reviewer (plt-17 round 1)"
-    reported_at: "2026-12-28T09:20:00Z"
+    reported_at: "2026-12-28T08:15:00Z"
     priority: p3
     severity: minor
     state_history:
       - state: inbox
-        at: "2026-12-28T09:20:00Z"
+        at: "2026-12-28T08:15:00Z"
       - state: clarified
-        at: "2026-12-28T09:20:00Z"
+        at: "2026-12-28T08:15:00Z"
       - state: prioritized
-        at: "2026-12-28T09:20:00Z"
+        at: "2026-12-28T08:15:00Z"
 
   - id: t-036
     state: prioritized
@@ -29,16 +29,16 @@ entries:
       twelve runs ended after 15 minutes without a single step. Wanted: typecheck, tests, evals and e2e on Linux, only
       the real Chrome test on a Mac, and no full run for a change that touches only .pHive.
     reporter: "orchestrator"
-    reported_at: "2026-12-28T08:50:00Z"
+    reported_at: "2026-12-28T07:50:00Z"
     priority: p2
     severity: moderate
     state_history:
       - state: inbox
-        at: "2026-12-28T08:50:00Z"
+        at: "2026-12-28T07:50:00Z"
       - state: clarified
-        at: "2026-12-28T08:50:00Z"
+        at: "2026-12-28T07:50:00Z"
       - state: prioritized
-        at: "2026-12-28T08:50:00Z"
+        at: "2026-12-28T07:50:00Z"
 
   - id: t-035
     state: prioritized
