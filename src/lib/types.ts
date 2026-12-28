@@ -738,6 +738,7 @@ export interface Config {
    */
   scamScreen?: import("./config/scam-screen.js").ScamScreen;
   scamAlerts?: ScamAlertsConfig;
+  hiringPosts?: import("./config/hiring-posts.js").HiringPosts;
   /**
    * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
    * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
