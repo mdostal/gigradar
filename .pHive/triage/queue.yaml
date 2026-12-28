@@ -206,7 +206,7 @@ entries:
       - state: prioritized
         at: "2026-12-28T16:30:00Z"
   - id: t-039
-    state: plan-ready
+    state: closed
     kind: bug
     title: "A scan that lists a known job without its text judges it by title and overwrites the match"
     description: |
@@ -220,6 +220,8 @@ entries:
     severity: major
     linked_epic: pay-levels-and-top-end
     linked_story: plt-18-scan-keeps-the-text
+    closed_reason: "shipped in PR #713; live check met, see reviews/integration/w4-live.md"
+    closed_at: "2026-12-28T23:20:00Z"
     state_history:
       - state: inbox
         at: "2026-12-28T12:20:00Z"
@@ -229,7 +231,8 @@ entries:
         at: "2026-12-28T12:20:00Z"
       - state: plan-ready
         at: "2026-12-28T12:30:00Z"
-
+      - state: closed
+        at: "2026-12-28T23:20:00Z"
   - id: t-038
     state: prioritized
     kind: feature

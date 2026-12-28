@@ -14,5 +14,12 @@ Compared row by row with the backup taken at the deploy.
   The gig came first of the four rows of its level, below the higher level. The submit check, dry run on, gave no
   refusal for pay, and said "pay unknown" where every other check passed.
 
-## plt-18: open
-The rules run lowered nothing. The first full scan on this build is the scheduled one at 17:00 CT.
+## plt-18: met
+Compared row by row, the store right after the deploy against the store after the full scan of 17:00 CT on 2026-12-28
+(finished 17:14, 1,334 found, 306 passed).
+- 883 open gigs were seen again. 222 of them had no text before the scan: 0 lost a matched group, a tier or a level.
+- All open gigs: 0 lost a level, their pay, their text or their score. 1 has another level.
+- 3 gigs with text lost a group. On two the AI check read the posting and took it out of one group, with a reason.
+  On the third the model's pay flag was gone and its band and score changed with it. None of the three is this bug.
+- Four sources failed in the scan: three mailboxes and one board. The mailboxes and the board had failed before the deploy too.
+- No table lost a row, integrity check ok.

@@ -1,7 +1,7 @@
 id: plt-18-scan-keeps-the-text
 epic: pay-levels-and-top-end
 title: "A scan judges a known job with the text it already has"
-status: in_progress
+status: complete
 tracker_id: mdostal/gigradar#711
 complexity: low
 methodology: tdd
