@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startScheduler } from "../../../scheduler/index.js";
 import { runDailyApply } from "../../../scheduler/daily-apply.js";
+import { listIssues } from "../../notify/issues.js";
 import { recordApplication } from "../../store/applications.js";
 import { closeDb, getDb } from "../../store/db.js";
 import { recordScan, setStatus } from "../../store/gigs.js";
@@ -448,6 +449,31 @@ describe("paced runDailyApply & scheduler cycle ordering", () => {
     expect(attempts).toEqual((kill ? ["src:2"] : ["src:2", "src:0", "src:1"])
       .map(gig_key => ({ gig_key, status: "submitted" })));
     expect(listApplyQueue({ state: "queued" }, { db }).every(item => item.attempts === 0)).toBe(true);
+  });
+
+  it("counts closed rows apart from deferred ones in the daily summary", async () => {
+    const now = "2026-12-10T14:00:00.000Z";
+    const ids = ["archived", "gone", "check", "waiting"];
+    const gigs: Gig[] = ids.map((id) => ({
+      sourceId: "src", externalId: id, title: "Staff Engineer", company: "Example " + id, url: "https://example.test/jobs/" + id,
+    }));
+    recordScan([{ sourceId: "src", gigs }], { db, now });
+    // Held back until tomorrow, so the run hands out nothing.
+    for (const id of ids) {
+      enqueueApplication({ gigKey: "src:" + id, platform: "alpha", url: "https://example.test/jobs/" + id, role: "Staff Engineer",
+        notBefore: "2026-12-11T14:00:00.000Z" }, { db, now });
+    }
+    setStatus("src:archived", "archived", { db });
+    setStatus("src:check", "archived", { db });
+    db.prepare("UPDATE gigs SET unavailable_since = ? WHERE key = 'src:gone'").run(now);
+    db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE gig_key = 'src:check'").run();
+
+    // No pacing or ranking: nothing parks the closed rows.
+    await runDailyApply({ db, timezone: "UTC", now: () => now, config: () => baseConfig(), openActuator: () => submitPage() });
+    const [issue] = listIssues({}, { db });
+    expect(issue?.context).toMatchObject({ submitted: 0, deferred: 2, closed: 2 });
+    expect(issue?.message).toContain("Deferred: 2. Closed: 2.");
+    expect(listApplyQueue({ state: "queued" }, { db })).toHaveLength(4);
   });
 
   it("paces submissions across 4 daily slots (2 per slot out of 8 effective) and evicts weak items before draining", async () => {

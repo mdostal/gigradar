@@ -12,6 +12,7 @@ import {
 import { raiseIssue } from "../lib/notify/issues.js";
 import { reconcileApplyQueue, remainingToday } from "../lib/apply/queue.js";
 import { compareApplyRankKeys, getDb, listApplyQueue, peekNextApplyItem } from "../lib/store/index.js";
+import { closedGigReason } from "../lib/store/apply-reservations.js";
 import type { Config } from "../lib/types.js";
 
 export interface DailyApplyOptions extends Pick<ApplyLoopOptions, "db" | "now" | "settle"> {
@@ -78,7 +79,7 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     return createPlaywrightActuator(page as unknown as PageLike);
   });
 
-  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0, evicted: evictedCount };
+  const summary = { submitted: 0, needsAnswer: 0, needsHuman: 0, deferred: 0, closed: 0, evicted: evictedCount };
   let stopped: "kill-switch" | "error" | undefined;
   try {
     if (killSwitchedAtStart || options.config().autoFire?.killSwitch) stopped = "kill-switch";
@@ -142,10 +143,13 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
     midnight.stop();
     await browser?.close().catch(() => undefined);
     const startingIds = new Set(initial.map(({ id }) => id));
-    summary.deferred = waiting().filter(({ id }) => startingIds.has(id)).length;
+    const left = waiting().filter(({ id }) => startingIds.has(id));
+    summary.closed = left.filter((item) => !item.needsCheck && closedGigReason(db, item.gigKey)).length;
+    summary.deferred = left.length - summary.closed;
     const slotSuffix = isPaced ? ` Slot ${slotIndex}/${pacing.runsPerDay}.` : "";
+    const closedSuffix = summary.closed > 0 ? ` Closed: ${summary.closed}.` : "";
     const evictedSuffix = summary.evicted > 0 ? ` Evicted: ${summary.evicted}.` : "";
-    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.${evictedSuffix}${slotSuffix}`;
+    const message = `Submitted: ${summary.submitted}. Needs answer: ${summary.needsAnswer}. Needs human: ${summary.needsHuman}. Deferred: ${summary.deferred}.${closedSuffix}${evictedSuffix}${slotSuffix}`;
     await raiseIssue({
       severity: stopped === "error" ? "error" : "warning",
       source: `scheduled-apply:${claimKey}`,

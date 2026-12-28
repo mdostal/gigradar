@@ -75,10 +75,72 @@ describe("Ladders job ids and URLs", () => {
     ["$150,000k - $180,000k", 150_000, 180_000],
     ["$150K - $180,000", 150_000, 180_000],
     ["$150K - $200K", 150_000, 200_000],
+    ["$150K - 180,000", 150_000, 180_000],
+    ["$150,000 - 180,000k/yr", 150_000, 180_000],
+    ["$150K to 180000 per year", 150_000, 180_000],
     ["$150K - $200", 150_000, 200_000],
     ["$1.2M - $1,500,000", 1_200_000, 1_500_000],
   ])("applies a suffix only to a figure that is not already in full: %s", (text, min, max) => {
     expect(parseLaddersPay(text)).toEqual({ unit: "year", min, max });
+  });
+
+  it.each(["$150K - 401k match", "$150K - 40 hours a week", "$150K - 2026 start"])(
+    "does not read a number without a dollar sign as pay unless it is written in full: %s", (text) => {
+      expect(parseLaddersPay(text)).toEqual({ unit: "year", min: 150_000 });
+    });
+
+  it.each<[string, ReturnType<typeof parseLaddersPay>]>([
+    // Not between one and three times the first figure.
+    ["$150K - 1,000 employees", { unit: "year", min: 150_000 }],
+    ["$150K - 5,000+ employees", { unit: "year", min: 150_000 }],
+    ["$150K - 1,000 per week", { unit: "year", min: 150_000 }],
+    ["$150K - 1,000 per month", { unit: "year", min: 150_000 }],
+    ["$100/hr - 1,000 hour contract", { unit: "hour", min: 100 }],
+    ["$95/hr - 2,000 hours", { unit: "hour", min: 95 }],
+    ["$90/hr - 9,000 students", { unit: "hour", min: 90 }],
+    ["$95/hr - 1,200/hr", { unit: "hour", min: 95 }],
+    ["$150K - 1,000,000 requests", { unit: "year", min: 150_000 }],
+    ["$8,000/month - 96,000", { unit: "month", min: 8_000 }],
+    ["$95/hr - 10,000", { unit: "hour", min: 95 }],
+    // Another period than the first figure's.
+    ["$95/hr - 190,000/yr", { unit: "hour", min: 95 }],
+    ["$8,000/month - 96,000/yr", { unit: "month", min: 8_000 }],
+    ["$8,000/month - 20,000/yr", { unit: "month", min: 8_000 }],
+    // Followed by something that is not about pay.
+    ["$120K - 300,000 patients served", { unit: "year", min: 120_000 }],
+    ["$150K - 200,000 plus employees", { unit: "year", min: 150_000 }],
+    ["$150K - 180,000 Staff Software Engineer", { unit: "year", min: 150_000 }],
+    ["$150K - 200,000 employees", { unit: "year", min: 150_000 }],
+    ["$150K - 200,000+ global employees", { unit: "year", min: 150_000 }],
+    ["$150K - 200,000-person company", { unit: "year", min: 150_000 }],
+    ["$80K - 100,000 to 200,000 employees", { unit: "year", min: 80_000 }],
+    ["$80K - 100,000 - 200,000 employees", { unit: "year", min: 80_000 }],
+    ["$5K/month - 7,500 staff", { unit: "month", min: 5_000 }],
+    // No comma, suffix or unit of its own.
+    ["$95/hr - 94105", { unit: "hour", min: 95 }],
+    ["$50K - 94105", { unit: "year", min: 50_000 }],
+    ["$50K - 94000", { unit: "year", min: 50_000 }],
+    ["$50K - 94105, CA", { unit: "year", min: 50_000 }],
+    ["$150K - 180000", { unit: "year", min: 150_000 }],
+    ["$8,000 per month - 02139", { unit: "month", min: 8_000 }],
+    ["$50K - 94105-1234", { unit: "year", min: 50_000 }],
+    ["$1,500/month - 2026", { unit: "month", min: 1_500 }],
+  ])("drops a second figure without a dollar sign that is not the top of the range: %s", (text, rate) => {
+    expect(parseLaddersPay(text)).toEqual(rate);
+  });
+
+  it.each<[string, ReturnType<typeof parseLaddersPay>]>([
+    ["$5K - 7,500 per month", { unit: "month", min: 5_000, max: 7_500 }],
+    ["$5K - 7,500", { unit: "year", min: 5_000, max: 7_500 }],
+    ["$1,000/hr - 1,200/hr", { unit: "hour", min: 1_000, max: 1_200 }],
+    ["$150K - 180,000 USD", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$150K - 180,000, remote", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$150K - 180,000 | Remote", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$150K - 180,000 - Remote", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$150K - 180,000 plus bonus, 5,000 employees", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$65,000 - 72500 per year", { unit: "year", min: 65_000, max: 72_500 }],
+  ])("keeps a second figure without a dollar sign as written, without the first figure's suffix: %s", (text, rate) => {
+    expect(parseLaddersPay(text)).toEqual(rate);
   });
 });
 

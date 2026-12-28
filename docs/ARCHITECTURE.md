@@ -2729,7 +2729,11 @@ checks. Unleveled roles drain last within their floor band or wait under
 `new` (reason `gig is <status>`) or whose listing is gone (`listing unavailable`).
 The row itself is untouched, so setting the gig back to `new` makes it claimable
 again. A row that needs a check on an earlier attempt is still handed out, and so
-is one whose gig is not in the store. `list_apply_batch` previews the same selection without
+is one whose gig is not in the store. `reserve_apply_slots` refuses a closed gig
+by key with the same reason (`limitType: "gig-closed"`), uses no place for it and
+makes the same exception for a row that needs a check. The daily apply summary
+counts closed rows that are still waiting as `closed`, not as `deferred`.
+`list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
 
 Browser lanes reserve in that order before opening forms. The advisory
