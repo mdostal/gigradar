@@ -1,0 +1,30 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-03-infer-work-type
+round: 2
+pr: 708
+head: 40941d9bc6ca829dc1debb7e62a249095e950156
+change_verdict: passed
+audit: "audit-first walk: complete (9/9 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read)"
+earlier_findings:
+  - {id: F1, status: fixed, evidence: "priority-level.ts:62-64. 900,000 random gigs against 2548d370: no level lost, none lower. The same comparison finds thousands with the round 1 code."}
+  - {id: F2, status: fixed, evidence: "matching-rules.ts:57-60,97. Repeated with two processes: no issue when the work was done, and a true one is cleared by the next check."}
+  - {id: F3, status: fixed, evidence: "One test per caller; each fails without `fullConfig`."}
+  - {id: F4, status: fixed, evidence: "matching-rules.ts:66 leaves out gone listings, as closedGigReason() does."}
+  - {id: F5, status: fixed, evidence: "The new profile set fails when guessed profiles replace the normal ones; its baseline matches 2548d370."}
+  - {id: F6, status: fixed, evidence: "matching-rules.test.ts:147 fails without the second check."}
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: pass
+  correctness: pass
+findings: []
+notes:
+  - "Can a guess still cost a gig its level or gate pass? No. The old rule is one side of an OR in levels, and the old profiles are always tried first in the gate. Random runs agree."
+  - "A guess can still change the tier of another gig, but only in groups with percentile tiers: gigs that newly pass get a score above zero and move the ranking. Levels and gate passes do not use it. This is how percentile tiers work, not a fault. Compare tier counts too at the LIVE step if such a group is in use."
+  - "`before` can name a level id that is no longer configured, while readiness counts such gigs as having no level. Harmless; it can explain a difference at the LIVE step."
+  - "Merge with plt-17: nothing lost, both table definitions, both readiness checks and both doc texts are present."
+  - "No owner values, and no pay figures in reasons, logs, counts or the issue text."
