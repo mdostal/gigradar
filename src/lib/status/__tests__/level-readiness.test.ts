@@ -1,0 +1,250 @@
+// getLevelReadiness(): which settings stop levels from acting. Invented levels and figures only.
+import { execFileSync } from "node:child_process";
+import { Socket } from "node:net";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfigSchema } from "../../config/schema.js";
+import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import { enqueueApplication, peekOrderedApplyItems } from "../../store/apply-queue.js";
+import { recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
+import { recordProcessRuntime } from "../../store/process-runtime.js";
+import type { UnleveledCause } from "../../matching/priority-level.js";
+import type { Config, SubmitPolicyConfig } from "../../types.js";
+import { resetCodeFreshnessCache } from "../code-freshness.js";
+import { getLevelReadiness } from "../level-readiness.js";
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFileSync: vi.fn(),
+}));
+
+const t = useTempDb("level-readiness");
+const CHECK_IDS = [
+  "levels-configured", "open-gigs-in-levels", "queued-gigs-in-levels", "daily-target",
+  "eligible-levels", "dry-run-off", "kill-switch-off", "current-build",
+];
+
+beforeEach(() => {
+  resetCodeFreshnessCache();
+  // A packaged build compares versions only, so no git state decides these tests.
+  vi.stubEnv("GIGRADAR_PACKAGED", "1");
+  vi.stubEnv("GIGRADAR_APP_VERSION", "9.9.9");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetCodeFreshnessCache();
+});
+
+function config(overrides: Partial<Config> = {}): Partial<Config> {
+  return {
+    apply: {
+      priorityLevels: [
+        { id: "lead", label: "Lead", rate: { atLeast: 271, unit: "hour" } },
+        { id: "steady", label: "Steady", rate: { atLeast: 163_000, unit: "year" } },
+      ],
+      pacing: { dailyTarget: 37, levelCeilings: { lead: 29 } },
+    },
+    submitPolicy: { default: "auto", eligibleLevels: { auto: ["lead"] } },
+    ...overrides,
+  };
+}
+const policy = (submitPolicy: SubmitPolicyConfig) => config({ submitPolicy });
+
+function addGig(id: string, levelId: string | null = null, cause?: UnleveledCause) {
+  recordScan([{ sourceId: "src", isFullScan: false, gigs: [{ sourceId: "src", externalId: id, title: `Engineer ${id}`, company: `Example ${id}`, url: `https://example.com/${id}` }] }], { db: t.db(), now: at(0) });
+  setPriorityLevel(`src:${id}`, { levelId, reasons: [], source: "rule", cause }, { db: t.db() });
+}
+function enqueue(id: string, state = "queued", platform = "greenhouse") {
+  const { item } = enqueueApplication({ gigKey: `src:${id}`, platform, url: `https://example.com/${id}`, company: `Example ${id}`, role: `Engineer ${id}` }, { db: t.db(), now: at(0) });
+  t.db().prepare("UPDATE apply_queue SET state = ? WHERE id = ?").run(state, item.id);
+}
+const read = (c: Partial<Config> = config()) => getLevelReadiness(c, { db: t.db() });
+const failing = (c?: Partial<Config>) => read(c).checks.filter((check) => !check.ok).map((check) => check.id);
+const check = (id: string, c?: Partial<Config>) => read(c).checks.find((entry) => entry.id === id);
+
+describe("getLevelReadiness", () => {
+  it("names the missing levels and daily target on an empty config, each with a setting and a fix", () => {
+    const result = read({});
+    expect(result.ready).toBe(false);
+    expect(result.checks.map((entry) => entry.id)).toEqual(CHECK_IDS);
+    expect(result.checks.find((c) => c.id === "levels-configured")).toMatchObject({ ok: false, setting: "apply.priorityLevels", fix: expect.stringMatching(/\w/) });
+    expect(result.checks.find((c) => c.id === "daily-target")).toMatchObject({ ok: false, setting: "apply.pacing.dailyTarget", why: expect.stringMatching(/never reserved/), fix: expect.stringMatching(/\w/) });
+    expect(result).toMatchObject({ counts: [{ levelId: null, openGigs: 0, queued: 0 }], causes: {} });
+    for (const entry of result.checks.filter((c) => !c.ok)) {
+      expect(entry.setting, entry.id).not.toBe("");
+      expect(entry.why, entry.id).not.toBe("");
+      expect(entry.fix, entry.id).not.toBe("");
+    }
+  });
+
+  it("is ready when levels, target, gigs, queue, eligible levels, policy and build are all in place", () => {
+    addGig("a", "lead");
+    enqueue("a");
+    recordProcessRuntime({ role: "mcp", version: "9.9.9", commit: null, startedAt: at(0), launchMode: "terminal", packaged: true }, { db: t.db() });
+    expect(failing()).toEqual([]);
+    expect(read()).toMatchObject({ ready: true, checks: CHECK_IDS.map((id) => ({ id, ok: true })) });
+  });
+
+  it("fails only the setting that is missing", () => {
+    addGig("a", "lead");
+    enqueue("a");
+    expect(failing(config({ apply: { priorityLevels: config().apply!.priorityLevels } }))).toEqual(["daily-target"]);
+    expect(failing(policy({ default: "auto", eligibleLevels: { auto: ["lead"] }, dryRun: true }))).toEqual(["dry-run-off"]);
+    expect(failing(config({ autoFire: { killSwitch: true, rules: [] } }))).toEqual(["kill-switch-off"]);
+    expect(check("dry-run-off", policy({ default: "manual", dryRun: true }))?.setting).toBe("submitPolicy.dryRun");
+    expect(check("kill-switch-off")?.setting).toBe("autoFire.killSwitch");
+  });
+
+  it.each<[string, SubmitPolicyConfig | undefined, boolean, string?]>([
+    ["manual with no override", { default: "manual" }, true],
+    ["on-approval with a manual override", { default: "on-approval", overrides: [{ tier: "red", mode: "manual" }] }, true],
+    ["auto without eligible levels", { default: "auto" }, false, "submitPolicy.eligibleLevels.auto"],
+    ["auto with an empty list", { default: "auto", eligibleLevels: { auto: [] } }, false, "submitPolicy.eligibleLevels.auto"],
+    ["auto naming only a level that is gone", { default: "auto", eligibleLevels: { auto: ["old"] } }, false, "submitPolicy.eligibleLevels.auto"],
+    ["graduated with levels for auto only", { default: "graduated", eligibleLevels: { auto: ["lead"] } }, false, "submitPolicy.eligibleLevels.graduated"],
+    ["manual with an auto override", { default: "manual", overrides: [{ tier: "green", mode: "auto" }] }, false, "submitPolicy.eligibleLevels.auto"],
+    ["manual with an auto override and eligible levels", { default: "manual", overrides: [{ tier: "green", mode: "auto" }], eligibleLevels: { auto: ["steady"] } }, true],
+    ["no policy, which means graduated", undefined, false, "submitPolicy.eligibleLevels.graduated"],
+  ])("eligible-levels: %s", (_name, submitPolicy, ok, setting) => {
+    expect(check("eligible-levels", config({ submitPolicy }))).toMatchObject({ ok, ...(setting && { setting }) });
+  });
+
+  it("eligible-levels: with no policy, the settings named in the fix make a valid config", () => {
+    const fix = check("eligible-levels", config({ submitPolicy: undefined }))!.fix;
+    const named = fix.match(/submitPolicy(?:\.\w+)+/g);
+    const submitPolicy = {
+      ...(named?.includes("submitPolicy.default") && { default: "graduated" }),
+      ...(named?.includes("submitPolicy.eligibleLevels.graduated") && { eligibleLevels: { graduated: ["lead"] } }),
+    } as SubmitPolicyConfig;
+    const fixed = config({
+      submitPolicy,
+      profile: { name: "Ada", roles: ["Engineer"], skills: ["TypeScript"], timezone: "America/Chicago" },
+      sources: [],
+      groups: [{ id: "g", label: "G", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [
+        { id: "p", label: "P", types: ["contract"], minRate: 100, highRate: 250, maxHours: 20, maxHoursAtHighRate: 40, rateUnit: "hour" },
+      ] } }] as unknown as Config["groups"],
+    });
+    expect(ConfigSchema.safeParse(fixed).error?.issues ?? []).toEqual([]);
+    expect(check("eligible-levels", fixed)?.ok).toBe(true);
+    // A policy that exists already has its default.
+    expect(check("eligible-levels", policy({ default: "auto" }))?.fix).not.toContain("submitPolicy.default");
+  });
+
+  it("counts open gigs and waiting rows per level, and why the rest have none", () => {
+    addGig("a", "lead");
+    addGig("b", "lead");
+    addGig("c", null, "unknown-type");
+    addGig("d", null, "unknown-type");
+    addGig("e", null, "no-rate");
+    addGig("removed", "old");
+    enqueue("a");
+    enqueue("b", "deferred");
+    enqueue("c");
+    for (const state of ["parked", "done", "running"]) {
+      addGig(state, "steady");
+      enqueue(state, state);
+    }
+    expect(read()).toMatchObject({
+      counts: [
+        { levelId: "lead", openGigs: 2, queued: 2 },
+        { levelId: "steady", openGigs: 3, queued: 0 },
+        { levelId: null, openGigs: 4, queued: 1 },
+      ],
+      causes: { "unknown-type": 2, "no-rate": 1, unknown: 1 },
+    });
+  });
+
+  it("leaves closed gigs out of both counts, by the same rule as the batch", () => {
+    for (const id of ["open", "archived", "applied", "gone"]) {
+      addGig(id, "lead");
+      enqueue(id);
+    }
+    setStatus("src:archived", "archived", { db: t.db() });
+    setStatus("src:applied", "applied", { db: t.db() });
+    t.db().prepare("UPDATE gigs SET unavailable_since = ? WHERE key = 'src:gone'").run(at(1));
+    expect(read().counts[0]).toEqual({ levelId: "lead", openGigs: 1, queued: 1 });
+    expect(peekOrderedApplyItems({ now: at(2) }, { db: t.db() }).items.map(({ item }) => item.gigKey)).toEqual(["src:open"]);
+
+    // A closed gig's row that needs a check is still handed out, but its gig is not open.
+    t.db().prepare("UPDATE apply_queue SET needs_check = 1 WHERE gig_key = 'src:archived'").run();
+    expect(read().counts[0]).toMatchObject({ queued: 1 });
+
+    setStatus("src:open", "archived", { db: t.db() });
+    expect(failing()).toEqual(["open-gigs-in-levels", "queued-gigs-in-levels"]);
+  });
+
+  it("does not count gigs without a level as progress", () => {
+    addGig("a", null, "no-match");
+    enqueue("a");
+    expect(failing()).toEqual(["open-gigs-in-levels", "queued-gigs-in-levels"]);
+  });
+
+  it("reports a process that still runs an older build, with the restart step", () => {
+    addGig("a", "lead");
+    enqueue("a");
+    recordProcessRuntime({ role: "scheduler", version: "1.0.0", commit: null, startedAt: at(0), launchMode: "terminal", packaged: true }, { db: t.db() });
+    expect(failing()).toEqual(["current-build"]);
+    expect(check("current-build")?.fix).toContain("npm run scheduler");
+  });
+
+  it("says that an older MCP client may not be seen when the last started one is current", () => {
+    for (const [version, minute] of [["1.0.0", 0], ["9.9.9", 1]] as const) {
+      recordProcessRuntime({ role: "mcp", version, commit: null, startedAt: at(minute), launchMode: "terminal", packaged: true }, { db: t.db() });
+    }
+    expect(check("current-build")).toMatchObject({ ok: true, why: expect.stringMatching(/older MCP client .*may not be seen.*restart every client after an update/) });
+  });
+
+  it("uses no network: git is asked only for the local commit, and nothing connects", () => {
+    // A checkout with an upstream, so asking about the remote would reach `git fetch`.
+    vi.stubEnv("GIGRADAR_PACKAGED", "");
+    vi.stubEnv("GIGRADAR_TAURI", "");
+    vi.stubEnv("TAURI_ENV_PLATFORM", "");
+    const git = vi.mocked(execFileSync).mockReset().mockImplementation((_file, args) => (args?.includes("@{u}") ? "origin/dev" : "abc123def456"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network"));
+    const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => { throw new Error("no network"); });
+    try {
+      addGig("a", "lead");
+      enqueue("a");
+      expect(read().ready).toBe(true);
+      expect(git.mock.calls.map(([file, args]) => [file, args])).toEqual([["git", ["rev-parse", "--short=12", "HEAD"]]]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      git.mockReset();
+      fetchSpy.mockRestore();
+      connect.mockRestore();
+    }
+  });
+
+  it("returns no threshold, floor, ceiling or target figure", () => {
+    addGig("a", "lead");
+    addGig("b", null, "below-floors");
+    const c = config({ groups: [{ id: "g", label: "G", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [
+      { id: "p", label: "P", types: ["contract"], minRate: 187, privateFloor: 211, highRate: 319, maxHours: 23, maxHoursAtHighRate: 41, rateUnit: "hour" },
+    ] } }] as unknown as Config["groups"] });
+    for (const variant of [c, { ...c, submitPolicy: undefined }, { ...c, submitPolicy: { default: "auto", dailyCap: 17, dryRun: true } as SubmitPolicyConfig }]) {
+      const { counts, ...rest } = read(variant);
+      expect(rest.checks).toHaveLength(CHECK_IDS.length);
+      for (const figure of ["271", "163000", "163,000", "37", "29", "187", "211", "319", "23", "41", "17"]) {
+        expect(JSON.stringify({ counts, ...rest })).not.toContain(figure);
+      }
+      // Beyond the counts, the text holds no figure at all.
+      expect(JSON.stringify(rest.checks)).not.toMatch(/\d/);
+    }
+  });
+
+  it("writes nothing, even when a stored gig's reasons cannot be read", async () => {
+    addGig("a", "lead");
+    addGig("broken", "lead");
+    enqueue("a");
+    t.db().prepare("UPDATE gigs SET priority_reasons = '{' WHERE key = 'src:broken'").run();
+    const tables = t.db().prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => String(row.name));
+    const snapshot = () => [
+      t.db().prepare("SELECT total_changes() AS n").get(),
+      ...tables.map((name) => t.db().prepare(`SELECT * FROM "${name}"`).all()),
+    ];
+    const before = snapshot();
+    expect(read().counts[0]).toEqual({ levelId: "lead", openGigs: 1, queued: 1 });
+    await Promise.resolve();
+    expect(snapshot()).toEqual(before);
+  });
+});

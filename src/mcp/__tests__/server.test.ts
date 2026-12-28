@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { closeDb, finishApplyAttempt, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
+import { closeDb, finishApplyAttempt, getDb, getGig, listGigs, recordScan, startApplyAttempt } from "../../lib/store/index.js";
 import { recordApplication } from "../../lib/store/applications.js";
 import { saveApplicationDeadline } from "../../lib/store/application-due.js";
 import type { Gig } from "../../lib/types.js";
@@ -170,6 +170,7 @@ describe("createServer: tool registration", () => {
         "get_interview_evaluation",
         "get_knowledge_assessment",
         "get_knowledge_gaps",
+        "get_level_readiness",
         "get_market_forensics",
         "get_memory_status",
         "get_metrics",
@@ -711,6 +712,31 @@ describe("update_gig_status", () => {
       expect(result.isError).toBe(true);
     } finally {
       await close();
+    }
+  });
+});
+
+describe("get_level_readiness", () => {
+  it("names the failing settings from the saved config and changes nothing in the store", async () => {
+    // Packaged: versions alone decide current-build, whatever the checkout.
+    vi.stubEnv("GIGRADAR_PACKAGED", "1");
+    const doc = validConfigDoc({ apply: { priorityLevels: [{ id: "lead", label: "Lead", rate: { atLeast: 271, unit: "hour" } }] } });
+    expect(saveConfig(doc as never)).toMatchObject({ ok: true });
+    const { client, close } = await connectedClient();
+    try {
+      const changes = () => getDb().prepare("SELECT total_changes() AS n").get();
+      const before = changes();
+      const result = await client.callTool({ name: "get_level_readiness", arguments: {} });
+      expect(result.isError).toBeUndefined();
+      const readiness = parseJsonResult(result) as { ready: boolean; checks: { id: string; ok: boolean }[] };
+      expect(readiness).toMatchObject({ ready: false, counts: [{ levelId: "lead", openGigs: 0, queued: 0 }, { levelId: null, openGigs: 0, queued: 0 }] });
+      expect(readiness.checks.find((check) => check.id === "levels-configured")?.ok).toBe(true);
+      expect(readiness.checks.find((check) => check.id === "daily-target")?.ok).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("271");
+      expect(changes()).toEqual(before);
+    } finally {
+      await close();
+      vi.unstubAllEnvs();
     }
   });
 });

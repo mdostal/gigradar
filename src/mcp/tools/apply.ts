@@ -17,6 +17,7 @@ import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply, Res
 import { ensureApplicationResearch } from "../../lib/research/public-info.js";
 import { BLOCKED_REASONS, reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
+import { getLevelReadiness } from "../../lib/status/level-readiness.js";
 import { LIMIT_WINDOWS, NOTICE_TEXT_MAX } from "../../lib/store/platform-limits.js";
 import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, listNeedsAnswer } from "../../lib/store/index.js";
 import type { Config } from "../../lib/types.js";
@@ -84,6 +85,13 @@ export function registerApplyTools(server: McpServer): void {
     },
     annotations: READ_ONLY,
   }, input => runTool(() => listApplyBatch(peekRawConfig() as Partial<Config>, input)));
+
+  server.registerTool("get_level_readiness", {
+    title: "Check whether priority levels take effect",
+    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level. Names settings, never their values. Changes nothing.",
+    inputSchema: {},
+    annotations: READ_ONLY,
+  }, () => runTool(() => getLevelReadiness(peekRawConfig() as Partial<Config>)));
 
   server.registerTool("list_apply_queue", {
     title: "List the apply queue",
