@@ -20,6 +20,11 @@ All notable changes to this project are documented in this file.
   the config. Update every GigRadar process
   before switching it on: see `docs/outreach-approval.md`.
 
+- **GigRadar asks Sosia (so-07).** Behind the new `Config.sosia`
+  setting, a staged draft's requirements are put to Sosia's `prove` and
+  every answer that differs from GigRadar's own is logged in
+  `sosia_differences`. The draft is unchanged; when Sosia cannot be
+  asked the draft says so in `sosia.note`. Off by default.
 - **Scheduling backlog triage and application approach (PANT-3577).**
   `triage_scheduling_requests` labels every open scheduling request
   `answered` (a reply, a booked round or a later stage shows it),

@@ -650,6 +650,12 @@ export const ConfigObjectSchema = z.object({
   ignoreReasons: z.array(z.string().trim().min(1).max(80)).max(20).optional(),
   autoFire: AutoFireConfigSchema.optional(),
   outbound: z.object({ asciiOnlyDomains: z.array(z.string().trim().regex(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i)).optional() }).optional(),
+  // so-07: see types.ts's Config.sosia doc comment.
+  sosia: z.object({
+    enabled: z.boolean(),
+    command: z.array(z.string().min(1)).min(1),
+    timeoutMs: z.number().int().positive().max(60_000).optional(),
+  }).strict().optional(),
   historyImport: z.object({
     mailPlatforms: z.array(z.object({
       platform: z.string().trim().min(1),
