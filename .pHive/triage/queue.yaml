@@ -1,4 +1,35 @@
 entries:
+  - id: t-046
+    state: prioritized
+    kind: feature
+    title: "Grants section, and where programs cross-apply to the owner's projects"
+    description: |
+      An epic of its own, planned after the work in progress. Start from docs/funding-advisor-spec.md, the funding store and
+      its tools, the live entries, and open pull requests and issues (PR 406 is open). Do not ask what the store answers.
+      1. Dashboard section: programs, decision and reasons, deadlines, blockers, next action. Overdue pursuits and
+         prerequisites show in the daily brief. Test case: a pursuit whose follow-up date passed 12 days ago without
+         a reply and that nothing showed.
+      2. Cross-apply map: per project the programs it could fit, the one piece to pitch, the unproven technical claim, what is
+         missing, and prerequisites that open several programs. Say plainly when a project is ordinary
+         product engineering and does not fit.
+      3. Award research in free public records (SBIR.gov, NSF award search): similar companies, scope of the first award, later
+         awards. Learn from patterns; never copy proposal text or invent facts; leave blank what only the owner knows.
+      4. Program feeds (Grants.gov, SBIR.gov, state portals), every fact dated and linked to its official source.
+      5. When the profile and a prerequisite disagree about one fact, one wins, with evidence. Live case: a
+         registration is active in the profile and not started in the prerequisite.
+      Limits: core stays generic, personal data stays in the owner's store. Loans are only tracked. Nothing is submitted and no
+      agency is contacted without approval of the exact text (PANT-3743). No paid third-party tools.
+    reporter: "owner request"
+    reported_at: "2026-12-28T20:00:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:00:00Z"
+      - state: clarified
+        at: "2026-12-28T20:00:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:00:00Z"
   - id: t-045
     state: prioritized
     kind: feature
