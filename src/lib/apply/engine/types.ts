@@ -171,7 +171,14 @@ export interface FormActuator {
   /** False means a typeahead rendered no matching option and its query was cleared. */
   perform(action: FillAction): Promise<void | false>;
   close(): Promise<void>;
+  /** The page close() leaves open. Unset when close() closes it. */
+  readonly leavesOpen?: OpenPage;
 }
+
+/** A page left open after a run: one of this process's own browser, or a T3 tab, which outlives the process. */
+export type OpenPage =
+  | { kind: "page"; /** Calls `listener` when the page closes. */ onClosed?(listener: () => void): void }
+  | { kind: "tab"; tabId: string | undefined };
 
 export type ApplyResultStatus =
   | "submitted"

@@ -207,6 +207,10 @@ export function createT3PreviewActuator(tools: PreviewToolCaller, options: T3Pre
       return tabId;
     },
 
+    get leavesOpen() {
+      return { kind: "tab" as const, tabId };
+    },
+
     async open(url) {
       if (!tabId) {
         // A blank background tab first, then a navigation that waits for the

@@ -124,6 +124,14 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
         .run(duplicate.status!, duplicate.outcome_source ?? null, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, duplicate.closed_as ?? null, keepKey);
     }
 
+    // The duplicate's row is dropped below: what was true at its send stays with the active application (#689),
+    // and the resume of that send comes along, so the row and its snapshot name the same one.
+    if (primary && secondary?.snapshot_json && !primary.snapshot_json) {
+      const sent = secondary.resume_used === null ? primary : secondary;
+      db.prepare("UPDATE applications SET snapshot_json = ?, resume_used = ?, tailored_resume_id = ? WHERE gig_key = ?")
+        .run(secondary.snapshot_json, sent.resume_used!, sent.tailored_resume_id!, keepKey);
+    }
+
     for (const { discarded, kept } of collisions) {
       db.prepare("UPDATE apply_attempts SET queue_id = ? WHERE queue_id = ?").run(kept, discarded);
       db.prepare("UPDATE apply_browser_reports SET queue_id = ? WHERE queue_id = ?").run(kept, discarded);

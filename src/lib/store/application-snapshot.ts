@@ -26,7 +26,8 @@ export interface ApplicationSnapshot {
   capturedAt: string;
   /** Null when nobody said which resume went. A null hash means its file could not be read. */
   resume: { id: string; sha256: string | null } | null;
-  posting: { text: string; sha256: string } | null;
+  /** `cut` when the posting was longer than POSTING_TEXT_LIMIT: the text and its hash are of the part kept. */
+  posting: { text: string; sha256: string; cut?: true } | null;
   /** The pay on the posting. `check-pay` is a figure flagged as unlikely that nobody has verified. */
   postedRange: { min?: number; max?: number; unit?: Rate["unit"]; basis: PayBasis; state: "posted" | "check-pay" | "not-posted" };
   /** The gig's pay level. Null when it was never judged; a null id when it was judged and has none. */
@@ -36,6 +37,12 @@ export interface ApplicationSnapshot {
 }
 
 export type SnapshotGap = "resume" | "ask" | "posting";
+
+/** The most characters of a posting that are kept. A longer one is cut, never refused. */
+export const POSTING_TEXT_LIMIT = 100_000;
+
+/** How long after the send a live call may still capture a snapshot for a row another path made without one. */
+const LATE_CAPTURE_MS = 24 * 60 * 60 * 1000;
 
 const sha256 = (value: string | Buffer): string => createHash("sha256").update(value).digest("hex");
 
@@ -54,6 +61,15 @@ export interface ResumeEvidence {
   warning?: string;
 }
 
+/** Evidence for the stored resume `id` from the bytes that go out; null `data` when its file could not be read. */
+export function resumeEvidence(id: string, data: Buffer | null): ResumeEvidence {
+  return data ? { resume: { id, sha256: sha256(data) } } : unread(id, "could not be read");
+}
+
+function unread(id: string, why: string): ResumeEvidence {
+  return { resume: { id, sha256: null }, warning: `Resume "${id}" ${why}, so its hash is not in the snapshot.` };
+}
+
 /**
  * The resume `resumeUsed` names and the SHA-256 of its exact file: a
  * `tailored:<id>` by its stored hash, a stored resume by its id, else by a
@@ -64,7 +80,6 @@ export interface ResumeEvidence {
 export function resolveResumeEvidence(resumeUsed: string | null | undefined, applyProfile: Pick<ApplyProfileConfig, "resumes"> | undefined, opts: DbOption = {}): ResumeEvidence {
   const name = resumeUsed?.trim();
   if (!name) return { resume: null };
-  const unread = (id: string, why: string): ResumeEvidence => ({ resume: { id, sha256: null }, warning: `Resume "${id}" ${why}, so its hash is not in the snapshot.` });
   try {
     const tailoredId = tailoredResumeIdFrom(name);
     if (tailoredId !== null) {
@@ -77,10 +92,10 @@ export function resolveResumeEvidence(resumeUsed: string | null | undefined, app
     if (!record) return unread(name, labelled.length > 1 ? "is the label of more than one stored resume" : "is not a stored resume");
     try {
       const file = loadResume(record.path);
-      return file ? { resume: { id: record.id, sha256: sha256(file.data) } } : unread(record.id, "has no file");
+      return file ? resumeEvidence(record.id, file.data) : unread(record.id, "has no file");
     } catch {
       // The error names the path, so it is not passed on.
-      return unread(record.id, "could not be read");
+      return resumeEvidence(record.id, null);
     }
   } catch {
     return unread(name, "could not be looked up");
@@ -126,7 +141,19 @@ export function buildApplicationSnapshot(gig: Gig & Pick<StoredGig, "priorityLev
 }
 
 function postingOf(text: string | undefined): ApplicationSnapshot["posting"] {
-  return text?.trim() ? { text, sha256: sha256(text) } : null;
+  if (!text?.trim()) return null;
+  const kept = text.slice(0, POSTING_TEXT_LIMIT);
+  return { text: kept, sha256: sha256(kept), ...(kept.length < text.length && { cut: true as const }) };
+}
+
+/**
+ * Whether a live call at `capturedAt` may still capture for a row on record
+ * without a snapshot: mail, a tracker or a status change can make the row
+ * first. Only while its send is recent, as later the gig no longer proves
+ * what was sent.
+ */
+export function canCaptureLate(submittedAt: string, capturedAt: string): boolean {
+  return Date.parse(capturedAt) - Date.parse(submittedAt) <= LATE_CAPTURE_MS;
 }
 
 /** What a repeated call for an application already on record may do to its snapshot. */

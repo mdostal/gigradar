@@ -12,7 +12,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
-import { mergeApplicationSnapshot, readSnapshotJson, type ApplicationSnapshot, type SnapshotRetry } from "./application-snapshot.js";
+import { canCaptureLate, mergeApplicationSnapshot, readSnapshotJson, type ApplicationSnapshot, type SnapshotRetry } from "./application-snapshot.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "./db.js";
 import { ensureTailoredResumeSchema, getTailoredResume, tailoredResumeIdFrom } from "./tailored-resumes.js";
@@ -309,8 +309,9 @@ export function recordApplication(
     timeZone?: string;
     /**
      * What was true at the send (#689). Only a caller that just sent the
-     * application passes it. Stored with a new row; on a row that has one it
-     * fills what is missing, and a row without one stays without.
+     * application passes it. Stored with a new row, and with a row without
+     * one that was sent in the last 24 hours; on a row that has one it fills
+     * what is missing.
      */
     snapshot?: ApplicationSnapshot;
     /** What a repeated call may do to a stored snapshot. */
@@ -355,9 +356,7 @@ export function recordApplication(
     }
     const sentFrom = normalizeAddress(details.sentFrom);
     const urls = applicationUrls(details.atsUrl, details.boardUrl);
-    const tailoredResumeId = sentTailoredResume(db, details);
-    const resumeUsed = details.resumeUsed;
-    const snapshot = nextSnapshot(existing !== undefined);
+    const { resumeUsed, tailoredResumeId, snapshotJson, snapshotChanged } = resumeAndSnapshot(existing);
     const answersUsed = details.answersUsed === null ? null : JSON.stringify(details.answersUsed);
     const coverLetterUsed = details.coverLetterUsed === false ? "" : details.coverLetterUsed?.trim() || null;
     if (existing && (existing.channel !== "unknown" || details.channel === "unknown")) {
@@ -365,13 +364,13 @@ export function recordApplication(
       // The one exception is a resume the caller says it is correcting.
       const evidence = {
         confirmation: existing.confirmation ?? details.confirmation,
-        resume_used: snapshot.resumeCorrected ? resumeUsed : existing.resume_used ?? resumeUsed,
+        resume_used: resumeUsed,
         answers_used: existing.answers_used ?? answersUsed,
         cover_letter_used: existing.cover_letter_used ?? coverLetterUsed,
         sent_from: existing.sent_from ?? sentFrom,
         ats_url: existing.ats_url ?? urls.atsUrl,
         board_url: existing.board_url ?? urls.boardUrl,
-        tailored_resume_id: snapshot.resumeCorrected ? tailoredResumeId : existing.tailored_resume_id ?? tailoredResumeId,
+        tailored_resume_id: tailoredResumeId,
       };
       const tags = existing.tags_provenance === null
         ? recordedTags({ ...details, channel: existing.channel }, gig, { atsUrl: evidence.ats_url, boardUrl: evidence.board_url }, opts.platformAliases)
@@ -382,7 +381,7 @@ export function recordApplication(
         apply_platforms: tags?.apply_platforms ?? existing.apply_platforms,
         tags_provenance: tags?.tags_provenance ?? existing.tags_provenance,
       };
-      if (snapshot.changed) db.prepare("UPDATE applications SET snapshot_json = ? WHERE gig_key = ?").run(snapshot.json, details.gigKey);
+      if (snapshotChanged) db.prepare("UPDATE applications SET snapshot_json = ? WHERE gig_key = ?").run(snapshotJson, details.gigKey);
       const columns = Object.keys(fill) as (keyof typeof fill)[];
       if (columns.every((column) => fill[column] === existing![column])) return toApplication(existing);
       db.prepare(`UPDATE applications SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE gig_key = ?`)
@@ -407,10 +406,11 @@ export function recordApplication(
     }, opts.platformAliases);
     const precision = !existing && !draft?.submitted_at && details.dateKnown !== false ? submitted.precision : "instant";
     // Over a row of unknown channel the sender's evidence is taken, and what it does not say is kept.
+    // The resume is settled by resumeAndSnapshot(), so the row and its snapshot never name two.
     db.prepare(`INSERT INTO applications (gig_key, channel, resume_used, answers_used, confirmation, submitted_at, date_known, sent_from, cover_letter_used, answer_set_used, ats_url, board_url, tailored_resume_id, submitted_precision, discovery_board, apply_platforms, tags_provenance, snapshot_json)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(gig_key) DO UPDATE SET channel = excluded.channel,
-        resume_used = coalesce(excluded.resume_used, applications.resume_used),
+        resume_used = excluded.resume_used,
         answers_used = coalesce(excluded.answers_used, applications.answers_used),
         confirmation = coalesce(excluded.confirmation, applications.confirmation),
         cover_letter_used = coalesce(excluded.cover_letter_used, applications.cover_letter_used),
@@ -418,7 +418,7 @@ export function recordApplication(
         sent_from = coalesce(excluded.sent_from, applications.sent_from),
         ats_url = coalesce(excluded.ats_url, applications.ats_url),
         board_url = coalesce(excluded.board_url, applications.board_url),
-        tailored_resume_id = coalesce(excluded.tailored_resume_id, applications.tailored_resume_id),
+        tailored_resume_id = excluded.tailored_resume_id,
         discovery_board = excluded.discovery_board, apply_platforms = excluded.apply_platforms,
         tags_provenance = excluded.tags_provenance, snapshot_json = excluded.snapshot_json`).run(
         details.gigKey,
@@ -438,7 +438,7 @@ export function recordApplication(
         tags.discovery_board,
         tags.apply_platforms,
         tags.tags_provenance,
-        snapshot.json,
+        snapshotJson,
       );
     if (!existing) {
       writeInitialStage(db, details.gigKey, {
@@ -455,18 +455,39 @@ export function recordApplication(
     return toApplication(db.prepare(`${APPLICATION_QUERY} WHERE gig_key = ?`).get(details.gigKey) as unknown as ApplicationRow);
   }
 
-  /** The `snapshot_json` this call leaves (#689). Read inside the transaction, so two calls cannot lose each other's fill. */
-  function nextSnapshot(exists: boolean): { json: string | null; changed: boolean; resumeCorrected: boolean } {
-    if (!exists) return { json: opts.snapshot ? JSON.stringify(opts.snapshot) : null, changed: true, resumeCorrected: false };
+  /**
+   * The resume and the `snapshot_json` this call leaves (#689). A resume
+   * other than the one on record is taken only with `correct`, in the row
+   * and the snapshot alike. Read inside the transaction, so two calls cannot
+   * lose each other's fill.
+   */
+  function resumeAndSnapshot(existing: ApplicationRow | undefined): { resumeUsed: string | null; tailoredResumeId: number | null; snapshotJson: string | null; snapshotChanged: boolean } {
+    const { snapshot: given, snapshotRetry: retry } = opts;
+    const tailoredResumeId = sentTailoredResume(db, details);
+    if (!existing) {
+      return { resumeUsed: details.resumeUsed, tailoredResumeId, snapshotJson: given ? JSON.stringify(given) : null, snapshotChanged: true };
+    }
     const { json } = db.prepare("SELECT snapshot_json AS json FROM applications WHERE gig_key = ?").get(details.gigKey) as { json: string | null };
-    const stored = opts.snapshot && readSnapshotJson(json);
-    if (!opts.snapshot || !stored) return { json, changed: false, resumeCorrected: false };
-    const merged = mergeApplicationSnapshot(stored, opts.snapshot, opts.snapshotRetry);
-    const next = JSON.stringify(merged);
+    const stored = readSnapshotJson(json);
+    const onRecord = existing.resume_used ?? stored?.resume?.id ?? null;
+    // The same resume may be named by its label once and by its id once.
+    const another = details.resumeUsed !== null && onRecord !== null && details.resumeUsed !== onRecord &&
+      (!given?.resume || (given.resume.id !== stored?.resume?.id && given.resume.id !== onRecord));
+    // Without a live send the snapshot stays, so a row that has one keeps its resume too.
+    const corrects = another && retry?.correct === true && (given !== undefined || json === null);
+    const refused = another && !corrects;
+
+    let snapshotJson = json;
+    if (given) {
+      const usable = refused ? { ...given, resume: null } : given;
+      if (stored) snapshotJson = JSON.stringify(mergeApplicationSnapshot(stored, usable, retry));
+      else if (json === null && canCaptureLate(existing.submitted_at, given.capturedAt)) snapshotJson = JSON.stringify(usable);
+    }
     return {
-      json: next,
-      changed: next !== json,
-      resumeCorrected: merged.corrections.slice(stored.corrections.length).some((entry) => entry.field === "resume"),
+      resumeUsed: corrects ? details.resumeUsed : existing.resume_used ?? (refused ? null : details.resumeUsed),
+      tailoredResumeId: corrects ? tailoredResumeId : existing.tailored_resume_id ?? (refused ? null : tailoredResumeId),
+      snapshotJson,
+      snapshotChanged: snapshotJson !== json,
     };
   }
 }

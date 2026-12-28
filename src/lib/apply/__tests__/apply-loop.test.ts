@@ -2,6 +2,7 @@
 // queue -> Greenhouse driver over saved fixtures -> answer memory ->
 // needs-answer inbox -> result log -> applications. Real temp SQLite db, a
 // fixture actuator instead of a browser, invented data throughout.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -66,8 +67,7 @@ beforeEach(() => {
   vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
   vi.stubEnv("XDG_DATA_HOME", tmpDir);
   db = getDb();
-  resumePath = path.join(tmpDir, "alex-rivera-resume.pdf");
-  fs.writeFileSync(resumePath, "%PDF-1.4 invented");
+  resumePath = saveResume(Buffer.from("%PDF-1.4 invented"), "application/pdf", "resume-platform").path;
 });
 
 afterEach(() => {
@@ -184,8 +184,7 @@ describe("runNextApplication", () => {
     // Two stored resumes; "Leadership" is first, so a loop that took the
     // first stored resume would send it for a platform role.
     function twoResumes(extra: Record<string, unknown> = {}): Config {
-      const leadership = path.join(tmpDir, "alex-rivera-leadership.pdf");
-      fs.writeFileSync(leadership, "%PDF-1.4 invented leadership");
+      const leadership = saveResume(Buffer.from("%PDF-1.4 invented leadership"), "application/pdf", "resume-leadership").path;
       const cfg = config({ default: "auto" });
       cfg.applyProfile = {
         ...cfg.applyProfile!,
@@ -207,7 +206,7 @@ describe("runNextApplication", () => {
       expect(listApplications({ db })).toMatchObject([{ gigKey: key, resumeUsed: "resume-platform" }]);
     });
 
-    it("keeps the hash of the file it sent when that resume is replaced during the run (#689)", async () => {
+    it("records the hash of the bytes the page uploads when that resume is replaced during the run (#689)", async () => {
       const key = seedGig("4000001");
       remember();
       enqueueGigForApply(key, { db, now: NOW });
@@ -215,15 +214,27 @@ describe("runNextApplication", () => {
       const cfg = config({ default: "auto" });
       cfg.applyProfile = { ...cfg.applyProfile!, resumes: [{ id: "resume-platform", label: "Platform", path: file.path, uploadedAt: NOW }] };
       const { opts, actuator } = loop(cfg);
-      const openActuator = () => {
-        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
-        return actuator;
+      // Like a real browser, this page reads the file only when the form is sent.
+      let fileRef = "";
+      let uploaded: Buffer | undefined;
+      const perform = actuator.perform.bind(actuator);
+      actuator.perform = async (action) => {
+        if (action.type === "upload") {
+          fileRef = action.fileRef;
+          saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-platform");
+        }
+        if (action.selector === SUBMIT) uploaded = fs.readFileSync(fileRef);
+        return perform(action);
       };
 
-      expect(await runNextApplication({ ...opts, openActuator })).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status: "submitted" } });
+      expect(uploaded?.toString()).toBe("%PDF invented, sent");
       expect(getApplicationSnapshot(key, { db })?.resume).toEqual({
-        id: "resume-platform", sha256: createHash("sha256").update("%PDF invented, sent").digest("hex"),
+        id: "resume-platform", sha256: createHash("sha256").update(uploaded!).digest("hex"),
       });
+      expect(path.extname(fileRef)).toBe(".pdf");
+      // The readable copy does not outlive the send.
+      expect(fs.existsSync(fileRef)).toBe(false);
     });
 
     it("uses the owner's pick for this gig over the rules", async () => {
@@ -249,6 +260,171 @@ describe("runNextApplication", () => {
       expect(getApplyItem(item.id, { db })).toMatchObject({ lastStatus: "needs-human" });
       expect(listApplications({ db })).toEqual([]);
       expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs a resume choice");
+    });
+  });
+
+  describe("the readable copy of a stored resume (#689)", () => {
+    const copiesDir = () => path.join(tmpDir, "gigradar", "resume-uploads");
+    /** Every readable copy on disk. */
+    const copies = () => (fs.existsSync(copiesDir()) ? fs.readdirSync(copiesDir(), { recursive: true }).map(String).filter((name) => /\.(pdf|txt)$/.test(name)) : []);
+    const dryRun = () => config({ default: "auto", dryRun: true });
+    function queue(id = "4000001") {
+      const key = seedGig(id, { company: `Example ${id}` });
+      remember();
+      return enqueueGigForApply(key, { db, now: NOW }).item;
+    }
+    const uploadedRef = (actuator: ReturnType<typeof page>) => {
+      const upload = actuator.performed.find((action) => action.type === "upload");
+      if (upload?.type !== "upload") throw new Error("expected an upload");
+      return upload.fileRef;
+    };
+    /** A copy as a run in process `pid` leaves it when it is killed. */
+    function leftover(pid: number): string {
+      const dir = path.join(copiesDir(), `${pid}-invented`);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "gigradar-old.pdf"), "%PDF invented, old");
+      return dir;
+    }
+    const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+    it.each([
+      ["filled", () => page(), true],
+      ["needs-human", () => page("code"), false],
+      ["submitted", () => page(), false],
+    ] as const)("is deleted when a run that closed its page ends as %s", async (status, makePage, dry) => {
+      queue();
+      const { opts, actuator } = loop(dry ? dryRun() : config({ default: "auto" }), makePage());
+
+      expect(await runNextApplication(opts)).toMatchObject({ ran: true, result: { status } });
+      expect(actuator.closed).toBe(1);
+      expect(uploadedRef(actuator)).toContain(copiesDir());
+      expect(copies()).toEqual([]);
+    });
+
+    it("is deleted after a scheduled run", async () => {
+      queue();
+      const { opts, actuator } = loop(config({ default: "auto" }), page("code"));
+      await runDailyApply({ ...opts, timezone: "UTC", config: () => opts.config });
+      expect(uploadedRef(actuator)).toContain(copiesDir());
+      expect(copies()).toEqual([]);
+    });
+
+    it("is private, in one folder, also when that folder was open to others", async () => {
+      queue();
+      fs.mkdirSync(copiesDir(), { recursive: true });
+      fs.chmodSync(copiesDir(), 0o755);
+      const { opts, actuator } = loop(config({ default: "auto" }));
+      const modes: number[] = [];
+      const perform = actuator.perform.bind(actuator);
+      actuator.perform = async (action) => {
+        if (action.type === "upload") {
+          for (const at of [copiesDir(), path.dirname(action.fileRef), action.fileRef]) modes.push(fs.statSync(at).mode & 0o777);
+        }
+        return perform(action);
+      };
+      await runNextApplication(opts);
+      expect(modes).toEqual([0o700, 0o700, 0o600]);
+    });
+
+    it("stays while a page is open for a person, through later runs, and goes when that page closes", async () => {
+      queue();
+      const { opts, actuator } = loop(dryRun());
+      let closePage = () => {};
+      const headed = Object.assign(actuator, { leavesOpen: { kind: "page" as const, onClosed: (listener: () => void) => { closePage = listener; } } });
+      expect(await runNextApplication({ ...opts, openActuator: () => headed })).toMatchObject({ result: { status: "filled" } });
+      expect(fs.readFileSync(uploadedRef(actuator), "utf8")).toBe("%PDF-1.4 invented");
+
+      await runNextApplication(opts);
+      expect(copies()).toHaveLength(1);
+      closePage();
+      expect(copies()).toEqual([]);
+    });
+
+    it("stays when a person takes over the page", async () => {
+      queue();
+      const { opts, actuator } = loop(config({ default: "auto" }), page("code"));
+      expect(await runNextApplication({ ...opts, handOff: () => true })).toMatchObject({ result: { status: "needs-human" } });
+      expect(actuator.closed).toBe(0);
+      expect(fs.existsSync(uploadedRef(actuator))).toBe(true);
+    });
+
+    it("is deleted when a page that stays open does not wait for a person", async () => {
+      queue();
+      const { opts, actuator } = loop(config({ default: "auto" }));
+      await runNextApplication({ ...opts, openActuator: () => Object.assign(actuator, { leavesOpen: { kind: "page" as const } }) });
+      expect(copies()).toEqual([]);
+    });
+
+    describe("in a T3 tab, which outlives this process", () => {
+      const inTab = (actuator: ReturnType<typeof page>, tabId: string) => Object.assign(actuator, { leavesOpen: { kind: "tab" as const, tabId } });
+      async function filledTab() {
+        const item = queue();
+        const { opts, actuator } = loop(dryRun());
+        await runNextApplication({ ...opts, openActuator: () => inTab(actuator, "tab-1") });
+        return { item, opts, fileRef: uploadedRef(actuator) };
+      }
+
+      it("stays while its application waits, and goes once that is settled", async () => {
+        const { item, opts, fileRef } = await filledTab();
+        await runNextApplication(opts);
+        expect(fs.existsSync(fileRef)).toBe(true);
+
+        markApplicationSent(item.id, { db, now: NOW });
+        await runNextApplication(opts);
+        expect(copies()).toEqual([]);
+      });
+
+      it("goes when another run takes over the tab", async () => {
+        const { opts, fileRef } = await filledTab();
+        queue("4000002");
+        const next = page("confirmation", "closed");
+        await runNextApplication({ ...opts, openActuator: () => inTab(next, "tab-1") });
+        expect(next.opened).toHaveLength(1);
+        expect(fs.existsSync(fileRef)).toBe(false);
+      });
+
+      it("goes after a day, as nothing says that a tab was closed", async () => {
+        const { opts, fileRef } = await filledTab();
+        const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+        fs.utimesSync(path.dirname(fileRef), old, old);
+        await runNextApplication(opts);
+        expect(copies()).toEqual([]);
+      });
+    });
+
+    it("of a run that crashed is deleted by the next run; one of a live process is not", async () => {
+      const crashed = leftover(deadPid());
+      const sameId = leftover(process.pid);
+      const beforeBoot = leftover(process.ppid);
+      const old = new Date(Date.now() - (os.uptime() + 3600) * 1000);
+      fs.utimesSync(beforeBoot, old, old);
+      const { opts } = loop(config({ default: "auto" }));
+
+      expect(await runNextApplication(opts)).toMatchObject({ ran: false, reason: "empty" });
+      expect([crashed, sameId, beforeBoot].map((dir) => fs.existsSync(dir))).toEqual([false, false, false]);
+
+      const live = leftover(process.ppid);
+      await runNextApplication(opts);
+      expect(fs.existsSync(live)).toBe(true);
+    });
+
+    it.each([
+      ["the copy cannot be written", () => fs.writeFileSync(copiesDir(), "not a folder"), /copy of the resume could not be made/],
+      ["the resume cannot be read", () => fs.writeFileSync(resumePath, "damaged"), /stored resume could not be read/],
+    ])("stops the run before anything opens when %s", async (_, breakIt, reason) => {
+      const item = queue();
+      breakIt();
+      const { opts, openActuator, actuator } = loop(config({ default: "auto" }));
+
+      const step = await runNextApplication(opts);
+
+      expect(step).toMatchObject({ ran: true, result: { status: "needs-human", submitAttempted: false, reasons: [expect.stringMatching(reason)] } });
+      expect(JSON.stringify(step)).not.toContain(tmpDir);
+      expect(openActuator).not.toHaveBeenCalled();
+      expect(actuator.performed).toEqual([]);
+      expect(listApplications({ db })).toEqual([]);
+      expect(getApplyItem(item.id, { db })).toMatchObject({ state: "parked", lastStatus: "needs-human", needsCheck: false });
+      expect(listIssues({}, { db }).map((issue) => issue.title)).toContain("Application needs you");
     });
   });
 
@@ -1101,7 +1277,7 @@ describe("LinkedIn Easy Apply through the daily queue", () => {
   }
 
   function fixtureRun({ initial = "posting", afterNext = "resume", afterSubmit = "confirmation",
-    filename = "alex-rivera-resume.pdf", uncheckWorks = true, allowed = true } = {}) {
+    filename = `gigradar-${createHash("sha256").update("%PDF-1.4 invented").digest("hex").slice(0, 24)}.pdf`, uncheckWorks = true, allowed = true } = {}) {
     const contact = linkedInFixture("contact");
     const review = linkedInFixture("review").replace("alex-rivera-resume.pdf", filename);
     const actuator = createFixtureActuator({

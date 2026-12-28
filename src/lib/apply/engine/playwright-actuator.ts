@@ -28,6 +28,7 @@ export interface PageLike {
   evaluate<R>(pageFunction: () => R): Promise<R>;
   locator(selector: string): LocatorLike;
   close(): Promise<void>;
+  once?(event: "close", listener: () => void): unknown;
 }
 
 export interface PlaywrightActuatorOptions {
@@ -142,5 +143,6 @@ export function createPlaywrightActuator(page: PageLike, options: PlaywrightActu
     async close() {
       if (!options.keepOpen) await page.close();
     },
+    ...(options.keepOpen && { leavesOpen: { kind: "page" as const, onClosed: (listener: () => void) => void page.once?.("close", listener) } }),
   };
 }

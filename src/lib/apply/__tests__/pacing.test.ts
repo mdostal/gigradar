@@ -7,6 +7,7 @@ import { startScheduler } from "../../../scheduler/index.js";
 import { runDailyApply } from "../../../scheduler/daily-apply.js";
 import { listIssues } from "../../notify/issues.js";
 import { recordApplication } from "../../store/applications.js";
+import { saveResume } from "../../documents/resume-store.js";
 import { closeDb, getDb } from "../../store/db.js";
 import { recordScan, setStatus } from "../../store/gigs.js";
 import {
@@ -49,8 +50,7 @@ beforeEach(() => {
   vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
   vi.stubEnv("XDG_DATA_HOME", tmpDir);
   db = getDb();
-  resumePath = path.join(tmpDir, "alex-rivera-resume.pdf");
-  fs.writeFileSync(resumePath, "%PDF-1.4 test");
+  resumePath = saveResume(Buffer.from("%PDF-1.4 test"), "application/pdf", "r1").path;
 });
 
 afterEach(() => {
