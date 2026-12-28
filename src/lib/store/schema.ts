@@ -817,6 +817,17 @@ CREATE TABLE IF NOT EXISTS scan_cycles (
 
 CREATE INDEX IF NOT EXISTS idx_scan_cycles_completed_at ON scan_cycles(completed_at);
 
+-- One row per matching rules version that re-evaluated the open gigs
+-- (store/matching-rules.ts). before_json and after_json count open gigs per
+-- level id, never a pay figure.
+CREATE TABLE IF NOT EXISTS matching_rules_runs (
+  version INTEGER PRIMARY KEY,
+  ran_at TEXT,
+  before_json TEXT,
+  after_json TEXT,
+  kept_manual INTEGER
+) STRICT;
+
 -- pantheon-adapter story (PANT-1207). One row per scan run triggered
 -- through the Pantheon adapter (src/lib/pantheon/adapter.ts, served at
 -- /api/pantheon/*), so a caller can trigger a run, poll its status, and read

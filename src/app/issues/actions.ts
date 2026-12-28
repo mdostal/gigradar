@@ -329,7 +329,7 @@ export async function retrySourceAction(
     const result = await runRadar(
       singleSourceConfig,
       {},
-      { credential: resolveLlmCredential() },
+      { credential: resolveLlmCredential(), fullConfig: config },
     );
     const failure = result.errors.find((e) => e.sourceId === sourceId);
     if (failure) {

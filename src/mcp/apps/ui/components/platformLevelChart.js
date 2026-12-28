@@ -109,6 +109,7 @@ function chartTable(rows, levels, leveled) {
 var causeLabels = new Map([
   ["no-levels", "Levels were not configured"], ["title-only", "Title only"],
   ["no-rate", "No rate listed"], ["not-comparable", "Rate cannot be compared"],
+  ["hours-unknown", "Weekly hours not stated"],
   ["unknown-type", "Unknown engagement type"], ["below-floors", "Below minimums"],
   ["no-match", "No matching rule"],
 ]);

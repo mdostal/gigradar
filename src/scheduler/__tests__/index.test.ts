@@ -10,7 +10,8 @@ import type { Cron } from "croner";
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 import type { ApplicationDraft } from "../../lib/apply/runner.js";
 import { setEnvVar } from "../../lib/config/env-store.js";
-import { gigKey } from "../../lib/store/index.js";
+import { getDb, getGig, gigKey, recordScan } from "../../lib/store/index.js";
+import { setPriorityLevel } from "../../lib/store/gigs.js";
 import type { Config, Gig, MatchResult, Tier } from "../../lib/types.js";
 import {
   AUTO_DRAFT_CAP,
@@ -128,6 +129,24 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
   expect(job.isStopped()).toBe(true);
   await job.trigger();
   expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
+it("places stored gigs by the current matching rules at start, once, with no scan schedule", () => {
+  const db = getDb();
+  db.exec("DELETE FROM matching_rules_runs");
+  const config = makeConfig({ apply: { priorityLevels: [{ id: "hourly", label: "Hourly", rate: { atLeast: 100, unit: "hour" }, engagement: { types: ["contract"], unknownType: "exclude" } }] } });
+  recordScan([{ sourceId: "braintrust", isFullScan: false, gigs: [
+    { ...makeGig("rules-a"), rate: { unit: "hour", min: 120 } }, { ...makeGig("rules-b"), rate: { unit: "hour", min: 120 } },
+  ] }]);
+  setPriorityLevel("braintrust:rules-b", { levelId: null, reasons: [], source: "manual" });
+  start({ loadConfigFn: () => config });
+  expect(getGig("braintrust:rules-a")).toMatchObject({ priorityLevel: "hourly", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:rules-b")).toMatchObject({ priorityLevel: null, priorityLevelSource: "manual" });
+  const state = () => ["gigs", "matching_rules_runs"].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+  const before = state();
+  expect(before[1]).toHaveLength(1);
+  start({ loadConfigFn: () => config });
+  expect(state()).toEqual(before);
 });
 
 it("runs tracker sync independently of scans and stops its cron job", async () => {
@@ -356,6 +375,8 @@ describe("startScheduler: per-source backoff filtering across cycles", () => {
     clock += 500; // still inside the 1000ms backoff window
     await job.trigger(); // cycle 2: flaky must be excluded
     expect(runRadarFn.mock.calls[1]?.[0]?.sources.map((s) => s.id)).toEqual(["healthy"]);
+    // The matching rules judge stored gigs of every source, so they get the config without the filter.
+    expect((runRadarFn.mock.calls[1] as unknown[])[2]).toMatchObject({ fullConfig: { sources: config.sources } });
 
     clock += 501; // now past the backoff window (500 + 501 > 1000)
     await job.trigger(); // cycle 3: flaky is retried

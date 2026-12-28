@@ -824,6 +824,34 @@ export interface DbOption {
   db?: DatabaseSync;
 }
 
+/**
+ * Matches `gig` against its groups again and stores the result, except rank
+ * buckets, which do not depend on the match. A group the AI check turned down
+ * stays out. Returns the matched group ids. `populations` holds the scores
+ * for "percentile" groups.
+ */
+export function rematchGroups(
+  gig: StoredGig,
+  { sources, groups, profile }: Config,
+  { db, populations }: { db: DatabaseSync; populations: Record<string, number[]> },
+): string[] {
+  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+  const scoped = groups.filter(g => !ids || ids.includes(g.id));
+  const result = matchGroups(gig, scoped, profile, populations);
+  const primary = scoped[0]?.id ?? "";
+  const flatTier = result.groupTiers[primary];
+  const downgraded = flatTier === "green" && gig.aiFlags?.[primary]?.confirmed === false;
+  const matched = result.matchedGroupIds.filter(id => gig.aiFlags?.[id]?.confirmed !== false);
+  db.prepare(`UPDATE gigs SET matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
+    matched_group_profile_ids=?, tier=?, match_score=?, match_band=?, matched_profile_ids=? WHERE key=?`).run(
+    JSON.stringify(matched), JSON.stringify(result.groupTiers), JSON.stringify(result.groupScores),
+    JSON.stringify(result.groupBands), JSON.stringify(result.groupProfileIds),
+    downgraded ? "yellow" : flatTier ?? null, result.groupScores[primary] ?? null, result.groupBands[primary] ?? null,
+    JSON.stringify(result.groupProfileIds[primary] ?? []), gig.key,
+  );
+  return matched;
+}
+
 /** Fetch a single stored gig by its key (`${sourceId}:${externalId}`). */
 export function getGig(key: string, opts: DbOption & { readOnly?: boolean } = {}): StoredGig | undefined {
   const db = opts.db ?? getDb();
@@ -1105,7 +1133,7 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
     if (flag.source !== "manual" && gig.compAnomaly) return gig.compAnomaly;
     gig.compAnomaly = flag;
     gig.rate = flag.correctedRate ?? flag.originalRate;
-    const { sources, groups, profile } = opts.config;
+    const { sources, groups } = opts.config;
     const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
     const scoped = groups.filter(g => !ids || ids.includes(g.id));
     const populations: Record<string, number[]> = {};
@@ -1117,20 +1145,10 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
         buckets[group.id] = { bucket, source: "rule", confirmed: true };
       }
     }
-    const result = matchGroups(gig, scoped, profile, populations);
-    const primary = scoped[0]?.id ?? "";
-    const flatTier = result.groupTiers[primary];
-    const downgraded = flatTier === "green" && gig.aiFlags?.[primary]?.confirmed === false;
-    const matched = result.matchedGroupIds.filter(id => gig.aiFlags?.[id]?.confirmed !== false);
-    db.prepare(`UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?,
-      matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
-      matched_group_profile_ids=?, matched_rank_buckets=?, tier=?, match_score=?, match_band=?,
-      matched_profile_ids=?, rank_bucket=? WHERE key=?`).run(
+    rematchGroups(gig, opts.config, { db, populations });
+    db.prepare("UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?, matched_rank_buckets=?, rank_bucket=? WHERE key=?").run(
       JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit,
-      JSON.stringify(matched), JSON.stringify(result.groupTiers), JSON.stringify(result.groupScores),
-      JSON.stringify(result.groupBands), JSON.stringify(result.groupProfileIds), JSON.stringify(buckets),
-      downgraded ? "yellow" : flatTier ?? null, result.groupScores[primary] ?? null, result.groupBands[primary] ?? null,
-      JSON.stringify(result.groupProfileIds[primary] ?? []), JSON.stringify(buckets[primary]) ?? null, key,
+      JSON.stringify(buckets), JSON.stringify(buckets[scoped[0]?.id ?? ""]) ?? null, key,
     );
     refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
     return flag;

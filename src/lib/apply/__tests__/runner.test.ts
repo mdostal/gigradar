@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, EngagementProfile, Gig, RoleAreaConfig } from "../../types.js";
 import { registerSource } from "../../sources/source.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
-import { closeDb, getDb, getGig, listGigs } from "../../store/index.js";
+import { closeDb, getDb, getGig, listGigs, recordScan } from "../../store/index.js";
 import { listSourceRuns } from "../../store/source-runs.js";
 import { importSourceSnapshot, runRadar } from "../runner.js";
 
@@ -657,4 +657,25 @@ it("adds priority columns on reopen without losing existing gigs", async () => {
   db.exec("UPDATE gigs SET priority_level='bad', priority_reasons='{'");
   expect(getGig("braintrust:old", { db })?.priorityLevel).toBeNull();
   expect(db.prepare("SELECT severity FROM issues WHERE source='priority:braintrust:old'").get()).toEqual({ severity: "warning" });
+});
+
+it("places stored gigs by the current matching rules at the start of a scan, judging every source by the full config", async () => {
+  const config = makeConfig();
+  config.sources = [...config.sources, { id: "other", enabled: false, assumeEngagementType: "fractional" }];
+  config.apply = { priorityLevels: [{ id: "part", label: "Part", unbanded: "include", engagement: { types: ["fractional"], unknownType: "exclude" } }] };
+  recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+  nextGigs = [];
+  const narrowed = { ...config, sources: config.sources.filter((source) => source.id === "braintrust") };
+
+  await runRadar(narrowed, { db }, { fullConfig: config });
+
+  expect(getGig("other:stored", { db })).toMatchObject({ priorityLevel: "part", priorityLevelSource: "rule" });
+});
+
+it("scans even when the matching rules cannot run", async () => {
+  recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON matching_rules_runs BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  nextGigs = [makeGig("fresh")];
+  expect((await runRadar(makeConfig(), { db })).results).toHaveLength(1);
+  expect(getGig("braintrust:fresh", { db })).toBeDefined();
 });

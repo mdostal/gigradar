@@ -88,7 +88,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("get_level_readiness", {
     title: "Check whether priority levels take effect",
-    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level. Names settings, never their values. Changes nothing.",
+    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level, and shows the counts per level before and after core last placed stored gigs again. Names settings, never their values. Changes nothing.",
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(() => getLevelReadiness(peekRawConfig() as Partial<Config>)));

@@ -1,4 +1,5 @@
 import { TITLE_ONLY_ASSESSMENT_REASON, type EngagementProfile, type EngagementType, type Gig, type Needs, type Profile, type MatchResult, type RoleAreaConfig } from "../types.js";
+import { inferEngagementType } from "./engagement-type.js";
 import { tier } from "./tiering.js";
 
 /**
@@ -125,7 +126,7 @@ function evaluateGate(
     rules.push({ id, label, outcome, reason, blocking });
 
   // ---- engagement type + rate + hours (per-profile) ----
-  const { matched, applicable, profileReasons, profileOutcomes } = matchProfiles(gig, needs.engagementProfiles);
+  const { matched, applicable, guess, profileReasons, profileOutcomes } = matchProfiles(gig, needs.engagementProfiles);
   reasons.push(...profileReasons);
   const type = effectiveEngagementType(gig);
   const acceptedTypes = [...new Set(needs.engagementProfiles.flatMap((p) => p.types))];
@@ -147,11 +148,11 @@ function evaluateGate(
       );
     } else {
       fail("did not clear any applicable profile's rate/hours threshold");
-      rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable), false);
+      rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable, guess), false);
     }
   } else {
     ok(`matched profile${matched.length > 1 ? "s" : ""}: ${matched.map((m) => m.profile.label).join(", ")}`);
-    rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable), false);
+    rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable, guess), false);
   }
   const anyCleared = matched.length > 0;
   for (const p of needs.engagementProfiles) {
@@ -258,7 +259,12 @@ function money(n: number, p: EngagementProfile): string {
   return `$${n.toLocaleString("en-US")}${p.rateUnit === "hour" ? "/hr" : "/yr"}`;
 }
 
-function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[]): string {
+function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[], guess?: ProfileGuess): string {
+  if (guess) {
+    const known = applicable.filter((p) => !guess.profiles.includes(p));
+    return `${known.length ? `${engagementTypePassReason(type, known)}; ` : ""}type inferred from ${guess.from} as ${guess.type}, ` +
+      `${known.length ? "also " : ""}checked against: ${guess.profiles.map((p) => p.label).join(", ")}`;
+  }
   const labels = applicable.map((p) => p.label).join(", ");
   if (!type && applicable.some(p => p.rateUnit === "year")) return `Pay unit unverified — checked against ${labels}`;
   return type ? `${type} is accepted by: ${labels}` : `engagement type not stated — checked against your hourly profiles: ${labels}`;
@@ -304,10 +310,32 @@ export interface ProfileMatch {
   rate: number | null;
 }
 
+/** Profiles tried only because of a guessed engagement type, and what the guess came from. */
+export interface ProfileGuess {
+  type: EngagementType;
+  from: "title" | "pay unit";
+  profiles: EngagementProfile[];
+}
+
+/**
+ * The profiles outside `known` that accept a type guessed from the title or
+ * an hourly unit. A guess only ever adds profiles. One that cannot compare
+ * the posted pay stays out, because it would pass a low rate as "not published".
+ */
+function guessedProfiles(gig: Gig, profiles: EngagementProfile[], known: EngagementProfile[]): ProfileGuess | undefined {
+  const { type, basis } = inferEngagementType(gig);
+  if (!type || (basis !== "title" && basis !== "hourly-unit")) return undefined;
+  const payPosted = (gig.rate?.min ?? gig.rate?.max) != null;
+  const added = profiles.filter((p) =>
+    !known.includes(p) && p.types.includes(type) && (!payPosted || normalizeRate(gig, p.rateUnit) !== null));
+  return added.length ? { type, from: basis === "title" ? "title" : "pay unit", profiles: added } : undefined;
+}
+
 /**
  * Checks `gig` against every profile it's applicable to (its effective
  * engagement type is in `profile.types`, OR the type is undetermined and
- * the profile is hourly-denominated — see effectiveEngagementType() case 4)
+ * the profile is hourly-denominated — see effectiveEngagementType() case 4,
+ * OR guessedProfiles() adds it; added profiles are tried last)
  * and returns which of those applicable profiles it actually cleared
  * (rate + hours), plus one human-readable reason line per applicable
  * profile tried (pass or fail) for the caller to fold into MatchResult.reasons.
@@ -315,10 +343,12 @@ export interface ProfileMatch {
 export function matchProfiles(
   gig: Gig,
   profiles: EngagementProfile[],
-): { matched: ProfileMatch[]; applicable: EngagementProfile[]; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
+): { matched: ProfileMatch[]; applicable: EngagementProfile[]; guess?: ProfileGuess; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
   const type = effectiveEngagementType(gig);
-  const applicable = profiles.filter((p) => type ? p.types.includes(type)
+  const known = profiles.filter((p) => type ? p.types.includes(type)
     : gig.compAnomaly?.status === "flagged-unverified" || p.rateUnit === "hour");
+  const guess = guessedProfiles(gig, profiles, known);
+  const applicable = guess ? [...known, ...guess.profiles] : known;
 
   const matched: ProfileMatch[] = [];
   const profileReasons: string[] = [];
@@ -367,7 +397,7 @@ export function matchProfiles(
     profileOutcomes.push({ profile: p, kind: "cleared", rate, cap });
   }
 
-  return { matched, applicable, profileReasons, profileOutcomes };
+  return { matched, applicable, guess, profileReasons, profileOutcomes };
 }
 
 /**

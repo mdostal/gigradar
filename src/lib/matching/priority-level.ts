@@ -1,14 +1,22 @@
 import { bandPoint } from "../apply/pay.js";
 import type { Config, Gig } from "../types.js";
-import { effectiveEngagementType, normalizeRate } from "./gate.js";
+import { inferEngagementType, type TypeBasis } from "./engagement-type.js";
+import { normalizeRate } from "./gate.js";
 
-export type UnleveledCause = "no-levels" | "title-only" | "no-rate" | "not-comparable" | "unknown-type" | "below-floors" | "no-match";
+export type UnleveledCause = "no-levels" | "title-only" | "no-rate" | "not-comparable" | "hours-unknown" | "unknown-type" | "below-floors" | "no-match";
 
 export interface PriorityAssignment {
   levelId: string | null;
   reasons: string[];
   cause?: UnleveledCause;
 }
+
+/** How a guessed type is explained. A type without an entry needs no reason. */
+const guessReason: Partial<Record<TypeBasis, (type: string) => string>> = {
+  title: () => "type inferred from title",
+  "source-default": (type) => `assumed ${type} (source default)`,
+  "hourly-unit": () => "type inferred from pay unit",
+};
 
 // Labels and keyword hits are owner text, which can itself contain figures.
 function words(text: string): string {
@@ -39,16 +47,20 @@ export function assignPriorityLevel(
   }
 
   const source = config.sources.find((entry) => entry.id === gig.sourceId);
-  const known = effectiveEngagementType(gig);
-  const type = known ?? source?.assumeEngagementType;
+  const { type, basis } = inferEngagementType(gig, source);
   const groups = gig.matchedGroupIds ?? source?.groupIds ?? config.groups.map((group) => group.id);
   const reasons: string[] = [];
-  if (!known && type) reasons.push(`assumed ${type} (source default)`);
+  const guess = type && guessReason[basis]?.(type);
+  if (guess) reasons.push(guess);
+  // Monthly pay compares with nothing until the weekly hours are known.
+  const incomparable = gig.rate?.unit === "month" && !gig.weeklyHours ? "hours-unknown" : "not-comparable";
   let cause: UnleveledCause | undefined;
+  let skippedForType = false;
   for (const level of levels) {
     const label = words(level.label);
     const { engagement, rate } = level;
     if (engagement && (type ? !engagement.types.includes(type) : engagement.unknownType === "exclude")) {
+      if (!type) skippedForType = true;
       reasons.push(`engagement type does not match ${label}`);
       continue;
     }
@@ -77,7 +89,7 @@ export function assignPriorityLevel(
       // Select the point before normalization so monthly rounding happens once.
       const comparable = normalizeRate({ ...gig, rate: { unit: gig.rate.unit, min: value } }, rate.unit);
       if (comparable == null) {
-        cause ??= "not-comparable";
+        cause ??= incomparable;
         reasons.push(`rate not comparable for ${label}`);
         continue;
       }
@@ -93,5 +105,6 @@ export function assignPriorityLevel(
     if (description) reasons.push(`description matches ${words(description)}`);
     return { levelId: level.id, reasons };
   }
+  if (skippedForType) cause = incomparable === "hours-unknown" ? incomparable : "unknown-type";
   return { levelId: null, reasons, cause: cause ?? (type ? "no-match" : "unknown-type") };
 }
