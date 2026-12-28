@@ -7,7 +7,7 @@ import { closedGigReason } from "../store/apply-reservations.js";
 import { getDb } from "../store/db.js";
 import { getGig, type DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
-import { evaluateCodeFreshness } from "./code-freshness.js";
+import { describeProcess, evaluateCodeFreshness } from "./code-freshness.js";
 
 export type ReadinessCheck = { id: string; ok: boolean; setting: string; why: string; fix: string };
 
@@ -81,14 +81,25 @@ function eligibleLevels({ config }: CheckInput): ReadinessCheck {
   });
 }
 
-/** Running processes against the code on disk. Whether the checkout is behind its remote is not asked: that needs the network. */
+/**
+ * The running programs and the code they run. Never passes without a sign of
+ * life in the store. Whether the checkout is behind its remote is not asked:
+ * that needs the network.
+ */
 function currentBuild({ db }: CheckInput): ReadinessCheck {
-  const { hasWarnings, warnings } = evaluateCodeFreshness({ db, includeRemote: false });
-  const steps = [...new Set(warnings.flatMap((w) => w.restartStep ?? []))];
-  return result("current-build", "running processes", !hasWarnings, {
-    good: "Every recorded process runs the current code. An older MCP client that is still open may not be seen, so restart every client after an update.",
-    bad: "A running process is on different code, so it may ignore newer level settings.",
-    fix: steps.join(" ") || "Restart the dashboard, the scheduler and every MCP client.",
+  const { processes, signsOfLife, hasWarnings, warnings } = evaluateCodeFreshness({ db, includeRemote: false });
+  const list = processes.map(describeProcess).join("; ");
+  const onDifferentCode = warnings.filter((w) => w.kind === "stale-process");
+  let seen = `Seen in the last two minutes, none on different code: ${list}.`;
+  if (processes.length === 0) seen = "No running program was seen in the last two minutes, so nothing is known about the code they run.";
+  else if (processes.every((proc) => proc.self)) seen = `Only the program that answers was seen in the last two minutes: ${list}. Nothing is known about others.`;
+  return result("current-build", "running processes", signsOfLife > 0 && !hasWarnings, {
+    good: seen,
+    bad: hasWarnings
+      ? `${onDifferentCode.map((w) => w.message).join(" ")} It may ignore newer level settings. Seen in the last two minutes: ${list}.`
+      : seen,
+    fix: [...new Set(onDifferentCode.map((w) => w.restartStep))].join(" ")
+      || "Ask again in a minute. If still nothing is seen, restart the dashboard, the scheduler and every MCP client.",
   });
 }
 

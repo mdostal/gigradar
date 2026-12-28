@@ -1606,6 +1606,38 @@ for both a malformed cron expression and a genuine top-level throw.
 dependency in the automated suite, matching this project's established
 convention — same as `src/lib/apply/__tests__/runner.test.ts`.
 
+## Running programs (`src/lib/status/code-freshness.ts`)
+
+The scheduler, the dashboard and every MCP server have a row each in
+`process_instances`: a random id, role, a short hash of the folder (the copy),
+version, commit, start time, pid and, for an MCP server, the client's own name.
+Never a path, a user name or a command line. Short jobs load fresh code each
+time and have no row.
+
+- **Entry points only.** `startProcessHeartbeat(role)` is called from `main()`
+  in `src/mcp/server.ts`, from the scheduler's `main()`, and from
+  `src/instrumentation.ts` for the dashboard (`next start`, `next dev` and the
+  standalone server; not `next build`). It renews the row every 30 seconds on
+  an unref'd timer and its own connection. A busy store costs at most a 50 ms
+  wait and that beat is skipped. A test that calls `startScheduler()` or
+  `createServer()` starts no timer.
+- **The end.** A normal exit, SIGTERM and SIGINT remove the row; exit codes are
+  unchanged. A killed program is listed for up to 2 minutes. Rows not seen for
+  a day are deleted when a program starts.
+- **One record per process.** It lives on `globalThis` with the commit read at
+  start, because a Next.js build has several copies of the module.
+- **Different code.** `evaluateCodeFreshness()` reads the rows seen in the last
+  2 minutes plus the answering program. The intended code is that of the
+  program that started last, in any copy, which holds after a deploy and after
+  a rollback. A program is on different code when it differs from that, or when
+  it belongs to the reader's own copy and that copy on disk has moved since.
+  `isCurrentProcessStale()` answers only for the program that asks.
+- **Limits.** Programs from before this table are not seen: end them once by
+  hand after the first update. After a rollback to a build without the table,
+  that build does not see programs that still run the newer one, so restart
+  every client. `process_runtime`, one row per role, is kept only for such a
+  rollback.
+
 ## Real-Chrome sessions + Portunus backend (`oauth-session-capture-v2` epic)
 
 `browser-session.ts`'s `chromium.launch()`-based Capture Login (above) fails

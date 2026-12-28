@@ -4,101 +4,73 @@ import type { DbOption } from "./gigs.js";
 export type ProcessRole = "scheduler" | "dashboard" | "mcp";
 export type ProcessLaunchMode = "service" | "desktop" | "terminal";
 
-export interface StoredProcessRuntime {
+/** One running program. Holds no folder path, user name or command line. */
+export interface ProcessInstance {
+  /** Random, one per process. */
+  id: string;
   role: ProcessRole;
+  /** Short hash of the folder the program was started from. */
+  copyId: string;
   version: string;
   commit: string | null;
   startedAt: string;
   launchMode: ProcessLaunchMode;
   packaged: boolean;
-  updatedAt: string;
+  pid: number;
+  /** The MCP client's own name. */
+  clientName: string | null;
 }
 
-export interface RecordProcessRuntimeInput {
+interface ProcessInstanceRow {
+  id: string;
   role: ProcessRole;
-  version: string;
-  commit: string | null;
-  startedAt: string;
-  launchMode: ProcessLaunchMode;
-  packaged?: boolean;
-  updatedAt?: string;
-}
-
-interface ProcessRuntimeRow {
-  role: ProcessRole;
+  copy_id: string;
   version: string;
   commit_sha: string | null;
   started_at: string;
   launch_mode: ProcessLaunchMode;
   packaged: number;
-  updated_at: string;
+  pid: number;
+  client_name: string | null;
 }
 
-function toStored(row: ProcessRuntimeRow): StoredProcessRuntime {
-  return {
+/** Adds the program's row, or renews its sign of life. A row that was removed meanwhile comes back. */
+export function writeProcessInstance(entry: ProcessInstance, seenAt: string, opts: DbOption = {}): void {
+  (opts.db ?? getDb()).prepare(
+    `INSERT INTO process_instances
+       (id, role, copy_id, version, commit_sha, started_at, launch_mode, packaged, pid, client_name, last_seen_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET client_name = excluded.client_name, last_seen_at = excluded.last_seen_at`,
+  ).run(
+    entry.id, entry.role, entry.copyId, entry.version, entry.commit, entry.startedAt, entry.launchMode,
+    entry.packaged ? 1 : 0, entry.pid, entry.clientName, seenAt,
+  );
+}
+
+export function removeProcessInstance(id: string, opts: DbOption = {}): void {
+  (opts.db ?? getDb()).prepare("DELETE FROM process_instances WHERE id = ?").run(id);
+}
+
+/** Deletes the rows of programs whose last sign of life is older than `before`. */
+export function pruneProcessInstances(before: string, opts: DbOption = {}): void {
+  (opts.db ?? getDb()).prepare("DELETE FROM process_instances WHERE last_seen_at < ?").run(before);
+}
+
+/** Programs with a sign of life after `after`. */
+export function listProcessInstances(after: string, opts: DbOption = {}): ProcessInstance[] {
+  const rows = (opts.db ?? getDb())
+    .prepare("SELECT * FROM process_instances WHERE last_seen_at > ?")
+    .all(after) as unknown as ProcessInstanceRow[];
+  return rows.map((row) => ({
+    id: row.id,
     role: row.role,
+    copyId: row.copy_id,
     version: row.version,
     commit: row.commit_sha,
     startedAt: row.started_at,
     launchMode: row.launch_mode,
     packaged: row.packaged === 1,
-    updatedAt: row.updated_at,
-  };
-}
-
-export function recordProcessRuntime(
-  input: RecordProcessRuntimeInput,
-  opts: DbOption = {},
-): StoredProcessRuntime {
-  const db = opts.db ?? getDb();
-  const updatedAt = input.updatedAt ?? input.startedAt;
-  const packaged = input.packaged ? 1 : 0;
-  db.prepare(
-    `INSERT INTO process_runtime (role, version, commit_sha, started_at, launch_mode, packaged, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(role) DO UPDATE SET
-       version = excluded.version,
-       commit_sha = excluded.commit_sha,
-       started_at = excluded.started_at,
-       launch_mode = excluded.launch_mode,
-       packaged = excluded.packaged,
-       updated_at = excluded.updated_at`,
-  ).run(input.role, input.version, input.commit, input.startedAt, input.launchMode, packaged, updatedAt);
-
-  return {
-    role: input.role,
-    version: input.version,
-    commit: input.commit,
-    startedAt: input.startedAt,
-    launchMode: input.launchMode,
-    packaged: packaged === 1,
-    updatedAt,
-  };
-}
-
-export function getProcessRuntime(
-  role: ProcessRole,
-  opts: DbOption = {},
-): StoredProcessRuntime | undefined {
-  const db = opts.db ?? getDb();
-  const row = db
-    .prepare(
-      `SELECT role, version, commit_sha, started_at, launch_mode, packaged, updated_at
-       FROM process_runtime
-       WHERE role = ?`,
-    )
-    .get(role) as ProcessRuntimeRow | undefined;
-  return row ? toStored(row) : undefined;
-}
-
-export function listProcessRuntimes(opts: DbOption = {}): StoredProcessRuntime[] {
-  const db = opts.db ?? getDb();
-  const rows = db
-    .prepare(
-      `SELECT role, version, commit_sha, started_at, launch_mode, packaged, updated_at
-       FROM process_runtime
-       ORDER BY role ASC`,
-    )
-    .all() as unknown as ProcessRuntimeRow[];
-  return rows.map(toStored);
+    pid: row.pid,
+    clientName: row.client_name,
+  }));
 }
