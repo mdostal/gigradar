@@ -65,6 +65,15 @@ description: |
   - Do not reopen a gig that its source lists as closed.
   - Do not send anything while the stored record is closed.
 
+  REWORK 4 after round 2 (reviews/plt-15-reopen-returned-jobs/review-r2.yaml):
+  - The `withdrawn` branch of `reopenIfScanClosed` also checks that the note is the scan's own,
+    as the `expired_unapplied` branch does. An archive by a person before this change, with
+    their own note, stays closed and keeps its note. Cover the exact notes the scan wrote for
+    applied gigs, old and new. Test first: applied gig, closed by a scan, archived by a person
+    with a note through the old code path, page then read as open.
+  Not in this story, logged in triage: rows with no outcome source, merged listings that hold a
+  page read, and linkedin / linkedin-feed not accepting each other's readings.
+
   Overlap: plt-01 hides archived gigs, so this must be live before the first run in plt-07.
 
 files_to_modify:
@@ -98,7 +107,7 @@ acceptance_criteria:
   - "Given a closed record with an application, when the submit check runs, then the refusal does not suggest reopening."
   - "Given a stored record that is closed, when the submit check runs, then it refuses and names the way to reopen it."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
-  - "LIVE: after one full scan, no gig is archived by a scan as `expired_unapplied` while its last sighting is newer than its closing, except gigs whose source said closed. The number of reopened gigs is recorded."
+  - "LIVE: after one successful full scan of a source, no gig of that source that is listed again is still archived by a scan as `expired_unapplied`, except (a) gigs whose page or note says closed and (b) gigs whose source reads the pages of closed gigs and no reading has shown them open yet. For (b), with W waiting rows after the first scan: after ceil(W / 3) more successful scans every one that stayed listed has a `page_read_at`, and none whose page was read as open is still archived. Record as counts: reopened, said closed, still waiting, read but unclear, and rows with no outcome source (accepted limit)."
 
 metric:
   applies: true
@@ -110,7 +119,7 @@ metric:
   window: first full scan post-merge
   source:
     kind: manual
-    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied, without gigs whose source said closed"
+    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied, without gigs whose source said closed and without rows still waiting for a page reading; second count: waiting rows never read, target 0 after ceil(W / 3) more scans"
   verify_at: first full scan post-merge
   owner: tester
 

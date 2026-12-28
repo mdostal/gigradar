@@ -1,4 +1,45 @@
 entries:
+  - id: t-030
+    state: prioritized
+    kind: bug
+    title: "Two small gaps in reopening jobs by page reading"
+    description: |
+      A listing merged into another gig of the same source can hold one of the three page reads forever.
+      `linkedin` and `linkedin-feed` do not accept each other's readings, so a live gig can stay closed.
+      Both are on the safe side. Detail: review-r2.yaml of plt-15.
+    reporter: "reviewer (plt-15 round 2)"
+    reported_at: "2026-12-28T01:15:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:15:00Z"
+      - state: clarified
+        at: "2026-12-28T01:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:16:00Z"
+
+  - id: t-029
+    state: prioritized
+    kind: bug
+    title: "130 listed jobs stay closed because their old record does not say who closed them"
+    description: |
+      These rows carry the scan's own note but no outcome source, and are listed again now. plt-15 leaves
+      them closed on purpose, so about a third of the stuck jobs stay hidden and its metric does not count
+      them. Wanted: reopen the ones whose note is exactly the scan's own and that have no choice by a
+      person, with the same rules as plt-15. Plan it after plt-15 is live.
+    reporter: "reviewer (plt-15 round 2)"
+    reported_at: "2026-12-28T01:15:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:15:00Z"
+      - state: clarified
+        at: "2026-12-28T01:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:16:00Z"
+
   - id: t-028
     state: prioritized
     kind: bug
