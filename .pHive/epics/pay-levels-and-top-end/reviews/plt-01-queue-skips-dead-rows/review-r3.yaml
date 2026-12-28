@@ -1,0 +1,79 @@
+skill_invoked: skills/review/SKILL.md
+round: 3
+story_id: plt-01-queue-skips-dead-rows
+epic_id: pay-levels-and-top-end
+pull_request: 703
+reviewed_at_commit: e775d85e
+evidence: verify-r3.md
+audit: "audit-first walk: complete (8/9 ACs evidenced, 1/1 refs re-read); the ninth is LIVE and absent before a deploy"
+rubric:
+  source: "default rubric in hive/agents/reviewer.md; the caller passed no other"
+  criteria:
+    - id: spec-fidelity
+      severity: critical
+      outcome: fail
+      evidence: "AC-1 to AC-8 are supported, but the REWORK 2 rule 'a number of people ... is never read as pay' is not met: src/lib/sources/ladders-parse.ts:69-72,105. See R3-1."
+    - id: domain-compliance
+      severity: critical
+      outcome: pass
+      evidence: "No write domain was given. All changed source files are in the story's list."
+    - id: security
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:21,135 uses bound parameters. Reasons hold only a stored status."
+    - id: architecture
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:141: the refusal is inside the existing transaction. No send path or submit policy changes."
+    - id: convention-adherence
+      severity: improvement
+      outcome: fail
+      evidence: "R3-2: src/lib/sources/ladders-parse.ts:67-72,100-106 is a list of exceptions that cannot be complete."
+    - id: performance
+      severity: improvement
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:141 adds two reads per key; src/scheduler/daily-apply.ts:147 reads one gig per remaining row, once a run."
+    - id: test-coverage
+      severity: improvement
+      outcome: fail
+      evidence: "src/lib/sources/__tests__/ladders.test.ts:92-114 has no case with hours, with a monthly figure followed by a yearly one, or with a noun outside the pattern."
+change_verdict: needs_revision
+round_2_findings:
+  - id: R2-1
+    status: partly_closed
+    note: "All texts named in the finding are correct, and the first figure's K is no longer passed on. The cause remains: a plain second number is taken as pay unless an exception matches. See R3-1."
+findings:
+  - id: R3-1
+    severity: critical
+    category: spec-fidelity
+    kind: correctness, new in this pull request
+    file: src/lib/sources/ladders-parse.ts:100
+    must_fix_before_merge: true
+    why: "Pay decides what is applied to first. dev gives no maximum for these texts, so merging makes the order worse than it is now. One of them reaches the top without an anomaly flag. The correction is small."
+    title: "A plain second number that is not pay still becomes the maximum"
+    detail: "Yearly figures from effectiveAnnualPostedPay(), dev then this head. `$100/hr - 1,000 hour contract`: 208,000 then 2,080,000, not flagged, because the anomaly test needs more than 1,000 an hour. `$150K - 1,000,000 requests`: 150,000 then 1,000,000, not flagged. `$120K - 300,000 patients served`: 120,000 then 300,000, not flagged. `$95/hr - 2,000 hours`: 197,600 then 4,160,000. `$8,000/month - 96,000`: 96,000 then 1,152,000. The last two are flagged, which removes a valid rate from the ranking instead of raising it."
+    reach: "Structured pay fields print a dollar sign on both figures, and every fixture does. The description fallbacks in free-boards.ts:362 and linkedin-repost.ts:111 require one. The free salary text of the Remotive feed (free-boards.ts:182), pay elements on boards and alert mail lines can hold such a text. So it should be rare; no real listing with it was looked for."
+    suggestion: "Replace the exceptions with the one rule in R3-2, and add these texts as cases."
+  - id: R3-2
+    severity: improvement
+    category: convention-adherence
+    file: src/lib/sources/ladders-parse.ts:67
+    must_fix_before_merge: true
+    why: "It is the correction for R3-1. Adding more nouns would need another round for the next noun."
+    title: "The parser lists what is not pay; it should state what is"
+    detail: "Two rounds have added a word list, a job title exception, an hourly limit and a postal code test, and new texts still get through. A missed top figure costs little, because dev already misses it. A false one puts a job first. The rule should therefore accept only what is clearly a range."
+    suggestion: "Accept a second figure without a dollar sign only when all four hold: it has a comma, a suffix or its own unit; its unit, if any, is the same period as the first; it is between one and three times the first; and what follows is the end of the text, a separator, or a pay word such as plus, USD or OTE. Otherwise keep the first figure with its own unit. PEOPLE_RE, the hourly limit and the round-thousand test can then go."
+    evidence: "A prototype of this rule was run on 24 texts: it accepted `$150K - 180,000`, `$150,000 - 180,000k/yr`, `$150K to 180000 per year`, `$5K - 7,500 per month` and `$65,000 - 72500 per year`, and dropped every false maximum in R3-1, every employee text and every postal code. The prototype wrapped the present parser, so it printed the accepted 7,500 with a wrong multiplier; the real change must keep the figure as written. Accepting only a figure with its own dollar sign, K or unit is too strict: it fails the criterion `$150K - 180,000`. Three tests written for this pull request would change: `$95/hr - 1,200/hr`, `$150K - 180000` and `$150K - 180,000 Staff Software Engineer` would keep only the minimum. No acceptance criterion names them."
+judgements_asked_for:
+  - {text: "$95/hr - 2,000 hours", decision: must_fix_before_merge, note: "R3-1. Contract hours are a likely thing to print after an hourly rate, and 1,000 hours or fewer are not flagged."}
+  - {text: "$8,000/month - 96,000", decision: must_fix_before_merge, note: "R3-1. Twelve times the true pay when not flagged; flagged, the job loses its rank."}
+  - {text: "$8,000/month - 96,000/yr", decision: follow_up, note: "The queue figure is 96,000, the same as on dev, so the order is right. The minimum of 8,000 a year is wrong. The rule in R3-2 corrects it at no extra cost."}
+  - {text: "$1,500/month - 2,026", decision: no_action, note: "24,312 a year instead of 18,000. A year is not written with a comma, and the text cannot be told from a real range."}
+  - {text: "$95/hr - $190,000/yr", decision: follow_up, note: "Same as dev, and the queue figure of 190,000 is right. Only the minimum is wrong."}
+  - {text: "$65000 - 72500", decision: no_action, note: "Same as dev, and the error is on the low side."}
+notes:
+  - "The queue part is ready. Closed and unavailable gigs are skipped with a reason, rows that need a check and rows without a stored gig stay, and a refusal by key uses no place. No live row was lost in the checks on the tree merged with 704 and 705."
+  - "704 and 705 merge without a conflict, in that order after this head."
+  - "GitHub CI finished with success on this head."
+  - "`$20,000 - 30,000 per month` correctly changes from 20,000 a year to a monthly range."
+  - "Story status, scope-drift metrics and episode files were not written, because the caller limited output to these two files."

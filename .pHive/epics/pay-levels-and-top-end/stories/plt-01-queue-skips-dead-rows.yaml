@@ -58,6 +58,16 @@ description: |
   Overlap: none of #525, #526, #527, #657, #658, #666, #668 or #680 changes these lines.
   #668 and #680 benefit from the corrected figures.
 
+  REWORK 3 after round 3 (reviews/plt-01-queue-skips-dead-rows/review-r3.yaml, R3-1 and R3-2):
+  - Replace the list of special cases in ladders-parse.ts with one rule. A second figure without a
+    dollar sign counts only when all of these hold: it has a comma, a suffix or its own unit; its
+    period matches the first figure's; it is 1 to 3 times the first figure; and the end of the text,
+    a separator or a pay word follows it. Otherwise it is dropped, and its unit with it.
+  - Tests first: every text in the R3-1 table gives no false maximum, and `$150K - 180,000` and the
+    other ranges in the acceptance criteria are kept. Developer tests that no criterion names may
+    change; list each one and why in the PR.
+  - Remove the exceptions the rule makes needless (postal code, year, number of people).
+
 files_to_modify:
   - file: src/lib/store/apply-reservations.ts
     change: Refuse a closed gig
