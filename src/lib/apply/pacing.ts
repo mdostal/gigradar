@@ -455,13 +455,26 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
 /** The note on a queue row that stays although its title has a red word. */
 export const KEPT_RED_NOTE = "kept: red title word, but a core title or keyword also matches";
 
-/** A red gig in a level stays when a core title or keyword of one of its own groups also matches. */
-export function keptDespiteRed(gig: StoredGig, config: ApplyPolicyConfig): boolean {
-  if (!resolveApplyRanking(config).evictRedAndOutOfBand || bestGroupTier(gig) !== "red" || levelPosition(gig, config).slot !== "level") return false;
+/**
+ * What a red tier does to a waiting gig, or null when it does nothing. In a
+ * level only a red title word counts, and not when a core title or keyword of
+ * the gig's own groups also matches. Without such a word red comes from a low
+ * score, and a low score never takes a gig in a level out.
+ */
+function redVerdict(gig: StoredGig, config: ApplyPolicyConfig): "evict" | "keep" | null {
+  if (!resolveApplyRanking(config).evictRedAndOutOfBand || bestGroupTier(gig) !== "red") return null;
+  if (levelPosition(gig, config).slot !== "level") return "evict";
   const ids = gig.matchedGroupIds;
   const groups = ids ? (config.groups ?? []).filter((g) => ids.includes(g.id)) : resolveScopedGroups(gig, config);
-  return groups.some(({ roleArea }) => roleArea !== undefined &&
-    (firstWholeWordMatch(gig.title, roleArea.coreTitles) ?? firstWholeWordMatch(`${gig.title} ${gig.description ?? ""}`, roleArea.keywords)) !== undefined);
+  const areas = groups.flatMap(({ roleArea }) => roleArea ?? []);
+  if (!areas.some((area) => firstWholeWordMatch(gig.title, area.redKeywords))) return null;
+  return areas.some((area) => firstWholeWordMatch(gig.title, area.coreTitles) ?? firstWholeWordMatch(`${gig.title} ${gig.description ?? ""}`, area.keywords))
+    ? "keep" : "evict";
+}
+
+/** A gig in a level that stays although its title has a red word. */
+export function keptDespiteRed(gig: StoredGig, config: ApplyPolicyConfig): boolean {
+  return redVerdict(gig, config) === "keep";
 }
 
 /**
@@ -483,18 +496,20 @@ export function queueEvictionReason(
   const ranking = resolveApplyRanking(config);
   const fit = bestGroupFit(gig);
   const queueAgeDays = Math.max(0, (nowMs - Date.parse(row.createdAt)) / DAY_MS);
-  if (ranking.evictRedAndOutOfBand && bestGroupTier(gig) === "red" && !keptDespiteRed(gig, config)) {
+  if (redVerdict(gig, config) === "evict") {
     return "evicted before apply: gig re-tiered red against current criteria";
   }
   if (ranking.evictRedAndOutOfBand && bestGroupBand(gig) === "out-of-band" && gig.priorityLevel == null) {
     return "evicted before apply: gig rate is out-of-band";
   }
   // The owner's level says the gig is wanted: neither a low score nor its age takes it out.
-  if (levelPosition(gig, config).slot === "level") return null;
+  const { slot } = levelPosition(gig, config);
+  if (slot === "level") return null;
   if (fit !== null && fit < ranking.minFitScore) {
     return `evicted before apply: fit score ${fit.toFixed(2)} is below minFitScore ${ranking.minFitScore.toFixed(2)}`;
   }
-  if (queueAgeDays >= ranking.evictAfterDays && (fit === null || fit < 0.75)) {
+  // A good gig is not lost because its pay is not posted: its place is near the end, so it waits longest.
+  if (slot === "none" && queueAgeDays >= ranking.evictAfterDays && (fit === null || fit < 0.75)) {
     return `evicted before apply: stale in queue for ${Math.floor(queueAgeDays)}d (limit ${ranking.evictAfterDays}d)`;
   }
   return null;
@@ -507,6 +522,7 @@ export function queueEvictionReason(
  * stale, closed, below-floor, red-tier, out-of-band, or low-fit items so they
  * stop clogging repeat apply runs. A gig in a level is not evicted for low fit
  * or age, nor for a red title word when a core title or keyword also matches.
+ * A gig in the "pay not posted" position is not evicted for age.
  * Rows evicted earlier whose gig now has a position go back to `queued`.
  */
 export function rescoreAndPruneApplyQueue(

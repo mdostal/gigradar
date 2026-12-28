@@ -461,8 +461,29 @@ describe("cleanup keeps gigs that have a place", () => {
 
   it("still evicts for low fit and age when the level is not configured, or there is none", () => {
     add("lowfit", { matchScore: 0.2 }, "gone");
-    add("stale", { matchScore: 0.55, rate: undefined }, null, old);
+    add("stale", { title: "Engineer", description: "Text.", matchScore: 0.55, rate: undefined }, null, old);
     expect(clean().evicted.map((e) => e.gigKey).sort()).toEqual(["src:lowfit", "src:stale"]);
+  });
+
+  it.each([[undefined], [0.7]])("does not evict a good gig for age because its pay is not posted (fit %s)", (matchScore) => {
+    const id = add("unposted", { matchScore, rate: undefined, employmentType: "full-time" }, null, old);
+    expect(clean().evicted).toEqual([]);
+    expect(row(id).state).toBe("queued");
+    const back = evicted("aged", { matchScore, rate: undefined, employmentType: "full-time" }, "evicted before apply: stale in queue for 9d (limit 7d)", null);
+    db.prepare("UPDATE apply_queue SET created_at = ? WHERE id = ?").run(old, back);
+    expect(clean()).toMatchObject({ evicted: [], revived: 1 });
+    expect(row(back).state).toBe("queued");
+  });
+
+  it.each([["TypeScript Engineer"], ["Engineer"]])("a red tier that comes from the score is low fit, not a red word: %s", (title) => {
+    const config = withLevels();
+    config.groups[0]!.tierScoring = { kind: "score-threshold", green: 0.7, yellow: 0.4 };
+    const id = add("lowscore", { title, description: "Text.", tier: "red", matchScore: 0.2 });
+    const unleveled = add("unleveled", { title, description: "Text.", tier: "red", matchScore: 0.2 }, null);
+    clean(config);
+    expect(getGig("src:lowscore", { db })?.tier).toBe("red");
+    expect(row(id)).toMatchObject({ state: "queued", lastNote: null });
+    expect(row(unleveled).state).toBe("parked");
   });
 
   it.each([
@@ -532,7 +553,14 @@ describe("cleanup keeps gigs that have a place", () => {
       // Its stored band is out of date: no profile takes this type, so cleanup would evict it again.
       evicted("other-type", { rate: undefined, matchScore: 0.8, employmentType: "contract" }, undefined, null),
       evicted("applied"), evicted("closed"), evicted("check"), evicted("turned-down"),
+      evicted("submitting"), evicted("submitted"),
     ];
+    // Sent, or being sent, with no application on record yet: coming back could apply twice.
+    for (const status of ["submitting", "submitted"]) {
+      saveDraft(`src:${status}`, { coverText: "Yes.", answers: {} }, { db, now });
+      db.prepare("UPDATE application_drafts SET status = ? WHERE gig_key = ?").run(status, `src:${status}`);
+    }
+    saveDraft("src:back", { coverText: "Yes.", answers: {} }, { db, now });
     saveDraft("src:turned-down", { coverText: "No.", answers: {} }, { db, now });
     setDraftStatus("src:turned-down", "rejected", { db });
     recordApplication({ gigKey: "src:applied", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now }, { db });
@@ -543,6 +571,7 @@ describe("cleanup keeps gigs that have a place", () => {
 
     expect(clean()).toMatchObject({ evicted: [], revived: 3 });
     for (const id of [back, unposted]) expect(row(id)).toMatchObject({ state: "queued", lastStatus: null, lastNote: "back in the queue: the gig has a position now" });
+    expect(row(back).hasDraft).toBe(true);
     expect(row(red)).toMatchObject({ state: "queued", lastStatus: null, lastNote: KEPT });
     expect(left.map((id) => row(id).state)).toEqual(left.map(() => "parked"));
     expect(clean()).toMatchObject({ evicted: [], revived: 0 });

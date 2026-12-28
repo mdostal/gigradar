@@ -401,7 +401,7 @@ export function reviveEvictedApplyItems(config: ApplyConfigSource, opts: NowOpti
     const draft = getDraft(item.gigKey, { db });
     if (draft?.status === "rejected") return false; // the owner turned this application down
     if (queueEvictionReason(gig, { createdAt: item.createdAt, hasDraft: draft !== undefined }, config, Date.parse(now))) return false;
-    return reviveEvictedRow(db, item, keptDespiteRed(gig, config) ? KEPT_RED_NOTE : "back in the queue: the gig has a position now", now);
+    return reviveEvictedRow(db, { ...item, hasDraft: draft !== undefined }, keptDespiteRed(gig, config) ? KEPT_RED_NOTE : "back in the queue: the gig has a position now", now);
   }).map((item) => requireItem(item.id, { db })));
 }
 

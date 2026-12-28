@@ -24,8 +24,8 @@ export function reviveReopenedApplyItem(db: DatabaseSync, gigKey: string, now: s
       ORDER BY has_draft DESC, pay_top DESC NULLS LAST, created_at ASC, id ASC LIMIT 1)`).run({ key: gigKey, now, note: "the gig is open again" });
 }
 
-/** Puts one evicted row back, or returns false when that could lead to a second application. */
-export function reviveEvictedRow(db: DatabaseSync, row: { id: number; gigKey: string }, note: string, now: string): boolean {
-  return db.prepare(`UPDATE apply_queue SET ${BACK} WHERE id = :id AND ${MAY_COME_BACK}`)
-    .run({ id: row.id, key: row.gigKey, note, now }).changes === 1;
+/** Puts one evicted row back and notes whether it has a draft now, or returns false when that could lead to a second application. */
+export function reviveEvictedRow(db: DatabaseSync, row: { id: number; gigKey: string; hasDraft: boolean }, note: string, now: string): boolean {
+  return db.prepare(`UPDATE apply_queue SET ${BACK}, has_draft = :draft WHERE id = :id AND ${MAY_COME_BACK}`)
+    .run({ id: row.id, key: row.gigKey, draft: row.hasDraft ? 1 : 0, note, now }).changes === 1;
 }

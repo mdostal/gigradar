@@ -2793,16 +2793,17 @@ null) does not take it. The position sits just before the last level, or after t
 level when there is only one; `apply.payNotPostedBefore` names another level to
 stand in front of, and must be a configured id. `apply.unleveled = "hold"` does not
 hold a gig there. `list_apply_batch` marks it with `position: "pay-not-posted"`,
-and `get_level_readiness` counts it as `payNotPosted`. Older code rejects a config
+and `get_level_readiness` counts it as `payNotPosted`. Company slots do not use the
+position yet: between roles at one employer, one in a level goes first. Older code rejects a config
 with `apply.payNotPostedBefore`: remove it before a rollback.
 
 **Eviction and return.** `rescoreAndPruneApplyQueue()` does not evict a gig in a
-configured level for low fit or age. A red tier evicts it only when no core title
-(in the title) and no keyword (in the title or description) of its own groups
-matches; otherwise the row stays with the note "kept: red title word, but a core
+configured level for low fit or age. A red word in its title evicts it only when no
+core title (in the title) and no keyword (in the title or description) of its own
+groups matches (red that comes from a low score counts as low fit); otherwise the row stays with the note "kept: red title word, but a core
 title or keyword also matches". A row that waits for a date keeps the note that
 says why. A closed gig, a listing that is gone and pay below a private floor still
-evict. "Pay not posted" protects from none of these. `reviveEvictedApplyItems()`
+evict. "Pay not posted" protects from age only. `reviveEvictedApplyItems()`
 puts a row evicted earlier back to `queued` when its gig is open, now has a position
 and would not be evicted again (`queueEvictionReason()` decides both). It runs at
 the end of `rescoreAndPruneApplyQueue()` and of a matching rules run. It touches
