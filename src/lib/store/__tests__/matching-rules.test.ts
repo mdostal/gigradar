@@ -181,7 +181,7 @@ const flag = (originalRate: Rate, over: Partial<CompAnomaly> = {}): Partial<Gig>
 } });
 
 it("clears a heuristic pay flag that no trigger supports any more, and stores how many were cleared and remain", () => {
-  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Not a yearly salary. 20 hours per week." });
+  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Lead a team." });
   addGig("pinned", flag({ unit: "hour", max: 1_300 }));
   setPriorityLevel("src:pinned", { levelId: "part", reasons: ["mine"], source: "manual" }, { db: t.db() });
   addGig("typo", flag({ unit: "hour", max: 90_000 }));
@@ -191,11 +191,12 @@ it("clears a heuristic pay flag that no trigger supports any more, and stores ho
   setStatus("src:applied", "applied", { db: t.db() });
   enqueueApplication({ gigKey: "src:real", platform: "example", url: "https://example.com/real", role: "Lead", payTop: null }, { db: t.db(), now: at(0) });
 
-  const byDay = { day: "$1,200/day", bar: "$1,200 | per day", vat: "$1,200 ex VAT per day", dot: "€1.200 per day" };
-  for (const [id, description] of Object.entries(byDay)) addGig(id, { ...flag({ unit: "hour", max: 1_200 }, { triggers: ["hourly-over-1000"] }), description });
-  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 5 });
+  const byDay = { day: "$1,200/day", bar: "$1,200 | per day", vat: "$1,200 ex VAT per day", dot: "€1.200 per day", bare: "$1,200 day" };
+  const raw = { cardRate: { min: 1_200, max: 1_200, unit: "hour" } };
+  for (const [id, description] of Object.entries(byDay)) addGig(id, { ...flag({ unit: "hour", max: 1_200 }, { triggers: ["hourly-over-1000"] }), description, raw });
+  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 6 });
   for (const id of Object.keys(byDay)) expect(gig(id).compAnomaly, id).toBeDefined();
-  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 5 });
+  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 6 });
   expect(gig("real").compAnomaly).toBeUndefined();
   expect(gig("real")).toMatchObject({ rate: { unit: "hour", max: 1_400 }, priorityLevel: "contract", matchBand: "in-band" });
   expect(gig("real").priorityReasons).not.toContainEqual(expect.stringContaining("check pay"));

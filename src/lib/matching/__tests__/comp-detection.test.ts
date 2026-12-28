@@ -93,37 +93,55 @@ it.each<[string, Rate, string]>([
   expect(detectCompAnomaly(gig(rate, text))).toEqual([]);
 });
 
-// Above 500 an hour or 30,000 a month any other unit of pay counts, however it is written.
-const missedSpellings: [string, unknown?][] = [
+// Above 500 an hour or 30,000 a month any word for another unit counts, wherever it stands and whatever it means.
+const otherUnit: [string, unknown?][] = [
+  // Spellings that round 2 of the review found.
   ["$1,200 | per day"], ["$1,200 – per day"], ["$1,200 paid weekly"], ["$1,200 ex VAT per day"], ["$1,200 (W2) per day"],
   ["$1,200 on a daily basis"], ["$1,200 pcm"], ["$1,200 p.a."], ["$1,200 per workday"], ["**$1,200**/day"], ["$1,200&#x2F;day"], ["$1,200&#47;day"],
-  ["€1.200 per day"], ["1 200 € per day"], ["2026 daily rate: $1,200"], ["$1,200 per full day"], ["$1,200 per shift"], ["Rate (day): $1,200"], ["<p>Monthly retainer</p><ul><li>$1,200</li></ul>"],
-  ["$1,200 -- $2,400 per week"], ["Hourly contract. $150 per hour, or $1,200 | per day"], ["Hourly contract: $1,200 | per day"],
-  ["", { rate: 1_200, unit: "day" }], ["", { pay: { value: 1_200, unitText: "WEEK" } }], ["", { dailyRate: 1_200 }], ["", { rate: 1_200, period: "PER_MONTH" }],
+  ["€1.200 per day"], ["1 200 € per day"], ["2026 daily rate: $1,200"], ["<p>Monthly retainer</p><ul><li>$1,200</li></ul>"], ["$1,200 -- $2,400 per week"],
+  // And round 3.
+  ["$1,200 day"], ["$1,200 week"], ["$1,200 by the day"], ["$1,200 for one day"], ["$1,200 for the week"], ["Rate: $1,200 (1 day)"], ["$1,200 per on-site day"],
+  // Short forms, and words that are not about pay.
+  ["1200/wk"], ["$1,200 mo"], ["$1,200 p/d"], ["$1,200 a 1yr contract"], ["$1,200 / d"], ["$1,200. 5 years of experience."], ["$1,200, day-to-day work"],
+  ["$1,200. 20 hours per week, posted a week ago."], ["$1,200. Not a monthly role."],
+  // The gig's own unit is there, but not for this figure.
+  ["Hourly contract. $150 per hour, or $1,200 | per day"], ["Hourly contract: $1,200 | per day"], ["Day or hourly rate: $1,200"],
+  // Raw data repeats the doubtful unit, so it proves nothing beside a description.
+  ...[{ cardRate: { min: 1_200, max: 1_200, unit: "hour" } }, { rate: 1_200, unit: "hour" }, { rateMax: 1_200, rateUnit: "hour" }, { hourlyRate: 1_200 }, { body: "$1,200 per hour" }]
+    .flatMap((raw): [string, unknown][] => [["$1,200/day", raw], ["$1,200. Daily calls.", raw]]),
+  // Without a description it counts as text.
+  ["", { rate: 1_200, unit: "day" }], [" ", { pay: { value: 1_200, unitText: "WEEK" } }], ["", { dailyRate: 1_200 }], ["", { rate: 1_200, period: "PER_MONTH" }],
 ];
-it.each(missedSpellings)("flags a high hourly figure when the text names another unit: %s %o", (text, raw) => {
+it.each(otherUnit)("flags a high hourly figure when the text holds another unit: %s %o", (text, raw) => {
   expect(detectCompAnomaly(gig({ unit: "hour", max: 1_200 }, text, raw))).toEqual(["text-unit-mismatch"]);
 });
 
 it.each<[Rate, string, unknown?]>([
-  [{ unit: "hour", max: 1_200 }, "$1,200/hr. Monthly travel, yearly bonus."],
+  [{ unit: "hour", max: 1_200 }, "$1,200/hr. Monthly travel, yearly bonus, 5 years of experience."],
   [{ unit: "hour", min: 1_000, max: 1_200 }, "Hourly rate: $1,000 - $1,200\nAnnual reviews."],
-  [{ unit: "hour", max: 1_200 }, "Lead a team. Pays $1,200."],
-  [{ unit: "hour", max: 1_200 }, "$1,200. 20 hours per week, 3 days a week on site. Posted a week ago. Not a monthly role."],
-  [{ unit: "hour", max: 1_200 }, "Philadelphia, PA. $1,200", { url: "https://example.org/d/1", hoursPerWeek: 20 }],
-  [{ unit: "hour", min: 1_000, max: 1_200 }, "Daily calls.", { min: 1_000, max: 1_200, currency: "USD", unit: "hour" }],
-  [{ unit: "hour", min: 1_000, max: 1_200 }, "Daily calls.", { rate_unit: "HOUR", minRate: 1_000, maxRate: 1_200 }],
-  [{ unit: "hour", max: 1_200 }, "Weekly sync", { min: 1_200, per: "hour" }],
+  [{ unit: "hour", max: 1_200 }, "$1,200 per hour", { rate: 1_200, unit: "day" }],
+  [{ unit: "hour", max: 1_200 }, "Lead a team. Pays $1,200. Today or on Monday."],
+  [{ unit: "hour", max: 1_200 }, "", { rate: 1_200, unit: "hour", summary: "Weekly sync" }],
+  [{ unit: "hour", min: 1_000, max: 1_200 }, "", { min: 1_000, max: 1_200, currency: "USD", unit: "hour", term: "6 months" }],
+  [{ unit: "hour", min: 1_000, max: 1_200 }, "", { rate_unit: "HOUR", minRate: 1_000, maxRate: 1_200, term: "6 months" }],
   [{ unit: "month", max: 40_000 }, "$40,000 per month plus a yearly bonus"],
-  [{ unit: "month", max: 40_000 }, "40,000 pcm, yearly bonus"],
+  [{ unit: "month", max: 40_000 }, "40,000 pcm"],
   [{ unit: "hour", max: 500 }, "$500. Paid | per day"],
   [{ unit: "month", max: 30_000 }, "$30,000. Yearly bonus."],
 ])("does not flag a high figure with its own unit or no other: %o %s", (rate, text, raw) => {
   expect(detectCompAnomaly(gig(rate, text, raw))).toEqual([]);
 });
 
+it("reads the title too, and proves nothing by it", () => {
+  const titled = (title: string, text: string) => detectCompAnomaly({ ...gig({ unit: "hour", max: 1_200 }, text), title });
+  expect(titled("Lead, 6 months", "Pays $1,200.")).toEqual(["text-unit-mismatch"]);
+  expect(titled("Lead, 6 months", "Pays $1,200 per hour.")).toEqual([]);
+  expect(titled("Lead, $1,200 per hour", "Weekly calls.")).toEqual(["text-unit-mismatch"]);
+});
+
 it("holds a monthly figure above 30,000 to the same rule", () => {
   expect(detectCompAnomaly(gig({ unit: "month", max: 30_001 }, "Yearly bonus."))).toEqual(["text-unit-mismatch"]);
+  expect(detectCompAnomaly(gig({ unit: "month", max: 45_000 }, "$45,000. Hourly invoices.", { max: 45_000, unit: "month" }))).toEqual(["text-unit-mismatch"]);
 });
 
 it.each([
@@ -143,4 +161,13 @@ it.each(["<", "<li ", "$1 ", "a ", "\"day", "1,111", "/ ", "&#", "hours ", "dail
   const started = performance.now();
   detectCompAnomaly(gig({ unit: "hour", max: 1_200 }, text));
   expect(performance.now() - started).toBeLessThan(part === "<" ? 200 : 1_000);
+});
+
+it.each([" ", "\n", "\t", "-", ",", ", ", "to ", "max ", "a ", "&nbsp;", "| "])("reads 100,000 characters of %j between two figures in linear time", (part) => {
+  const text = `$5/day${part.repeat(100_000 / part.length)}$6`;
+  for (const max of [5, 1_200]) {
+    const started = performance.now();
+    detectCompAnomaly(gig({ unit: "hour", max }, text));
+    expect(performance.now() - started).toBeLessThan(1_000);
+  }
 });
