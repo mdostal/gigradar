@@ -250,6 +250,26 @@ describe("FractionalJobs: a closed gig with an application", () => {
     expect(stored(JOB)).toMatchObject({ status, outcomeNote: "Not for me", outcomeSource: "manual" });
   });
 
+  it("keeps an older row a person had archived with a note, also once its page shows it open", async () => {
+    await appliedThenClosed();
+    setStatus(JOB, "archived", { db: temp.db(), note: "Listing is not for me" });
+    // Before #700 setStatus() replaced only the status and the note.
+    sqlSet("UPDATE gigs SET outcome_source = 'scan' WHERE key = ?", JOB);
+    forgetKind(JOB);
+    pages.set("job", OPEN);
+    for (let day = 3; day <= 4; day++) await fjScan(["job", "other"], day);
+    expect(stored(JOB)).toMatchObject({ status: "archived", outcomeReason: "withdrawn", outcomeNote: "Listing is not for me" });
+  });
+
+  it.each(["disappeared from", "was marked closed on"])("goes back to applied when the note is the scan's own '%s'", async (what) => {
+    await appliedThenClosed();
+    sqlSet("UPDATE gigs SET outcome_note = ? WHERE key = ?", `Listing ${what} fractionaljobs while our application was in progress — likely withdrawn, filled, or cancelled by the company.`, JOB);
+    forgetKind(JOB);
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 3);
+    expect(stored(JOB)).toMatchObject({ status: "applied", outcomeReason: null, outcomeNote: null });
+  });
+
   it("keeps a person's archive without a note, also when the listing had only gone missing", async () => {
     fjSeed("job", "other");
     apply();

@@ -501,6 +501,8 @@ function reopenIfScanClosed(db: DatabaseSync, key: string, now: string, pageOpen
     if (stage) status = gigStatusForStage(stage);
     else if (!db.prepare("SELECT 1 FROM application_drafts WHERE gig_key = ? AND status = 'submitted'").get(key)) status = "new";
   } else if (row.outcome_reason === "withdrawn") {
+    // The same check, on the one sentence scans have ever written for an applied gig.
+    if (!/^Listing .* while our application was in progress — likely withdrawn, filled, or cancelled by the company\.$/.test(row.outcome_note ?? "")) return false;
     const stage = stageBeforeScanExpiry(db, key);
     if (stage) {
       writeStage(db, key, stage, { source: "scan", at: now, evidence: "Listing seen again" });
