@@ -33,6 +33,12 @@ entries:
       To settle in the plan: Human Review needs a running service, and signing commands that are not merged yet.
       The present send block outside this repository stays on until the replacement passed its refusal tests and one
       real approval. Plan this first, once plt-18 is live.
+      One design with Cardea's plan of 2026-12-27 (Cardea branch feat/cardea-s30-linked-reviews, docs/linked-reviews.md).
+      GigRadar files the request with the exact text, waits for the result, checks it against the text and sends once.
+      Approval happens only on Human Review's own page, with a passkey. Cardea may read the request, explain it, keep a
+      "no, because" and link to that page; it never approves. Votum's requests reach the person through Human Review.
+      So GigRadar builds no approval page, call or notice of its own, and a spoken yes never counts as approval.
+      That plan says to start Human Review only when a sending app exists: this item is that app.
     reporter: "owner request"
     reported_at: "2026-12-28T17:05:00Z"
     priority: p1
