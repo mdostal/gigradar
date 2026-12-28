@@ -51,6 +51,17 @@ description: |
   - In the apply skill's per-gig step, say: when the batch marks pay as "check pay",
     read the pay in the open posting and call `resolve_comp_anomaly`. Go on either way.
 
+  FOUND LIVE after plt-03 (reviews/integration/w3-live.md); do this first, before the rules version goes up:
+  - Many stored gigs have no description. Their match and tier came from an importer or an agent that had read the
+    posting, and no score is stored for them. The first rules run judged them by title only and took the match from
+    339 gigs and the green tier from 301. The data was put back from the backup by hand.
+  - When the stored gig has no description, a re-check (`rematchGroups()`, so the rules run and `setCompAnomaly()`)
+    only adds: it may add groups and raise a tier; it never removes a matched group, lowers a tier or replaces a
+    stored tier, band or profile list of a group that was already matched. The flat fields follow the same rule. A gig with a
+    description is judged as now. A `confirmed: false` AI flag still removes.
+  - Store in `matching_rules_runs` and show in readiness how many gigs lost a match in the run and how many kept one
+    because there was no text to judge (counts only).
+
   DO NOT:
   - Do not add a refusal, hold, setting or skip for check pay in any mode.
   - Do not build an ask, a market figure or a scale from a flagged figure.
@@ -83,6 +94,8 @@ files_to_modify:
     change: Matching and submit policy sections
 
 acceptance_criteria:
+  - "Given a gig without a description whose match and green tier came from an import, when the rules run or a pay correction re-checks it, then group, tier, band and profiles stay, and a newly matching group is added."
+  - "Given a gig with a description that no longer matches, when the rules run, then it loses the match as today and is counted."
   - "Given a board range and a different range read on the employer's page, when it is recorded, then level, order and ask use the employer's range, and the next scan of the board does not change it."
   - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
   - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
@@ -92,7 +105,7 @@ acceptance_criteria:
   - "Given a flagged gig, when an ask is built from the posting, then no posted figure is used."
   - "Given a correction that puts pay below the level, when it is saved, then the level is set again at once; a manual level stays."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
-  - "LIVE: after the restart, the stored rules run shows how many heuristic flags were cleared and how many remain. One gig marked check pay, if there is one, is seen in the batch at the top of its level and is not refused for its pay."
+  - "LIVE: compared row by row with the backup taken at the deploy, no open gig without a description lost a matched group or a tier. After the restart, the stored rules run shows how many heuristic flags were cleared and how many remain. One gig marked check pay, if there is one, is seen in the batch at the top of its level and is not refused for its pay."
 
 metric:
   applies: true
