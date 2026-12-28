@@ -1,0 +1,116 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-04-check-pay
+round: 1
+pr: 710
+head: bf5b1d76be6434e32fc103a242a829adcecc65f7
+change_verdict: needs_revision
+audit: "audit-first walk: complete (12/12 testable ACs evidenced, LIVE absent until deploy, 2 DO items failed)"
+earlier_findings: []
+rubric:
+  spec-fidelity: fail  # F1, F4
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: fail  # F5
+  correctness: fail  # F1, F2, F3
+findings:
+  - id: F1
+    severity: critical
+    category: correctness
+    where: src/lib/matching/comp-detection.ts:12-16
+    must_fix_before_merge: true
+    finding: >
+      A wrong unit can now reach a pay ask. The text test knows hour, month and year, not day or week. An invented gig
+      stored at 1,200 an hour with the text "$1,200/day" was flagged before, because it was over 1,000 an hour. The rules
+      run now clears that flag, and the draft instruction changes from the owner's own ask (145) to "quote USD 1200/hour".
+      The same happens at 1,500 with "$1,500 per week". A second form does it too: "Monthly retainer: $1,800 - $2,400"
+      stored as hourly gives an ask of 2,400 an hour, because the unit stands before the figure.
+    why: >
+      The story's objective is that such pay never feeds an ask, and automatic mode can send the draft. The day and week
+      case is inside the story's own words: the gig's own figure directly followed by another unit. The story's risk note,
+      that an error in the normal range "changes order only", is not true for hourly pay between 1,000 and 2,500.
+    suggestion: >
+      Add day, daily, week and weekly as units that never equal the stored one, with a test on the ask. The unit-before-figure
+      form is outside the story's text: decide it in the story. One way is to flag "monthly" or "annual" words only
+      when they stand just before the gig's own figure. At the LIVE step, read the text of each hourly gig over 1,000 whose flag was cleared.
+  - id: F2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:879-891
+    must_fix_before_merge: true
+    finding: >
+      A gig without a description and without a stored group list (null) can lose its level. A re-check that matches nothing
+      writes an empty list. For a level with `groupIds`, null means "every group of the source" and an empty list means none
+      (`priority-level.ts:53`). Reproduced: a green gig at 150 an hour, 45 hours a week, went from level `base` to no level,
+      and the next queue re-score parked it as out of band.
+    why: >
+      Rows put in by hand or by an importer that did not assess them have null there. The rule is that a re-check
+      without text only adds. Dev has the same fault, but this change was made to end it and raises the version, so it runs again on every such row.
+    suggestion: Keep the stored null when nothing was added, and pass the same value on to `assignPriorityLevel()`. Add a test.
+  - id: F3
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:840
+    must_fix_before_merge: true
+    finding: >
+      `merge()` protects the flat tier only when the whole group map is missing. With an empty map, or one without the
+      kept group, the first added group hides the flat value. Reproduced: a green gig in group g with tiers `{}` got
+      `{"easy":"red"}`, and the queue re-score parked it as "gig re-tiered red".
+    why: >
+      The comment above the line promises the opposite. The tier column stays green, so a comparison of that column does not show it. Rare, but it is one condition.
+    suggestion: Add the flat value when the primary group was matched or had a flat value and has no entry of its own in the map. Extend the test at `matching-rules.test.ts:238` with `{}`.
+  - id: F4
+    severity: improvement
+    category: spec-fidelity
+    where: src/lib/apply/runner.ts:386, src/lib/store/gigs.ts:386
+    must_fix_before_merge: false
+    decide_before_deploy: true
+    finding: >
+      A scan is the one write left that lowers tier, group and level on the title alone. When a source lists a stored gig
+      without a description, the stored match is replaced. Reproduced: a hand-matched gig went from green to red and lost its
+      group. A gig whose description is still stored went from green to red and from level `top` to none ("title-only").
+    why: >
+      It is old behavior and the pull request names it, but the effect is the W3 fault again, one listing at a time.
+      `runRadar()` starts the rules and then scans, so a LIVE comparison after a scan mixes both causes.
+    suggestion: >
+      Open a story of its own: judge with the stored text when the listing has none, and apply the only-add rule when neither has any.
+      For this deploy, compare with the backup after the scheduler start and before the first scan, then again after it.
+  - id: F5
+    severity: improvement
+    category: test-coverage
+    where: src/lib/apply/runner.ts:376, src/lib/store/maintenance.ts:132
+    must_fix_before_merge: false
+    finding: >
+      No test proves that a scan or the maintenance sweep uses `apply.payCheck`. With the limits removed from either call,
+      all 386 tests of the related files pass. Only the rules run is protected.
+    why: An owner's own limit could stop working for new gigs without a sign.
+    suggestion: One scan test and one sweep test with a lower `hourlyAbove`.
+  - id: F6
+    severity: improvement
+    category: correctness
+    where: src/lib/store/matching-rules.ts:14
+    must_fix_before_merge: false
+    decide_before_deploy: true
+    finding: >
+      Rolling back to 1207f71d is safe for the schema and does not run the old rules again. Employer ranges stay. But the
+      first maintenance pass of the old code lowers the tier of every stale gig without text (17 of 26 invented gigs) and flags rates over 1,000 an hour
+      again. Going forward again does not repair it, because version 2 is already recorded. A set `apply.payCheck` makes the old schema reject the config.
+    why: The story's rollback note names only `payCheck`.
+    suggestion: Write in the rollback note that match fields must be restored from the backup after a rollback, or that the next version must be 3. Remove `apply.payCheck` first.
+  - id: F7
+    severity: nit
+    category: correctness
+    where: src/lib/store/gigs.ts:882
+    must_fix_before_merge: false
+    finding: >
+      A gig without text also keeps a group that was deleted from the config or taken away from its source, and is counted in
+      `matchesKept`. That is the owner's change, not a judgment by title.
+    why: Such an entry stays for good. A gig can stay in a level of a group its source no longer serves.
+    suggestion: Keep only groups that are still in scope, or say in the document that this is meant.
+checked_without_a_finding:
+  - "Rules run, maintenance, queue re-score and pay corrections on the invented store: no tier lowered without text; a manual level, a closed and an applied gig keep level, tier and group."
+  - "The queue re-score still moves a band to out-of-band and can park a hand-matched gig for its pay. The story asks for that."
+  - "A second rules run changes nothing. A second maintenance pass changes nothing."
+  - "A flag that clears can cost a level that takes unknown pay, for example 60,000 a month without weekly hours. The pay is then known and does not compare, as for any gig."

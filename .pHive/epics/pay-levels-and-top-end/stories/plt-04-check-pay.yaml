@@ -66,6 +66,21 @@ description: |
   - Store in `matching_rules_runs` and show in readiness how many gigs lost a match in the run and how many kept one
     because there was no text to judge (counts only).
 
+  REWORK 1 after round 1 (reviews/plt-04-check-pay/review-r1.yaml):
+  - F1: the text test covers every other unit: hour, day, week, month, year, in words, "/x", "per x" and "a x". It
+    flags when the text ties the gig's own minimum or maximum to another unit, with the unit after the figure or after
+    the range it belongs to ("$1,200/day", "$1,800 - $2,400 per week"), or in the same phrase at most three words
+    before it ("Monthly retainer: $1,800 - $2,400"). It does not flag when the text also ties that figure to the
+    gig's own unit. A false flag costs little: the gig keeps its place. A missed one can put a wrong figure in an
+    ask, so when in doubt, flag. "Salaried, not an hourly role" stays unflagged. The rules run clears no flag that
+    this test still raises.
+  - F2: a stored group list that is null stays null when nothing is added; the gig keeps its level.
+  - F3: an added group never hides a stored flat tier, also when the stored group map is empty or lacks the kept group.
+  - F5: tests that a scan and the maintenance sweep use the `apply.payCheck` limits.
+  - F7: a gig without text drops a group that no longer exists or is no longer in scope for its source.
+  - F6: docs, rollback: remove `apply.payCheck`, and put the match fields back from the deploy backup.
+  F4 (scan) is plt-18.
+
   DO NOT:
   - Do not add a refusal, hold, setting or skip for check pay in any mode.
   - Do not build an ask, a market figure or a scale from a flagged figure.
@@ -104,6 +119,7 @@ acceptance_criteria:
   - "Given a board range and a different range read on the employer's page, when it is recorded, then level, order and ask use the employer's range, and the next scan of the board does not change it."
   - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
   - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
+  - "Given a gig stored at 1,200 an hour whose text says \"$1,200/day\", or a range with \"per week\" after it, or \"Monthly retainer:\" before it, when it is checked, then it is flagged and no ask uses the figure; when the text also says \"$1,200 per hour\", it is not flagged."
   - "Given an hourly rate of 1,400 and a monthly rate of 90,000, when they are checked with default limits, then neither is flagged; 180,000,000 a year is."
   - "Given a flagged gig whose posted figure clears a level, when the queue is ranked, then it is first among the rows of that level that need no check and pass the floor, and below every higher level."
   - "Given mode `auto` with that level eligible, when the submit decision is made, then nothing refuses the gig because of its pay, and the reasons say pay unknown."
