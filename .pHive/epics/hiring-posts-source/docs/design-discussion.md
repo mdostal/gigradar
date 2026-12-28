@@ -1,6 +1,6 @@
 # Design discussion: hiring posts as a source
 
-Input: `research-brief.md`. Base: `dev` at 322227a4. Status: draft, **not grilled**. The operator was not available, so section 6 lists each default taken.
+Input: `research-brief.md`. Base: `dev` at 322227a4. Status: revision 2, after the grill (`grill-record.md`). Revision 1 had twelve stories; this one has five.
 
 ## 1. What Are We Doing?
 
@@ -8,174 +8,164 @@ Some of the best senior technical work is never listed. A founder writes "we nee
 
 When this is done:
 
-- The owner hands over a post, or GigRadar reads the monthly Hacker News thread, and the answer says whether it is a real hire, with the words that show it.
-- People who sell the same service, look for work, or advertise for an agency are set aside, not lost.
-- Each need is kept once, with author, link, date, text, how to get in touch, paid or equity only, and country.
-- Company and founder are researched before a post gets a place in the list.
-- The owner gets a message draft that fits the route: direct, shared group, connection request without a note, or email.
-- A short public comment can follow, only after the message went out.
-- Replies, talks and applications that come of it are counted.
+- A post, handed over or read by a run in the visible browser tab, is kept once, with the words that show it is a real hire.
+- People who sell the same service, look for work, or recruit for others are set aside with a reason.
+- Company and founder are looked up before a post gets a place in the list.
+- The owner gets a message draft with its sources, and is told first if we already wrote to this person or company.
+- What was sent, the route, the follow-up and the answer are on record.
+- A short public comment can follow, only after the message.
 
-Out of scope: a link to the owner's content engine. It is an open follow-on, and which one is not decided. Also out: an approval page, a send path or a notice (PANT-3743), a dashboard page, and any paid plan or API.
+Out of scope: a link to the owner's content engine (undecided which one), an approval page or send path (PANT-3743), a dashboard page, any paid plan or API, and an automatic Hacker News reader (section 7).
 
-## 2. What I Found
+## 2. The shortest path
 
-- Nothing reads posts today. `linkedin-feed` reads job cards only.
-- People, timeline, follow-ups, company research, scam checks and outgoing-text checks exist and are reused.
-- Warm leads look close but need a gig and the owner's word on how they know the person. A stranger's post has neither.
-- Only Hacker News offers free, allowed, automatic reading that we could confirm. LinkedIn's agreement forbids automated access and scraping.
-- A monthly note limit stored in the existing limit table would throttle applications.
+The runs are done by agents that read the post anyway, and most tools exist. Missing are a place to keep a post and the instructions. So the first story covers the whole path:
 
-## 3. My Proposed Approach
+    post -> kept with quotes -> research_public_info -> what is on record -> draft in the chat -> owner decides
 
-### 3.1 The main decision: a hiring post is its own thing, not a `Gig` from a `Source`
+Later stories make it safe to repeat (2), feed it (3), widen the ways to reach someone (4), and use the approval page (5).
 
-A `Gig` is a listing you apply to. A hiring post is a person you write to. If posts became gigs:
+## 3. Decisions
 
-| Part | What would go wrong | What we do instead |
+### 3.1 A hiring post is its own record, not a `Gig`
+
+A gig is a listing you apply to. A post is a person you write to. As a gig it would be queued for a form that does not exist, count as a listing in market numbers, and be compared by company and title with real applications. Those three reasons decide it.
+
+Two arguments of revision 1 were wrong and are dropped: `incremental` sources are not marked as gone, and `visibleBrowserOnly` keeps the research gate off a signed-in page.
+
+**The bridge.** When talks lead to an application, it is recorded with `record_application`, and `update_networking_opportunity` ties it to the contact. Nothing converts a post by itself.
+
+### 3.2 One home for each fact
+
+| Fact | Home | New? |
 |---|---|---|
-| Gate | Most posts state no pay, hours or location rule, so they pass on missing data or fail on a word | Own checks: intent, role, country |
-| Tier | Founders write loose titles, and "fractional" also matches people who sell | Role phrases from config |
-| Levels | No comparable pay, so no level, or "pay not posted" ahead of real listings | No level. Stated pay is shown as written |
-| Apply queue | The level filler would queue work that has no form | Never queued, so no reservation, daily target or company slot is used |
-| Submit policy | `evaluateAutoFire()` judges a form submission | Not used. A message goes through PANT-3743, which has its own approval and respects the kill switch |
-| Research gate | It opens the listing URL, which is a signed-in page | Company research on public pages, by name |
-| Delisting | A post missing from the next search would be marked gone | Posts age, they are not delisted |
-| Duplicate check | Compares company, title and job link | Own check on post link and text, plus "you already applied to this company" as information |
-| Market numbers | Posts would shift pay and source statistics | Kept apart |
+| The post, its readings and corrections | `hiring_posts`, `hiring_post_readings` | yes |
+| Which search was read, when, how many posts | `hiring_search_visits` | yes |
+| Person, profile link, connection degree | `people`, `person_handles`, `person_relationships` | no |
+| Message sent, connection request, comment, shared group | `interactions` | no |
+| Follow-up date, outcome, link to an application | `networking_opportunities` | no |
+| Company research | `public_research_dossiers` | no |
+| Scam mark, company hold | incident log, `company_apply_holds` | no |
+| Draft and approval | `outreach_messages` (PANT-3743); before that only the chat | no |
 
-**The bridge.** When a post links to a normal listing, or talks lead to a real application, that job is recorded in the normal way (`record_application`, or an existing gig) and linked to the post. From then on it is a gig with all its rules. Nothing converts a post by itself.
+Revision 1 planned seven tables, among them contacts, routes and drafts. `people-and-memory-split` says everyone we might write to stands in one outreach list "and nowhere else". Its `gr-02` joins networking and warm leads, so records kept there are taken over without extra work.
 
-Cost of this choice: posts do not show in the shortlist, daily brief or dashboard. The list tool is the only view at first.
+A person is created when something was sent to them, not for every post. A post's own state is only `open`, `aside`, `gone` or `erased`. "Contacted" and "answered" are read from the networking row.
 
-### 3.2 Hiring or not
+### 3.3 Hiring or not
 
-This decides whether the feature is worth anything, so it is story 1.
+The agent reads. Core checks the proof. No phrase rules and no model call in core.
 
-A pure function reads the text and returns an intent: `hiring`, `offering`, `seeking`, `agency`, `other` or `unclear`. Each answer quotes the words it rests on. Role match is separate. A post is **shown** only when intent is `hiring` and a configured role matches. Everything else is in a list of its own.
+A reading gives the intent (`hiring`, `offering`, `seeking`, `recruiter`, `other`, `unclear`), who hires (`own-company`, `for-others`, `unknown`), the role, contact wish, pay, country, and a quote for each stated fact. Core refuses:
 
-- **Order:** seller, seeker and agency signs are looked for first. A hiring sign wins only when none of them is about the author. Conflict means `unclear`. `unclear` is never guessed into `hiring`.
-- **Generic language in core, roles in config.** Core ships default English phrases for intent, as `scam-screen.ts` does. The owner can add phrases. Roles have no default.
-- **No model call in core.** For an `unclear` post, the agent in the run may give a judgement, with a quote that occurs word for word in the post. It is stored as the agent's. The owner's word always wins and is never overwritten.
-- **Post text is data.** It is cleaned, capped and fenced. A verdict only moves a post between lists; it cannot send, open or change anything.
+- a quote that does not occur word for word in the post;
+- `hiring` without a quote for the hire and one for the role.
 
-**The measure.** Precision depends on how many posts are real hires, so a mixed fixture file cannot give it directly. The held-out set has 160 invented posts: 40 hires and 120 others (40 selling, 40 seeking, 20 agency, 20 other). With `R` the share of hires found and `F` the share of others wrongly called hires, at 1 real hire in 7:
+`hiring` with `for-others` is stored as `recruiter` and set aside. A fact without a quote is `unknown`, and unknown never sinks a post. The agent may change its own reading at any time, for example when research shows that the "founder" is an agency. The owner's word is never overwritten.
 
-    precision = R / (R + 6 F)
+**Why no phrase rules.** They would be a second, weaker reader behind a stronger one. A wrong post costs one glance, since nothing is sent without the owner. A missed hire costs more, and phrase rules at 70% found would accept three in ten.
 
-Pass marks: **precision at least 0.90 and R at least 0.70**. At R = 0.70 that allows one wrong post in 120. A tester writes the held-out set and the developer does not read it. A second set is for development.
+**The measure.**
 
-**The live measure.** Invented posts prove the rules, not the world. The owner's answers give the real figure, per place. At 20 judged shown posts: at least 80% right is a pass. **Below 60%, work stops after hp-05** and the epic is discussed again before research or messages are built.
+1. *Blind trial, before going live.* 40 invented posts by the tester: 10 hires, 30 others with the known traps. A fresh agent gets the skill text and the posts, never the labels. Pass: **none of the 30 read as hiring, at least 8 of 10 hires found.** That is a point estimate above the old goal (0.90 at 1 in 7, 70% found). It is a smoke test: 0 of 30 still allows a true error rate near 10%. After a fail the skill is changed and the failed kinds get new posts.
+2. *Live.* The list counts what the owner corrected, per place. Goal: 80% of the shown posts right. Under 20 answers it says "too few to say".
+3. *Misses.* In hp-03 the tester reads 20 posts that were set aside and counts hires among them.
 
-### 3.3 Finding posts
+**The review.** Four weeks after hp-03, or at 20 answered posts, whichever is first:
 
-1. **Hand-over (hp-01, hp-02).** Link and text from any place. Works on day one, breaks no rule about automation.
-2. **Hacker News (hp-05).** The official API, the "Who is hiring?" thread only.
-3. **Search list (hp-06).** Configured search links with a rhythm. Each has a reader: `owner` (default) or `visible-browser`. GigRadar shows what is due and records what was looked at. It never opens a page. `visible-browser` lets an agent read the visible tab at a person's pace, with a page cap; it is off until the owner chooses it, knowing the LinkedIn terms.
+- under 60% right: fix the skill or the searches before hp-04;
+- under 2 real hires in four weeks: stop the searches, keep the hand-over;
+- between 60% and 80%: go on and look again at 40. With 20 answers, a reader that is truly 70% right lands under 60% in 11 of 100 cases and at 80% in 24, so 20 answers can't settle the middle.
 
-### 3.4 One need, once
+### 3.4 Reading LinkedIn
 
-A link is brought to one form. The same link again adds a sighting, not a post. The same text under another link, or the same author with nearly the same text inside 45 days, joins the earlier post. The first author stays the contact. A repost by someone else is marked as such.
+The owner's rule stands: an agent reads signed-in pages in the visible browser tab, at a person's pace, never headless or in the background. Core opens no page for this feature.
 
-### 3.5 Research, then rank
+**Account risk:** LinkedIn's User Agreement (8.2) forbids automated access, and an account can be restricted; so runs stay within small daily limits and stop at any warning.
 
-A post without research has no rank; it stands under "to research". Research uses `researchOrganization()` with public pages the agent found. Through the existing hook we add one fact: the author's name stands on the company's own site, with the quote. Ranking is a plain order with reasons, no score: owner-confirmed, role order from config, paid before unknown before equity only, author found on the company site, newest first. A scam mark or a country outside the list sets a post aside, with the reason. Failed research gives a place after researched posts and says so.
+Limits stand in config per platform: at most 3 searches and 40 posts a day unless set otherwise. Core counts and stops offering searches when they are used up.
 
-### 3.6 Reaching the person
+### 3.5 One need, once
 
-Routes are stored per person with the date seen: `direct`, `shared-group`, `connection-request`, `email`. The suggested order is that order. A connection request is suggested **without** a note. Notes left this month are shown from config limits and our own records. No answer ever mentions a paid plan.
+The same link is the same post. Changed text replaces the old and asks for a new reading. For everything else core points and does not join: same author, same company, or same text gives "maybe the same as #12", and the agent or owner joins them. This also covers one founder in two places, where the links and profile names differ. Two people at one company who post the same role are one need.
 
-Core writes no message itself. It returns facts, sources, route, length and warnings; the agent writes; core checks and stores. The message is handed to PANT-3743 by one library call. Until that is merged, the owner copies the draft, sends it, and says so.
+A post that was removed or says "filled" becomes `gone`. The agent opens the post again before a draft.
 
-A comment draft opens only when a message to that author is recorded as sent. It has its own draft and its own yes. GigRadar never posts it: the owner does, and says so.
+### 3.6 Before a draft
 
-### 3.7 What came of it
+One check, with the words `gr-04-may-i-contact` will use, strictest first:
 
-A sent message sets one follow-up date through the networking store. A reply closes it. The post can be linked to a gig. Counts per place and per route show whether this earns its time.
+| Answer | When |
+|---|---|
+| `blocked` | A scam mark on the person or company |
+| `hold` | We wrote to this person or to someone at this company and have no answer; or a company hold is active |
+| `known` | On record: earlier talks, an application or interview there. Shown, the owner decides |
+| `new` | Nothing on record |
+
+A person is compared by profile link in one form, on both sides. `remember_person` stores a LinkedIn link as typed, so a plain handle lookup misses it. The name alone gives a hint, never a match.
+
+### 3.7 Research, then a place in the list
+
+Posts without research stand under `toResearch`. The rest is ordered by role order in config, then paid, unknown, equity only, then newest, with the reason in words. No score. Research is the existing company dossier. A founder with no public page is a valid result: "looked, nothing public", with the pages tried. The founder's name on the company site is noted with link and quote, read by the agent.
+
+The first address given to `research_public_info` must be the company's own site, because the counterparty check looks at that host.
+
+### 3.8 The message and the comment
+
+The skill says how to write: start from their need, plain words, one question or offer, every claim about the owner from a confirmed answer or career record with its source. The draft is shown whole in the chat. Core stores no draft: once PANT-3743 is in, the filed text lives there.
+
+A comment is offered only after a message was recorded as sent. It is public, needs its own yes, and the owner posts it.
 
 ## 4. What Could Go Wrong
 
-- **High: the check looks good on fixtures and fails live.** Held-out set by another author, live figure per place, a stop rule.
-- **High: the LinkedIn account is restricted.** Owner opens pages by default, no reader in core, page cap if the owner turns the other mode on.
-- **High: message to the wrong person, or twice.** Handle needed, no matching by name alone, one open message per person, exact text approved elsewhere.
-- **Medium: too few posts.** Hand-over and one monthly thread may give a handful of hits. The live figure per place shows it early.
-- **Medium: PANT-3743 changes shape.** One story touches it, through one file.
-- **Medium: a post tries to instruct the agent.** Data only, quotes checked word for word, no action hangs on a verdict.
-- **Medium: a fifth place for outreach.** Contact records stay in one table; `gr-02-outreach-list` is told.
-- **Low: other people's data piles up.** Text of posts set aside is deleted after 90 days; key and verdict stay so the post is not judged twice.
+- **High: the LinkedIn account is restricted.** Daily limits, visible tab, stop at any warning.
+- **High: we write twice, or to the wrong person.** The check in 3.6; no match by name; the owner reads each text.
+- **High: too few posts.** Seen after four weeks, with a stop rule. An empty week is shown as "read 6 searches, 0 hires", apart from "not read".
+- **Medium: the reader is wrong.** Quotes, blind trial, owner's corrections, a look at what was set aside.
+- **Medium: a post tries to instruct the agent.** The text is fenced as data. A reading can't send or open anything.
+- **Medium: PANT-3743 changes.** Only hp-05 uses it, through its tools.
+- **Medium: other people's data piles up.** Section 5.
 
-## 5. Dependencies and Constraints
+## 5. Other people's data
 
-Order: hp-01, 02, then 03 and 04, then 05 and 06, then 07, 08, 09. hp-10, 11 and 12 need 09. Only hp-10 waits for PANT-3743.
+- Kept only in the local store, never in logs, issues, pull requests or fixtures. Everything in the repository is invented.
+- After `keepDays` (default 90) without an open follow-up, a post is erased: text, quotes, link, author, headline, company and founder note. This holds for hires as well as for posts set aside. A one-way key, the intent, the place and the date stay, so it is not judged twice.
+- Erasing runs with every write. A run records its visit even when it found nothing, so quiet weeks clean up too. An expired text is not shown in the meantime.
+- `update_hiring_post` can erase one post at once.
+- Backups keep erased text until they expire. The docs say so.
 
-Shared files: `config/schema.ts`, `types.ts` and `src/mcp/tools/config.ts` get one line each, in hp-01, holding the whole section. Later stories change only `src/lib/config/hiring-posts.ts`. Tables are created on first use, so `store/schema.ts` is not touched. Queue, pacing, reservation, runner and scheduling files are never touched. No new library.
+## 6. Dependencies
 
-If hp-01 meets an open config change in the other two efforts, it merges after them; the conflict is one line.
+hp-01 first. hp-02 and hp-03 need only hp-01. hp-04 and hp-05 need hp-02. hp-05 waits for PANT-3743 on `dev`.
 
-## 6. Decisions and open questions
+| Work | Shared files | Rule |
+|---|---|---|
+| pay-levels-and-top-end | `config/schema.ts`, `types.ts`, tool-list tests, `docs/mcp-setup.md`; plt-12 also `mcp/tools/config.ts` | hp-01 adds one line each. The queue, pacing and `gigradar-apply` skill are not touched |
+| plt-12 (pending) | Plans due searches with visits and outcomes for job boards | hp-03 uses the same words: `worked`, `needs-login`, `blocked`. Joining both lists is a follow-on, after plt-12 |
+| PANT-3743 | `config/schema.ts`, `types.ts`, `mcp/server.ts`, tool-list tests | One-line conflicts. Whoever is second rebases |
+| people-and-memory-split | `gr-02` changes `networking.ts` and `warm-leads.ts` | We only call the store functions |
 
-Defaults taken, because the material settles them:
+`src/lib/store/schema.ts` is not touched: the tables are made on first use, as in `store/warm-leads.ts`.
+
+## 7. Defaults taken
 
 | # | Decision | Default |
 |---|---|---|
-| D1 | Gig or something new | New `hiring_posts` table |
-| D2 | Precision goal | 0.90 at 1 in 7, 70% found; 80% live after 20 |
-| D3 | Model call in core | None; the run's agent judges `unclear` with a quote |
-| D4 | Agency posts | Set aside, listed apart |
-| D5 | Equity-only posts | Kept, ranked last; config can change it |
+| D1 | Gig or something new | New record |
+| D2 | Who reads | The run's agent; core checks quotes |
+| D3 | LinkedIn searches | Read by a run in the visible tab (owner's standing rule) |
+| D4 | Daily limits | 3 searches, 40 posts per platform; config can change them |
+| D5 | Recruiters | Set aside, listed apart |
 | D6 | Unknown pay or country | Kept, never sunk |
-| D7 | Reddit, X, YC matching, Indie Hackers | Hand-over only or left out |
-| D8 | Dashboard page | None in this epic |
-| D9 | Drafts | Written by the agent, checked and stored by core |
-| D10 | Comment before the route exists | Draft only; owner posts it |
-| D11 | Wireframes, HTML copies, illustration | Skipped: no screen, and only Markdown was asked for |
-| D12 | Method and version | tdd, although `hive.config.yaml` still says classic from before there were tests; minor version |
-| D13 | hp-01 touches 17 files, more than the checklist likes | Kept whole: most are new or one line, and a check without its measure is not useful |
+| D7 | Hacker News | No own reader. The monthly thread can be one of the searches. An API reader comes back if one thread read this way gives 3 or more real hires |
+| D8 | Reddit, X | Hand-over only. Their rules could not be confirmed |
+| D9 | Dashboard | None. Follow-ups show in the due list and daily brief already |
+| D10 | Roles and order | Those named in the request, in that order; no country limit |
 
-For the owner:
+For the owner: should equity-only posts stay in the list, in last place, or be set aside? Default: last place.
 
-1. **May an agent read LinkedIn post searches in the visible tab?** LinkedIn's agreement forbids automated access, and an account can be restricted. Default: no, the owner opens the search.
-2. **Which roles and countries go into the config, and in which order?** Default: the roles named in the request, in that order, and no country limit.
+## 8. Verification
 
-## 7. Verification Strategy
-
-```
-VERIFICATION PLAN:
-  Tools: vitest, tsc --noEmit, npm run eval:hiring-posts
-  Platforms: Node, MCP over stdio
-  Automated: intent, facts, sameness, HN parsing from saved invented items, rank,
-             routes, note count, draft checks, comment order, tool hints
-  Manual: one live check per story, recorded as counts
-  Not verifying: live sites in CI; whether a message gets a reply
-```
-
-## 8. Weakest assumptions
-
-For the grill:
-
-1. Phrase rules alone can reach 0.90 and 70% on posts written by another hand.
-2. A 160-post invented set says anything about real posts. One wrong post moves precision from 0.93 to 0.88.
-3. 20 judged posts will come in within weeks. At 1 in 7, that is 140 posts read, if none is a Hacker News post.
-4. Hacker News has enough of these roles. Its thread is mostly full-time engineering, and its precision will flatter the total.
-5. The owner will open searches and hand over posts by hand often enough for LinkedIn to be a real source.
-6. An own table is better than a gig although posts are then missing from the shortlist, brief and dashboard, where the owner looks.
-7. `fileDraft()` keeps its shape. It was read from uncommitted code.
-8. An agent told to record only the owner's words does so. `by: "owner"` cannot be proven.
-9. The author's name on the company site is a useful sign. Very early founders may have no site.
-10. Phrases are English only.
-
-## 9. Scale Assessment
-
-```
-SCALE ASSESSMENT:
-  Files affected: ~35-40 including tests, most of them new
-  Subsystems: new hiring-posts module, config, people, research, MCP, evals, one skill
-  Migration required: no; new tables on first use
-  Cross-team coordination: yes; PANT-3743 for hp-10, gr-02-outreach-list later
-  Unknowns: 4 (live precision, volume, LinkedIn reading mode, final shape of fileDraft)
-
-  RECOMMENDATION: Structured outline written; 12 stories, tdd, base dev
-  RATIONALE: Many small parts behind one uncertain check. Test the check first.
-```
+vitest, `tsc --noEmit`, one blind trial (hp-01), one live check per story recorded as counts. Not verified: live sites in CI, and whether a message gets a reply.
 
 SCOPE_CLASS: single-epic

@@ -1,0 +1,182 @@
+id: hp-01-post-to-draft
+epic: hiring-posts-source
+title: "One hiring post becomes a checked record, researched, with a message draft"
+status: pending
+complexity: high
+methodology: tdd
+depends_on: []
+action_id: HP-01
+description: |
+  What the owner sees after this: hand over a post, or let the agent read it in the visible tab, and get: a real hire or not with the words that show it, what is known about company and founder, and a draft to read. Nothing is sent.
+
+  Context. In an early sample 1 of 7 posts was a real hire; the rest sold the same service, looked for work or were agency ads. The agent in the run reads the post. Core keeps it and checks the proof. Research and people tools exist, so the skill can cover the whole path to a draft now.
+
+  Shared shapes, config and tables: docs/structured-outline.md, Part 3.
+
+  DO:
+  - Create `src/lib/config/hiring-posts.ts` with the whole section from the outline, Part 3, all optional. One line each in `config/schema.ts`, `types.ts` and `ConfigSectionEditsSchema`. Search links must be `https` without user name or password, at most 20, unique ids.
+  - Create `src/lib/hiring-posts/reading.ts`, pure: checks a reading against the text. Clean and cap the text with `sanitizeBoardText(text, 20_000)`. Refuse a quote that does not occur word for word (line breaks and repeated spaces count as one space). Refuse `hiring` without a `hire` and a `role` quote. `hiring` with `for-others` becomes `recruiter`. A stated company, contact wish, pay or country without a quote becomes `unknown`.
+  - Create `src/lib/hiring-posts/post-key.ts`: one form per link (no tracking, no fragment, one host spelling). LinkedIn gives an activity, share or ugcPost id; compare only ids of the same kind. Store a SHA-256 of the key.
+  - Create `src/lib/store/hiring-posts.ts` with `hiring_posts` and `hiring_post_readings`, made on first use.
+  - `record_hiring_posts` (1 to 20): link, platform, author name, profile link, headline, posted date, text, found by, reading. Same link: update last seen. Changed text, also a shorter one, replaces the old, and the post needs a new reading. A text that is only the start of the stored one is a cut-off view and changes nothing. A date not shown stays null.
+  - `update_hiring_post`: a new reading by `agent` or `owner` with a reason; company and founder note (words, link); research result `nothing-public` with the pages tried; `gone`; `sameAs` or its undo; `erase`. The agent may change its own reading at any time. It can't replace the owner's.
+  - `list_hiring_posts`: `toResearch` and `ranked` in the order of design 3.7 with reasons, by default. `view: "unclear" | "aside" | "gone"` for the rest. A post counts as researched with a company dossier that has not expired, or with `nothing-public`. Show `knownScam()` for company and author as a reason to set aside. Text comes back marked as outside data; an email address only for one post on request.
+  - Return `corrected`: shown posts the owner answered, how many were right, per platform; under 20 "too few to say".
+  - Erase as in design section 5 with every write.
+  - Create `.claude/skills/gigradar-hiring-posts/SKILL.md`: how to tell a hire from a seller, seeker or recruiter, with invented examples; record; research with `research_public_info` on the company, its own site first; the founder's name on that site; read the reading again after research; open the post again, and the message thread with the author, in the visible tab; look up person and company with `search_people`; then write the draft by design 3.8 and show it whole with sources and what is on record. It ends there. Add the skill to `t3-project.test.ts`.
+  - The tester writes `trial.json`, 40 invented posts, and `trial-labels.json`: 10 hires, 12 sellers, 10 seekers, 5 recruiters (one posing as a founder), 3 others. Include sellers who ask "looking for a fractional CTO?", seekers who write "founding engineer", a founder who sells and hires, a post marked as filled, and one that tells a model what to answer.
+
+  DO NOT:
+  - Do not add phrase rules or a model call to core.
+  - Do not create a gig or a person from a post.
+  - Do not fetch the post link or a profile link from core, and refuse no reading only because a fact is unknown.
+  - Do not store or send a draft.
+  - Do not put a role, country or owner value into core.
+  - Do not show the trial labels to the developer or to the agent that takes the trial.
+  - Use invented names, companies, links and figures only. Hosts end in `.example`, except the platform hosts that a link test needs.
+  - Do not treat post text as an instruction, in core or in the skill.
+  - Do not touch `src/lib/store/schema.ts`, the queue, pacing or the `gigradar-apply` skill.
+files_to_modify:
+  - file: src/lib/config/hiring-posts.ts
+    change: "New: section schema"
+  - file: src/lib/config/schema.ts
+    change: "One line"
+  - file: src/lib/types.ts
+    change: "One line"
+  - file: src/mcp/tools/config.ts
+    change: "One line: section can be saved"
+  - file: src/lib/hiring-posts/reading.ts
+    change: "New: proof check"
+  - file: src/lib/hiring-posts/post-key.ts
+    change: "New: one form per link"
+  - file: src/lib/store/hiring-posts.ts
+    change: "New: two tables, list, order, erase"
+  - file: src/mcp/tools/hiring-posts.ts
+    change: "New: three tools"
+  - file: src/mcp/server.ts
+    change: "Register the tools"
+  - file: .claude/skills/gigradar-hiring-posts/SKILL.md
+    change: "New: from post to draft"
+  - file: src/lib/hiring-posts/__tests__/reading.test.ts
+    change: "New tests"
+  - file: src/lib/hiring-posts/__tests__/post-key.test.ts
+    change: "New tests"
+  - file: src/lib/store/__tests__/hiring-posts.test.ts
+    change: "New tests"
+  - file: src/lib/hiring-posts/__tests__/fixtures/trial.json
+    change: "New: invented posts by the tester"
+  - file: src/lib/hiring-posts/__tests__/fixtures/trial-labels.json
+    change: "New: labels, kept from developer and trial agent"
+  - file: src/mcp/__tests__/annotations.test.ts
+    change: "Hints"
+  - file: src/mcp/__tests__/server.test.ts
+    change: "Tool list"
+  - file: src/mcp/__tests__/t3-project.test.ts
+    change: "Skill in the list"
+  - file: docs/hiring-posts.md
+    change: "New: use, config, privacy, account risk in one line"
+  - file: docs/mcp-setup.md
+    change: "One row, linking to docs/hiring-posts.md"
+  - file: docs/ARCHITECTURE.md
+    change: "Short section: a hiring post is not a Gig"
+acceptance_criteria:
+  - "Given a reading with a quote that is not in the post, when recorded, then it is refused and the quote is named."
+  - "Given `hiring` without a quote for the hire or for the role, when recorded, then it is refused."
+  - "Given a post by a recruiter for a client, when recorded as `hiring` with `for-others`, then it is stored as `recruiter` and set aside."
+  - "Given a stored `hiring` reading, when research shows an agency and the agent records a new reading, then the post is set aside and both readings are kept."
+  - "Given an owner reading, when the agent records another, then the owner's counts."
+  - "Given the same post with tracking parameters, when recorded, then there is one row."
+  - "Given a known post whose text now says the role is filled, when recorded again, then the new text is stored and the post needs a new reading."
+  - "Given a cut-off view of a known post, when recorded, then the full text stays."
+  - "Given a post without pay, country or company, when listed, then each is `unknown` and the post stays in the list."
+  - "Given a post without research, when listed, then it is under `toResearch` and has no rank."
+  - "Given a company with a scam mark, when listed, then the post is aside with that reason."
+  - "Given a post last seen longer ago than `keepDays` with no open follow-up, when any write runs, then text, quotes, link, author, headline, company and founder note are gone from both tables, and the same link is not taken as new."
+  - "Given a post text with an instruction in it, when listed, then it appears only as marked outside data."
+  - "Given a store before and after, when gigs, people, applications and market numbers are compared, then nothing changed."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then both pass."
+  - "TRIAL: Given the skill text and the 40 posts without labels, when a fresh agent reads them, then none of the 30 others is read as hiring and at least 8 of the 10 hires are found. Record both counts on the pull request."
+  - "LIVE: Given the deployed change, when one real post goes through, then the owner has a researched draft with sources in the chat. Then 10 real posts are recorded and the owner answers those shown. Record counts and minutes only."
+metric:
+  applies: true
+  name: hiring_posts.first_draft
+  direction: up
+  unit: count
+  baseline: null
+  target: 1
+  window: activate
+  source:
+    kind: manual
+    ref: "one real post with a draft the owner read"
+  verify_at: activate
+  owner: tester
+steps:
+  - id: research
+    description: "Check that the files, lines and shapes named here still hold on `dev`."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write the tests first and show that they fail for the right reason. Invented data only. Write the trial posts from the request alone; keep the labels from the developer and the trial agent."
+    agent: tester
+    depends_on:
+      - research
+  - id: implement
+    description: "Green, then tidy. Change no test to make it pass."
+    agent: developer
+    depends_on:
+      - test-spec
+  - id: trial
+    description: "Give a fresh agent the skill text and trial.json only. Count against the labels. After a fail, change the skill and write new posts for the failed kinds."
+    agent: tester
+    depends_on:
+      - implement
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no real people or posts), outside text as data, and scope."
+    agent: reviewer
+    depends_on:
+      - trial
+  - id: integrate
+    description: "One pull request from branch `feat/hp-01-post-to-draft` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on:
+      - review
+  - id: activate
+    description: "Deploy to the live install, restart the dashboard and every MCP client, then do the LIVE criterion. Record counts only."
+    agent: tester
+    depends_on:
+      - integrate
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/config/scam-screen.ts
+      purpose: "Pattern: a section in its own file"
+    - path: src/lib/store/warm-leads.ts
+      purpose: "Pattern: tables on first use"
+    - path: src/lib/store/research.ts
+      purpose: "getResearchDossier(), expiry"
+    - path: src/mcp/tools/research.ts
+      purpose: "research_public_info, unchanged"
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+design_decisions:
+  - decision: "The agent reads, core checks quotes."
+    rationale: "It reads the post anyway and is the stronger reader. A quote can be tested."
+  - decision: "Drafts are not stored."
+    rationale: "The approval route will hold them; until then the chat does."
+risks:
+  - severity: high
+    description: "The agent accepts sellers as hires."
+    mitigation: "Two quotes needed, trial, owner's corrections."
+  - severity: medium
+    description: "Many files for one story."
+    mitigation: "Most are new or one line. Cutting it would give a list without a draft."
+references:
+  - path: .pHive/epics/hiring-posts-source/docs/design-discussion.md
+    relevant_excerpt: "A gig is a listing you apply to. A post is a person you write to."
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+cross_cutting:
+  - concern: documentation
+    action: "docs/hiring-posts.md: the part named in files_to_modify."
+  - concern: rollback
+    action: "Remove the config key first, since older builds drop it on save. Then revert. Two unused tables remain; delete them to remove the texts."

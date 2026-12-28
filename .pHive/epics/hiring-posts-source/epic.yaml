@@ -1,6 +1,6 @@
 name: hiring-posts-source
 title: "Hiring posts: find people who hire by post, check that they really do, and write to them"
-description: "A hiring post is a person to write to, not a listing to apply to. The check comes first; research, drafts and results follow only while it holds. Planned from triage t-045. Not grilled yet."
+description: "A hiring post is a person to write to, not a listing to apply to. The run's agent reads the post and core checks its quotes. The first story goes from one post to a researched draft. Planned from triage t-045, revised after the grill."
 target_codebase: github.com/mdostal/gigradar (repository root)
 methodology: tdd
 version_bump: minor
@@ -14,77 +14,40 @@ planning_team:
     - data
   roster:
     - planner
+    - independent grill
   per_tag_reasoning:
-    architecture: "A new kind of record beside Gig, with bridges to people, research, networking and the approval route."
-    data: "New tables on first use; a measured check on invented posts."
+    architecture: "A new record beside Gig that reuses people, research, networking and the approval route."
+    data: "Three tables on first use; a blind trial on invented posts and a live count."
   confidence: matched
   gate_decisions:
     architecture: included
     data: included
-stop_rule: "After hp-05: under 60% right at 20 posts the owner judged, stop before hp-07 and discuss."
+review_rule: "Four weeks after hp-03 or at 20 answered posts, whichever is first. Under 60% right: fix skill or searches before hp-04. Under 2 real hires: stop the searches, keep the hand-over. See design 3.3."
 external_dependencies:
-  - story: hp-10-hand-over-for-approval
+  - story: hp-05-hand-over-for-approval
     needs: "PANT-3743 merged to dev"
 stories:
-  - id: hp-01-hiring-or-not
-    title: "Hand over posts and learn which ones really hire, with the words that show it"
-    complexity: medium
+  - id: hp-01-post-to-draft
+    title: "One hiring post becomes a checked record, researched, with a message draft"
+    complexity: high
     depends_on: []
-  - id: hp-02-keep-and-correct
-    title: "Keep posts, correct a verdict, and see how often the check is right"
+  - id: hp-02-never-twice
+    title: "Before a draft it is clear whether we already wrote, and what was sent gets a follow-up"
     complexity: medium
     depends_on:
-      - hp-01-hiring-or-not
-  - id: hp-03-post-facts
-    title: "Each post says how to get in touch, paid or equity only, and which country"
+      - hp-01-post-to-draft
+  - id: hp-03-searches-in-the-tab
+    title: "Runs read the due post searches in the visible tab, within daily limits"
+    complexity: medium
+    depends_on:
+      - hp-01-post-to-draft
+  - id: hp-04-routes-and-comment
+    title: "The best way to reach each person, notes used this month, and an optional comment afterwards"
     complexity: low
     depends_on:
-      - hp-02-keep-and-correct
-  - id: hp-04-one-need-once
-    title: "The same need appears once, however often it is posted or found"
-    complexity: medium
-    depends_on:
-      - hp-02-keep-and-correct
-  - id: hp-05-hacker-news
-    title: "The monthly Hacker News hiring thread is read on its own"
-    complexity: medium
-    depends_on:
-      - hp-03-post-facts
-      - hp-04-one-need-once
-  - id: hp-06-search-list
-    title: "A short list of post searches that are due, for LinkedIn and other places"
-    complexity: medium
-    depends_on:
-      - hp-04-one-need-once
-  - id: hp-07-research-then-rank
-    title: "Company and founder are looked up first, then the posts get an order with reasons"
-    complexity: medium
-    depends_on:
-      - hp-03-post-facts
-      - hp-05-hacker-news
-  - id: hp-08-contact-routes
-    title: "How to reach each person, and how many connection notes are left this month"
-    complexity: medium
-    depends_on:
-      - hp-03-post-facts
-  - id: hp-09-message-draft
-    title: "A message draft that fits the post, the person and the route"
-    complexity: medium
-    depends_on:
-      - hp-07-research-then-rank
-      - hp-08-contact-routes
-  - id: hp-10-hand-over-for-approval
-    title: "A message draft goes to the owner's approval in one step, and its result comes back"
-    complexity: medium
-    depends_on:
-      - hp-09-message-draft
-  - id: hp-11-comment-after-message
-    title: "An optional short public comment, only after the message went out"
+      - hp-02-never-twice
+  - id: hp-05-hand-over-for-approval
+    title: "The message goes to the owner's approval page, and the post knows when it was sent"
     complexity: low
     depends_on:
-      - hp-09-message-draft
-  - id: hp-12-what-came-of-it
-    title: "Follow up once, record the answer, link the job, and see which places pay off"
-    complexity: medium
-    depends_on:
-      - hp-09-message-draft
+      - hp-02-never-twice
