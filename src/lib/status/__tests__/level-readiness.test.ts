@@ -1,5 +1,8 @@
 // getLevelReadiness(): which settings stop levels from acting. Invented levels and figures only.
+import { execFileSync } from "node:child_process";
+import { Socket } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ConfigSchema } from "../../config/schema.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { enqueueApplication, peekOrderedApplyItems } from "../../store/apply-queue.js";
 import { recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
@@ -8,6 +11,11 @@ import type { UnleveledCause } from "../../matching/priority-level.js";
 import type { Config, SubmitPolicyConfig } from "../../types.js";
 import { resetCodeFreshnessCache } from "../code-freshness.js";
 import { getLevelReadiness } from "../level-readiness.js";
+
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFileSync: vi.fn(),
+}));
 
 const t = useTempDb("level-readiness");
 const CHECK_IDS = [
@@ -100,6 +108,27 @@ describe("getLevelReadiness", () => {
     expect(check("eligible-levels", config({ submitPolicy }))).toMatchObject({ ok, ...(setting && { setting }) });
   });
 
+  it("eligible-levels: with no policy, the settings named in the fix make a valid config", () => {
+    const fix = check("eligible-levels", config({ submitPolicy: undefined }))!.fix;
+    const named = fix.match(/submitPolicy(?:\.\w+)+/g);
+    const submitPolicy = {
+      ...(named?.includes("submitPolicy.default") && { default: "graduated" }),
+      ...(named?.includes("submitPolicy.eligibleLevels.graduated") && { eligibleLevels: { graduated: ["lead"] } }),
+    } as SubmitPolicyConfig;
+    const fixed = config({
+      submitPolicy,
+      profile: { name: "Ada", roles: ["Engineer"], skills: ["TypeScript"], timezone: "America/Chicago" },
+      sources: [],
+      groups: [{ id: "g", label: "G", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [
+        { id: "p", label: "P", types: ["contract"], minRate: 100, highRate: 250, maxHours: 20, maxHoursAtHighRate: 40, rateUnit: "hour" },
+      ] } }] as unknown as Config["groups"],
+    });
+    expect(ConfigSchema.safeParse(fixed).error?.issues ?? []).toEqual([]);
+    expect(check("eligible-levels", fixed)?.ok).toBe(true);
+    // A policy that exists already has its default.
+    expect(check("eligible-levels", policy({ default: "auto" }))?.fix).not.toContain("submitPolicy.default");
+  });
+
   it("counts open gigs and waiting rows per level, and why the rest have none", () => {
     addGig("a", "lead");
     addGig("b", "lead");
@@ -155,6 +184,35 @@ describe("getLevelReadiness", () => {
     recordProcessRuntime({ role: "scheduler", version: "1.0.0", commit: null, startedAt: at(0), launchMode: "terminal", packaged: true }, { db: t.db() });
     expect(failing()).toEqual(["current-build"]);
     expect(check("current-build")?.fix).toContain("npm run scheduler");
+  });
+
+  it("says that an older MCP client may not be seen when the last started one is current", () => {
+    for (const [version, minute] of [["1.0.0", 0], ["9.9.9", 1]] as const) {
+      recordProcessRuntime({ role: "mcp", version, commit: null, startedAt: at(minute), launchMode: "terminal", packaged: true }, { db: t.db() });
+    }
+    expect(check("current-build")).toMatchObject({ ok: true, why: expect.stringMatching(/older MCP client .*may not be seen.*restart every client after an update/) });
+  });
+
+  it("uses no network: git is asked only for the local commit, and nothing connects", () => {
+    // A checkout with an upstream, so asking about the remote would reach `git fetch`.
+    vi.stubEnv("GIGRADAR_PACKAGED", "");
+    vi.stubEnv("GIGRADAR_TAURI", "");
+    vi.stubEnv("TAURI_ENV_PLATFORM", "");
+    const git = vi.mocked(execFileSync).mockReset().mockImplementation((_file, args) => (args?.includes("@{u}") ? "origin/dev" : "abc123def456"));
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("no network"));
+    const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => { throw new Error("no network"); });
+    try {
+      addGig("a", "lead");
+      enqueue("a");
+      expect(read().ready).toBe(true);
+      expect(git.mock.calls.map(([file, args]) => [file, args])).toEqual([["git", ["rev-parse", "--short=12", "HEAD"]]]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      git.mockReset();
+      fetchSpy.mockRestore();
+      connect.mockRestore();
+    }
   });
 
   it("returns no threshold, floor, ceiling or target figure", () => {

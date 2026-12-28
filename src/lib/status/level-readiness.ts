@@ -76,7 +76,8 @@ function eligibleLevels({ config }: CheckInput): ReadinessCheck {
   return result("eligible-levels", setting, missing.length === 0, {
     good: "Every automatic submit mode in use names eligible levels, or none is in use.",
     bad: `The submit policy uses ${missing.join(" and ")} mode without an eligible level, so levels are ignored there and tier and rate band decide alone.`,
-    fix: `List level ids in ${setting}.`,
+    // A policy without a default is not a valid config.
+    fix: `List level ids in ${setting}${policy ? "" : `, and set submitPolicy.default (${LEGACY_DEFAULT_SUBMIT_MODE} is the mode in use now)`}.`,
   });
 }
 
@@ -85,7 +86,7 @@ function currentBuild({ db }: CheckInput): ReadinessCheck {
   const { hasWarnings, warnings } = evaluateCodeFreshness({ db, includeRemote: false });
   const steps = [...new Set(warnings.flatMap((w) => w.restartStep ?? []))];
   return result("current-build", "running processes", !hasWarnings, {
-    good: "Every recorded process runs the current code.",
+    good: "Every recorded process runs the current code. An older MCP client that is still open may not be seen, so restart every client after an update.",
     bad: "A running process is on different code, so it may ignore newer level settings.",
     fix: steps.join(" ") || "Restart the dashboard, the scheduler and every MCP client.",
   });
