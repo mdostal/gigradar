@@ -59,6 +59,10 @@ description: |
     only adds: it may add groups and raise a tier; it never removes a matched group, lowers a tier or replaces a
     stored tier, band or profile list of a group that was already matched. The flat fields follow the same rule. A gig with a
     description is judged as now. A `confirmed: false` AI flag still removes.
+  - The same tier rule holds in `runStaleGigMaintenance()` and `rescoreAndPruneApplyQueue()`: without a description
+    they may raise a tier, never lower it. Use one shared helper for the rule in all places. Bands come from the
+    stored pay, not from the text, so those two keep working them out as now. No other write of tier, matched groups
+    or profiles from a stored gig may skip the helper; search for `setTier`, `classifyTier` and `matchGroups`.
   - Store in `matching_rules_runs` and show in readiness how many gigs lost a match in the run and how many kept one
     because there was no text to judge (counts only).
 
@@ -95,6 +99,7 @@ files_to_modify:
 
 acceptance_criteria:
   - "Given a gig without a description whose match and green tier came from an import, when the rules run or a pay correction re-checks it, then group, tier, band and profiles stay, and a newly matching group is added."
+  - "Given a green gig without a description that is four days old or queued, when maintenance or the queue re-score runs, then it stays green; with a description it is judged as today."
   - "Given a gig with a description that no longer matches, when the rules run, then it loses the match as today and is counted."
   - "Given a board range and a different range read on the employer's page, when it is recorded, then level, order and ask use the employer's range, and the next scan of the board does not change it."
   - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
