@@ -1,7 +1,7 @@
 id: plt-06-queue-fills-by-level
 epic: pay-levels-and-top-end
 title: The queue fills itself by level after each scan
-status: pending
+status: in_progress
 tracker_id: mdostal/gigradar#687
 complexity: medium
 methodology: tdd
