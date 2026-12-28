@@ -68,6 +68,13 @@ export interface Source {
   };
   /** A rolling feed where absence from a scan does not imply delisting. */
   incremental?: boolean;
+  /**
+   * This source reads the own page of listed gigs that a scan had closed
+   * (`listAwaitingPageRead()`). Such a source used to drop closed postings
+   * from its list, so the store takes an old "disappeared from <this source>"
+   * note as no proof that the gig was only missing (#700).
+   */
+  readsClosedGigPages?: boolean;
 }
 
 /**

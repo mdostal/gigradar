@@ -7,6 +7,7 @@ import { raiseIssue } from "../notify/issues.js";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listing-identity.js";
 import { resolveJobUrl } from "../apply/job-url.js";
+import { getSource } from "../sources/source.js";
 import type { DatabaseSync } from "node:sqlite";
 import { refreshQueuePay } from "./queue-pay.js";
 import { reviveReopenedApplyItem } from "./queue-revive.js";
@@ -518,13 +519,16 @@ const saidClosedBy = (sourceId: string) => `said-closed:${sourceId}`;
  * How a scan closed this row: "missing", `said-closed:<source id>`, or null
  * when nothing tells. A row closed before `closed_as` existed has only the
  * note flagOneUnavailable() wrote, which names the source; any other text
- * tells nothing.
+ * tells nothing. There "disappeared" from a source that reads the pages of
+ * closed gigs counts as said closed: it used to drop closed postings from
+ * its list, so only its page can tell.
  */
 function closingKind(row: Pick<GigRow, "closed_as" | "outcome_note">): string | null {
   if (row.closed_as) return row.closed_as;
   const note = /^Listing (disappeared from|was marked closed on) (.+) (?:before we ever applied\.$|while our application was in progress)/.exec(row.outcome_note ?? "");
   if (!note) return null;
-  return note[1] === "disappeared from" ? "missing" : saidClosedBy(note[2]!);
+  const sourceId = note[2]!;
+  return note[1] === "disappeared from" && !getSource(sourceId)?.readsClosedGigPages ? "missing" : saidClosedBy(sourceId);
 }
 
 function stampPageRead(db: DatabaseSync, key: string, now: string): void {

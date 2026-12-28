@@ -57,7 +57,11 @@ inserted if it was not already stored (PANT-1960, see "Ladders").
 - NULL: closed before the column existed. The scan's own note then tells the
   kind (`closingKind()`): "Listing disappeared from <source> ..." is missing,
   "Listing was marked closed on <source> ..." is said closed by that source. A
-  row whose note tells neither counts as said closed.
+  row whose note tells neither counts as said closed. An old "disappeared" note
+  proves nothing for a source that reads the pages of closed gigs
+  (`Source.readsClosedGigPages`), because such a source used to drop closed
+  postings from its list: that row waits for a page reading too. The source the
+  note names decides, also after a merge.
 
 `mergeGigs()` copies the kind together with the status and outcome it belongs to.
 
@@ -70,11 +74,11 @@ closed until someone sets it to `new`.
 - What a person, an agent, mail or a tracker closed stays closed.
   `setStatus()` to `archived` or `ignored` takes over the outcome source from
   the scan, whatever the reason was.
-- Accepted limit: a gig that a person archived before outcome sources were
-  stored, with no reason, cannot be told from one a scan closed. Such a row has
-  no outcome source and stays closed. A person's archive from the short time
-  between that and #700 can still carry the scan's source and note, and is
-  treated like the scan's closing that the note describes.
+- Accepted limit: a row with no outcome source stays closed, whatever its note
+  says.
+- Accepted limit: a gig that a scan closed and a person archived again before
+  #700, without a reason, looks like the scan's own closing and may reopen once.
+  Archived again after #700, it stays closed.
 - Within one source's results, closed wins over open. A listing merged into
   another source's gig can take back only its own "closed".
 - When a gig is `new` again, by a scan or by hand, the queue row that was parked

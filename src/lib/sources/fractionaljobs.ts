@@ -566,6 +566,7 @@ export const fractionalJobsSource: Source = {
   id: "fractionaljobs",
   label: "FractionalJobs",
   auth: "none",
+  readsClosedGigPages: true,
   // application-format-coverage-per-source story — REAL research, live
   // `curl` against several real `/jobs/<slug>` detail pages: EVERY one
   // checked carries the platform's own disclaimer verbatim — "This job was

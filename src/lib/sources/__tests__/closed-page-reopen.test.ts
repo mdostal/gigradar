@@ -165,12 +165,20 @@ describe("FractionalJobs: a gig that was only missing, or closed before the kind
     expect(stored(JOB)).toMatchObject({ status: "new", outcomeReason: null });
   });
 
-  it("opens an older row whose note says it disappeared, with no page read", async () => {
+  it("keeps an older row whose note says it disappeared until its page shows it open", async () => {
     fjSeed("job", "other");
     pages.set("other", OPEN);
     await fjScan(["other"], 2);
+    expect(stored(JOB).outcomeNote).toContain("disappeared from fractionaljobs");
     forgetKind(JOB);
-    expect(await fjScan(["job", "other"], 3)).not.toContain("job");
+    // The page fails to load, then says closed: the list alone proves nothing.
+    expect(await fjScan(["job", "other"], 3)).toContain("job");
+    expect(stored(JOB).status).toBe("archived");
+    pages.set("job", CLOSED);
+    await fjScan(["job", "other"], 4);
+    expect(stored(JOB).status).toBe("archived");
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 5);
     expect(stored(JOB)).toMatchObject({ status: "new", outcomeReason: null, outcomeNote: null });
   });
 
@@ -220,7 +228,7 @@ describe("FractionalJobs: a closed gig with an application", () => {
     expect(stored(JOB).status).toBe("applied");
   });
 
-  it("goes back to applied when it is an older row whose note says it disappeared", async () => {
+  it("goes back to applied when it is an older row whose note says it disappeared, once its page shows it open", async () => {
     fjSeed("job", "other");
     apply();
     pages.set("other", OPEN);
@@ -228,6 +236,9 @@ describe("FractionalJobs: a closed gig with an application", () => {
     expect(stored(JOB).outcomeReason).toBe("withdrawn");
     forgetKind(JOB);
     await fjScan(["job", "other"], 3);
+    expect(stored(JOB).status).toBe("archived");
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 4);
     expect(stored(JOB)).toMatchObject({ status: "applied", outcomeReason: null });
   });
 
@@ -303,6 +314,20 @@ describe("a merge that copies a scan's closing to the gig that is kept", () => {
     mergeGigs(KEPT, JOB, { db: temp.db() });
     expect(closedAs(KEPT)).toBe("missing");
     board(3, kept);
+    expect(stored(KEPT).status).toBe("applied");
+  });
+
+  it("judges an older 'disappeared' note by the source it names, not by the gig it was copied to", async () => {
+    board(1, kept);
+    board(2);
+    await appliedThen("missing");
+    forgetKind(JOB);
+    mergeGigs(KEPT, JOB, { db: temp.db() });
+    board(3, kept);
+    expect(stored(KEPT).status).toBe("archived");
+
+    pages.set("job", OPEN);
+    await fjScan(["job", "other"], 4);
     expect(stored(KEPT).status).toBe("applied");
   });
 
@@ -460,6 +485,18 @@ describe("LinkedIn reposts", () => {
     pages.set("700", plain(LI_OPEN));
     await liScan(["700", "701"], 4, "Example Co");
     expect(stored(liKey("700"))).toMatchObject({ status: "new", company: "Example Co" });
+  });
+
+  it("keep an older closed gig whose note says it disappeared until its page shows it open", async () => {
+    await liScan(["700", "701"], 1, "Example Co");
+    await liScan(["701"], 2, "Example Co");
+    expect(stored(liKey("700")).outcomeNote).toContain("disappeared from linkedin");
+    forgetKind(liKey("700"));
+    expect(await liScan(["700", "701"], 3, "Example Co")).toEqual(["700"]);
+    expect(stored(liKey("700")).status).toBe("archived");
+    pages.set("700", plain(LI_OPEN));
+    await liScan(["700", "701"], 4, "Example Co");
+    expect(stored(liKey("700")).status).toBe("new");
   });
 
   it("read an older row's note for the source that said closed, also when it is not the gig's own", async () => {

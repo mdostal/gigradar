@@ -183,6 +183,7 @@ export const linkedinSource: Source = {
   id: "linkedin",
   label: "LinkedIn",
   auth: "none",
+  readsClosedGigPages: true,
   // platform-aware-application-drafting epic, owner's own words: "linkedin
   // is often an auto-apply with a few forms" -- a handful of short,
   // discrete answers, typically no free-text cover letter at all.

@@ -166,7 +166,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "board_match_source", "TEXT");
   // PANT-3103: "title-only" when assessGig() judged a gig with no description; explain_gate shows why.
   ensureColumn(db, "gigs", "assessment", "TEXT");
-  // #700: how a scan closed the gig, and when its own page was last asked for. No backfill: NULL counts as said closed.
+  // #700: how a scan closed the gig, and when its own page was last asked for. No backfill: for NULL the scan's note tells (closingKind() in gigs.ts).
   ensureColumn(db, "gigs", "closed_as", "TEXT");
   ensureColumn(db, "gigs", "page_read_at", "TEXT");
   ensureDraftsSubmittingStatus(db);
