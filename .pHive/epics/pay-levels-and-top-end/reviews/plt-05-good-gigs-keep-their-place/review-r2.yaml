@@ -1,0 +1,52 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-05-good-gigs-keep-their-place
+round: 2
+pr: 715
+head: a9766f47c054681f8f394417c73928a4b58c30bd
+change_verdict: needs_optimization
+audit: "audit-first walk: complete (7/7 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read in round 1)"
+earlier_findings:
+  F1: fixed. Only the age rule is skipped, for the position only; low fit still evicts. Tested, and the test fails without the change.
+  F2: accepted without a code change. The developer reports no evicted row in the live queue. Not checked here; record the 0 at the LIVE step.
+  F3: fixed for score and percentile tiers and for a group without a role area. The new rule opens N1.
+  F4: deferred to plt-09 and said in the docs.
+  F5: fixed. The claim about pay_top holds, checked with a rescan of a parked row.
+  F6: fixed. The guard-removal fault is now caught.
+  F7: fixed in the plan worktree.
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  correctness: fail  # improvement, N1
+  test-coverage: fail  # improvement, N2
+findings:
+  - id: N1
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/pacing.ts:467-470
+    must_fix_before_merge: false
+    finding: >
+      A gig in a level whose list of matched groups is empty, or names only deleted groups, is no longer evicted for a red title word, and gets no note. No group means no red words to look for, so the code takes the red tier for a low score.
+      Reproduced: "Junior Engineer" in a level, no keyword, red after the cleanup's own keyword check. With `[]` or a deleted group it stays queued without a note; with no list or with its own group it is evicted. In round 1 it was evicted in all four cases.
+    why: >
+      It departs from the fourth criterion, and nothing tells the owner about the red word. Not blocking: it needs a leveled gig without a matched group in the queue,
+      and the effect is one extra row that the owner's own level asked for, not a lost gig.
+    suggestion: "Fall back to `resolveScopedGroups()` when the matched groups give an empty list, not only when the list is missing. Add both cases to the red word test."
+  - id: N2
+    severity: nit
+    category: test-coverage
+    where: src/lib/apply/__tests__/pacing.test.ts:464
+    must_fix_before_merge: false
+    finding: >
+      The "stale" gig in the changed test is evicted as out-of-band, because it names no engagement type and no profile takes it. With the age rule removed the test still passes.
+    why: >
+      The change to the test is right in itself. Age eviction without levels is covered by the older test "evicts low-fit, red-tier, ..., and stale items", which fails without the rule. Only "levels configured, gig in none, too old" is unproven.
+    suggestion: "Give the gig `employmentType: \"full-time\"` and check the reason, not only the key."
+checked_without_fault:
+  - Without levels the result equals dev, byte for byte, in 5 random runs that include score tiers, a group without a role area and empty group lists.
+  - No loop of eviction and revival with the new age rule, over four cleanups in 52 days.
+  - A red title word in a score or percentile group still evicts without a keyword and is kept with the note when one matches.
+  - A gig without a level is still evicted for any red tier.
