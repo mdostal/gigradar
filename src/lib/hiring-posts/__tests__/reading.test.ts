@@ -30,6 +30,10 @@ describe("checkReading", () => {
     const quotes = (role: string): Reading["quotes"] => [{ of: "hire", text: "We need a" }, { of: "role", text: role }];
     expect(() => checkReading(reading({ quotes: quotes("CTO") }), "We need a DIRECTOR")).toThrow('"CTO"');
     expect(() => checkReading(reading({ quotes: quotes("\u0007") }), "We need a DIRECTOR")).toThrow(/quote/);
+    for (const nothing of [".", "\u200b", "- !"]) expect(() => checkReading(reading({ quotes: quotes(nothing) }), "We need a DIRECTOR - !\u200b.")).toThrow(/quote/);
+    expect(() => checkReading(reading({ quotes: quotes("Architekt") }), "We need a Architektür")).toThrow('"Architekt"');
+    expect(() => checkReading(reading({ quotes: quotes("CTO") }), "We need a CTOé")).toThrow('"CTO"');
+    expect(checkReading(reading({ quotes: quotes("开发") }), "We need a (开发)").intent).toBe("hiring");
     expect(checkReading(reading({ quotes: quotes("(CTO)") }), "We need a technical lead (CTO)").intent).toBe("hiring");
   });
 

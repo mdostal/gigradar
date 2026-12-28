@@ -41,5 +41,5 @@
     "complete_career_interview"
   ],
   "browserApplyTools": ["t3_apply_start", "t3_apply_step"],
-  "skills": [".claude/skills/gigradar", ".claude/skills/gigradar-apply", ".claude/skills/gigradar-setup"]
+  "skills": [".claude/skills/gigradar", ".claude/skills/gigradar-apply", ".claude/skills/gigradar-hiring-posts", ".claude/skills/gigradar-setup"]
 }

@@ -15,9 +15,14 @@ function canonical(link: string): string {
   const linkedin = /(^|\.)linkedin\.com$/.test(host);
   if (linkedin) {
     // The same number means another post under another kind, so the kind stays in the key.
-    const id = [...`${path} ${url.searchParams.get("highlightedUpdateUrn") ?? ""}`.matchAll(/\b(activity|share|ugcPost)[:-](\d{10,})/gi)].at(-1);
+    const id = [...`${path} ${url.searchParams.get("highlightedUpdateUrn") ?? ""}`.matchAll(/(?<![a-z0-9])(activity|share|ugcPost)[:-](\d{10,})/gi)].at(-1);
     if (id) return `linkedin:${id[1]!.toLowerCase()}:${id[2]}`;
   }
+  // X and Reddit name the post by its id; the rest of the path and every parameter only vary.
+  const status = /(^|\.)(x|twitter)\.com$/.test(host) && /\/status\/(\d+)/.exec(path);
+  if (status) return `x:${status[1]}`;
+  const thread = /(^|\.)reddit\.com$/.test(host) ? /\/comments\/(\w+)(?:\/[^/]*\/(\w+))?/i.exec(path) : host === "redd.it" ? /^\/(\w+)$/.exec(path) : null;
+  if (thread) return `reddit:${thread[1]}:${thread[2] ?? ""}`.toLowerCase(); // a comment is a post of its own
   if ((!path && !url.search) || (linkedin && /^\/(feed|search)(\/|$)/.test(path))) {
     throw new Error("the link names a page, not one post; copy the link of the post itself");
   }

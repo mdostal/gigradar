@@ -7,11 +7,25 @@ const ID = "7000000000000000001";
 describe("postKey", () => {
   it.each([
     `https://www.linkedin.com/posts/ada-quill_we-need-a-cto-activity-${ID}-AbCd?utm_source=share&rcm=ACo1`,
+    `https://www.linkedin.com/posts/ada-quill_activity-${ID}-AbCd`,
     `http://linkedin.com/feed/update/urn:li:activity:${ID}/`,
     `https://uk.linkedin.com/feed/update/urn%3Ali%3Aactivity%3A${ID}?commentUrn=urn%3Ali%3Acomment%3A(activity%3A${ID}%2C7000000000000000009)#c`,
     `https://www.linkedin.com/feed/?highlightedUpdateUrn=urn%3Ali%3Aactivity%3A${ID}`,
   ])("reads the same LinkedIn post from %s", (url) => {
     expect(postKey(url)).toBe(postKey(`https://www.linkedin.com/feed/update/urn:li:activity:${ID}`));
+  });
+
+  it("reads the kind after an underscore too", () => {
+    expect(postKey(`https://www.linkedin.com/posts/ada-quill_ugcPost-${ID}-AbCd`)).toBe(postKey(`https://www.linkedin.com/feed/update/urn:li:ugcPost:${ID}`));
+  });
+
+  it.each([
+    ["https://x.com/adaquill/status/1900000000000000001", ["https://x.com/i/status/1900000000000000001?s=20&t=AbC", "https://twitter.com/i/web/status/1900000000000000001", "https://mobile.twitter.com/adaquill/status/1900000000000000001/photo/1"], "https://x.com/adaquill/status/1900000000000000002"],
+    ["https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/", ["https://old.reddit.com/r/startups/comments/1abcde/", "https://www.reddit.com/r/startups/comments/1ABCDE/need_a_cto/?share_id=z&utm_term=1", "https://redd.it/1abcde", "https://np.reddit.com/comments/1abcde"], "https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/kxyz12/"],
+    ["https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz12/", ["https://www.reddit.com/r/startups/comments/1abcde/comment/kxyz12/?context=3"], "https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz13/"],
+  ])("reads the same X or Reddit post from every link form of %s", (post, same, another) => {
+    for (const url of same) expect(postKey(url)).toBe(postKey(post));
+    expect(postKey(another)).not.toBe(postKey(post));
   });
 
   it("compares LinkedIn ids of the same kind only", () => {

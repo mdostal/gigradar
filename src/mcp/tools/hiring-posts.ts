@@ -56,7 +56,7 @@ export function registerHiringPostTools(server: McpServer): void {
   server.registerTool("update_hiring_post", {
     title: "Correct a hiring post or add research",
     description:
-      "Changes one hiring post: a new reading with its reason (by `owner` only when the owner said so; the owner's counts over the agent's, and all are kept), the company, what the company's site says about the founder, `nothing-public` with the pages tried when research found nothing, `gone` when it was removed or filled, `sameAs` to join it to another post for the same need (null undoes it), or `erase` to delete its text, links, names and notes at once.",
+      "Changes one hiring post: a new reading with its reason (by `owner` only when the owner said so; the owner's counts over the agent's, and all are kept), the company, what the company's site says about the founder, `nothing-public` with the pages tried when research found nothing, `gone` when it was removed or filled, `sameAs` to join it to another post for the same need (null undoes it), or `erase` to delete its text, links, names and notes at once, which can't be undone.",
     inputSchema: z.object({
       id,
       reading: z.object({ by: z.enum(["agent", "owner"]), reading: ReadingSchema, reason: z.string().trim().min(1).max(1000) }).strict().optional(),
@@ -70,7 +70,7 @@ export function registerHiringPostTools(server: McpServer): void {
       const given = Object.entries(input).filter(([name, value]) => name !== "id" && value !== undefined);
       return given.length === 1 || (given.length > 1 && !input.erase);
     }, "pass at least one change, and erase alone"),
-    annotations: WRITE_IDEMPOTENT,
+    annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
   }, ({ id: postId, ...change }) => runTool(() => {
     const after = updateHiringPost(postId, change, { settings: settings() });
     return after.state === "erased" ? after : present(after);

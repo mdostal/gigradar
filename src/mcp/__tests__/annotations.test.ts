@@ -142,7 +142,7 @@ const EXPECTED = {
   enqueue_application: WRITE_OPEN_WORLD,
   research_public_info: WRITE_OPEN_WORLD,
   record_hiring_posts: WRITE_IDEMPOTENT,
-  update_hiring_post: WRITE_IDEMPOTENT,
+  update_hiring_post: { ...WRITE_IDEMPOTENT, destructiveHint: true },
   list_hiring_posts: READ_ONLY,
   get_research_dossier: READ_ONLY,
   bypass_research_gate: WRITE_IDEMPOTENT,
@@ -230,7 +230,7 @@ const EXPECTED = {
 } as const;
 
 /** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume"]);
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

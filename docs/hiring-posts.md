@@ -51,7 +51,9 @@ when it saves.
   quotes, link, author, headline, company and founder note. A one-way key,
   the platform, the readings' intent and the dates stay, so the same post is
   not judged twice. `update_hiring_post` with `erase` does it at once.
-- Backups keep erased text until they expire.
+  Erased text is overwritten in the database file.
+- Backups keep erased text until they expire, and the database's `-wal` file
+  can hold it until SQLite next writes that file back.
 
 **Account risk:** LinkedIn's
 [User Agreement](https://www.linkedin.com/legal/user-agreement) (8.2) forbids

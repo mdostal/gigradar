@@ -30,10 +30,11 @@ export const foldSpace = (text: string): string => text.replace(/\s+/g, " ").tri
 /** Whether the words stand in the text as they are, not as a piece of a longer word ("CTO" in "DIRECTOR"). */
 function occurs(quote: string, text: string): boolean {
   const words = foldSpace(cleanPostText(quote));
-  if (!words) return false;
-  const start = /^\w/.test(words) ? "(?<!\\w)" : "";
-  const end = /\w$/.test(words) ? "(?!\\w)" : "";
-  return new RegExp(start + words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + end).test(foldSpace(text));
+  if (!/[\p{L}\p{N}]/u.test(words)) return false; // Punctuation alone proves nothing.
+  const letter = "[\\p{L}\\p{M}\\p{N}_]"; // of any script
+  const start = new RegExp(`^${letter}`, "u").test(words) ? `(?<!${letter})` : "";
+  const end = new RegExp(`${letter}$`, "u").test(words) ? `(?!${letter})` : "";
+  return new RegExp(start + words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + end, "u").test(foldSpace(text));
 }
 
 /** The reading as it may be stored. Throws, naming the quote, when its proof is not in the text. */

@@ -1,5 +1,6 @@
 // Hiring posts: one row per post, whose reading counts, the list, the order
 // and the erasing. All people, companies, links and texts are invented.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Reading } from "../../hiring-posts/reading.js";
 import { recordNetworkingOpportunity } from "../networking.js";
@@ -78,10 +79,30 @@ describe("recording", () => {
     expect(record(post(1, { text: "Filled, thank you all.", reading: undefined }), 1).needsReading).toBe(true);
   });
 
+  it("says that the owner answered an earlier text, until the owner answers again", () => {
+    const { id } = record(post(1));
+    updateHiringPost(id, { reading: { by: "owner", reading: other("offering"), reason: "sells it" } }, opts());
+    record(post(1, { text: `${HIRE} Thanks!` }), 1);
+    const hint = "you read an earlier text of it as offering";
+    expect(listHiringPosts({}, opts(1)).toResearch).toMatchObject([{ id, reasons: expect.arrayContaining([hint]) }]);
+    const after = updateHiringPost(id, { reading: { by: "owner", reading: reading(), reason: "it is one" } }, opts(1));
+    expect(after).not.toMatchObject({ reasons: expect.arrayContaining([hint]) });
+  });
+
   it.each([HIRE.slice(0, 20), `${HIRE.slice(0, 20)}… see more`, `${HIRE.slice(0, 20)}...more`])("keeps the full text on a cut-off view: %s", (text) => {
     const { id } = record(post(1));
     expect(record(post(1, { text, reading: undefined }), 1)).toMatchObject({ id, outcome: "cut-off", needsReading: false });
     expect(rows("SELECT text, last_seen FROM hiring_posts")).toEqual([{ text: HIRE, last_seen: day(1) }]);
+  });
+
+  it("fills in an author, profile, headline and day given later, and replaces none", () => {
+    const marked = "https://www.linkedin.com/in/cy-vale";
+    recordInteraction({ personId: upsertPerson({ name: "Cy Vale", handles: [{ channel: "linkedin", handle: "linkedin.com/in/cy-vale" }] }, { db: temp.db() }).id, kind: "fact", summary: "scam", source: "owner", occurredAt: day(0) }, { db: temp.db() });
+    const { id } = record(post(1, { author: undefined }));
+    record(post(1, { author: "Cy Vale", text: HIRE.slice(0, 20), reading: undefined }), 1);
+    record(post(1, { author: "Someone Else", profileLink: marked, headline: "Founder", postedAt: "2026-03-01" }), 1);
+    record(post(1, { author: undefined }), 1);
+    expect(listHiringPosts({ id }, opts(1)).posts).toMatchObject([{ author: "Cy Vale", profileLink: marked, headline: "Founder", postedAt: "2026-03-01", reasons: ["scam mark on the author"] }]);
   });
 
   it("takes the full text after a cut-off one", () => {
@@ -204,6 +225,13 @@ describe("the list", () => {
     expect(listHiringPosts({}, opts()).toResearch).toHaveLength(2);
   });
 
+  it.each([{ gone: true }, { erase: true }])("shows a joined post again when the other one is no longer open: %j", (change) => {
+    const [a, b] = recordHiringPosts([post(1), post(2)], opts());
+    updateHiringPost(b!.id, { sameAs: a!.id }, opts());
+    updateHiringPost(a!.id, change, opts());
+    expect(ids(listHiringPosts({}, opts()).toResearch!)).toEqual([b!.id]);
+  });
+
   it("moves a removed post to gone", () => {
     const { id } = record(post(1));
     updateHiringPost(id, { gone: true }, opts());
@@ -267,6 +295,19 @@ describe("erasing", () => {
     recordNetworkingOpportunity({ sourceRef: `hiring-post:${id}:message`, kind: "community-post", platform: "board", title: "Message", date: day(1), followUpAt: day(100) }, { db: temp.db() });
     record(post(2), 95);
     expect(everything()).toMatch(words);
+  });
+
+  it("leaves nothing of an erased text in the database file", () => {
+    const db = temp.db();
+    const { id } = record(post(1, { text: `${HIRE} ${"Zebrafinch ".repeat(900)}` }));
+    record(post(2));
+    const file = () => {
+      db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+      return readFileSync(String(rows("PRAGMA database_list")[0]!.file), "latin1");
+    };
+    expect(file()).toContain("Zebrafinch");
+    updateHiringPost(id, { erase: true }, opts());
+    expect(file()).not.toContain("Zebrafinch");
   });
 
   it("erases one post at once", () => {

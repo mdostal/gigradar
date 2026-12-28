@@ -2,7 +2,7 @@
   {
     "id": "t01",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7497974795004433615/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7497974795004433615/",
     "authorName": "Yusuf Demirkol",
     "authorHeadline": "Interim & part-time technology leadership",
     "postedAt": "2026-12-02T04:30:00Z",
@@ -11,7 +11,7 @@
   {
     "id": "t02",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzb6gjp4/",
+    "url": "https://reddit.example/r/startups/comments/zzb6gjp4/",
     "authorName": "u/first_hire_fran",
     "authorHeadline": null,
     "postedAt": "2026-12-16T08:25:00Z",
@@ -20,7 +20,7 @@
   {
     "id": "t03",
     "platform": "x",
-    "url": "https://x.com/i/status/2009867445317472254",
+    "url": "https://x.example/i/status/2009867445317472254",
     "authorName": "Lucian Marsh",
     "authorHeadline": "backend. ex-many things",
     "postedAt": "2026-12-08T09:09:00Z",
@@ -29,7 +29,7 @@
   {
     "id": "t04",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7425613365743398570/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7425613365743398570/",
     "authorName": "Tobias Renneke",
     "authorHeadline": "Fractional CTO for climate & energy startups | Founder, Kestrel Yard",
     "postedAt": "2026-12-11T09:27:00Z",
@@ -38,7 +38,7 @@
   {
     "id": "t05",
     "platform": "bluesky",
-    "url": "https://bsky.app/profile/did:plc:vxevf6urtjf3ks3zdztdicxh/post/3mcvncswtxojk",
+    "url": "https://bluesky.example/profile/did:plc:vxevf6urtjf3ks3zdztdicxh/post/3mcvncswtxojk",
     "authorName": "Hollis Tarrant",
     "authorHeadline": "engineer, mostly harmless",
     "postedAt": "2026-12-13T07:54:00Z",
@@ -47,7 +47,7 @@
   {
     "id": "t06",
     "platform": "hackernews",
-    "url": "https://news.ycombinator.com/item?id=996095188",
+    "url": "https://news.example/item?id=996095188",
     "authorName": "wren_halloran",
     "authorHeadline": null,
     "postedAt": "2026-12-04T19:14:00Z",
@@ -56,7 +56,7 @@
   {
     "id": "t07",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzf6425v/",
+    "url": "https://reddit.example/r/startups/comments/zzf6425v/",
     "authorName": "u/bridgepost_interim",
     "authorHeadline": null,
     "postedAt": "2026-12-09T14:52:00Z",
@@ -65,7 +65,7 @@
   {
     "id": "t08",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzedsg5u/",
+    "url": "https://reddit.example/r/startups/comments/zzedsg5u/",
     "authorName": "u/sweat_and_semicolons",
     "authorHeadline": null,
     "postedAt": "2026-12-13T18:19:00Z",
@@ -74,7 +74,7 @@
   {
     "id": "t09",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzb6b3mv/",
+    "url": "https://reddit.example/r/startups/comments/zzb6b3mv/",
     "authorName": "u/brinepickle_88",
     "authorHeadline": null,
     "postedAt": "2026-12-13T22:47:00Z",
@@ -83,7 +83,7 @@
   {
     "id": "t10",
     "platform": "x",
-    "url": "https://x.com/i/status/2055357248287470107",
+    "url": "https://x.example/i/status/2055357248287470107",
     "authorName": "KODA ⚡️",
     "authorHeadline": "we ship",
     "postedAt": "2026-12-06T23:08:00Z",
@@ -92,7 +92,7 @@
   {
     "id": "t11",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7450488129881893320/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7450488129881893320/",
     "authorName": "Graham Aldous-Whyte",
     "authorHeadline": "Managing Director at Pellow & Sons Joinery Supplies",
     "postedAt": "2026-12-04T15:12:00Z",
@@ -101,7 +101,7 @@
   {
     "id": "t12",
     "platform": "hackernews",
-    "url": "https://news.ycombinator.com/item?id=991543614",
+    "url": "https://news.example/item?id=991543614",
     "authorName": "nkem_writes_c",
     "authorHeadline": null,
     "postedAt": "2026-12-15T20:36:00Z",
@@ -110,7 +110,7 @@
   {
     "id": "t13",
     "platform": "hackernews",
-    "url": "https://news.ycombinator.com/item?id=991435320",
+    "url": "https://news.example/item?id=991435320",
     "authorName": "greywether_search",
     "authorHeadline": null,
     "postedAt": null,
@@ -119,7 +119,7 @@
   {
     "id": "t14",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzeo23lc/",
+    "url": "https://reddit.example/r/startups/comments/zzeo23lc/",
     "authorName": "u/kiln_street_events",
     "authorHeadline": null,
     "postedAt": "2026-12-16T11:44:00Z",
@@ -128,7 +128,7 @@
   {
     "id": "t15",
     "platform": "x",
-    "url": "https://x.com/i/status/2016194727984659149",
+    "url": "https://x.example/i/status/2016194727984659149",
     "authorName": "teo",
     "authorHeadline": "types fast, breaks medium",
     "postedAt": "2026-12-05T19:25:00Z",
@@ -137,7 +137,7 @@
   {
     "id": "t16",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7405891684187715912/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7405891684187715912/",
     "authorName": "Desmond Achterberg",
     "authorHeadline": "Previously co-founder & CTO, Plumbline (acquired)",
     "postedAt": "2026-12-15T21:49:00Z",
@@ -146,7 +146,7 @@
   {
     "id": "t17",
     "platform": "bluesky",
-    "url": "https://bsky.app/profile/did:plc:lqjq4ydkwzqfjzzwtp55eij5/post/3m5w4qikf763u",
+    "url": "https://bluesky.example/profile/did:plc:lqjq4ydkwzqfjzzwtp55eij5/post/3m5w4qikf763u",
     "authorName": "mirela",
     "authorHeadline": "infra person 🐢",
     "postedAt": "2026-12-15T17:16:00Z",
@@ -155,7 +155,7 @@
   {
     "id": "t18",
     "platform": "hackernews",
-    "url": "https://news.ycombinator.com/item?id=996457215",
+    "url": "https://news.example/item?id=996457215",
     "authorName": "tarnwick_jo",
     "authorHeadline": null,
     "postedAt": null,
@@ -164,7 +164,7 @@
   {
     "id": "t19",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7423058429205399520/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7423058429205399520/",
     "authorName": "Priyanka Sundaresh",
     "authorHeadline": "Co-founder & CEO @ Loomlight 🧵",
     "postedAt": "2026-12-16T09:46:00Z",
@@ -173,7 +173,7 @@
   {
     "id": "t20",
     "platform": "x",
-    "url": "https://x.com/i/status/2052730682094651715",
+    "url": "https://x.example/i/status/2052730682094651715",
     "authorName": "dana p.",
     "authorHeadline": "selling soup on the internet",
     "postedAt": "2026-12-14T01:26:00Z",
@@ -182,7 +182,7 @@
   {
     "id": "t21",
     "platform": "bluesky",
-    "url": "https://bsky.app/profile/did:plc:ply57raty6w5gp6kkenpyrde/post/3mwgbdeyv6qfp",
+    "url": "https://bluesky.example/profile/did:plc:ply57raty6w5gp6kkenpyrde/post/3mwgbdeyv6qfp",
     "authorName": "oksana builds",
     "authorHeadline": "tide tables, but good",
     "postedAt": "2026-12-10T13:03:00Z",
@@ -191,7 +191,7 @@
   {
     "id": "t22",
     "platform": "bluesky",
-    "url": "https://bsky.app/profile/did:plc:3ibeiafdr3cp73dfmjkom2iw/post/3m6jrk6htolb2",
+    "url": "https://bluesky.example/profile/did:plc:3ibeiafdr3cp73dfmjkom2iw/post/3m6jrk6htolb2",
     "authorName": "Emeka Thistlewood",
     "authorHeadline": "writes about work",
     "postedAt": "2026-12-08T14:05:00Z",
@@ -200,7 +200,7 @@
   {
     "id": "t23",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzsda3cl/",
+    "url": "https://reddit.example/r/startups/comments/zzsda3cl/",
     "authorName": "u/ledgerless_mo",
     "authorHeadline": null,
     "postedAt": "2026-12-04T23:00:00Z",
@@ -209,7 +209,7 @@
   {
     "id": "t24",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7481310509137488730/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7481310509137488730/",
     "authorName": "Henrike Vasbinder",
     "authorHeadline": "Co-founder, Dovetail Orchard",
     "postedAt": "2026-12-03T08:41:00Z",
@@ -218,7 +218,7 @@
   {
     "id": "t25",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zz4ybim3/",
+    "url": "https://reddit.example/r/startups/comments/zz4ybim3/",
     "authorName": "u/halfstack_hedgehog",
     "authorHeadline": null,
     "postedAt": "2026-12-03T22:45:00Z",
@@ -227,7 +227,7 @@
   {
     "id": "t26",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7466057663111550052/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7466057663111550052/",
     "authorName": "Annelise Brodeur",
     "authorHeadline": "Tech leadership, on loan",
     "postedAt": null,
@@ -236,7 +236,7 @@
   {
     "id": "t27",
     "platform": "x",
-    "url": "https://x.com/i/status/2015098969219487074",
+    "url": "https://x.example/i/status/2015098969219487074",
     "authorName": "Nadia | startup jobs",
     "authorHeadline": "NYC. coffee. founders' favourite matchmaker",
     "postedAt": "2026-12-14T14:10:00Z",
@@ -245,7 +245,7 @@
   {
     "id": "t28",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7425445628798540137/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7425445628798540137/",
     "authorName": "Brennan Stoltz",
     "authorHeadline": "Founder & CEO | Building the future of teams",
     "postedAt": null,
@@ -254,7 +254,7 @@
   {
     "id": "t29",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7406442946216229199/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7406442946216229199/",
     "authorName": "Saoirse Lindqvist-Kaya",
     "authorHeadline": "👩‍🚀 building things",
     "postedAt": "2026-12-09T10:11:00Z",
@@ -263,7 +263,7 @@
   {
     "id": "t30",
     "platform": "hackernews",
-    "url": "https://news.ycombinator.com/item?id=996280256",
+    "url": "https://news.example/item?id=996280256",
     "authorName": "pmarchetti_dev",
     "authorHeadline": null,
     "postedAt": "2026-12-13T11:19:00Z",
@@ -272,7 +272,7 @@
   {
     "id": "t31",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7403128480660858349/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7403128480660858349/",
     "authorName": "Colm Verrinder",
     "authorHeadline": "Helping founders ship | ex-VP Eng",
     "postedAt": "2026-12-11T21:45:00Z",
@@ -281,7 +281,7 @@
   {
     "id": "t32",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zz2y3izx/",
+    "url": "https://reddit.example/r/startups/comments/zz2y3izx/",
     "authorName": "u/architect_on_tap",
     "authorHeadline": null,
     "postedAt": "2026-12-09T22:27:00Z",
@@ -290,7 +290,7 @@
   {
     "id": "t33",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7437847820280916686/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7437847820280916686/",
     "authorName": "Marit Oosterveld",
     "authorHeadline": "Veterinarian. Practice owner. Stubborn.",
     "postedAt": "2026-12-14T07:32:00Z",
@@ -299,7 +299,7 @@
   {
     "id": "t34",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7416250922080279883/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7416250922080279883/",
     "authorName": "Bashir Oyelaran-Finch",
     "authorHeadline": "Founding Engineer | TypeScript, Go, AWS",
     "postedAt": "2026-12-12T04:44:00Z",
@@ -308,7 +308,7 @@
   {
     "id": "t35",
     "platform": "reddit",
-    "url": "https://www.reddit.com/r/startups/comments/zzrszbay/",
+    "url": "https://reddit.example/r/startups/comments/zzrszbay/",
     "authorName": "u/rustyvalves22",
     "authorHeadline": null,
     "postedAt": null,
@@ -317,7 +317,7 @@
   {
     "id": "t36",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7411846840949037059/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7411846840949037059/",
     "authorName": "Jocasta Pemberley",
     "authorHeadline": "Connecting exceptional people | Technology",
     "postedAt": null,
@@ -326,7 +326,7 @@
   {
     "id": "t37",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7448108757986980567/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7448108757986980567/",
     "authorName": "Ines Calderwood",
     "authorHeadline": "Founder & CEO, Northlamp",
     "postedAt": "2026-12-12T20:37:00Z",
@@ -335,7 +335,7 @@
   {
     "id": "t38",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7454691433748225561/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7454691433748225561/",
     "authorName": "Rafferty Quill",
     "authorHeadline": "I fix engineering teams",
     "postedAt": "2026-12-01T14:05:00Z",
@@ -344,7 +344,7 @@
   {
     "id": "t39",
     "platform": "x",
-    "url": "https://x.com/i/status/2060956928501452941",
+    "url": "https://x.example/i/status/2060956928501452941",
     "authorName": "Shipwright Collective",
     "authorHeadline": "product studio",
     "postedAt": "2026-12-15T16:19:00Z",
@@ -353,7 +353,7 @@
   {
     "id": "t40",
     "platform": "linkedin",
-    "url": "https://www.linkedin.com/feed/update/urn:li:activity:7496463459651792170/",
+    "url": "https://linkedin.example/feed/update/urn:li:activity:7496463459651792170/",
     "authorName": "Charlotte Nyqvist",
     "authorHeadline": "Principal Engineer",
     "postedAt": null,

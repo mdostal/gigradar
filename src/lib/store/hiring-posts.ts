@@ -148,13 +148,23 @@ function erase(db: DatabaseSync, id: number): void {
   db.prepare("UPDATE hiring_post_readings SET reading = NULL, reason = NULL WHERE post_id = ?").run(id);
 }
 
-/** Every write goes through here: one transaction that first erases what is past its time. */
+/**
+ * Every write goes through here: one transaction that first erases what is
+ * past its time. SQLite overwrites what is freed, so an erased or replaced
+ * text does not stay readable in the file.
+ */
 function write<T>(opts: HiringPostsOptions, fn: (db: DatabaseSync) => T): T {
   const db = open(opts);
-  return withTransaction(db, () => {
-    for (const { id } of db.prepare(`SELECT id FROM hiring_posts WHERE state <> 'erased' AND ${EXPIRED}`).all(keptSince(opts))) erase(db, Number(id));
-    return fn(db);
-  });
+  const before = Number(Object.values(db.prepare("PRAGMA secure_delete").get()!)[0]);
+  db.exec("PRAGMA secure_delete = ON");
+  try {
+    return withTransaction(db, () => {
+      for (const { id } of db.prepare(`SELECT id FROM hiring_posts WHERE state <> 'erased' AND ${EXPIRED}`).all(keptSince(opts))) erase(db, Number(id));
+      return fn(db);
+    });
+  } finally {
+    db.exec(`PRAGMA secure_delete = ${before === 2 ? "FAST" : before}`);
+  }
 }
 
 function readingsOf(db: DatabaseSync, id: number, version?: number): StoredReading[] {
@@ -205,7 +215,9 @@ function recordOne(db: DatabaseSync, input: HiringPostInput, opts: HiringPostsOp
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(key, input.link, input.platform, ...details, input.foundBy, text, now, now);
   } else {
     outcome = foldSpace(stored.text) === foldSpace(text) ? "known" : isCutOff(text, stored.text) ? "cut-off" : "changed";
-    db.prepare("UPDATE hiring_posts SET last_seen = ? WHERE id = ?").run(now, stored.id);
+    // Details first seen now fill the gaps; what is there stays, unless the text changed.
+    db.prepare(`UPDATE hiring_posts SET last_seen = ?, author = coalesce(author, ?), profile_link = coalesce(profile_link, ?),
+      headline = coalesce(headline, ?), posted_at = coalesce(posted_at, ?) WHERE id = ?`).run(now, ...details, stored.id);
     if (outcome === "changed") {
       db.prepare(`UPDATE hiring_posts SET text = ?, text_version = text_version + 1, state = 'open', author = coalesce(?, author),
         profile_link = coalesce(?, profile_link), headline = coalesce(?, headline), posted_at = coalesce(?, posted_at) WHERE id = ?`)
@@ -245,7 +257,8 @@ const NOT_A_HIRE: Record<Exclude<Reading["intent"], "hiring" | "unclear">, strin
 };
 
 function asideReason(db: DatabaseSync, row: Row, reading: StoredReading, company: string | null, settings: HiringPosts): string | undefined {
-  if (row.same_as !== null) return `same need as #${row.same_as}`;
+  // Only while the other one is open: a post that was removed and written again must not hide the new one.
+  if (row.same_as !== null && db.prepare("SELECT 1 FROM hiring_posts WHERE id = ? AND state = 'open'").get(row.same_as)) return `same need as #${row.same_as}`;
   if (reading.intent !== "hiring") return NOT_A_HIRE[reading.intent as keyof typeof NOT_A_HIRE];
   if (reading.roleId === null || (settings.roles?.length && !settings.roles.some((role) => role.id === reading.roleId))) return "none of your roles";
   const country = reading.country?.toLowerCase();
@@ -279,6 +292,10 @@ function evaluate(db: DatabaseSync, row: Row, opts: HiringPostsOptions): { place
   else if (reading.intent === "unclear") [place, reasons] = ["unclear", ["can't be told from the text"]];
   else if (aside) [place, reasons] = ["aside", [aside]];
   else [place, reasons] = [research ? "ranked" : "toResearch", ordinaryReasons(row, reading, settings)];
+  if (reading?.by !== "owner" && place !== "gone") {
+    const earlier = readingsOf(db, row.id).filter((r) => r.by === "owner").at(-1);
+    if (earlier) reasons = [...reasons, `you read an earlier text of it as ${earlier.intent}`];
+  }
   return {
     place,
     view: {
