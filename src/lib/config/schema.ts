@@ -417,13 +417,15 @@ export const ScamAlertsConfigSchema = z.object({
 }).strict();
 
 const inclusion = z.enum(["include", "exclude"]);
+const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const levelTerms = z.array(z.string().trim().min(1)).optional();
 
 // The MCP edit schema also accepts a masked threshold until sectionUpdate restores it.
 export function priorityLevelsSchema<T extends z.ZodTypeAny>(threshold: T) {
   const level = z.object({
-    id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+    id: z.string().regex(KEBAB_CASE),
     label: z.string().trim().min(1).max(40),
+    turnGroup: z.string().regex(KEBAB_CASE).optional(),
     engagement: z.object({
       types: z.array(EngagementTypeSchema).min(1),
       unknownType: inclusion,
@@ -449,6 +451,12 @@ export const ApplyConfigSchema = z
     priorityLevels: priorityLevelsSchema(PrivateFloorSchema).optional(),
     unleveled: z.enum(["drain-last", "hold"]).optional(),
     payNotPostedBefore: z.string().optional(),
+    queueFill: z.object({
+      enabled: z.boolean(),
+      levels: z.array(z.string()).optional(),
+      perRun: z.number().int().min(1).max(1000).optional(),
+      includePayNotPosted: z.boolean().optional(),
+    }).strict().optional(),
     payCheck: z.object({
       hourlyAbove: z.number().positive().optional(),
       monthlyAbove: z.number().positive().optional(),
@@ -761,6 +769,11 @@ export const ConfigSchema = ConfigObjectSchema.superRefine((config, ctx) => {
   const levelIds = new Set((config.apply?.priorityLevels ?? []).map((level) => level.id));
   if (config.apply?.payNotPostedBefore !== undefined && !levelIds.has(config.apply.payNotPostedBefore)) {
     ctx.addIssue({ code: "custom", path: ["apply", "payNotPostedBefore"], message: "Select a configured priority level" });
+  }
+  for (const [index, id] of (config.apply?.queueFill?.levels ?? []).entries()) {
+    if (!levelIds.has(id)) {
+      ctx.addIssue({ code: "custom", path: ["apply", "queueFill", "levels", index], message: "Select a configured priority level" });
+    }
   }
   for (const mode of ["graduated", "auto"] as const) {
     for (const [index, id] of (config.submitPolicy?.eligibleLevels?.[mode] ?? []).entries()) {

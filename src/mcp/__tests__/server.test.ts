@@ -145,6 +145,7 @@ describe("createServer: tool registration", () => {
         "engage_kill_switch",
         "enqueue_application",
         "explain_gate",
+        "fill_apply_queue",
         "generate_draft",
         "generate_prep_packet",
         "generate_round_prep",

@@ -8,6 +8,8 @@ import { registerSource } from "../../sources/source.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
 import { closeDb, getDb, getGig, listGigs, recordScan } from "../../store/index.js";
 import { listSourceRuns } from "../../store/source-runs.js";
+import { listIssues } from "../../notify/issues.js";
+import { fillApplyQueue, lastQueueFill } from "../queue-fill.js";
 import { importSourceSnapshot, runRadar } from "../runner.js";
 
 // Exercises the REAL runner path (runRadar -> gate -> recordScan/store), not
@@ -687,4 +689,65 @@ it("scans even when the matching rules cannot run", async () => {
   nextGigs = [makeGig("fresh")];
   expect((await runRadar(makeConfig(), { db })).results).toHaveLength(1);
   expect(getGig("braintrust:fresh", { db })).toBeDefined();
+});
+
+describe("the queue fill after a scan", () => {
+  const filling = (queueFill: NonNullable<Config["apply"]>["queueFill"] = { enabled: true }): Config => ({
+    ...makeConfig(), apply: { priorityLevels: [{ id: "all", label: "All", unbanded: "include" }], queueFill },
+  });
+  const rows = () => db.prepare("SELECT gig_key, state FROM apply_queue ORDER BY gig_key").all();
+  const fresh = () => { nextGigs = [{ ...makeGig("fresh"), description: "Build services" }]; };
+  const openIssues = () => listIssues({ open: true }, { db });
+
+  it("queues what the scan found, judging gigs of every source by the full config", async () => {
+    fresh();
+    const config = filling();
+    const full: Config = { ...config, sources: [...config.sources, { id: "flaky", enabled: false, groupIds: ["g2"] }],
+      groups: [...config.groups, { ...config.groups[0]!, id: "g2", roleArea: { coreTitles: [], keywords: [], redKeywords: ["backend"] } }] };
+    recordScan([{ sourceId: "flaky", isFullScan: false, gigs: [{ ...makeGig("red", "Backend Clerk", "flaky"), description: "Type." }] }], { db });
+    db.prepare("UPDATE gigs SET priority_level = 'all', priority_reasons = '{\"source\":\"manual\",\"reasons\":[]}' WHERE source_id = 'flaky'").run();
+    await runRadar(config, { db }, { fullConfig: full });
+    expect(rows()).toEqual([{ gig_key: "braintrust:fresh", state: "queued" }]);
+    expect(lastQueueFill({ db })).toMatchObject({ added: { all: 1 }, leftOut: { "red-title": 1 } });
+  });
+
+  it.each([[undefined], [{ enabled: false }]])("does nothing when it is %j", async (queueFill) => {
+    fresh();
+    const config = filling();
+    config.apply!.queueFill = queueFill;
+    await runRadar(config, { db });
+    expect([rows(), lastQueueFill({ db }), openIssues()]).toEqual([[], null, []]);
+  });
+
+  it("does not run when no source was recorded", async () => {
+    recordScan([{ sourceId: "braintrust", isFullScan: false, gigs: [makeGig("stored")] }], { db });
+    flakyShouldThrow = true;
+    await runRadar({ ...filling(), sources: [{ id: "flaky", enabled: true }] }, { db });
+    expect(lastQueueFill({ db })).toBeNull();
+  });
+
+  it("keeps the scan whole when it fails, raises one issue, and closes it once a fill works", async () => {
+    fresh();
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON apply_queue BEGIN SELECT RAISE(ABORT, 'secret detail'); END");
+    for (let i = 0; i < 2; i++) expect(await runRadar(filling(), { db })).toMatchObject({ results: [{}], errors: [], newlyInsertedKeys: i ? [] : ["braintrust:fresh"] });
+    expect(openIssues()).toMatchObject([{ source: "queue-fill", severity: "warning" }]);
+    expect(JSON.stringify(openIssues())).not.toContain("secret detail");
+    expect([rows(), lastQueueFill({ db })]).toEqual([[], null]);
+    db.exec("DROP TRIGGER broken");
+    await runRadar(filling(), { db });
+    expect([rows().length, openIssues()]).toEqual([1, []]);
+  });
+
+  it("turnGroup on two levels does not change the order", async () => {
+    const levels = [{ id: "one", label: "One", titleKeywords: ["Backend"], unbanded: "include" as const }, { id: "two", label: "Two", unbanded: "include" as const }];
+    nextGigs = [{ ...makeGig("b", "Pilot"), description: "Fly." }, { ...makeGig("a"), description: "Build." }];
+    const config = filling();
+    const withLevels = (turnGroup?: string): Config => ({ ...config, apply: { ...config.apply, priorityLevels: levels.map((level) => ({ ...level, ...(turnGroup && { turnGroup }) })) } });
+    await runRadar({ ...withLevels(), apply: { ...withLevels().apply, queueFill: undefined } }, { db });
+    const order = (c: Config) => { fillApplyQueue(c, { db }); return db.prepare("SELECT gig_key FROM apply_queue ORDER BY id").all(); };
+    const plain = order(withLevels());
+    expect(plain).toEqual([{ gig_key: "braintrust:a" }, { gig_key: "braintrust:b" }]);
+    db.exec("DELETE FROM apply_queue");
+    expect(order(withLevels("pair"))).toEqual(plain);
+  });
 });

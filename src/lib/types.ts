@@ -1151,6 +1151,20 @@ export interface PriorityLevel {
   titleKeywords?: string[];
   descriptionKeywords?: string[];
   groupIds?: string[];
+  /** Kebab-case name shared by levels that are to take turns. Accepted, but nothing reads it yet. */
+  turnGroup?: string;
+}
+
+/** What enters the apply queue by itself after a scan. See src/lib/apply/queue-fill.ts. */
+export interface QueueFillConfig {
+  /** Fill after each scan. The `fill_apply_queue` tool works either way. */
+  enabled: boolean;
+  /** Priority level ids to take gigs from. Defaults to all levels. */
+  levels?: string[];
+  /** Most rows one fill adds. Defaults to twice `pacing.dailyTarget`, or 20 without one. */
+  perRun?: number;
+  /** Also take good gigs whose pay is not posted. Defaults to true. */
+  includePayNotPosted?: boolean;
 }
 
 /** Posted pay above a limit is marked "check pay". Never a reason to hold or skip a gig. */
@@ -1174,6 +1188,8 @@ export interface ApplyConfig {
    * the last level; with one level they go after it.
    */
   payNotPostedBefore?: string;
+  /** Omitted: nothing is queued by itself. */
+  queueFill?: QueueFillConfig;
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
   stuckLeaseMinutes?: number;

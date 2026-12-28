@@ -834,6 +834,15 @@ CREATE TABLE IF NOT EXISTS matching_rules_runs (
   matches_kept INTEGER
 ) STRICT;
 
+-- One row per real fill of the apply queue (apply/queue-fill.ts), never a dry
+-- run. result_json counts the gigs added per level and left out per reason,
+-- and names a few of those left out; it holds no pay figure.
+CREATE TABLE IF NOT EXISTS queue_fill_runs (
+  id INTEGER PRIMARY KEY,
+  ran_at TEXT,
+  result_json TEXT
+) STRICT;
+
 -- pantheon-adapter story (PANT-1207). One row per scan run triggered
 -- through the Pantheon adapter (src/lib/pantheon/adapter.ts, served at
 -- /api/pantheon/*), so a caller can trigger a run, poll its status, and read

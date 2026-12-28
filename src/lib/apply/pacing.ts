@@ -455,6 +455,9 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
 /** The note on a queue row that stays although its title has a red word. */
 export const KEPT_RED_NOTE = "kept: red title word, but a core title or keyword also matches";
 
+/** The eviction note for a red title word, or for any red tier outside a level. */
+export const RED_EVICTION = "evicted before apply: gig re-tiered red against current criteria";
+
 /**
  * What a red tier does to a waiting gig, or null when it does nothing. In a
  * level only a red title word counts, and not when a core title or keyword of
@@ -498,7 +501,7 @@ export function queueEvictionReason(
   const fit = bestGroupFit(gig);
   const queueAgeDays = Math.max(0, (nowMs - Date.parse(row.createdAt)) / DAY_MS);
   if (redVerdict(gig, config) === "evict") {
-    return "evicted before apply: gig re-tiered red against current criteria";
+    return RED_EVICTION;
   }
   if (ranking.evictRedAndOutOfBand && bestGroupBand(gig) === "out-of-band" && gig.priorityLevel == null) {
     return "evicted before apply: gig rate is out-of-band";

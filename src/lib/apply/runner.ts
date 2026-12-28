@@ -6,6 +6,7 @@ import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
+import { fillAfterScan } from "./queue-fill.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { ensureMatchingRules } from "../store/matching-rules.js";
 import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
@@ -727,6 +728,7 @@ export async function runRadar(
       }
     }
   }
+  if (batches.length > 0) fillAfterScan(runOpts.fullConfig ?? config, storeOpts);
   // Every gig and email lead carries the resume chosen for its role, and why.
   if (results.length > 0) {
     const overrides = listResumeOverrides(storeOpts);

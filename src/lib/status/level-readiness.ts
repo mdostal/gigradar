@@ -2,6 +2,8 @@
 // if not. Read-only. Names settings, never their values: no text here may
 // hold a threshold, floor, ceiling or target figure.
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../apply/submit-policy.js";
+import { lastQueueFill, QUEUE_FILL_ISSUE, type StoredQueueFill } from "../apply/queue-fill.js";
+import { listIssues } from "../notify/issues.js";
 import { levelPosition, PAY_NOT_POSTED } from "../apply/queue-ranking.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { closedGigReason } from "../store/apply-reservations.js";
@@ -24,9 +26,11 @@ export type LevelReadiness = {
   causes: Record<string, number>;
   /** The last time core placed stored gigs again after an upgrade, with open gigs per level before and after. */
   rules: MatchingRulesRun | null;
+  /** What the last real fill of the queue added and left out. */
+  lastFill: StoredQueueFill | null;
 };
 
-interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts" | "rules"> {
+interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts" | "rules" | "lastFill"> {
   config: Partial<Config>;
 }
 
@@ -55,8 +59,14 @@ const CHECKS: ((input: CheckInput) => ReadinessCheck)[] = [
   ({ counts }) => result("queued-gigs-in-levels", "apply queue", counts.some((c) => c.levelId !== null && c.queued > 0), {
     good: "Open gigs in levels are waiting on the apply queue.",
     bad: "No open gig in a level is on the apply queue, so level order has nothing to hand out.",
-    fix: "Queue open gigs from your levels with enqueue_application.",
+    fix: "Queue open gigs from your levels with fill_apply_queue, or one gig with enqueue_application.",
   }),
+  ({ config }) => result("queue-fill-on", "apply.queueFill.enabled", config.apply?.queueFill?.enabled === true, {
+    good: "Open gigs from your levels enter the apply queue after each scan.",
+    bad: "The queue does not fill itself, so a new gig waits until someone queues it.",
+    fix: "Restart every GigRadar program on this build, preview with fill_apply_queue, then set apply.queueFill.enabled to true.",
+  }),
+  lastFillWorked,
   ({ config }) => result("daily-target", "apply.pacing.dailyTarget", !!config.apply?.pacing?.dailyTarget, {
     good: "A daily target is set, so slots can be reserved.",
     bad: "The daily target is not set, so slots are never reserved.",
@@ -75,6 +85,16 @@ const CHECKS: ((input: CheckInput) => ReadinessCheck)[] = [
   }),
   currentBuild,
 ];
+
+/** An open issue means a fill failed after the stored one. */
+function lastFillWorked({ db, lastFill }: CheckInput): ReadinessCheck {
+  const failed = listIssues({ open: true }, { db }).some((issue) => issue.source === QUEUE_FILL_ISSUE);
+  return result("last-fill", "apply queue", lastFill !== null && !failed, {
+    good: "The last fill of the apply queue finished. `lastFill` has its counts.",
+    bad: failed ? "The last fill after a scan failed, so it added nothing." : "The apply queue has never been filled from your levels.",
+    fix: failed ? "Run a scan to try again. If this stays, read the program's log." : "Turn on apply.queueFill and run a scan, or call fill_apply_queue with dryRun false.",
+  });
+}
 
 /** Only `graduated` and `auto` check fit, so only they need levels marked eligible. */
 function eligibleLevels({ config }: CheckInput): ReadinessCheck {
@@ -144,6 +164,7 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
     if (unposted.has(gigKey)) payNotPosted.queued++;
   }
   const rules = lastMatchingRulesRun({ db });
-  const checks = CHECKS.map((check) => check({ config, db, counts, rules }));
-  return { ready: checks.every((check) => check.ok), checks, counts, payNotPosted, causes, rules };
+  const lastFill = lastQueueFill({ db });
+  const checks = CHECKS.map((check) => check({ config, db, counts, rules, lastFill }));
+  return { ready: checks.every((check) => check.ok), checks, counts, payNotPosted, causes, rules, lastFill };
 }

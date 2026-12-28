@@ -5,7 +5,7 @@ import { recordSessionHealth } from "../../lib/store/session-health.js";
 import { describe, expect, it } from "vitest";
 import { listApplicantAnswers } from "../../lib/store/answers.js";
 import { episodeStartedAt } from "../../lib/apply/stuck.js";
-import { getDb, completeApplyItem, claimNextApplyItem, raiseNeedsAnswer, recordScan } from "../../lib/store/index.js";
+import { getDb, completeApplyItem, claimNextApplyItem, raiseNeedsAnswer, recordScan, setPriorityLevel } from "../../lib/store/index.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { getDailyBrief } from "../../lib/store/daily-briefs.js";
 import { callTool, connectedClient, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
@@ -204,6 +204,18 @@ describe("get_daily_brief (PANT-1910)", () => {
       await close();
     }
   });
+});
+
+it("fill_apply_queue is a dry run unless told otherwise, and works with the scan's fill off", async () => {
+  saveConfig(validConfigDoc({ researchGate: undefined, apply: { priorityLevels: [{ id: "top", label: "Top", turnGroup: "pair" }] } }) as never);
+  const gigKey = seed();
+  setPriorityLevel(gigKey, { levelId: "top", reasons: [], source: "rule" });
+  const rows = () => getDb().prepare("SELECT gig_key FROM apply_queue").all();
+  expect(parseJsonResult(await callTool("fill_apply_queue", {}))).toMatchObject({ dryRun: true, added: { top: 1 } });
+  expect(rows()).toEqual([]);
+  expect(parseJsonResult(await callTool("fill_apply_queue", { dryRun: false }))).toMatchObject({ dryRun: false, added: { top: 1 } });
+  expect(rows()).toEqual([{ gig_key: gigKey }]);
+  expect(parseJsonResult(await callTool("fill_apply_queue", { dryRun: false }))).toMatchObject({ added: {}, leftOut: { "already-queued": 1 } });
 });
 
 describe("browser evidence", () => {
