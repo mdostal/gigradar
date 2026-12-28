@@ -49,7 +49,7 @@ export function registerSchedulingTools(server: McpServer): void {
 
   server.registerTool("approve_scheduling_reply", {
     title: "Approve and send a scheduling reply",
-    description: "Approve the exact displayed draft and send it using the mailbox's separate send grant, subject to the policy and kill switch. While outreach approval is on, this only asks the owner for a passkey approval in Votum; the scheduler sends the reply once it is approved, and the answer has the request's state and reason.",
+    description: "Approve the exact displayed draft and send it using the mailbox's separate send grant, subject to the policy and kill switch. While outreach approval is on, this only asks the owner for a passkey approval in Votum; the scheduler sends the reply once it is approved, and the answer has the request's state and reason. 'held' means it was put up for approval before that was switched off: only the owner releases it, with `npm run outreach:approval`.",
     inputSchema: { id, draft: z.string().min(1).max(8192) },
     annotations: WRITE_OPEN_WORLD,
   }, ({ id, draft }) => runTool(async () => {

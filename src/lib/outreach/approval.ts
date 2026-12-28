@@ -30,6 +30,7 @@ export interface OutreachRow {
   reason: string | null;
   reference: string | null;
   reported: number;
+  ownerChoice: "release" | "drop" | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -49,7 +50,7 @@ export interface OutreachDraft {
 const RELEASE_MS = 120_000;
 
 const SELECT = `SELECT id, draft_key AS draftKey, attempt, source, source_ref AS sourceRef, mode, opening, subject_hash AS subjectHash,
-  state, reason, reference, reported, created_at AS createdAt, updated_at AS updatedAt FROM outreach_messages`;
+  state, reason, reference, reported, owner_choice AS ownerChoice, created_at AS createdAt, updated_at AS updatedAt FROM outreach_messages`;
 
 function toRow(value: unknown): OutreachRow | undefined {
   if (!value) return undefined;
@@ -71,10 +72,43 @@ export function latestFor(source: OutreachSource, ref: string, { db = getDb() }:
   return toRow(db.prepare(`${SELECT} WHERE source = ? AND source_ref = ? ORDER BY id DESC LIMIT 1`).get(source, ref));
 }
 
-/** The owner said no to this text. That holds for automatic sending also after the setting is switched off. */
+/** The owner said no to this text, so it is not asked again by itself. */
 export function wasRefused(source: OutreachSource, ref: string, body: string, opts: DbOption = {}): boolean {
   const last = latestFor(source, ref, opts);
   return last?.state === "refused" && last.opening.message.body === body;
+}
+
+/**
+ * A reply that was ever put up for approval doesn't go out just because the
+ * setting is off: it is `held` until the owner releases or drops it. A
+ * dropped one is never sent, on or off.
+ */
+export function replyHold(on: boolean, source: OutreachSource, ref: string, opts: DbOption = {}): "held" | "dropped" | null {
+  const last = latestFor(source, ref, opts);
+  if (last?.ownerChoice === "drop") return "dropped";
+  return !last || on || last.ownerChoice === "release" ? null : "held";
+}
+
+/** Replies that were put up for approval, are not sent, and that the owner has not decided about. */
+export function heldReplies({ db = getDb() }: DbOption = {}): OutreachRow[] {
+  return db.prepare(`${SELECT} AS o WHERE owner_choice IS NULL
+    AND id = (SELECT MAX(id) FROM outreach_messages WHERE source = o.source AND source_ref = o.source_ref)
+    AND ((source = 'scheduling' AND EXISTS (SELECT 1 FROM scheduling_requests WHERE CAST(id AS TEXT) = o.source_ref AND state IN ('pending', 'drafted')))
+      OR (source = 'assessment' AND EXISTS (SELECT 1 FROM assessment_requests
+        WHERE json_array(source, request_key) = o.source_ref AND reply_state IS NULL AND decision IS NOT 'declined')))
+    ORDER BY id`).all().map((row) => toRow(row)!);
+}
+
+/** The owner's word on one reply. Says what it means. */
+export function chooseReply(id: number, choice: "release" | "drop", on: boolean, { db = getDb() }: DbOption = {}): string {
+  return withTransaction(db, () => {
+    const row = getOutreach(id, { db });
+    if (!row || row.source === "draft" || latestFor(row.source, row.sourceRef, { db })?.id !== id) throw new Error(`There is no reply with the number ${id}. \`held\` lists them.`);
+    if (on && choice === "release" && row.ownerChoice !== "drop") throw new Error("Outreach approval is on, so only your approval in Votum releases this reply.");
+    db.prepare("UPDATE outreach_messages SET owner_choice = ? WHERE id = ?").run(on && choice === "release" ? null : choice, id);
+    if (choice === "drop") return `Reply ${id} is dropped. GigRadar never sends it.`;
+    return on ? `Reply ${id} is no longer dropped. It needs your approval in Votum.` : `Reply ${id} is released. The reply policy decides about it now.`;
+  });
 }
 
 /** Null while the setting is off. */
@@ -156,7 +190,7 @@ export async function refreshApproval(config: Pick<Config, "outreachApproval">, 
     const answer: ApprovalState = opts.waitMs
       ? await waitForMessage(settings, row.opening.ballotId, row.subjectHash, opts.waitMs)
       : await checkMessage(settings, row.opening.ballotId, row.subjectHash);
-    move(row, ["waiting", "approved"], answer.state, { reason: "reason" in answer ? answer.reason : null }, opts);
+    move(row, ["waiting", "approved"], answer.state, { reason: ("reason" in answer && answer.reason) || null }, opts);
     row = reread(row, opts);
   }
   return row;

@@ -13,7 +13,7 @@ import { guardIn } from "../../../../guard/__tests__/harness.js";
 import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../../outreach/drafts.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { Config } from "../../types.js";
-import { canonicalJson, sha256, votumHealth } from "../client.js";
+import { canonicalJson, sha256, useMessage, votumHealth } from "../client.js";
 
 const repo = process.env.GIGRADAR_VOTUM_REPO;
 const PERSON = "alice@example.com";
@@ -57,9 +57,9 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
   }, 60_000);
   afterAll(async () => { if (!repo) return; await stop(); guard.close(); fs.rmSync(dir, { recursive: true, force: true }); });
 
-  const relay = (method: string, url: string, body?: unknown) => new Promise<any>((resolve, reject) => {
+  const relay = (method: string, url: string, body?: unknown, bearer = relayToken) => new Promise<any>((resolve, reject) => {
     const text = body === undefined ? undefined : JSON.stringify(body);
-    const req = http.request({ socketPath: socket(), method, path: url, headers: { host: "localhost", authorization: `Bearer ${relayToken}`, ...(text ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}) } }, (res) => {
+    const req = http.request({ socketPath: socket(), method, path: url, headers: { host: "localhost", authorization: `Bearer ${bearer}`, ...(text ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}) } }, (res) => {
       let answer = "";
       res.on("data", (chunk) => { answer += chunk; });
       res.on("end", () => (res.statusCode === 200 ? resolve(JSON.parse(answer)) : reject(new Error(answer))));
@@ -138,6 +138,22 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
     await person("approve");
     await fileDraft(config, { ...other, body: "Hi Priya, newer text." }, opts());
     expect(await release(first.id, other.conversation)).toMatchObject({ released: false, state: "ended", reason: "superseded" });
+  });
+
+  it("keeps the approval while a check fails, and releases once it passes", async () => {
+    const input = draft(7);
+    const { id } = await fileDraft(config, input, opts());
+    await person("approve");
+    const { ballotId, subjectHash } = temp.db().prepare("SELECT json_extract(opening, '$.ballotId') AS ballotId, subject_hash AS subjectHash FROM outreach_messages WHERE id = ?").get(id) as { ballotId: string; subjectHash: string };
+    const check = async (status: "pass" | "fail") => {
+      const url = `/v1/ballots/${ballotId}/evidence`;
+      await relay("POST", url, { subjectHash, kind: "tone", status }, fs.readFileSync(config.outreachApproval!.openerFile, "utf8").trim());
+    };
+    await check("fail");
+    expect(await release(id, input.conversation)).toMatchObject({ released: false, state: "waiting", reason: "check-failed" });
+    await expect(useMessage(config.outreachApproval!, ballotId, subjectHash, "s", {} as any)).rejects.toMatchObject({ kind: "refused", code: "check-failed" });
+    await check("pass");
+    expect(await release(id, input.conversation)).toMatchObject({ released: true });
   });
 
   it("releases nothing while Votum is stopped, down or in shadow mode", async () => {

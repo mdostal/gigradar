@@ -13,8 +13,10 @@ All notable changes to this project are documented in this file.
   `check_outreach`, `release_outreach`, `record_outreach_result`, a version
   of the send guard that lets one released Gmail click through
   (`guard/send_guard.py`, not installed by itself), and a Votum card that
-  asks Votum instead of an environment variable. Update every GigRadar
-  process before switching it on: see `docs/outreach-approval.md`.
+  asks Votum instead of an environment variable. Switching it off
+  keeps replies held that were put up for approval, and a setting that
+  vanishes from the config stops sending. Update every GigRadar process
+  before switching it on: see `docs/outreach-approval.md`.
 
 - **Scheduling backlog triage and application approach (PANT-3577).**
   `triage_scheduling_requests` labels every open scheduling request

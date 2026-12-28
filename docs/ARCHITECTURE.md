@@ -4405,6 +4405,12 @@ before the owner approved that exact text with a passkey in Votum; see
   and `sendAssessmentReply()` keep their checks, claims and logs, and send
   only the message that Votum returned. The scheduler's review goes on with
   requests that were approved meanwhile.
+- **Switching** (`outreach/switch.ts`, `outreach/marker.ts`): `on` also writes
+  `outreach_approval_marker`, and only `off` empties it. `approvalOn()` throws
+  when the mark is there and the config says off, so a setting that an older
+  build dropped sends nothing. `replyHold()` keeps a reply that has a row in
+  `outreach_messages` from going out while the setting is off, until the
+  owner's choice is in `owner_choice`.
 - **Drafts of agents** (`outreach/drafts.ts`, `src/mcp/tools/outreach.ts`):
   filed and released here, sent by the agent under `guard/send_guard.py`.
 - Applications do not use any of this. A new way to send outreach has to.

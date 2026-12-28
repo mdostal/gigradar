@@ -6,6 +6,8 @@
  */
 import { peekRawConfig } from "../config/save.js";
 import { OutreachApprovalSchema } from "../config/schema.js";
+import { approvalOn } from "../outreach/marker.js";
+import type { DbOption } from "../store/gigs.js";
 import { votumHealth } from "../votum/client.js";
 
 export type PluginId = "cardea" | "recordings" | "mnemosyne" | "votum" | "janus";
@@ -33,8 +35,8 @@ export interface PluginRegistrySnapshot {
   checkedAt: string;
 }
 
-/** Off, on, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
-export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig):
+/** Off, on, lost, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
+export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig, opts: DbOption = {}):
   Promise<Pick<PluginSlotDescriptor, "health" | "healthLabel" | "statusDetail">> {
   let setting: unknown;
   try {
@@ -42,10 +44,14 @@ export async function votumStatus(readConfig: () => Record<string, unknown> = pe
   } catch {
     return { health: "fail_closed", healthLabel: "unknown", statusDetail: "The config can't be read, so it is not known whether Votum is on." };
   }
-  if (setting === undefined) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
-  const parsed = OutreachApprovalSchema.safeParse(setting);
+  const parsed = OutreachApprovalSchema.optional().safeParse(setting);
   if (!parsed.success) return { health: "fail_closed", healthLabel: "not set up", statusDetail: "The outreachApproval setting is not valid. Nothing is sent." };
-  if (!parsed.data.enabled) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
+  try {
+    approvalOn({ outreachApproval: parsed.data }, opts);
+  } catch (e) {
+    return { health: "fail_closed", healthLabel: "needs repair", statusDetail: (e as Error).message };
+  }
+  if (!parsed.data?.enabled) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
   const health = await votumHealth(parsed.data.socket);
   return health.ok
     ? { health: "connected", healthLabel: "on", statusDetail: "On, and Votum answers. Outreach goes out only after the owner approved that text with a passkey." }

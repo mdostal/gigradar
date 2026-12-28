@@ -10,6 +10,8 @@ import { ensureGig } from "../../store/gigs.js";
 import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { AssessmentPolicy, Config } from "../../types.js";
+import { chooseReply, heldReplies, latestFor } from "../approval.js";
+import { clearMarker, setMarker } from "../marker.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 
 const temp = useTempDb("outreach-replies");
@@ -118,6 +120,119 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     config = { ...config, outreachApproval: undefined };
     await flow.review();
     expect(deliver).not.toHaveBeenCalled();
+  });
+
+  const off = () => { config = { ...config, outreachApproval: undefined }; };
+  const id = () => Number(temp.db().prepare("SELECT MAX(id) AS id FROM outreach_messages").get()!.id);
+
+  it.each([
+    ["waiting", () => {}],
+    ["approved", () => { votum.answer("approve"); votum.state.stopped = true; }],
+    ["refused", () => { votum.answer("reject", "Not now"); }],
+    ["ended", () => { votum.only().over = "no-answer"; }],
+  ])("keeps a %s reply held after switching off, until the owner releases it", async (state, happens) => {
+    auto();
+    await flow.review();
+    happens();
+    await flow.review();
+    expect(heldReplies({ db: temp.db() })).toMatchObject([{ state }]);
+
+    off();
+    const calls = votum.calls.length;
+    await flow.review();
+    await flow.review();
+    // Approving on Today is not the owner's explicit word on a held reply.
+    expect(await flow.approve()).toBe("held");
+    expect([deliver.mock.calls.length, flow.state(), votum.calls.length]).toEqual([0, flow.idle, calls]);
+
+    expect(chooseReply(id(), "release", false, { db: temp.db() })).toContain("is released");
+    expect(heldReplies({ db: temp.db() })).toEqual([]);
+    await flow.review();
+    expect([deliver.mock.calls.length, flow.state()]).toEqual([1, "sent"]);
+  });
+
+  it("never sends a dropped reply, on or off, until the owner takes that back", async () => {
+    auto();
+    const on = config;
+    await flow.review();
+    off();
+    chooseReply(id(), "drop", false, { db: temp.db() });
+    expect(heldReplies({ db: temp.db() })).toEqual([]);
+    await flow.review();
+    expect(await flow.approve()).toBe("dropped");
+    config = on;
+    votum.answer("approve");
+    await flow.review();
+    expect(deliver).not.toHaveBeenCalled();
+    chooseReply(id(), "release", true, { db: temp.db() });
+    await flow.review();
+    expect([deliver.mock.calls.length, votum.only().used]).toEqual([1, true]);
+  });
+
+  it("holds a released reply again when approval was on once more", async () => {
+    auto();
+    const on = config;
+    await flow.review();
+    expect(() => chooseReply(id(), "release", true, { db: temp.db() })).toThrow("only your approval in Votum");
+    chooseReply(id(), "release", false, { db: temp.db() });
+    setMarker(on.outreachApproval!, { db: temp.db() });
+    await flow.review();
+    clearMarker({ db: temp.db() });
+    off();
+    await flow.review();
+    expect([deliver.mock.calls.length, await flow.approve()]).toEqual([0, "held"]);
+  });
+
+  it("sends a reply made after the switch by the reply policy, as before", async () => {
+    auto();
+    off();
+    await flow.review();
+    expect([deliver.mock.calls, votum.calls]).toEqual([[[]], []]);
+  });
+
+  it("sends nothing when the setting vanished from the config, or the mark can't be read", async () => {
+    auto();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const on = config;
+    setMarker(on.outreachApproval!, { db: temp.db() });
+    off();
+    await flow.review();
+    expect(warn.mock.calls.flat().join()).toContain("npm run outreach:approval -- on");
+    await expect(flow.approve()).rejects.toThrow("the setting is missing or off");
+    temp.db().prepare("UPDATE outreach_approval_marker SET setting = '?'").run();
+    for (config of [config, on]) {
+      await flow.review();
+      await expect(flow.approve()).rejects.toThrow("can't read");
+    }
+    expect([deliver.mock.calls.length, votum.calls.length, flow.state()]).toEqual([0, 0, flow.idle]);
+    warn.mockRestore();
+  });
+
+  it("does not send when the setting vanishes between the release and the send", async () => {
+    setMarker(config.outreachApproval!, { db: temp.db() });
+    await flow.approve();
+    votum.answer("approve");
+    votum.trap(/use$/, { status: 200, json: { message: votum.only().message, threadId: "thread-1", usedAt: "2026-01-01T00:00:00Z" } }, { run: off });
+    expect(await flow.approve()).toBe("not-released");
+    expect([deliver.mock.calls.length, flow.state()]).toEqual([0, flow.idle]);
+  });
+
+  it("waits while a check fails after the approval, and sends once it passes", async () => {
+    auto();
+    await flow.review();
+    votum.answer("approve");
+    // It starts to fail between the look and the use.
+    votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } },
+      { run: () => { votum.only().failing = "check-failed"; } });
+    await flow.review();
+    const row = () => latestFor(name, name === "scheduling" ? String(flows.scheduling.row().id) : assessmentRequestId(flows.assessment.row().source, flows.assessment.row().key), { db: temp.db() });
+    expect(row()).toMatchObject({ state: "approved", reason: "check-failed" });
+    await flow.review();
+    expect(row()).toMatchObject({ state: "waiting", reason: "check-failed" });
+    expect([deliver.mock.calls.length, flow.state(), votum.ballots.size]).toEqual([0, flow.idle, 1]);
+    votum.only().failing = null;
+    await flow.review();
+    expect([deliver.mock.calls.length, flow.state(), votum.ballots.size]).toEqual([1, "sent", 1]);
   });
 
   it("asks again about the new conversation when somebody wrote meanwhile", async () => {

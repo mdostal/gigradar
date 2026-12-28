@@ -1,8 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeVotum } from "../../votum/testing/fake-votum.js";
+import { setMarker } from "../../outreach/marker.js";
+import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { getPluginRegistrySnapshot, votumStatus } from "../registry.js";
 
 const none = () => ({});
+const temp = useTempDb("plugins");
+beforeEach(() => { vi.stubEnv("GIGRADAR_DB_PATH", String(temp.db().prepare("PRAGMA database_list").get()!.file)); });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("getPluginRegistrySnapshot", () => {
   it("registers all 5 declarative plugin slots with expected security boundaries", async () => {
@@ -49,6 +54,13 @@ describe("votumStatus", () => {
     } finally {
       await votum.close();
     }
+  });
+
+  it("says when the setting vanished, and how to repair it", async () => {
+    setMarker({ enabled: true, person: "alice@example.com", socket: "/run/v/votum.sock", openerFile: "/run/v/opener.token" }, { db: temp.db() });
+    const lost = await votumStatus(none);
+    expect(lost).toMatchObject({ health: "fail_closed", healthLabel: "needs repair" });
+    expect(lost.statusDetail).toContain("npm run outreach:approval -- on");
   });
 
   it("does not call a broken setting or an unreadable config off", async () => {

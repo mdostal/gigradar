@@ -299,11 +299,18 @@ CREATE TABLE IF NOT EXISTS outreach_messages (
   reason TEXT,
   reference TEXT,
   reported INTEGER NOT NULL DEFAULT 0,
+  owner_choice TEXT CHECK (owner_choice IN ('release', 'drop')), -- what the owner said about a held reply
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE (draft_key, attempt)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_outreach_messages_source ON outreach_messages(source, source_ref);
+
+-- Outreach approval was switched on, kept outside the config (src/lib/outreach/marker.ts). Only switching it off empties this.
+CREATE TABLE IF NOT EXISTS outreach_approval_marker (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  setting TEXT NOT NULL              -- JSON, as in the config
+) STRICT;
 
 CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,

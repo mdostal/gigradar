@@ -7,7 +7,8 @@ import type { DbOption } from "../store/gigs.js";
 import { getGig } from "../store/index.js";
 import type { Config } from "../types.js";
 import { NO_THREAD, sha256, canonicalJson, type ContactType, type Conversation } from "../votum/client.js";
-import { approvalSettings, finishOutreach, getOutreach, refreshApproval, releaseApproval, requestApproval, type OutreachRow } from "./approval.js";
+import { finishOutreach, getOutreach, refreshApproval, releaseApproval, requestApproval, type OutreachRow } from "./approval.js";
+import { approvalOn } from "./marker.js";
 import { gmailConversation, outgoing, readConversation } from "./conversation.js";
 
 export const OUTREACH_CHANNELS = ["gmail", "linkedin"] as const;
@@ -49,8 +50,8 @@ async function threadNow(config: Config, channel: string, account: string, read:
   return gmail ? gmailConversation(read.id, gmail) : readConversation(read.id, read.messages);
 }
 
-function requireOn(config: Config) {
-  if (!approvalSettings(config)) throw new Error("Outreach approval is off, so nothing can be released. Leave the text as a draft for the owner. See docs/outreach-approval.md.");
+function requireOn(config: Config, { db }: DbOption) {
+  if (!approvalOn(config, { db })) throw new Error("Outreach approval is off, so nothing can be released. Leave the text as a draft for the owner. See docs/outreach-approval.md.");
   if (config.autoFire?.killSwitch) throw new Error("The kill switch is on. Nothing is filed or released.");
 }
 
@@ -60,7 +61,7 @@ function view(row: OutreachRow) {
 }
 
 export async function fileDraft(config: Config, input: DraftInput, opts: DraftOptions = {}) {
-  requireOn(config);
+  requireOn(config, opts);
   const { channel, account, to, cc, subject, body, why, contactType, gigKey, conversation } = input;
   const company = gigKey ? getGig(gigKey, opts)?.company : undefined;
   if ([...to, ...(cc ?? [])].some((person) => knownScam(opts, company, person, gigKey))) throw new Error("This contact is marked as a scam. Do not write to them.");
@@ -86,7 +87,7 @@ export async function readDraft(config: Config, id: number, opts: DbOption & { w
 
 /** The guard looks for `release` in this answer, and asks Votum itself before it counts (guard/send_guard.py). */
 export async function releaseDraft(config: () => Config, id: number, input: { conversation: DraftInput["conversation"]; tabId?: string }, opts: DraftOptions = {}) {
-  requireOn(config());
+  requireOn(config(), opts);
   const row = await refreshApproval(config(), draft(id, opts), opts);
   if (row.source !== "draft") throw new Error("GigRadar sends this reply itself once it is approved.");
   if (row.state !== "approved") return { released: false as const, ...view(row) };
@@ -94,7 +95,7 @@ export async function releaseDraft(config: () => Config, id: number, input: { co
   if ([...to, ...cc].some((person) => knownScam(opts, undefined, person))) throw new Error("This contact is marked as a scam. Do not write to them.");
   if (input.conversation && input.conversation.id !== row.opening.thread?.id) throw new Error("This is not the conversation the owner approved the message for.");
   const now = await threadNow(config(), channel, account, input.conversation, opts);
-  requireOn(config());
+  requireOn(config(), opts);
   const release = await releaseApproval(config(), row, now?.state ?? NO_THREAD, opts);
   if (!release.ok) return { released: false as const, ...view(draft(id, opts)) };
   const { message, threadId, usedAt } = release;

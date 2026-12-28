@@ -3,6 +3,7 @@ import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { Config } from "../../types.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 import { getOutreach } from "../approval.js";
+import { setMarker } from "../marker.js";
 import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../drafts.js";
 
 const temp = useTempDb("outreach");
@@ -128,6 +129,27 @@ describe("outreach drafts", () => {
     await expect(release(id)).rejects.toThrow("can't be reached");
     await votum.start();
     expect(await release(id)).toMatchObject({ released: true });
+  });
+
+  it.each(["check-failed", "evidence-failed"])("keeps the approval while a check fails (%s), and releases once it passes", async (code) => {
+    const { id } = await file();
+    votum.answer("approve");
+    votum.only().failing = code;
+    expect(await release(id)).toMatchObject({ released: false, state: "waiting", reason: "check-failed" });
+    votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } });
+    expect(await release(id)).toMatchObject({ released: false, state: "approved", reason: "check-failed" });
+    votum.only().failing = null;
+    expect(await release(id)).toMatchObject({ released: true });
+  });
+
+  it("releases nothing when the setting vanished from the config", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    setMarker(config.outreachApproval!, { db: temp.db() });
+    config = { ...config, outreachApproval: undefined };
+    await expect(file()).rejects.toThrow("the setting is missing or off");
+    await expect(release(id)).rejects.toThrow("the setting is missing or off");
+    expect(votum.only().used).toBe(false);
   });
 
   it("finishes a filing that was cut off, as the same request", async () => {

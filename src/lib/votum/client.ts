@@ -53,7 +53,8 @@ export interface Approver {
 }
 
 export type ApprovalState =
-  | { state: "waiting" }
+  /** With `reason`: the person said yes, but a check fails now. A later pass lifts that. */
+  | { state: "waiting"; reason?: "check-failed" }
   | { state: "approved" }
   | { state: "refused"; reason: string }
   | { state: "ended"; reason: string };
@@ -232,10 +233,15 @@ export async function checkMessage(settings: VotumSettings, ballotId: string, su
   if (result.state !== "decided") throw badAnswer();
   if (result.outcome === true) return result.mode === "live" ? { state: "approved" } : { state: "ended", reason: "shadow-mode" };
   if (result.outcome !== false) throw badAnswer();
+  const reasons = (Array.isArray(result.reasons) ? result.reasons : []).map((item) => record(item).code);
+  const last = reasons.at(-1);
+  // `evidence-failed`: a check the policy requires. Before the person's yes it rejects the ballot for good.
+  if (last === "check-failed" || (last === "evidence-failed" && (result.verdict === "approved" || reasons.includes("overruled")))) {
+    return { state: "waiting", reason: "check-failed" };
+  }
   const no = (Array.isArray(result.votes) ? result.votes : []).map(record).filter((vote) => vote.choice === "against").at(-1);
   if (no) return { state: "refused", reason: typeof no.rationale === "string" && no.rationale ? no.rationale : "No reason given." };
-  const last = record((Array.isArray(result.reasons) ? result.reasons : []).at(-1));
-  return { state: "ended", reason: typeof last.code === "string" ? last.code : "not-approved" };
+  return { state: "ended", reason: typeof last === "string" ? last : "not-approved" };
 }
 
 /** Asks again until there is an answer or the time is up. */

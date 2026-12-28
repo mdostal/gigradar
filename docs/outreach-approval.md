@@ -19,6 +19,7 @@ The kill switch, the reply policy, the scam check and the send log come first, a
 - The conversation is read again right before that. If it changed, you are asked again about the new one.
 - An error, a timeout or an answer GigRadar doesn't know means: don't send.
 - When the answer to `use` or to the send is lost, the message is `unknown` (`check-send` on a reply). It is never tried again. Look in the mailbox.
+- When a check in Votum fails after your approval (`check-failed`), the message waits. Once the check passes, it can go out with the same approval, up to 24 hours after you gave it.
 - A refusal comes back with your reason. The same text isn't asked again.
 
 ## Tools for agents
@@ -56,7 +57,7 @@ signature that Gmail adds to the box also blocks it, unless it is part of the te
 
 Agents run as your own user. So one that sets out to can:
 
-- change the guard, its `mode` file, `votum.json`, `releases.json` or the hook settings, switch this setting off, or edit GigRadar's config and database;
+- change the guard, its `mode` file, `votum.json`, `releases.json` or the hook settings, switch this setting off, release a held reply, or edit GigRadar's config and database;
 - use the mailbox's send token, the browser's debugging port or another program directly;
 - change the page's own scripts first, so that the read sees something else than what is sent;
 - use a browser tool the guard doesn't know. It only knows T3 Code's preview, and only in Claude Code;
@@ -68,8 +69,8 @@ It can't make up your approval: that needs your passkey. Only separate users wou
 
 Keep this order.
 
-1. **Update every GigRadar process first**: dashboard, scheduler and every MCP client. An older build doesn't know the setting. It would send without asking, and drop the
-   setting the next time it saves the config.
+1. **Update every GigRadar process first**: dashboard, scheduler and every MCP client. An older build doesn't know the setting. It sends without asking, and drops the
+   setting the next time it saves the config. **Nothing below protects you from an older process that still runs**: see [When the setting vanishes](#when-the-setting-vanishes).
 2. In Votum, make the policy for `message.send` with yourself as the `voter` of the seat `owner`. Leave it on `shadow`. Make two tokens:
    ```bash
    umask 077
@@ -77,7 +78,7 @@ Keep this order.
    votum token issue --scope reader --expires-in 31536000 > reader.token   # the guard
    ```
    Only the token that filed a message can use it. After a new `opener.token`, file open messages again.
-3. Switch it on. This refuses if Votum doesn't answer:
+3. Switch it on. Run it with the same `XDG_DATA_HOME` and `GIGRADAR_DB_PATH` as the scheduler, if you set those. This refuses if Votum doesn't answer:
    ```bash
    npm run outreach:approval -- on --person <you, as in the policy> --socket <log>.service/votum.sock --opener-file <path>/opener.token
    ```
@@ -94,9 +95,30 @@ Keep this order.
 
 - **Stop everything now:** `votum stop`. Nothing is released until `votum resume`. The kill switch in GigRadar does the same for its side.
 - **Only clicks:** remove `votum.json` from the guard's state folder.
-- **All of it:** `npm run outreach:approval -- off`. Replies follow the reply policy again. **In `auto` mode, replies that were waiting for you are then sent**, except those you
-  refused. Set the policy to `on-approval` first if you don't want that.
-- Before you go back to an older build, switch it off.
+- **All of it:** `npm run outreach:approval -- off`. New replies follow the reply policy again. **A reply that was put up for approval and not
+  sent stays held**, in `auto` mode too, whether it was waiting, approved, refused or ended. The command says how many there are and lists them:
+  ```bash
+  npm run outreach:approval -- held
+  npm run outreach:approval -- release <number>   # the reply policy decides about it again; in auto mode it is sent
+  npm run outreach:approval -- drop <number>      # GigRadar never sends it
+  ```
+  `release` also takes back a `drop`. `approve_scheduling_reply` doesn't release a held reply. An agent's drafts can't be released while it is off. After switching on
+  again, every reply that wasn't sent needs your approval, also one you released.
+- **Before you go back to an older build,** switch it off and set the reply policy to `manual`. An older build doesn't know which replies are held, and in `auto` mode it
+  sends them.
+
+## When the setting vanishes
+
+`on` also leaves a mark in GigRadar's database, and only `off` removes it. If the mark is there but the setting is missing or off in the config, nothing is sent. The plugin
+card says **needs repair**, the scheduler's log and the tools say why. An older process that saved the config is the usual reason. To repair it:
+
+1. Update or stop every older process, or it happens again.
+2. Run `npm run outreach:approval -- on`. It still knows the options. Or run `off`, if you want to go without.
+
+If the mark can't be read, nothing is sent either. Then run `on` with all options.
+
+The mark only stops builds that know it. **An older process never looks at it and sends without asking.** That is why step 1 above comes first.
+A setting written into the config by hand works, but leaves no mark. Use the command.
 
 ## Test against a real Votum
 

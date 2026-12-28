@@ -18,6 +18,8 @@ interface Ballot {
   reason: string;
   used: boolean;
   over: string | null;
+  /** A check fails: `check-failed`, or `evidence-failed` when the policy requires it. */
+  failing: string | null;
   result: { outcome: string } | null;
   asked: number;
   decidedAt: string | null;
@@ -46,9 +48,11 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
     let outcome: boolean | null = null;
     if (ballot.over) { outcome = false; reasons.push({ code: ballot.over, message: "" }); }
     else if (ballot.used) { outcome = false; reasons.push({ code: "already-used", message: "" }); }
+    else if (ballot.answer === "approve" && ballot.failing) { outcome = false; reasons.push({ code: ballot.failing, message: "" }); }
     else if (ballot.answer) outcome = ballot.answer === "approve";
     return {
       ballotId: ballot.id, subject: ballot.subject, subjectHash: ballot.subjectHash, mode: state.mode,
+      verdict: outcome === null ? "pending" : ballot.answer === "approve" ? "approved" : "rejected",
       state: outcome === null ? "pending" : "decided", outcome, reasons, closedAt: ballot.decidedAt,
       votes: ballot.answer ? [{ seat: "owner", voter: "alice@example.com", choice: ballot.answer === "approve" ? "for" : "against", rationale: ballot.reason }] : [],
     };
@@ -64,7 +68,7 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
       for (const other of ballots.values()) if (other.subject.id === subject.id && !other.used) other.over = "superseded";
       const ballot: Ballot = {
         id: body.ballotId, message: body.message, threadId, threadState: body.thread?.state ?? "none", subject,
-        subjectHash: sha256(canonicalJson(subject)), answer: null, reason: "", used: false, over: null, result: null, asked: 0, decidedAt: null,
+        subjectHash: sha256(canonicalJson(subject)), answer: null, reason: "", used: false, over: null, failing: null, result: null, asked: 0, decidedAt: null,
       };
       ballots.set(ballot.id, ballot);
       return { status: 201, json: resultOf(ballot) };
@@ -78,6 +82,7 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
       if (ballot.used) return refuse(409, "already-used");
       if (state.stopped) return refuse(409, "stopped");
       if (ballot.over || ballot.answer !== "approve") return refuse(409, ballot.over === "approval-expired" || ballot.over === "thread-changed" ? ballot.over : "not-approved");
+      if (ballot.failing) return refuse(409, "check-failed");
       if (body.threadState !== ballot.threadState) { ballot.over = "thread-changed"; return refuse(409, "thread-changed"); }
       ballot.used = true;
       return { status: 200, json: { message: ballot.message, threadId: ballot.threadId, usedAt: new Date().toISOString() } };

@@ -12,13 +12,14 @@ import { assessmentRequestId, listAssessmentRequests, type AssessmentRequestRow 
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
-import { approvalSettings, openRequestFor, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
+import { openRequestFor, replyHold, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
+import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread, type GmailReplyTarget } from "../scheduling/gmail.js";
 
 /** `resume` goes on with a request that was filed with Votum before, and never files one. */
 export type AssessmentSendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
-export type AssessmentSendResult = "sent" | "unavailable" | "draft-changed" | "policy" | "answered" | "check-send" | "not-released" | OutreachState;
+export type AssessmentSendResult = "sent" | "unavailable" | "draft-changed" | "policy" | "answered" | "check-send" | "not-released" | "held" | "dropped" | OutreachState;
 
 export interface AssessmentReplyOptions extends DbOption {
   getConfig?: () => Config;
@@ -59,6 +60,9 @@ const WHERE = "source = ? AND request_key = ?";
  * provider call failed after the claim; never resent automatically). While
  * outreach approval is on (PANT-3743) it returns the state of the owner's
  * request until that is approved, and "not-released" when Votum refused.
+ * "held" and "dropped": it was put up for approval before that was switched
+ * off, and the owner has not let it go, or never will. Throws when it can't
+ * tell whether approval is on.
  */
 export async function sendAssessmentReply(requestId: string, intent: AssessmentSendIntent,
   opts: AssessmentReplyOptions = {}): Promise<AssessmentSendResult> {
@@ -72,16 +76,19 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   const sourceId = request.mailSourceId;
   const source = config().sources.find((s) => s.id === sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
-  const needsOwner = Boolean(approvalSettings(config()));
+  const needsOwner = approvalOn(config(), { db });
+  const hold = () => replyHold(needsOwner, "assessment", requestId, { db });
   const allowed = (claimed = false) => {
     if (blockedReply({ db }, request.sender ?? "", request.gigKey, to)) return false;
     const latest = config();
-    if (Boolean(approvalSettings(latest)) !== needsOwner) return false;
+    if (!approvalStill(needsOwner, latest, { db }) || hold()) return false;
     const current = findRequest(requestId, latest, { db });
     return Boolean(current && current.draft === to.draft && current.replyState === (claimed ? "sending" : null) && policyAllows(latest, intent, current, sourceId));
   };
+  const held = hold();
+  if (held) return held;
   if (!allowed()) return "policy";
-  if (intent.mode === "auto" && wasRefused("assessment", requestId, to.draft!, { db })) return "refused";
+  if (needsOwner && intent.mode === "auto" && wasRefused("assessment", requestId, to.draft!, { db })) return "refused";
 
   const signal = AbortSignal.timeout(needsOwner ? 90_000 : 25_000);
   const readThread = () => (opts.readThread ?? readGmailSchedulingThread)(source, to, signal, ...(needsOwner ? [true] as const : []));
@@ -157,12 +164,19 @@ export async function runAssessmentReplies(config: Config, opts: AssessmentReply
   db.prepare("UPDATE assessment_requests SET reply_state = 'check-send' WHERE reply_state = 'sending' AND reply_attempted_at < ?")
     .run(new Date(now - 120_000).toISOString());
   if (config.autoFire?.killSwitch) return;
+  let needsOwner: boolean;
+  try {
+    needsOwner = approvalOn(config, { db });
+  } catch (e) {
+    console.warn(`assessment replies: ${e instanceof Error ? e.message : e}`);
+    return;
+  }
   const auto = config.schedulingPolicy?.mode === "auto";
   const { timezone } = readDailyConfig(config);
   for (const request of listAssessmentRequests({ db, policy: config.assessmentPolicy, timezone })) {
     if (request.verdict.verdict !== "decline" || request.replyState || request.decision === "declined" || !target(request)) continue;
     const id = assessmentRequestId(request.source, request.key);
-    const resume = approvalSettings(config) && request.draft && openRequestFor("assessment", id, { db });
+    const resume = needsOwner && request.draft && openRequestFor("assessment", id, { db });
     if (!resume && !auto) continue;
     try {
       await sendAssessmentReply(id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, { getConfig: () => config, ...opts, db });

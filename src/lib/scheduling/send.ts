@@ -4,7 +4,8 @@ import { loadConfig } from "../config/load.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
-import { approvalSettings, openRequestFor, wasRefused, type OutreachRow } from "../outreach/approval.js";
+import { openRequestFor, replyHold, wasRefused, type OutreachRow } from "../outreach/approval.js";
+import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread } from "./gmail.js";
 import { getSchedulingRequest, hasSchedulingReply, listSchedulingRequests, markSchedulingAnswered, prepareSchedulingRequests } from "./requests.js";
@@ -27,11 +28,12 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   const source = config().sources.find((s) => s.id === request.sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
 
-  const needsOwner = Boolean(approvalSettings(config()));
+  const needsOwner = approvalOn(config(), { db });
+  const hold = () => replyHold(needsOwner, "scheduling", String(id), { db });
   const allowed = () => {
     if (blockedReply({ db }, request.sender ?? "", request.gigKey, request)) return false;
     const latest = config();
-    if (Boolean(approvalSettings(latest)) !== needsOwner) return false;
+    if (!approvalStill(needsOwner, latest, { db }) || hold()) return false;
     if (latest.autoFire?.killSwitch || !latest.sources.some((s) => s.id === source.id && s.enabled && s.kind === source.kind)) return false;
     const policy = latest.schedulingPolicy;
     if (intent.mode === "on-approval") return policy?.mode !== "manual";
@@ -41,8 +43,10 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
     return Boolean((sender && policy.autoSenders?.some((value) => value.toLowerCase() === sender)) ||
       (typeof application?.stage === "string" && policy.autoStages?.includes(application.stage)));
   };
+  const held = hold();
+  if (held) return held;
   if (!allowed()) return "policy";
-  if (intent.mode === "auto" && wasRefused("scheduling", String(id), request.draft, { db })) return "refused";
+  if (needsOwner && intent.mode === "auto" && wasRefused("scheduling", String(id), request.draft, { db })) return "refused";
 
   const signal = AbortSignal.timeout(needsOwner ? 90_000 : 25_000);
   const readThread = () => (opts.readThread ?? readGmailSchedulingThread)(source, request, signal, ...(needsOwner ? [true] as const : []));
@@ -128,10 +132,17 @@ export async function runSchedulingReview(config: Config, opts: Options = {}, no
   }
   prepareSchedulingRequests(config, opts, now, checkedMail);
   if (config.autoFire?.killSwitch) return;
+  let needsOwner: boolean;
+  try {
+    needsOwner = approvalOn(config, { db });
+  } catch (e) {
+    console.warn(`scheduling replies: ${e instanceof Error ? e.message : e}`);
+    return;
+  }
   const auto = config.schedulingPolicy?.mode === "auto";
   for (const request of listSchedulingRequests(opts)) {
     // Votum's answer comes later than the approval on Today, so the review sends what the owner approved meanwhile.
-    const resume = approvalSettings(config) && request.draft && openRequestFor("scheduling", String(request.id), opts);
+    const resume = needsOwner && request.draft && openRequestFor("scheduling", String(request.id), opts);
     if (!resume && !auto) continue;
     try {
       await sendSchedulingReply(request.id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, opts);
