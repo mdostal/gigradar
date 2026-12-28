@@ -6,6 +6,7 @@ import { listApplyQueue } from "../store/apply-queue.js";
 import { closedGigReason } from "../store/apply-reservations.js";
 import { getDb } from "../store/db.js";
 import { getGig, type DbOption } from "../store/gigs.js";
+import { lastMatchingRulesRun, MATCHING_RULES_VERSION, type MatchingRulesRun } from "../store/matching-rules.js";
 import type { Config } from "../types.js";
 import { describeProcess, evaluateCodeFreshness } from "./code-freshness.js";
 
@@ -18,9 +19,11 @@ export type LevelReadiness = {
   counts: { levelId: string | null; openGigs: number; queued: number }[];
   /** Why open gigs have no level, with how many; `unknown` when no cause is stored. */
   causes: Record<string, number>;
+  /** The last time core placed stored gigs again after an upgrade, with open gigs per level before and after. */
+  rules: MatchingRulesRun | null;
 };
 
-interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts"> {
+interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts" | "rules"> {
   config: Partial<Config>;
 }
 
@@ -35,6 +38,11 @@ const CHECKS: ((input: CheckInput) => ReadinessCheck)[] = [
     good: "Priority levels are configured.",
     bad: "No priority levels are set, so nothing is ordered by level.",
     fix: "Add your levels to apply.priorityLevels, most wanted first.",
+  }),
+  ({ rules }) => result("rules-current", "matching rules", (rules?.version ?? 0) >= MATCHING_RULES_VERSION, {
+    good: "Open gigs were placed by the current matching rules.",
+    bad: "Open gigs were placed by older matching rules, so some may have the wrong level or none.",
+    fix: "Restart the scheduler or run a scan. If this stays, read the open issues.",
   }),
   ({ counts }) => result("open-gigs-in-levels", "apply.priorityLevels", counts.some((c) => c.levelId !== null && c.openGigs > 0), {
     good: "Open gigs are placed in levels.",
@@ -125,6 +133,7 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
     const count = placed.get(gigKey);
     if (count) count.queued++;
   }
-  const checks = CHECKS.map((check) => check({ config, db, counts }));
-  return { ready: checks.every((check) => check.ok), checks, counts, causes };
+  const rules = lastMatchingRulesRun({ db });
+  const checks = CHECKS.map((check) => check({ config, db, counts, rules }));
+  return { ready: checks.every((check) => check.ok), checks, counts, causes, rules };
 }

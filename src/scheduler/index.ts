@@ -64,6 +64,7 @@ import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
+import { ensureMatchingRules } from "../lib/store/matching-rules.js";
 import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { keepaliveTargets, keepAliveSession, storedSource, probeSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
@@ -660,6 +661,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         credential: resolveLlmCredential(),
         // Digest extraction can be in backoff independently of reading replies.
         inboxSources: config.sources,
+        fullConfig: config,
       });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));
@@ -984,6 +986,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     if (stopped) return;
     try {
       const config = loadConfigFn();
+      ensureMatchingRules(config);
       // Applications can be reported even when periodic discovery is off.
       reportJob ??= new Cron("5 0 * * *", {
         timezone: config.profile.timezone,

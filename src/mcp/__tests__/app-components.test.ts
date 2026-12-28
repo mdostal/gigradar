@@ -220,6 +220,11 @@ describe("component render", () => {
     expect(expectChipsComplete(c.platformLevelChart({ rows: [] }, {}))).toBe(1);
   });
 
+  it("platformLevelChart: names each cause, unknown hours included", () => {
+    const el = c.platformLevelChart({ ...CHART, causes: [{ cause: "hours-unknown", count: 2 }, { cause: "unknown-type", count: 1 }] }, {});
+    expect([...el.querySelectorAll("details li")].map((li) => li.textContent)).toEqual(["Weekly hours not stated: 2", "Unknown engagement type: 1"]);
+  });
+
   it("levelPill: short label, the ramp swatch, and No level", () => {
     const pill = c.levelPill(P2, { long: true });
     expect(pill.textContent).toBe("P2Level B");

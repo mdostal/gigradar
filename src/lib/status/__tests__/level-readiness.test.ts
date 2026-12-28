@@ -9,6 +9,7 @@ import { recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
 import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
 import type { UnleveledCause } from "../../matching/priority-level.js";
 import type { Config, SubmitPolicyConfig } from "../../types.js";
+import { ensureMatchingRules, MATCHING_RULES_VERSION } from "../../store/matching-rules.js";
 import { registerCurrentProcess, resetCodeFreshnessCache } from "../code-freshness.js";
 import { getLevelReadiness } from "../level-readiness.js";
 
@@ -19,7 +20,7 @@ vi.mock("node:child_process", async (importOriginal) => ({
 
 const t = useTempDb("level-readiness");
 const CHECK_IDS = [
-  "levels-configured", "open-gigs-in-levels", "queued-gigs-in-levels", "daily-target",
+  "levels-configured", "rules-current", "open-gigs-in-levels", "queued-gigs-in-levels", "daily-target",
   "eligible-levels", "dry-run-off", "kill-switch-off", "current-build",
 ];
 
@@ -28,6 +29,7 @@ beforeEach(() => {
   // A packaged build compares versions only, so no git state decides these tests.
   vi.stubEnv("GIGRADAR_PACKAGED", "1");
   vi.stubEnv("GIGRADAR_APP_VERSION", "9.9.9");
+  ensureMatchingRules({ ...config(), sources: [], groups: [] } as unknown as Config, { db: t.db(), now: at(0) });
   // An install where the dashboard runs the current build. `current-build` never passes on an empty table.
   running({ role: "dashboard", pid: 5001 });
 });
@@ -181,6 +183,22 @@ describe("getLevelReadiness", () => {
 
     setStatus("src:open", "archived", { db: t.db() });
     expect(failing()).toEqual(["open-gigs-in-levels", "queued-gigs-in-levels"]);
+  });
+
+  it("rules-current fails until the matching rules have run, and shows the last counts", () => {
+    addGig("a", "steady");
+    enqueue("a");
+    expect(check("rules-current")).toMatchObject({ ok: true, fix: "" });
+    t.db().prepare("UPDATE matching_rules_runs SET version = ?").run(MATCHING_RULES_VERSION - 1);
+    expect(failing()).toEqual(["rules-current"]);
+    expect(check("rules-current")?.fix).toMatch(/scheduler|scan/);
+    t.db().exec("DELETE FROM matching_rules_runs");
+    expect(failing()).toEqual(["rules-current"]);
+    expect(read().rules).toBeNull();
+
+    t.db().prepare("INSERT INTO matching_rules_runs VALUES (?, ?, ?, ?, ?)")
+      .run(MATCHING_RULES_VERSION, at(5), '{"(no level)":3}', '{"lead":2,"(no level)":1}', 4);
+    expect(read().rules).toEqual({ version: MATCHING_RULES_VERSION, ranAt: at(5), before: { "(no level)": 3 }, after: { lead: 2, "(no level)": 1 }, keptManual: 4 });
   });
 
   it("does not count gigs without a level as progress", () => {

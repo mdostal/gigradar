@@ -7,6 +7,7 @@ import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
 import { getDb, withTransaction } from "../store/db.js";
+import { ensureMatchingRules } from "../store/matching-rules.js";
 import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
 import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
@@ -228,7 +229,7 @@ export async function importSourceSnapshot(
   const { results, passed, newlyInsertedKeys } = await runRadar(
     { ...config, sources: [{ ...source, enabled: true }] },
     storeOpts,
-    { snapshot, inboxSources: [], credential },
+    { snapshot, inboxSources: [], credential, fullConfig: config },
   );
   return { found: results.length, passed: passed.length, newlyInsertedKeys };
 }
@@ -275,7 +276,8 @@ export async function importSourceSnapshot(
 export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[] } = {},
+  /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -303,6 +305,7 @@ export async function runRadar(
    */
   sourceRunIds?: number[];
 }> {
+  ensureMatchingRules(runOpts.fullConfig ?? config, { db: storeOpts.db, now: storeOpts.now });
   const results: MatchResult[] = [];
   const errors: SourceScanError[] = [];
   const batches: SourceScanBatch[] = [];

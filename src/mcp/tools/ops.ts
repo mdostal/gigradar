@@ -118,7 +118,7 @@ export async function retrySource(sourceId: string): Promise<{ ok: true; foundCo
   const config = loadConfig();
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`retry_source: no source configured with id "${sourceId}"`);
-  const result = await runRadar({ ...config, sources: [{ ...source, enabled: true }] }, {}, { credential: resolveLlmCredential() });
+  const result = await runRadar({ ...config, sources: [{ ...source, enabled: true }] }, {}, { credential: resolveLlmCredential(), fullConfig: config });
   const failure = result.errors.find((e) => e.sourceId === sourceId);
   if (failure) throw new Error(failure.message);
   const resolvedIssues = resolveIssuesForSource(sourceId);
