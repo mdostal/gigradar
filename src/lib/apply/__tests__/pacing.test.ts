@@ -9,7 +9,7 @@ import { listIssues } from "../../notify/issues.js";
 import { recordApplication } from "../../store/applications.js";
 import { saveResume } from "../../documents/resume-store.js";
 import { closeDb, getDb } from "../../store/db.js";
-import { recordScan, setStatus } from "../../store/gigs.js";
+import { getGig, recordScan, setStatus } from "../../store/gigs.js";
 import {
   enqueueApplication,
   getApplyItem,
@@ -354,6 +354,26 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
     expect(getApplyItem(item.id, { db })?.payTop).toBe(210_000);
   });
 
+  it.each([
+    ["keeps a green gig", "Junior Intern Engineer", "green", undefined, "green", "queued"],
+    ["keeps a green gig with blank text", "Junior Intern Engineer", "green", "  ", "green", "queued"],
+    ["raises a tier", "Staff Engineer", "yellow", undefined, "green", "queued"],
+    ["still judges a gig that has text", "Junior Intern Engineer", "green", "Learn from the team.", "red", "parked"],
+  ] as const)("re-tiers from the text, and only upwards without one: %s", (_name, title, stored, description, tier, state) => {
+    const now = "2026-12-10T15:00:00.000Z";
+    const url = "https://example.test/untold";
+    recordScan([{ sourceId: "src", gigs: [{
+      sourceId: "src", externalId: "untold", title, url, description, tier: stored, matchBand: "out-of-band",
+      rate: { min: 240_000, max: 260_000, unit: "year" },
+    }] }], { db, now });
+    const { item } = enqueueApplication({ gigKey: "src:untold", platform: "example", url, role: "Staff" }, { db, now });
+
+    rescoreAndPruneApplyQueue(baseConfig(), { db, now });
+
+    expect(getGig("src:untold", { db })).toMatchObject({ tier, matchBand: "in-band" });
+    expect(getApplyItem(item.id, { db })?.state).toBe(state);
+  });
+
   it("evicts low-fit, red-tier, out-of-band, closed, and stale items before apply while keeping fresh strong fits and drafted roles", () => {
     const now = "2026-12-10T15:00:00.000Z";
     const oldCreated = "2026-12-01T15:00:00.000Z"; // 9 days in queue (> 7d evictAfterDays)
@@ -364,7 +384,7 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
           sourceId: "src",
           gigs: [
             { sourceId: "src", externalId: "good", title: "Staff Engineer", url: "https://example.test/good", tier: "green", matchBand: "in-band", matchScore: 0.85, rate: { min: 240_000, max: 270_000, unit: "year" } },
-            { sourceId: "src", externalId: "red", title: "Junior Intern Engineer", url: "https://example.test/red", tier: "green", matchBand: "in-band", matchScore: 0.6, rate: { min: 240_000, max: 260_000, unit: "year" } },
+            { sourceId: "src", externalId: "red", title: "Junior Intern Engineer", description: "Learn from the team.", url: "https://example.test/red", tier: "green", matchBand: "in-band", matchScore: 0.6, rate: { min: 240_000, max: 260_000, unit: "year" } },
             { sourceId: "src", externalId: "oob", title: "Staff Engineer", url: "https://example.test/oob", tier: "green", matchBand: "in-band", matchScore: 0.7, rate: { min: 110_000, max: 130_000, unit: "year" } },
             { sourceId: "src", externalId: "lowfit", title: "Staff Engineer", url: "https://example.test/lowfit", tier: "green", matchBand: "in-band", matchScore: 0.2, rate: { min: 240_000, max: 260_000, unit: "year" } },
             { sourceId: "src", externalId: "stale", title: "Staff Engineer", url: "https://example.test/stale", tier: "green", matchBand: "in-band", matchScore: 0.55, rate: { min: 240_000, max: 260_000, unit: "year" } },
@@ -506,6 +526,7 @@ describe("paced runDailyApply & scheduler cycle ordering", () => {
       externalId: "g-bad",
       title: "Junior Intern Engineer",
       company: "Bad Co",
+      description: "Learn from the team.",
       url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4999999",
       tier: "green",
       matchBand: "in-band",

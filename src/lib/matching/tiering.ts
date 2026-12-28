@@ -70,6 +70,17 @@ export function tier(gig: Gig, config: RoleAreaConfig): TierResult {
   return { tier: "yellow", reasons };
 }
 
+const TIER_RANK: Record<Tier, number> = { red: 0, yellow: 1, green: 2 };
+
+/**
+ * The tier to store when a stored gig is checked again. Without a description
+ * its tier came from someone who had read the posting, so a check of the title
+ * alone may raise it, never lower it. Every re-check of a stored gig uses this.
+ */
+export function recheckedTier(description: string | undefined, stored: Tier | undefined, computed: Tier): Tier {
+  return !description?.trim() && stored && TIER_RANK[stored] > TIER_RANK[computed] ? stored : computed;
+}
+
 /** Escape a string for safe use inside a RegExp source. */
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

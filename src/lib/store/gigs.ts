@@ -14,6 +14,7 @@ import { reviveReopenedApplyItem } from "./queue-revive.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups, type GroupMatchResult } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
+import { recheckedTier } from "../matching/tiering.js";
 import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
 import type { GigAssessment } from "../apply/assess.js";
 import { getDb, withTransaction } from "./db.js";
@@ -827,9 +828,6 @@ export interface DbOption {
 type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedGroupScores" | "matchedGroupBands" |
   "matchedGroupProfileIds" | "tier" | "matchScore" | "matchBand" | "matchedProfileIds">;
 
-const TIER_RANK = { red: 0, yellow: 1, green: 2 };
-const betterTier = (a: Gig["tier"], b: Gig["tier"]) => (!a || (b && TIER_RANK[b] > TIER_RANK[a]) ? b : a);
-
 /**
  * A gig without a description was matched by someone who had read the posting,
  * and its title cannot overrule that. So groups in `added` get what
@@ -844,7 +842,7 @@ function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[],
     return base;
   };
   const tiers = Object.fromEntries(added.map((id) =>
-    [id, betterTier(gig.matchedGroupTiers?.[id] ?? (id === primary ? gig.tier : undefined), computed.groupTiers[id])!]));
+    [id, recheckedTier(gig.description, gig.matchedGroupTiers?.[id] ?? (id === primary ? gig.tier : undefined), computed.groupTiers[id]!)]));
   const primaryAdded = added.includes(primary);
   // Without a stored score the tier stands in for the fit; a title-only score would replace it.
   const addScores = !kept.length || gig.matchedGroupScores !== undefined || gig.matchScore !== undefined;
@@ -854,7 +852,7 @@ function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[],
     matchedGroupScores: addScores ? merge(gig.matchedGroupScores, gig.matchScore, computed.groupScores) : undefined,
     matchedGroupBands: merge(gig.matchedGroupBands, gig.matchBand, computed.groupBands),
     matchedGroupProfileIds: merge(gig.matchedGroupProfileIds, gig.matchedProfileIds, computed.groupProfileIds),
-    tier: primaryAdded ? betterTier(gig.tier, computed.groupTiers[primary]) : gig.tier,
+    tier: primaryAdded ? recheckedTier(gig.description, gig.tier, computed.groupTiers[primary]!) : gig.tier,
     matchScore: primaryAdded && addScores ? computed.groupScores[primary] : gig.matchScore,
     matchBand: primaryAdded ? computed.groupBands[primary] : gig.matchBand,
     matchedProfileIds: primaryAdded ? computed.groupProfileIds[primary] : gig.matchedProfileIds,
@@ -1082,6 +1080,7 @@ export function setOutcome(key: string, reason: OutcomeReason | null, note: stri
 }
 
 /**
+ * Writes `tier` as given: a re-check passes it through recheckedTier() first.
  * stale-tier-retier-and-archive story (config-rebuild-and-match-quality
  * epic): explicitly re-stamps a gig's `tier` outside a scan — recordScan()
  * already overwrites tier on every RE-SEEN scan (its own UPSERT), but a
