@@ -1,6 +1,50 @@
 entries:
-  - id: t-040
+  - id: t-043
     state: prioritized
+    kind: bug
+    title: "A board tab that still says Interview reopens a closed application on every sync"
+    description: |
+      One LinkedIn application, its posting closed, went from expired back to interview at each tracker sync, 11 times
+      since 2026-12-10. Cause: the card stands in LinkedIn's own Interview tab, whose name becomes the row's label
+      (trackers/linkedin.ts, normalizeRow). shouldMoveStage() (trackers/reconcile.ts) lets any progress label replace
+      "expired", and nothing checks that this board said the same before the posting closed. So an old, unchanged label
+      counts as news. One more gig does the same with "proposed". applyApplicationDueRules() already closes only once per closure,
+      so since then the last word is the tracker's. Whether LinkedIn or a person put the card in that tab is not known.
+      Wanted: a progress label reopens an expired or ghosted application only when this tracker did not record that
+      stage for it before; the stored false stage is corrected once. A new label, and mail, still reopen it.
+    reporter: "daily work thread"
+    reported_at: "2026-12-28T16:55:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:55:00Z"
+      - state: clarified
+        at: "2026-12-28T16:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:55:00Z"
+  - id: t-042
+    state: prioritized
+    kind: bug
+    title: "A feed card without pay clears the stored pay, and the level can go with it"
+    description: |
+      plt-18 review F1. A scan writes pay, hours and type from the card over the stored ones, also when the card shows
+      none. Older than plt-18 and outside its scope. Live on 2026-12-28: no stored pay was lost since the last backup;
+      about 50 open gigs without text have both pay and a level. Decide when a missing pay means "not shown" and when
+      it means "removed". Do it with or before plt-11, which keeps the pay sources show.
+    reporter: "reviewer (plt-18, F1)"
+    reported_at: "2026-12-28T16:55:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:55:00Z"
+      - state: clarified
+        at: "2026-12-28T16:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:55:00Z"
+  - id: t-040
+    state: closed
     kind: bug
     title: "The heartbeat test can lose its lock when the helper process collects garbage"
     description: |
@@ -10,6 +54,8 @@ entries:
     reported_at: "2026-12-28T16:20:00Z"
     priority: p2
     severity: minor
+    closed_reason: "shipped in PR #714 (test only); dev passed on that commit"
+    closed_at: "2026-12-28T16:55:00Z"
     state_history:
       - state: inbox
         at: "2026-12-28T16:20:00Z"
@@ -17,6 +63,8 @@ entries:
         at: "2026-12-28T16:30:00Z"
       - state: prioritized
         at: "2026-12-28T16:30:00Z"
+      - state: closed
+        at: "2026-12-28T16:55:00Z"
   - id: t-041
     state: prioritized
     kind: bug
@@ -102,7 +150,7 @@ entries:
         at: "2026-12-28T08:15:00Z"
 
   - id: t-036
-    state: plan-ready
+    state: closed
     kind: feature
     title: "Pull requests wait for a Mac that is often not available"
     description: |
@@ -115,6 +163,8 @@ entries:
     severity: moderate
     linked_epic: pay-levels-and-top-end
     linked_story: plt-19-checks-on-linux
+    closed_reason: "shipped in PR #712; live check met, see reviews/integration/plt-19-live.md"
+    closed_at: "2026-12-28T16:55:00Z"
     state_history:
       - state: inbox
         at: "2026-12-28T07:50:00Z"
@@ -124,6 +174,8 @@ entries:
         at: "2026-12-28T07:50:00Z"
       - state: plan-ready
         at: "2026-12-28T14:45:00Z"
+      - state: closed
+        at: "2026-12-28T16:55:00Z"
 
   - id: t-035
     state: prioritized

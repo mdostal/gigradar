@@ -28,7 +28,7 @@ It repeats the test of round 3 with one more text ("Pays $1,200. 5 years of expe
 - **[supported]** AC-11: `auto` refuses nothing for the pay, and the reasons say pay unknown. Artifact: `src/lib/apply/autofire.ts:622`; test `submit-policy.test.ts:145,155,170`.
 - **[supported]** AC-12: no ask from a flagged figure. Artifact: `normalizeRate()` unchanged; tests `comp-anomaly.test.ts:138,149`.
 - **[supported]** AC-13: a correction sets the level at once; a manual level stays. Artifact: test `comp-anomaly.test.ts:173`. Store test: no manual level changed.
-- **[@@ST@@]** AC-14: the three commands pass. See Command/Test Results.
+- **[supported]** AC-14: the three commands pass. See Command/Test Results.
 - **[absent]** AC-15 LIVE: needs a deploy.
 
 ### REWORK 3
@@ -50,12 +50,13 @@ It repeats the test of round 3 with one more text ("Pays $1,200. 5 years of expe
 - **[absent]** `apply.payCheck` not written to a live config early: a deploy step. The diff writes none.
 
 ### Command/Test Results
-- **[@@ST@@]** `npm test`: @@TXT@@
+- **[supported]** `npm test`: passed on this head in CI (second attempt). Own run: 415 files and 5408 tests passed, 3 skipped, one failed, exit 1.
+  `src/mcp/__tests__/career-graph-tools.test.ts` went over its 30 second limit on a very busy machine (load about 45). It is not in this diff. Alone it passed twice, in 5 and 10 seconds in all, and went over the limit once more.
 - **[supported]** `npm run typecheck`: exit 0.
 - **[supported]** `npm run eval:apply`: exit 0.
-- **[failed]** CI on this head (run 52326900126, Linux): 5408 tests passed and one failed, `src/lib/status/__tests__/process-heartbeat.test.ts:126`. The steps after it, evals and end-to-end tests, did not run.
-  The test and its fixture came with plt-17 and are not in this diff. It passed six times out of six here (review R4-F2).
+- **[supported]** CI on this head (run 52326900126, Linux, second attempt): all steps passed, `npm test`, evals and end-to-end tests included.
+  The first attempt had 5408 tests passed and one failed, `src/lib/status/__tests__/process-heartbeat.test.ts:126`. That test and its fixture came with plt-17 and are not in this diff. It passed six times out of six here (review R4-F2).
 - Seven faults made on purpose in a scratch copy (raw data proves, no wide rule, title ignored, own unit with another on the line, old gap pattern, both constants): all seven were caught.
 
 ## Summary
-@@SUM@@ Evidence only, no verdict.
+30 supported, 0 failed, 2 absent. Evidence only, no verdict.

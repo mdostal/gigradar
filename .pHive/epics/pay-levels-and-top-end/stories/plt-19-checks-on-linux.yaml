@@ -1,7 +1,7 @@
 id: plt-19-checks-on-linux
 epic: pay-levels-and-top-end
 title: "Pull request checks run on Linux and start at once"
-status: in_progress
+status: shipped
 complexity: low
 methodology: classic
 depends_on: []

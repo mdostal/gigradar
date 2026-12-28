@@ -4,7 +4,7 @@ round: 4
 pr: 710
 head: caec1bb5525961d5bceb3f0e005662b67338a840
 change_verdict: passed
-merge_condition: "CI must be green on this head first; one test outside this diff failed there, see R4-F2."
+ci: "green on this head at the second attempt; one test outside this diff failed at the first, see R4-F2"
 audit: "audit-first walk: complete (14/14 testable ACs evidenced, LIVE absent until deploy)"
 earlier_findings:
   - {id: R2-F1, status: fixed}
@@ -43,10 +43,10 @@ findings:
     must_fix_before_merge: false
     outside_this_change: true
     finding: >
-      CI failed on one test of plt-17, "holds the program up less than 200 ms when another writer has the store". Three heartbeats were written although the helper process should have held the store's lock.
+      The first CI attempt failed on one test of plt-17, "holds the program up less than 200 ms when another writer has the store". Three heartbeats were written although the helper process should have held the store's lock.
       The likely cause, not proven: the helper keeps no reference to its connection, so garbage collection can close it and free the lock.
-    why: The failure is not in this diff, but it blocks this merge until CI is run again, and it can come back on any pull request.
-    suggestion: Run CI again. Keep the connection in a module variable in the fixture, in a change of its own.
+    why: "The failure is not in this diff and the second attempt passed, but it can come back on any pull request."
+    suggestion: "Keep the connection in a module variable in the fixture, in a change of its own."
   - id: R4-F3
     severity: nit
     category: correctness
@@ -54,8 +54,8 @@ findings:
     must_fix_before_merge: false
     finding: >
       "Hourly" on the line above still ties the figure: "Hourly contract", new line, "$1,200", new line, "Billed by the day" is not flagged, because the other unit stands on another line.
-    why: It follows the story's own rule of up to three words before the figure. On one line, "Hourly contract: $1,200 for one day", it flags.
-    suggestion: None needed.
+    why: "It follows the story's own rule of up to three words before the figure. On one line, 'Hourly contract: $1,200 for one day', it flags."
+    suggestion: "None needed."
 checked_without_a_finding:
   - "Store test, 8,712 gigs: without text no group in scope lost, no tier lowered, no null list turned into a list, no stored band or profile list replaced, no manual level changed and no applied gig changed, except tiers and groups after an AI no."
   - "Against the round 3 head only flags differ: 466 more are kept, all on high figures whose text holds another unit. Asks that appear after the rules run are left only where the text has no other unit or gives the figure per hour."
