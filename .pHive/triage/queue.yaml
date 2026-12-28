@@ -1,4 +1,25 @@
 entries:
+  - id: t-039
+    state: prioritized
+    kind: bug
+    title: "A scan that lists a known job without its text judges it by title and overwrites the match"
+    description: |
+      Found by the plt-04 developer by reading the code, no test yet. A feed card has no description. runRadar()
+      judges the card, and recordScan() writes that match and tier over the stored ones, even when the store still
+      holds the description from an earlier reading. Wanted: judge with the stored description when the listing has
+      none; with no text at all, only add (the plt-04 helper). Must be live before plt-06 fills the queue.
+    reporter: "developer (plt-04)"
+    reported_at: "2026-12-28T12:20:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T12:20:00Z"
+      - state: clarified
+        at: "2026-12-28T12:20:00Z"
+      - state: prioritized
+        at: "2026-12-28T12:20:00Z"
+
   - id: t-038
     state: prioritized
     kind: feature
