@@ -1,4 +1,25 @@
 entries:
+  - id: t-033
+    state: prioritized
+    kind: bug
+    title: "The Fractionus list comes and goes, so its jobs open and close between scans"
+    description: |
+      On 2026-12-27 one scan listed 54 fewer Fractionus jobs than the scan five hours earlier. 75 of its jobs
+      had been stuck closed for the same reason. Find out whether the source reads only part of the list
+      (pages, order, a limit) or the board really rotates jobs. A job missing from one scan should not close
+      when the scan read fewer jobs than usual.
+    reporter: "live check of plt-15"
+    reported_at: "2026-12-28T04:15:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T04:15:00Z"
+      - state: clarified
+        at: "2026-12-28T04:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T04:16:00Z"
+
   - id: t-032
     state: prioritized
     kind: bug

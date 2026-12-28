@@ -1,7 +1,7 @@
 id: plt-15-reopen-returned-jobs
 epic: pay-levels-and-top-end
 title: A job that comes back live is open again
-status: in_progress
+status: complete
 tracker_id: mdostal/gigradar#700
 complexity: medium
 methodology: tdd
