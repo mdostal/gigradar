@@ -25,11 +25,13 @@ entries:
   - id: t-030
     state: prioritized
     kind: bug
-    title: "Two small gaps in reopening jobs by page reading"
+    title: "Three small gaps in reopening jobs by page reading"
     description: |
       A listing merged into another gig of the same source can hold one of the three page reads forever.
       `linkedin` and `linkedin-feed` do not accept each other's readings, so a live gig can stay closed.
       Both are on the safe side. Detail: review-r2.yaml of plt-15.
+      Third gap (R3-F1, review-r3.yaml): an applied gig closed by the application-due rule does not
+      reopen when its page shows it open. Accept that exact note with a test, or name the limit in the docs.
     reporter: "reviewer (plt-15 round 2)"
     reported_at: "2026-12-28T01:15:00Z"
     priority: p3
