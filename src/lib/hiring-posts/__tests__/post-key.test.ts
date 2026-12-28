@@ -20,12 +20,21 @@ describe("postKey", () => {
   });
 
   it.each([
-    ["https://x.com/adaquill/status/1900000000000000001", ["https://x.com/i/status/1900000000000000001?s=20&t=AbC", "https://twitter.com/i/web/status/1900000000000000001", "https://mobile.twitter.com/adaquill/status/1900000000000000001/photo/1"], "https://x.com/adaquill/status/1900000000000000002"],
-    ["https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/", ["https://old.reddit.com/r/startups/comments/1abcde/", "https://www.reddit.com/r/startups/comments/1ABCDE/need_a_cto/?share_id=z&utm_term=1", "https://redd.it/1abcde", "https://np.reddit.com/comments/1abcde"], "https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/kxyz12/"],
-    ["https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz12/", ["https://www.reddit.com/r/startups/comments/1abcde/comment/kxyz12/?context=3"], "https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz13/"],
+    ["https://x.com/adaquill/status/1900000000000000001", ["https://x.com/i/status/1900000000000000001?s=20&t=AbC", "https://twitter.com/i/web/status/1900000000000000001", "https://mobile.twitter.com/adaquill/status/1900000000000000001/photo/1", "https://twitter.com/adaquill/statuses/1900000000000000001"], "https://x.com/adaquill/status/1900000000000000002"],
+    ["https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/", ["https://old.reddit.com/r/startups/comments/1abcde/", "https://www.reddit.com/r/startups/comments/1ABCDE/need_a_cto/?share_id=z&utm_term=1", "https://redd.it/1abcde", "https://np.reddit.com/comments/1abcde", "https://www.reddit.com/gallery/1abcde"], "https://www.reddit.com/r/startups/comments/1abcde/need_a_cto/kxyz12/"],
+    ["https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz12/", ["https://www.reddit.com/r/startups/comments/1abcde/comment/kxyz12/?context=3", "https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/?comment=kxyz12"], "https://www.reddit.com/r/startups/comments/1abcde/hiring_thread/kxyz13/"],
   ])("reads the same X or Reddit post from every link form of %s", (post, same, another) => {
     for (const url of same) expect(postKey(url)).toBe(postKey(post));
     expect(postKey(another)).not.toBe(postKey(post));
+  });
+
+  it("keeps apart two posts of a subreddit that is named comments", () => {
+    const [a, b] = ["1abcde", "1abcdf"].map((id) => postKey(`https://www.reddit.com/r/comments/comments/${id}/need_a_cto/`));
+    expect(a).not.toBe(b);
+  });
+
+  it("refuses a Reddit share link, which does not say which post it is", () => {
+    expect(() => postKey("https://www.reddit.com/r/startups/s/AbCdEf1")).toThrow(/open it/);
   });
 
   it("compares LinkedIn ids of the same kind only", () => {

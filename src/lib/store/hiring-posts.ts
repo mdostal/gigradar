@@ -257,8 +257,8 @@ const NOT_A_HIRE: Record<Exclude<Reading["intent"], "hiring" | "unclear">, strin
 };
 
 function asideReason(db: DatabaseSync, row: Row, reading: StoredReading, company: string | null, settings: HiringPosts): string | undefined {
-  // Only while the other one is open: a post that was removed and written again must not hide the new one.
-  if (row.same_as !== null && db.prepare("SELECT 1 FROM hiring_posts WHERE id = ? AND state = 'open'").get(row.same_as)) return `same need as #${row.same_as}`;
+  const head = headOf(db, row.id);
+  if (head !== row.id) return `same need as #${head}`;
   if (reading.intent !== "hiring") return NOT_A_HIRE[reading.intent as keyof typeof NOT_A_HIRE];
   if (reading.roleId === null || (settings.roles?.length && !settings.roles.some((role) => role.id === reading.roleId))) return "none of your roles";
   const country = reading.country?.toLowerCase();
@@ -310,11 +310,15 @@ function evaluate(db: DatabaseSync, row: Row, opts: HiringPostsOptions): { place
   };
 }
 
-/** The post that stands for the need `id` belongs to. */
+/** The post that stands for the need `id` belongs to: the last open one it is joined to, so a removed post never hides a live one. */
 function headOf(db: DatabaseSync, id: number): number {
-  const row = db.prepare("SELECT same_as FROM hiring_posts WHERE id = ? AND state <> 'erased'").get(id);
-  if (!row) throw new Error(`hiring posts: no post #${id}`);
-  return row.same_as === null ? id : headOf(db, Number(row.same_as));
+  let head = id;
+  for (let next: number | null = id; next !== null;) {
+    const row = db.prepare("SELECT same_as, state FROM hiring_posts WHERE id = ?").get(next)!;
+    if (row.state === "open") head = next;
+    next = row.same_as as number | null;
+  }
+  return head;
 }
 
 export function updateHiringPost(id: number, input: HiringPostUpdate, opts: HiringPostsOptions = {}): HiringPostView | { id: number; state: "erased" } {
@@ -341,8 +345,11 @@ export function updateHiringPost(id: number, input: HiringPostUpdate, opts: Hiri
     if (input.research) set("pages_tried", JSON.stringify(input.research.pages));
     if (input.gone !== undefined) set("state", input.gone ? "gone" : "open");
     if (input.sameAs !== undefined) {
+      if (input.sameAs !== null && !db.prepare("SELECT 1 FROM hiring_posts WHERE id = ? AND state <> 'erased'").get(input.sameAs)) throw new Error(`hiring posts: no post #${input.sameAs}`);
       const head = input.sameAs === null ? null : headOf(db, input.sameAs);
       if (head === id) throw new Error(`hiring posts: #${input.sameAs} is already the same need as #${id}`);
+      // The head may still point to a removed post; it now stands for itself, so no circle can form.
+      if (head !== null) db.prepare("UPDATE hiring_posts SET same_as = NULL WHERE id = ?").run(head);
       set("same_as", head);
     }
     return evaluate(db, find()!, opts).view;

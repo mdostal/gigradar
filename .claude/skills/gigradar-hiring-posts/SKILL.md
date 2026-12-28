@@ -121,7 +121,8 @@ author is not one of them.
 Call `record_hiring_posts` with the link of the post itself, the platform,
 author, profile link and headline as shown, the posted day, the full text,
 `foundBy` ("owner" when handed over) and your reading. A page that shows
-only "3w" gives no day: leave `postedAt` null. Record what you read as a
+only "3w" gives no day: leave `postedAt` null. On LinkedIn record posts
+only: a comment has the same link as its post and would replace its text. Record what you read as a
 hire or as unclear, and every post the owner handed over.
 
 When the call is refused, look at the post again and copy the right words.

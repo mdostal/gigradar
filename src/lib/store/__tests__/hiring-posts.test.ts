@@ -232,6 +232,24 @@ describe("the list", () => {
     expect(ids(listHiringPosts({}, opts()).toResearch!)).toEqual([b!.id]);
   });
 
+  it.each([{ gone: true }, { erase: true }])("follows joined posts past one that is no longer open: %j", (change) => {
+    const [a, b, c, d] = recordHiringPosts([post(1), post(2), post(3), post(4)], opts()).map((p) => p.id) as [number, number, number, number];
+    updateHiringPost(b, { sameAs: a }, opts());
+    updateHiringPost(a, { sameAs: c }, opts());
+    updateHiringPost(a, change, opts());
+    expect(ids(listHiringPosts({}, opts()).toResearch!)).toEqual([d, c]);
+    updateHiringPost(c, change, opts());
+    updateHiringPost(d, { sameAs: b }, opts());
+    expect(ids(listHiringPosts({}, opts()).toResearch!)).toEqual([b]);
+    expect(listHiringPosts({ id: d }, opts()).posts).toMatchObject([{ reasons: [`same need as #${b}`] }]);
+    if ("gone" in change) {
+      // Joining back must not make a circle in which every post hides behind another.
+      updateHiringPost(a, { sameAs: b }, opts());
+      updateHiringPost(a, { gone: false }, opts());
+      expect(ids(listHiringPosts({}, opts()).toResearch!)).toEqual([b]);
+    }
+  });
+
   it("moves a removed post to gone", () => {
     const { id } = record(post(1));
     updateHiringPost(id, { gone: true }, opts());

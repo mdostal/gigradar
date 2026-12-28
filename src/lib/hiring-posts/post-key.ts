@@ -19,10 +19,12 @@ function canonical(link: string): string {
     if (id) return `linkedin:${id[1]!.toLowerCase()}:${id[2]}`;
   }
   // X and Reddit name the post by its id; the rest of the path and every parameter only vary.
-  const status = /(^|\.)(x|twitter)\.com$/.test(host) && /\/status\/(\d+)/.exec(path);
+  const status = /(^|\.)(x|twitter)\.com$/.test(host) && /\/status(?:es)?\/(\d+)/.exec(path);
   if (status) return `x:${status[1]}`;
-  const thread = /(^|\.)reddit\.com$/.test(host) ? /\/comments\/(\w+)(?:\/[^/]*\/(\w+))?/i.exec(path) : host === "redd.it" ? /^\/(\w+)$/.exec(path) : null;
-  if (thread) return `reddit:${thread[1]}:${thread[2] ?? ""}`.toLowerCase(); // a comment is a post of its own
+  const reddit = /(^|\.)reddit\.com$/.test(host);
+  if (reddit && /^\/(r|u|user)\/[^/]+\/s\//i.test(path)) throw new Error("the link is a share link; open it and copy the link of the post itself");
+  const thread = reddit ? /^(?:\/(?:r|u|user)\/[^/]+)?\/(?:comments|gallery)\/(\w+)(?:\/[^/]*\/(\w+))?/i.exec(path) : host === "redd.it" ? /^\/(\w+)$/.exec(path) : null;
+  if (thread) return `reddit:${thread[1]}:${thread[2] ?? url.searchParams.get("comment") ?? ""}`.toLowerCase(); // a comment is a post of its own
   if ((!path && !url.search) || (linkedin && /^\/(feed|search)(\/|$)/.test(path))) {
     throw new Error("the link names a page, not one post; copy the link of the post itself");
   }

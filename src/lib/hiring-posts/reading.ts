@@ -27,13 +27,16 @@ export const cleanPostText = (text: string): string => sanitizeBoardText(text, 2
 /** Line breaks and repeated spaces count as one space. */
 export const foldSpace = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** A letter or digit of a script that puts spaces between words. The others, and Korean endings, join words without one. */
+const LETTER = "(?![\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Hangul}\\p{sc=Thai}\\p{sc=Lao}\\p{sc=Khmer}\\p{sc=Myanmar}])[\\p{L}\\p{N}_]";
+
 /** Whether the words stand in the text as they are, not as a piece of a longer word ("CTO" in "DIRECTOR"). */
 function occurs(quote: string, text: string): boolean {
   const words = foldSpace(cleanPostText(quote));
   if (!/[\p{L}\p{N}]/u.test(words)) return false; // Punctuation alone proves nothing.
-  const letter = "[\\p{L}\\p{M}\\p{N}_]"; // of any script
-  const start = new RegExp(`^${letter}`, "u").test(words) ? `(?<!${letter})` : "";
-  const end = new RegExp(`${letter}$`, "u").test(words) ? `(?!${letter})` : "";
+  // An accent (\p{M}) belongs to the letter before it; an emoji can end in one too.
+  const start = new RegExp(`^${LETTER}`, "u").test(words) ? `(?<!${LETTER}\\p{M}*)` : "";
+  const end = new RegExp(`${LETTER}\\p{M}*$`, "u").test(words) ? `(?!\\p{M}|${LETTER})` : "";
   return new RegExp(start + words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + end, "u").test(foldSpace(text));
 }
 

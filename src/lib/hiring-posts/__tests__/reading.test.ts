@@ -37,6 +37,13 @@ describe("checkReading", () => {
     expect(checkReading(reading({ quotes: quotes("(CTO)") }), "We need a technical lead (CTO)").intent).toBe("hiring");
   });
 
+  it.each([
+    ["⚡️We need a CTO⚡️", "We need a CTO"], ["I need a CTO!", "CTO"], ["私たちはCTOを探しています", "CTO"], ["私たちは技術責任者を探しています", "技術責任者"],
+    ["CTO를 찾습니다", "CTO"], ["เราต้องการวิศวกรอาวุโส", "วิศวกร"], ["Wir suchen eine Architektin", "eine Architektin"],
+  ])("takes words that stand in %s", (text, quote) => {
+    expect(checkReading(reading({ quotes: [{ of: "hire", text: quote }, { of: "role", text: quote }] }), text).intent).toBe("hiring");
+  });
+
   it.each(["hire", "role"] as const)("refuses hiring without a quote for the %s", (missing) => {
     expect(() => checkReading(reading({ quotes: reading().quotes.filter((q) => q.of !== missing) }), TEXT)).toThrow(missing);
   });
