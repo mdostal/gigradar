@@ -1,4 +1,48 @@
 entries:
+  - id: t-028
+    state: prioritized
+    kind: bug
+    title: "The top-end job list runs dry by the last slot of the day"
+    description: |
+      Only slot 1 refills the high-pay list, by pay alone. By slot 4 one open row was left, so that slot
+      judged 9 jobs outside his field (clinical, call centre, network hardware, ML research) and sent none.
+      The slot check passed it, because 8 judged counts as good as 4 sent.
+      Wanted: any slot refills when fewer than 8 rows are open; the refill filters by role before a job
+      goes on the list; the check counts only judged jobs in his field.
+    reporter: "daily run check 2026-12-27"
+    reported_at: "2026-12-28T00:50:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:50:00Z"
+      - state: clarified
+        at: "2026-12-28T00:51:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:51:00Z"
+
+  - id: t-027
+    state: prioritized
+    kind: bug
+    title: "A job a run skipped or found closed stays new in GigRadar and is offered again"
+    description: |
+      Runs log skips, closed postings and earlier applications in their own file, but nothing writes the
+      decision back to the gig. 17 handled jobs still headed the never-applied list on 2026-12-27,
+      including four already applied to weeks earlier, so every slot re-reads them. Corrected by hand that day.
+      Wanted: one recorded decision per job (applied, skipped with reason, closed) that every list reads,
+      including copies of the same job from another source. Check against plt-01 and plt-07 before planning.
+    reporter: "daily run check 2026-12-27"
+    reported_at: "2026-12-28T00:50:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:50:00Z"
+      - state: clarified
+        at: "2026-12-28T00:51:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:51:00Z"
+
   - id: t-026
     state: prioritized
     kind: feature
