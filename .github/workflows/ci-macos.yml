@@ -1,0 +1,34 @@
+name: ci-macos
+
+# Real Chrome on a Mac, desktop notices and the packaged app only behave as
+# they do for a user on a Mac. ci.yml runs on Linux, so pull requests that
+# touch that code also run the tests here. Never on push: a missing Mac
+# runner must not fail a dev commit.
+
+on:
+  pull_request:
+    paths:
+      - "src/lib/auth/**"
+      - "src/lib/notify/**"
+      - "electron/**"
+      - "src-tauri/**"
+
+permissions:
+  contents: read
+
+jobs:
+  ci-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: "npm"
+
+      - run: npm ci
+
+      - run: npm run typecheck
+
+      - run: npm test
