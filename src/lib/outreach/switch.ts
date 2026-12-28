@@ -9,8 +9,9 @@ import { clearMarker, currentApproval, readMarker, setMarker } from "./marker.js
 
 const USAGE = "Say on, off, held, release <number> or drop <number>.";
 
-function markerOrNull(): OutreachApprovalConfig | null {
-  try { return readMarker(); } catch { return null; }
+/** Undefined: there is one, but it can't be read. */
+function markerBefore(): OutreachApprovalConfig | null | undefined {
+  try { return readMarker(); } catch { return undefined; }
 }
 
 function save(setting: Record<string, unknown> | undefined, off = false): void {
@@ -19,7 +20,7 @@ function save(setting: Record<string, unknown> | undefined, off = false): void {
 }
 
 async function switchOn(given: Record<string, string | boolean | undefined>): Promise<string> {
-  const before = markerOrNull();
+  const before = markerBefore();
   const parsed = OutreachApprovalSchema.safeParse({
     ...before, ...(peekRawConfig().outreachApproval as object | undefined),
     ...Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)), enabled: true,
@@ -32,7 +33,9 @@ async function switchOn(given: Record<string, string | boolean | undefined>): Pr
   try {
     save(parsed.data);
   } catch (e) {
-    if (before) setMarker(before); else clearMarker();
+    // After an unreadable mark the new one stays, so nothing is sent until this is repaired.
+    if (before) setMarker(before);
+    else if (before === null) clearMarker();
     throw e;
   }
   return `Outreach approval is on. Contracts for signature are ${parsed.data.contractsWithoutApproval ? "sent without approval" : "not sent"}.`;

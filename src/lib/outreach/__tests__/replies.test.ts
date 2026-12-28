@@ -267,6 +267,45 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     expect([deliver.mock.calls.length, now!.used, old!.used]).toEqual([1, true, false]);
   });
 
+  it("asks once for every change when the conversation goes back and forth, and sends only on the newest approval", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    const before = thread;
+    const after = [...thread, mail("message-2", "Wrong thread, sorry.")];
+    let asked = 1;
+    for (const now of [after, before, after, before]) {
+      thread = now;
+      await flow.review();
+      await flow.review();
+      asked += 1;
+      expect([votum.ballots.size, deliver.mock.calls.length, flow.state()]).toEqual([asked, 0, flow.idle]);
+      expect(temp.db().prepare("SELECT COUNT(*) AS n FROM outreach_messages WHERE state = 'waiting'").get()!.n).toBe(1);
+      // An answer that comes in for an older state must not count.
+      if (now === after) votum.answer("approve");
+    }
+    votum.answer("approve");
+    await flow.review();
+    const used = [...votum.ballots.values()].map((ballot) => ballot.used);
+    expect([deliver.mock.calls.length, flow.state(), used]).toEqual([1, "sent", [false, false, false, false, true]]);
+  });
+
+  it("asks again when Votum refused the use because of a message that is gone by now", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    const before = thread;
+    votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } },
+      { run: () => { thread = [...thread, mail("message-2", "One more thing")]; } });
+    await flow.review();
+    expect(votum.only().over).toBe("thread-changed");
+    thread = before;
+    await flow.review();
+    await flow.review();
+    expect([votum.ballots.size, deliver.mock.calls.length]).toEqual([2, 0]);
+    votum.answer("approve");
+    await flow.review();
+    expect([votum.ballots.size, deliver.mock.calls.length, flow.state()]).toEqual([2, 1, "sent"]);
+  });
+
   it("says that a request which ended needs attention, and does not file it again by itself", async () => {
     await flow.approve();
     votum.only().over = "approval-expired";

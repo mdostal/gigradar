@@ -140,6 +140,17 @@ describe("npm run outreach:approval", () => {
     expect(warmOutreachNextStep()).toMatch(/^Do not send it\. Nothing is sent/);
   });
 
+  it("does not end up off when the mark was unreadable and saving fails", async () => {
+    await on();
+    getDb().prepare("UPDATE outreach_approval_marker SET setting = 'broken'").run();
+    writeConfig({ ...EXAMPLE, profile: {} });
+    await expect(on()).rejects.toThrow("failed validation");
+    writeConfig(EXAMPLE);
+    expect(() => approvalOn(loadConfig())).toThrow("Nothing is sent");
+    await run(["on"]);
+    expect(approvalOn(loadConfig())).toBe(true);
+  });
+
   it("explains itself when it is called wrongly", async () => {
     await expect(run([])).rejects.toThrow("Say on, off");
     await expect(run(["on"])).rejects.toThrow("Give --person");

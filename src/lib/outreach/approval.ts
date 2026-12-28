@@ -151,7 +151,8 @@ const reread = (row: OutreachRow, opts: DbOption) => getOutreach(row.id, opts)!;
 /**
  * Files the draft, or finds the request it already has, and brings it up to
  * date. `again` allows a new request after one that ended without an answer
- * or failed. A new request ends the open one before it: that one was about
+ * or failed. When the conversation went back to how it was, the old answer
+ * doesn't count, so that is a new request too. A new request ends the open one before it: that one was about
  * another text or another state of the conversation.
  */
 export async function requestApproval(config: Pick<Config, "outreachApproval">, draft: OutreachDraft,
@@ -162,7 +163,12 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
   const key = draftKey(draft);
   const row = withTransaction(db, () => {
     const last = latest(key, { db });
-    if (last && !(opts.again && (last.state === "ended" || last.state === "failed"))) return last;
+    if (last) {
+      // Another request came after it, or Votum saw another conversation: things changed and are now back as they were.
+      const cameBack = latestFor(draft.source, draft.ref, { db })!.id !== last.id || last.reason === "thread-changed";
+      const over = last.state === "ended" || last.state === "failed";
+      if (!(over && (opts.again || cameBack))) return last;
+    }
     const attempt = (last?.attempt ?? 0) + 1;
     const opening: MessageOpening = {
       ballotId: `gigradar-${key.slice(0, 40)}-${attempt}`,

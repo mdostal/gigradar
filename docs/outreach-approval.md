@@ -49,6 +49,8 @@ records that you sent it, work as before. To let contracts go out **without** yo
 npm run outreach:approval -- on --contracts send     # and back: --contracts refuse
 ```
 
+This survives a later plain `on`. Its answer says each time whether contracts are sent.
+
 An approval in Votum that covers the document itself is not built yet. It is a later ticket.
 
 ## The guard for clicks
@@ -78,6 +80,7 @@ signature that Gmail adds to the box also blocks it, unless it is part of the te
 Agents run as your own user. So one that sets out to can:
 
 - change the guard, its `mode` file, `votum.json`, `releases.json` or the hook settings, switch this setting off, release a held reply, or edit GigRadar's config and database;
+- let contracts out with `npm run outreach:approval -- on --contracts send`. That stays allowed after a later plain `on`, until somebody runs `on --contracts refuse`;
 - use the mailbox's send token, the browser's debugging port or another program directly;
 - change the page's own scripts first, so that the read sees something else than what is sent;
 - use a browser tool the guard doesn't know. It only knows T3 Code's preview, and only in Claude Code;
