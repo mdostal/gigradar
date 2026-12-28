@@ -1,0 +1,78 @@
+skill_invoked: skills/review/SKILL.md
+story: hp-01-post-to-draft
+pr: 717
+head: 795e9080
+round: 2
+change_verdict: needs_optimization
+verdict_reason: >
+  audit-first walk: complete (16/17 ACs evidenced, LIVE absent before a deploy, 1/1 refs re-read).
+  All ten findings of round 1 are fixed as reported. No critical criterion fails. Two of the fixes
+  leave smaller gaps (N1, N2). Nothing blocks the merge.
+rubric:
+  spec-fidelity: pass            # critical
+  domain-compliance: pass        # critical
+  security: pass                 # critical
+  architecture: pass             # critical
+  convention-adherence: pass     # improvement
+  performance: pass              # improvement
+  test-coverage: fail            # improvement: N1 and N2 have no test
+earlier_findings:
+  F1: fixed
+  F2: fixed
+  F3: fixed, see N1 for a side effect
+  F4: fixed for a pair, see N2 for chains
+  F5: fixed
+  F6: fixed
+  F7: fixed, see N3 for forms that remain
+  F8: fixed
+  F9: fixed
+  F10: fixed
+findings:
+  - id: N1
+    severity: improvement
+    category: test-coverage
+    file: src/lib/hiring-posts/reading.ts:34-37
+    fix_before_merge: false
+    finding: >
+      The new word edges refuse quotes that are in the post. Two cases, both reproduced. (a) An emoji with
+      its invisible variation mark right before a word: "⚡️We need a CTO" refuses "We need a CTO", because
+      the mark is in \p{M}. (b) Scripts without spaces, and particles joined to a word: Chinese and Thai
+      words inside a sentence, "CTO" in "CTOを" and in "CTO를". (b) passed for "CTO" before this commit.
+      The error says the quote is not in the post, and the skill then tells the agent to change the
+      reading, so a real hire can be lost. A longer quote up to the next punctuation, or one with the emoji, works.
+    suggestion: >
+      Use an edge only where the script puts spaces between words, e.g.
+      [\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}_] at both ends, plus combining accents
+      U+0300 to U+036F at the end. Test both cases. Best done before the LIVE check.
+  - id: N2
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/hiring-posts.ts:260-261, 313-318
+    fix_before_merge: false
+    finding: >
+      `sameAs` still follows posts that are no longer open. Reproduced: (a) #2 joined to #1, #1 to #3, then
+      #1 is gone: #2 is listed beside #3, although both are one need. (b) #1 is gone and #2 is shown again;
+      joining a new post to #2 is stored against #1 and has no effect. (c) The same after #1 is erased is
+      refused with "no post #1", a post the caller did not name. Undoing the old join first helps.
+    suggestion: >
+      Follow the chain to the first open post in both places, and stop at a post whose next one is gone or
+      erased. hp-02 builds on this, so fix it there at the latest.
+  - id: N3
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/hiring-posts/post-key.ts:18-25
+    fix_before_merge: false
+    finding: >
+      Links that still differ or merge. Second row: Reddit's /r/<sub>/s/<code> share link and /gallery/<id>,
+      X's old /statuses/<id>. One key for different texts: all comments under one LinkedIn post, and the post
+      itself, because commentUrn is ignored; recording a comment by its link replaces the post's text.
+      Reddit's ?comment=<id> does the same. In a subreddit named "comments" all posts with the same title merge.
+    suggestion: >
+      Say in the skill: open the link and use the address it ends at, and do not record a LinkedIn comment
+      as a post. Anchor the Reddit pattern at ^/(r|user)/<name>/comments/ or ^/comments/. Refusing the share
+      code would be better than a second row.
+notes:
+  - secure_delete is restored in every tested case, also nested and after a throw. A write with 20,000 stored posts took 38 ms on the loaded machine, and one write that erased all 20,000 took 1.3 s, once.
+  - No false merge between two different LinkedIn posts, X posts, Reddit posts or Reddit comments, apart from N3.
+  - The pace text forbids search results and lists. hp-03 reads searches and must change that sentence on purpose.
+  - The limits of the trial from round 1 still hold.
