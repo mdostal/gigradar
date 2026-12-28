@@ -1,4 +1,40 @@
 entries:
+  - id: t-040
+    state: prioritized
+    kind: bug
+    title: "The heartbeat test can lose its lock when the helper process collects garbage"
+    description: |
+      Failed once on CI on PR 710. The helper kept no reference to its connection. Reproduced with a forced garbage
+      collection, fixed in a test-only pull request of its own.
+    reporter: "reviewer (plt-04, R4-F2)"
+    reported_at: "2026-12-28T16:20:00Z"
+    priority: p2
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:20:00Z"
+      - state: clarified
+        at: "2026-12-28T16:30:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:30:00Z"
+  - id: t-041
+    state: prioritized
+    kind: bug
+    title: "Rare pay-unit spellings do not flag a high hourly figure"
+    description: |
+      plt-04 R4-F1: per weekday, per shift, per night, "p. a.", p.c.m., annualised, a one-letter raw unit. Dev flags
+      them today at 1,200. Rare; do it with the next change to comp-detection.ts.
+    reporter: "reviewer (plt-04, R4-F1)"
+    reported_at: "2026-12-28T16:20:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:20:00Z"
+      - state: clarified
+        at: "2026-12-28T16:30:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:30:00Z"
   - id: t-039
     state: plan-ready
     kind: bug
