@@ -1,0 +1,90 @@
+name: hiring-posts-source
+title: "Hiring posts: find people who hire by post, check that they really do, and write to them"
+description: "A hiring post is a person to write to, not a listing to apply to. The check comes first; research, drafts and results follow only while it holds. Planned from triage t-045. Not grilled yet."
+target_codebase: github.com/mdostal/gigradar (repository root)
+methodology: tdd
+version_bump: minor
+sidecar_retention: committed
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+planning_team:
+  matched_tags:
+    - architecture
+    - data
+  roster:
+    - planner
+  per_tag_reasoning:
+    architecture: "A new kind of record beside Gig, with bridges to people, research, networking and the approval route."
+    data: "New tables on first use; a measured check on invented posts."
+  confidence: matched
+  gate_decisions:
+    architecture: included
+    data: included
+stop_rule: "After hp-05: under 60% right at 20 posts the owner judged, stop before hp-07 and discuss."
+external_dependencies:
+  - story: hp-10-hand-over-for-approval
+    needs: "PANT-3743 merged to dev"
+stories:
+  - id: hp-01-hiring-or-not
+    title: "Hand over posts and learn which ones really hire, with the words that show it"
+    complexity: medium
+    depends_on: []
+  - id: hp-02-keep-and-correct
+    title: "Keep posts, correct a verdict, and see how often the check is right"
+    complexity: medium
+    depends_on:
+      - hp-01-hiring-or-not
+  - id: hp-03-post-facts
+    title: "Each post says how to get in touch, paid or equity only, and which country"
+    complexity: low
+    depends_on:
+      - hp-02-keep-and-correct
+  - id: hp-04-one-need-once
+    title: "The same need appears once, however often it is posted or found"
+    complexity: medium
+    depends_on:
+      - hp-02-keep-and-correct
+  - id: hp-05-hacker-news
+    title: "The monthly Hacker News hiring thread is read on its own"
+    complexity: medium
+    depends_on:
+      - hp-03-post-facts
+      - hp-04-one-need-once
+  - id: hp-06-search-list
+    title: "A short list of post searches that are due, for LinkedIn and other places"
+    complexity: medium
+    depends_on:
+      - hp-04-one-need-once
+  - id: hp-07-research-then-rank
+    title: "Company and founder are looked up first, then the posts get an order with reasons"
+    complexity: medium
+    depends_on:
+      - hp-03-post-facts
+      - hp-05-hacker-news
+  - id: hp-08-contact-routes
+    title: "How to reach each person, and how many connection notes are left this month"
+    complexity: medium
+    depends_on:
+      - hp-03-post-facts
+  - id: hp-09-message-draft
+    title: "A message draft that fits the post, the person and the route"
+    complexity: medium
+    depends_on:
+      - hp-07-research-then-rank
+      - hp-08-contact-routes
+  - id: hp-10-hand-over-for-approval
+    title: "A message draft goes to the owner's approval in one step, and its result comes back"
+    complexity: medium
+    depends_on:
+      - hp-09-message-draft
+  - id: hp-11-comment-after-message
+    title: "An optional short public comment, only after the message went out"
+    complexity: low
+    depends_on:
+      - hp-09-message-draft
+  - id: hp-12-what-came-of-it
+    title: "Follow up once, record the answer, link the job, and see which places pay off"
+    complexity: medium
+    depends_on:
+      - hp-09-message-draft

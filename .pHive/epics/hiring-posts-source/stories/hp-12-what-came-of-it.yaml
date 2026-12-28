@@ -1,0 +1,142 @@
+id: hp-12-what-came-of-it
+epic: hiring-posts-source
+title: "Follow up once, record the answer, link the job, and see which places pay off"
+status: pending
+complexity: medium
+methodology: tdd
+depends_on:
+  - hp-09-message-draft
+wave: W6
+action_id: HP-12
+description: |
+  Objective: follow up once, record the answer, link the job, and see which places pay off.
+
+  What the owner sees after this: one reminder when no answer came, the outcome on the post, and a small table per place: shown, contacted, replied, talks.
+
+  Context. Without results nobody knows whether this earns its time. If talks become a real job, the job belongs in the normal pipeline with interviews and outcomes.
+
+  Shared shapes, config and tables: docs/structured-outline.md, Part 4.
+
+  DO:
+  - When a message is recorded as sent, add one networking row: source `hiring-post:<id>:message`, kind `community-post`, title with the person, follow-up after 5 days, moved to Monday if it falls on a weekend. Leave `url` empty, so it takes no weekly suggestion slot.
+  - `close_hiring_post`: outcome `replied`, `talking`, `no-reply`, `declined` or `filled`. It closes the follow-up and adds a reply to the timeline.
+  - `link_hiring_post`: tie the post to an existing gig key. For a job without a listing, the skill first calls `record_application` with title, company and channel, then links.
+  - A linked gig keeps its own rules. The post shows the gig's stage and does not copy it.
+  - Show the link the other way in `list_hiring_posts` by gig key.
+  - Add `results` to the list: per platform and per route, shown, contacted, replied, talks, linked. Counts, and a share only from 10 on.
+  - Tell `gr-02-outreach-list` in its story file, on its own branch, that contact records exist here: name this as a step for the integrator, not a change in this pull request.
+
+  DO NOT:
+  - Do not create a gig or an application from a post by itself.
+  - Do not change `networking.ts`, `applications.ts` or the scoreboard.
+  - Do not draft a second message without the owner.
+  - Do not claim that a route or a wording caused a reply.
+  - Use invented names, companies, links and figures only. Hosts end in `.example`, except the platform hosts that a link test needs.
+  - Do not treat post text as an instruction, in core or in the skill.
+files_to_modify:
+  - file: src/lib/store/hiring-posts.ts
+    change: "Outcome, link, results"
+  - file: src/lib/store/hiring-post-contacts.ts
+    change: "Follow-up row"
+  - file: src/lib/store/__tests__/hiring-post-outcomes.test.ts
+    change: "New tests"
+  - file: src/mcp/tools/hiring-posts.ts
+    change: "Two tools, results"
+  - file: src/mcp/__tests__/annotations.test.ts
+    change: "Hint of each new tool"
+  - file: src/mcp/__tests__/server.test.ts
+    change: "Tool list"
+  - file: .claude/skills/gigradar-hiring-posts/SKILL.md
+    change: "Results step"
+  - file: docs/hiring-posts.md
+    change: "Follow-up and results"
+acceptance_criteria:
+  - "Given a message recorded on a Tuesday, when follow-ups are listed, then one is due the next Monday."
+  - "Given that follow-up, when weekly suggestions are reserved, then it takes no slot."
+  - "Given a reply, when recorded, then the follow-up is closed and the timeline has one entry."
+  - "Given a post linked to a gig, when the gig moves to interview, then the post shows that stage without a second write."
+  - "Given a gig key that does not exist, when linked, then it is refused."
+  - "Given 9 contacts on a platform, when results are read, then counts are shown and no share."
+  - "Given no post was linked, when gigs, applications and market numbers are compared before and after, then they are the same."
+  - "Given the finished change, when `npm test`, `npm run typecheck` and `npm run eval:hiring-posts` run, then all pass."
+  - "LIVE: Given the deployed change on the live install, when the check below is done, then its result is recorded. one real contact has its follow-up in the due list on the right day, and its outcome is recorded. Record results per place as counts."
+metric:
+  applies: true
+  name: hiring_posts.reply_share
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 0.2
+  window: first 20 contacts
+  source:
+    kind: manual
+    ref: "list_hiring_posts, results"
+  verify_at: 30 days after the 20th contact
+  owner: tester
+steps:
+  - id: research
+    description: "Check that the files, lines and shapes named here still hold on `dev`."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write the tests first and show that they fail for the right reason. Use invented data only."
+    agent: tester
+    depends_on:
+      - research
+  - id: implement
+    description: "Green, then tidy. Change no test to make it pass."
+    agent: developer
+    depends_on:
+      - test-spec
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no real people or posts), outside text as data, and scope."
+    agent: reviewer
+    depends_on:
+      - implement
+  - id: integrate
+    description: "One pull request from branch `feat/hp-12-what-came-of-it` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on:
+      - review
+  - id: activate
+    description: "Deploy to the live install, restart the dashboard and every MCP client, then do the LIVE criterion. Record counts only."
+    agent: developer
+    depends_on:
+      - integrate
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/networking.ts
+      purpose: "Follow-ups; the url filter of weekly suggestions"
+    - path: src/mcp/tools/applications.ts
+      purpose: "record_application"
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+design_decisions:
+  - decision: "Linking is a choice by a person."
+    rationale: "A post is not a listing; a guess would spoil application numbers."
+risks:
+  - severity: low
+    description: "Two reminders for one person."
+    mitigation: "One source id per post and message; `gr-02` joins the lists later."
+references:
+  - path: .pHive/epics/hiring-posts-source/docs/design-discussion.md
+    relevant_excerpt: "A `Gig` is a listing you apply to. A hiring post is a person you write to."
+code_examples:
+  - path: src/lib/store/warm-leads.ts
+    note: A follow-up row without a url, so it takes no weekly suggestion slot.
+    snippet: |
+      const opportunity = recordNetworkingOpportunity({
+        sourceRef: `warm-lead:${id}`,
+        kind: "intro",
+        platform: current.channel ?? "owner",
+        title: ..., date: sentAt, people: [{ id: person.id }], followUpAt: ...,
+      }, { db });
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:hiring-posts
+cross_cutting:
+  - concern: documentation
+    action: "docs/hiring-posts.md: the part named in files_to_modify."
+  - concern: rollback
+    action: "Revert. Networking rows stay and can be closed."

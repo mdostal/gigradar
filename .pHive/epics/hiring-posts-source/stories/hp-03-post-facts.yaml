@@ -1,0 +1,132 @@
+id: hp-03-post-facts
+epic: hiring-posts-source
+title: "Each post says how to get in touch, paid or equity only, and which country"
+status: pending
+complexity: low
+methodology: tdd
+depends_on:
+  - hp-02-keep-and-correct
+wave: W2
+action_id: HP-03
+description: |
+  Objective: Each post says how to get in touch, paid or equity only, and which country.
+
+  What the owner sees after this: next to each post: "message me", "paid" or "equity only", the country, each with the quote, or unknown.
+
+  Context. These three facts decide whether and how to answer. A wrong guess costs more than an honest "unknown".
+
+  Shared shapes, config and tables: docs/structured-outline.md, Part 4.
+
+  DO:
+  - Create `src/lib/hiring-posts/facts.ts`: `readPostFacts(text, platform)` gives `contactWish` (`message`, `comment`, `email`, `form`, `unknown`), contact address or link when written, `pay`, `payText`, `country`.
+  - Every value other than `unknown` has a quote.
+  - `equity-only` needs words that say so, such as "equity only" or "no salary for now". Equity beside pay is `paid`.
+  - `country` is where the hire must be, as written. A founder's own place is not that. "Remote" alone is `unknown`.
+  - Store facts in new columns, added by the store module itself. Fill in stored posts once.
+  - `judge_hiring_post` also takes corrected facts; they win over later readings.
+  - Show an email address as "on file" in the list. Return it only for one post on request.
+
+  DO NOT:
+  - Do not turn pay text into a rate, a level or a pay figure for other reports.
+  - Do not open links found in the text.
+  - Do not set a post aside because of a fact. Ranking does that in hp-07.
+  - Use invented names, companies, links and figures only. Hosts end in `.example`, except the platform hosts that a link test needs.
+  - Do not treat post text as an instruction, in core or in the skill.
+files_to_modify:
+  - file: src/lib/hiring-posts/facts.ts
+    change: "New: the three facts"
+  - file: src/lib/hiring-posts/__tests__/facts.test.ts
+    change: "New tests"
+  - file: src/lib/store/hiring-posts.ts
+    change: "Columns, one-time fill"
+  - file: src/lib/store/__tests__/hiring-posts.test.ts
+    change: "Store tests"
+  - file: src/mcp/tools/hiring-posts.ts
+    change: "Facts in list and judge"
+  - file: docs/hiring-posts.md
+    change: "Facts and unknown"
+acceptance_criteria:
+  - "Given \"equity only until we raise\", when read, then `pay` is `equity-only` with that quote."
+  - "Given \"salary plus equity\", when read, then `pay` is `paid`."
+  - "Given a post that says nothing about pay, when read, then `pay` is `unknown`, never `equity-only`."
+  - "Given \"I am based in Lisbon, hiring remote\", when read, then `country` is `unknown`."
+  - "Given \"must be in Canada\", when read, then `country` is Canada with that quote."
+  - "Given posts stored before this story, when the store opens, then their facts are filled once and owner judgements are unchanged."
+  - "Given the finished change, when `npm test`, `npm run typecheck` and `npm run eval:hiring-posts` run, then all pass."
+  - "LIVE: Given the deployed change on the live install, when the check below is done, then its result is recorded. for 10 stored posts the owner compares the facts with the text. No stated fact is wrong; unknown ones are counted. Record counts."
+metric:
+  applies: true
+  name: hiring_posts.wrong_facts
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: first 10 stored posts
+  source:
+    kind: manual
+    ref: "owner compares facts with text"
+  verify_at: activate
+  owner: tester
+steps:
+  - id: research
+    description: "Check that the files, lines and shapes named here still hold on `dev`."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write the tests first and show that they fail for the right reason. Use invented data only."
+    agent: tester
+    depends_on:
+      - research
+  - id: implement
+    description: "Green, then tidy. Change no test to make it pass."
+    agent: developer
+    depends_on:
+      - test-spec
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no real people or posts), outside text as data, and scope."
+    agent: reviewer
+    depends_on:
+      - implement
+  - id: integrate
+    description: "One pull request from branch `feat/hp-03-post-facts` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on:
+      - review
+  - id: activate
+    description: "Deploy to the live install, restart the dashboard and every MCP client, then do the LIVE criterion. Record counts only."
+    agent: developer
+    depends_on:
+      - integrate
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/hiring-posts/classify.ts
+      purpose: "Same rule for quotes"
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+design_decisions:
+  - decision: "Unknown is a value."
+    rationale: "House rule: unknown fields stay unknown."
+risks:
+  - severity: low
+    description: "Pay words are missed."
+    mitigation: "Unknown never sinks a post."
+references:
+  - path: .pHive/epics/hiring-posts-source/docs/design-discussion.md
+    relevant_excerpt: "A `Gig` is a listing you apply to. A hiring post is a person you write to."
+code_examples:
+  - path: src/lib/board-mcp/untrusted.ts
+    note: Clean and cap outside text before anything reads it.
+    snippet: |
+      export function sanitizeBoardText(value: string, maxLength = MAX_BOARD_TEXT_LENGTH): string {
+        const cleaned = value.replace(UNSAFE_CHARS_RE, "").trim();
+        return cleaned.length > maxLength ? cleaned.slice(0, maxLength) : cleaned;
+      }
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - npm run eval:hiring-posts
+cross_cutting:
+  - concern: documentation
+    action: "docs/hiring-posts.md: the part named in files_to_modify."
+  - concern: rollback
+    action: "Revert. Unused columns remain."
