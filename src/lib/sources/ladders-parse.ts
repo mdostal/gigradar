@@ -60,16 +60,24 @@ const FIGURE = String.raw`(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
 const MONEY = String.raw`\$\s?${FIGURE}`;
 // The second figure may drop its dollar sign when it is written in full
 // ("$150K - 180,000"), so "401k" or "40 hours" after a dash is not read as pay.
-const SECOND = String.raw`(?:\$\s?|(?=\d{1,3}(?:,\d{3})+(?!\d)|\d{5,}))${FIGURE}`;
+const SECOND = String.raw`(\$\s?|(?=\d{1,3}(?:,\d{3})+(?!\d)|\d{5,}))${FIGURE}`;
 const UNIT = String.raw`(?:\s*(?:/|per|an?)\s*(hr|hour|yr|year|annum|month|mo)\b)?`;
 // Each figure may carry its own unit ("$220,000.00/yr - $260,000.00/yr").
 const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${SECOND}${UNIT})?`, "i");
+// What follows a number of people: "200,000+ global employees", "200,000-person company".
+// "Staff" in a job title ("Staff Software Engineer") is not one.
+const PEOPLE_RE = new RegExp(
+  String.raw`^[\s+(]*(?:(?:-|–|—|to)\s*\d[\d,]*[\s+]*)?-?` +
+  String.raw`(?:(?!(?:for|per|and|or|with|plus|in|at|to|an?|base|salary)\b)[a-z]+[\s-]+){0,2}` +
+  String.raw`(?:employees|people|persons?|staff(?!\s+(?:[a-z]+\s+)?(?:engineer|developer|architect|scientist)\b)|workers|members|associates|colleagues|professionals|engineers|customers|clients|users|headcount|strong)\b`, "i");
 
 /**
  * A pay range as Ladders prints it: "$150K - $200K", "$180K+", "$95/hr",
  * "$150,000 to $175,000 per year". A figure with a K/M suffix, or a bare
  * figure of 20,000 or more, is annual; a figure with no unit below that is
- * left unset rather than guessed.
+ * left unset rather than guessed. A second figure without a dollar sign is
+ * read as written, and dropped with its unit when it cannot be the top of
+ * the range.
  */
 export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | undefined {
   if (!text) return undefined;
@@ -84,8 +92,21 @@ export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | 
     return Math.round(n * mult);
   };
   const min = amount(m[1], m[2]);
-  const max = amount(m[4], m[5] ?? (m[4] !== undefined ? m[2] : undefined));
-  const unitText = (m[6] ?? m[3])?.toLowerCase();
+  const firstUnit = m[3]?.toLowerCase();
+  const plain = m[5] !== undefined && m[4] === "";
+  // Only a figure with its own dollar sign takes the first figure's suffix.
+  let max = amount(m[5], m[6] ?? (plain ? undefined : m[2]));
+  let unitText = m[7]?.toLowerCase() ?? firstUnit;
+  if (plain && max !== undefined && min !== undefined && (
+    max < min ||
+    (max >= 10_000 && (firstUnit ?? unitText)?.startsWith("h")) ||
+    // No comma, no unit and not a round thousand: a postal code, not pay.
+    (/^\d+$/.test(m[5]!) && !m[6] && !m[7] && max % 1_000 !== 0) ||
+    PEOPLE_RE.test(text.slice(m.index + m[0].length))
+  )) {
+    max = undefined;
+    unitText = firstUnit;
+  }
   const unit: NonNullable<Gig["rate"]>["unit"] | undefined =
     unitText === "hr" || unitText === "hour" ? "hour" :
     unitText === "month" || unitText === "mo" ? "month" :

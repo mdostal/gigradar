@@ -88,6 +88,44 @@ describe("Ladders job ids and URLs", () => {
     "does not read a number without a dollar sign as pay unless it is written in full: %s", (text) => {
       expect(parseLaddersPay(text)).toEqual({ unit: "year", min: 150_000 });
     });
+
+  it.each<[string, ReturnType<typeof parseLaddersPay>]>([
+    // Lower than the first figure.
+    ["$150K - 1,000 employees", { unit: "year", min: 150_000 }],
+    ["$150K - 5,000+ employees", { unit: "year", min: 150_000 }],
+    ["$150K - 1,000 per week", { unit: "year", min: 150_000 }],
+    ["$150K - 1,000 per month", { unit: "year", min: 150_000 }],
+    // 10,000 or more after an hourly rate.
+    ["$95/hr - 94105", { unit: "hour", min: 95 }],
+    ["$95/hr - 10,000", { unit: "hour", min: 95 }],
+    ["$95/hr - 190,000/yr", { unit: "hour", min: 95 }],
+    // People, although the figure is higher than the first.
+    ["$150K - 200,000 employees", { unit: "year", min: 150_000 }],
+    ["$150K - 200,000+ global employees", { unit: "year", min: 150_000 }],
+    ["$150K - 200,000-person company", { unit: "year", min: 150_000 }],
+    ["$80K - 100,000 to 200,000 employees", { unit: "year", min: 80_000 }],
+    ["$5K/month - 7,500 staff", { unit: "month", min: 5_000 }],
+    // Postal codes, although the figure is higher than the first.
+    ["$50K - 94105", { unit: "year", min: 50_000 }],
+    ["$8,000 per month - 02139", { unit: "month", min: 8_000 }],
+    ["$50K - 94105-1234", { unit: "year", min: 50_000 }],
+    // A year.
+    ["$1,500/month - 2026", { unit: "month", min: 1_500 }],
+  ])("drops a second figure without a dollar sign that is not the top of the range: %s", (text, rate) => {
+    expect(parseLaddersPay(text)).toEqual(rate);
+  });
+
+  it.each<[string, ReturnType<typeof parseLaddersPay>]>([
+    ["$5K - 7,500 per month", { unit: "month", min: 5_000, max: 7_500 }],
+    ["$5K - 7,500", { unit: "year", min: 5_000, max: 7_500 }],
+    ["$95/hr - 1,200/hr", { unit: "hour", min: 95, max: 1_200 }],
+    ["$150K - 180,000 plus bonus, 5,000 employees", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$150K - 180,000 Staff Software Engineer", { unit: "year", min: 150_000, max: 180_000 }],
+    ["$65,000 - 72500 per year", { unit: "year", min: 65_000, max: 72_500 }],
+    ["$150K - 180000", { unit: "year", min: 150_000, max: 180_000 }],
+  ])("keeps a second figure without a dollar sign as written, without the first figure's suffix: %s", (text, rate) => {
+    expect(parseLaddersPay(text)).toEqual(rate);
+  });
 });
 
 describe("Ladders matches page", () => {
