@@ -1,4 +1,24 @@
 entries:
+  - id: t-038
+    state: prioritized
+    kind: feature
+    title: "Changes that only a live copy has should come to dev"
+    description: |
+      The live install carries ten commits that are not on dev (funding advisor, ladders and A.Team reading, unattended
+      visits allowlist, page inside T3 Code, small fixes). On 2026-12-28 they clashed with plt-17 and held the update.
+      Bring each to dev through Hive, or drop it, so that live is plain dev.
+    reporter: "orchestrator"
+    reported_at: "2026-12-28T09:05:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T09:05:00Z"
+      - state: clarified
+        at: "2026-12-28T09:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T09:05:00Z"
+
   - id: t-037
     state: prioritized
     kind: bug
