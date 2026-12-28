@@ -81,6 +81,20 @@ description: |
   - F6: docs, rollback: remove `apply.payCheck`, and put the match fields back from the deploy backup.
   F4 (scan) is plt-18.
 
+  REWORK 2 after round 2 (review-r2.yaml). Spellings are endless, so high figures get a rule that does not read them:
+  - R2-F1: for an hourly figure above 500 or a monthly figure above 30,000 (constants in core), flag when the text
+    names any other unit of pay anywhere (hour, day, week, month, year, "pcm", "p.a.", a `unit` field in raw data) and
+    does not tie the figure to the gig's own unit. The rules run keeps an old flag by the same rule. Below those
+    figures the REWORK 1 patterns decide, without more spellings. Working hours, "a week ago" and "not an hourly role"
+    still name no unit of pay. A real top rate with its own unit in the text, or with no other unit, is not flagged.
+  - R2-F2: a stored group list that is null stays null, also when a group newly matches; tier, band and profile entries
+    of that group may be added. Null means every group, so there is nothing to add.
+  - R2-F4: a unit word that starts a new line or sentence and goes on as another phrase ("Daily tasks", "Weekly hours:
+    40", "Monthly on-site") is not tied to the figure before it. When in doubt, flag.
+  - R2-F5: no pattern may take more than linear time; test with 100,000 unclosed "<" in under 200 ms.
+  - R2-F3 needs no code here: plt-18 puts the stored text on the listing before the pay check. plt-04 and plt-18 go
+    live together, in one deploy.
+
   DO NOT:
   - Do not add a refusal, hold, setting or skip for check pay in any mode.
   - Do not build an ask, a market figure or a scale from a flagged figure.
@@ -120,6 +134,7 @@ acceptance_criteria:
   - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
   - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
   - "Given a gig stored at 1,200 an hour whose text says \"$1,200/day\", or a range with \"per week\" after it, or \"Monthly retainer:\" before it, when it is checked, then it is flagged and no ask uses the figure; when the text also says \"$1,200 per hour\", it is not flagged."
+  - "Given the missed spellings of review round 2 on a gig stored at 1,200 an hour, when it is checked or the rules run, then each is flagged and no ask uses the figure; given 1,200 an hour with \"$1,200/hr\" or with no unit in the text, then it is not flagged."
   - "Given an hourly rate of 1,400 and a monthly rate of 90,000, when they are checked with default limits, then neither is flagged; 180,000,000 a year is."
   - "Given a flagged gig whose posted figure clears a level, when the queue is ranked, then it is first among the rows of that level that need no check and pass the floor, and below every higher level."
   - "Given mode `auto` with that level eligible, when the submit decision is made, then nothing refuses the gig because of its pay, and the reasons say pay unknown."

@@ -25,6 +25,8 @@ description: |
   - Do the same in every other path that judges a listing and writes it over a stored gig (snapshot import, tracker
     reconcile). List the paths you checked.
 
+  Goes live in one deploy with plt-04: until then a scan without text can clear a pay flag (plt-04 review R2-F3).
+
   DO NOT:
   - Do not judge or change a listing marked closed.
   - Do not add a setting or a column.
@@ -40,6 +42,7 @@ files_to_modify:
 
 acceptance_criteria:
   - "Given a green gig stored with its description, when a scan lists it without one, then match, tier, score and level are the same as with the text, and `assessment` is `full`."
+  - "Given a gig flagged as check pay because of its stored text, when a scan lists it without text, then the flag stays and no ask uses the figure."
   - "Given a gig without text whose match came from an import, when a scan lists it without text, then group, tier, band, profiles and level stay, a newly matching group is added, and still no score is stored for the kept match."
   - "Given a gig without text that a scan matched, when the owner's criteria become stricter and a scan lists it again, then it loses the match as today."
   - "Given a listing with new text, when a scan lists it, then the new text decides."
