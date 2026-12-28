@@ -1,4 +1,33 @@
 entries:
+  - id: t-026
+    state: prioritized
+    kind: feature
+    title: "Trial Obscura as the headless engine for public, no-login job pages"
+    description: |
+      Obscura (github.com/h4ckf0r0day/obscura, Apache-2.0, Rust, own renderer, speaks CDP) could
+      replace headless Chromium where a source or test only reads public pages. Checked 2026-12-27
+      from its docs, releases and issue list; not installed or run.
+
+      Not for signed-in boards, sign-ins, forms or anything the owner watches: no visible mode found,
+      and open issues cover what applying needs (#807 fill/click/select hang over Playwright CDP,
+      #2034 Entra ID sign-in stalls, #2031 setStorageState fails). RULE 0 also rules it out there.
+
+      Trial scope: a spike only, in a container, pinned release, no credentials, stealth off.
+      Same public job pages through Obscura and Chromium; compare jobs found, fields read, time,
+      memory and crashes. Adopt behind a config switch with Chromium as the fallback only when it
+      finds the same jobs on every page tried. Do after the pay-levels epic; re-check releases first.
+    reporter: "owner request"
+    reported_at: "2026-12-28T00:26:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:26:00Z"
+      - state: clarified
+        at: "2026-12-28T00:27:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:27:00Z"
+
   - id: t-025
     state: prioritized
     kind: bug
