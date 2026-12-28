@@ -153,8 +153,8 @@ describe("researchEmployerAndGig", () => {
   });
 
   it("flags live pay text that disagrees with the stored rate (#432)", async () => {
-    const key = seedGig({ rate: { min: 150, max: 150, unit: "hour" } });
-    const fetchPage = pages({ [GIG_URL]: { text: "Compensation: $180,000 per year." } });
+    const key = seedGig({ rate: { min: 150, max: 150, unit: "year" } });
+    const fetchPage = pages({ [GIG_URL]: { text: "Compensation: $150 per hour." } });
     const run = await researchEmployerAndGig(key, { db, now: NOW, fetchPage });
     const anomaly = run.dossier.facts.find((f) => f.kind === "comp-anomaly");
     expect(anomaly?.value).toContain("text-unit-mismatch");

@@ -194,7 +194,9 @@ An apply priority level controls application order independently of a role’s t
 
 **Why a gig has no level.** `unknown-type`: a level was skipped because no type is known. `hours-unknown`: monthly pay without weekly hours, also when the type is unknown. `not-comparable`: pay in another unit than the level's; with a guessed type, only when no level could compare the pay. Otherwise the first failure counts: `no-rate`, `below-floors` or `no-match`.
 
-**Rules version** (`store/matching-rules.ts`). Raise `MATCHING_RULES_VERSION` when a change to the matching code should reach stored gigs. `ensureMatchingRules()` runs when the scheduler starts and at the start of `runRadar()`. When the newest row in `matching_rules_runs` is older, it matches groups and sets levels again for every gig with status `new`, in one transaction, and stores the counts per level before and after, without gigs whose listing is gone, as `get_level_readiness` counts. Manual levels, rank buckets and other statuses are left alone. A failure rolls back, raises one issue and stops nothing. A caller that passes `runRadar()` only some of the sources also passes `fullConfig`. `get_level_readiness` shows the last run and checks the version (`rules-current`).
+**Check pay** (`matching/comp-detection.ts`). `detectCompAnomaly()` flags posted pay that looks wrong: more than 2,500 an hour, 150,000 a month or 5,000,000 a year, less than 500 a month or 20,000 a year, or the gig's own minimum or maximum figure directly followed by another unit in the text ("$150 per hour" on a gig stored as 150 a year). `apply.payCheck` (`hourlyAbove`, `monthlyAbove`, `annualAbove`) replaces the upper limits; a change reaches a stored gig at its next scan. A flag never holds, skips or refuses a gig. A flagged gig is placed in a level on its posted figure, with the reason "check pay: placed on the posted figure", and comes first inside that level. A level with `unbanded: "include"` takes unknown pay, so it takes a flagged gig even when the figure does not clear its floor. Only `assignPriorityLevel()` reads a flagged figure: `normalizeRate()` returns null for it, so no pay ask and no private floor uses it. `setCompAnomaly()` stores a confirmation or a correction, matches the gig again and sets its level again, unless the level is manual. The employer's own posting beats a board's copy: `resolve_comp_anomaly` with `readFrom: "employer"` stores the range read there, warning or not, keeps the board's range in `compAnomaly.originalRate`, and later scans leave it alone.
+
+**Rules version** (`store/matching-rules.ts`). Raise `MATCHING_RULES_VERSION` when a change to the matching code should reach stored gigs. `ensureMatchingRules()` runs when the scheduler starts and at the start of `runRadar()`. When the newest row in `matching_rules_runs` is older, it matches groups and sets levels again for every gig with status `new`, in one transaction, and stores the counts per level before and after, without gigs whose listing is gone, as `get_level_readiness` counts. It also drops a pay flag that the heuristic set and no trigger supports any more, and stores how many it cleared and how many remain (`flagsCleared`, `flagsRemaining`); flags from the owner or the model stay. Manual levels, rank buckets and other statuses are left alone. A failure rolls back, raises one issue and stops nothing. A caller that passes `runRadar()` only some of the sources also passes `fullConfig`. `get_level_readiness` shows the last run and checks the version (`rules-current`).
 
 
 Three per-group signals sit beside the gate and tiering. None of them
@@ -2345,7 +2347,8 @@ cycle; if that reload fails the cycle is skipped.
   places in an eligible level passes the fit (tier/band) check; any other
   gig gets the tier/band check as before. Ids must name a configured level
   (schema). With no levels configured, or no list for the mode, nothing
-  changes.
+  changes. Check pay never refuses a send in any mode: a decision that
+  passes only adds the note "pay unknown: the posted figure needs a check".
 - **Named refusals** (#540). Every refusal comes back in `refusals` as
   `{rule, configKey, reason}`: the one rule that refused (`kill-switch`,
   `mode`, `approval`, `fit-tier`, `fit-band`, `daily-cap`, `dry-run`,
@@ -2758,8 +2761,9 @@ releases its slot immediately. Other stuck roles release after
 With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissions and live slots on the owner’s local day under BEGIN IMMEDIATE. Optional `levelCeilings` limit each level. The ranked queue fills remaining slots from lower levels. Reopened and owner-cleared work bypasses the goal and level ceilings while respecting platform limits. Slots expire after 30 minutes. Submissions consume them, and blocked, needs-answer or abandoned work releases them. Recording a send always counts even without a slot. Submit policy caps remain independent.
 
 With priority levels configured, claims compare `rankKey` descending by needs-check,
-above or unknown pay floor, level rank, then pacing score. Ties keep the SQL
-drain order. Without levels the existing optional numeric priority still applies.
+above or unknown pay floor, level rank, check pay (flagged pay first inside its
+level), then pacing score. Ties keep the SQL drain order. `list_apply_batch`
+marks such a gig with `pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
 Claims skip active holds, future retries, leased stuck work, employer caps and
 slot holds before ranking. Exhausted platforms allow only eligible verification
 checks. Unleveled roles drain last within their floor band or wait under

@@ -196,7 +196,7 @@ describe("getLevelReadiness", () => {
     expect(failing()).toEqual(["rules-current"]);
     expect(read().rules).toBeNull();
 
-    t.db().prepare("INSERT INTO matching_rules_runs VALUES (?, ?, ?, ?, ?)")
+    t.db().prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (?, ?, ?, ?, ?)")
       .run(MATCHING_RULES_VERSION, at(5), '{"(no level)":3}', '{"lead":2,"(no level)":1}', 4);
     expect(read().rules).toEqual({ version: MATCHING_RULES_VERSION, ranAt: at(5), before: { "(no level)": 3 }, after: { lead: 2, "(no level)": 1 }, keptManual: 4 });
   });

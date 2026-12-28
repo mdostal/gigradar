@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { listIssues } from "../../notify/issues.js";
 import { getLevelReadiness } from "../../status/level-readiness.js";
-import type { Config, Gig } from "../../types.js";
+import type { CompAnomaly, Config, Gig, Rate } from "../../types.js";
+import { enqueueApplication, listApplyQueue } from "../apply-queue.js";
 import { getGig, recordScan, setPriorityLevel, setStatus } from "../gigs.js";
 import { ensureMatchingRules, lastMatchingRulesRun, MATCHING_RULES_VERSION, NO_LEVEL } from "../matching-rules.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
@@ -52,7 +53,7 @@ it("matches groups and levels again once per version, and stores the counts", ()
   // Only the match and the level are worked out again.
   expect(gig("a").matchedRankBuckets).toEqual({ g: { bucket: "Picked", source: "ai", confirmed: false } });
   expect(lastMatchingRulesRun({ db: t.db() })).toEqual({
-    version: MATCHING_RULES_VERSION, ranAt: at(1), before: { [NO_LEVEL]: 3 }, after: { contract: 1, part: 1, [NO_LEVEL]: 1 }, keptManual: 0,
+    version: MATCHING_RULES_VERSION, ranAt: at(1), before: { [NO_LEVEL]: 3 }, after: { contract: 1, part: 1, [NO_LEVEL]: 1 }, keptManual: 0, flagsCleared: 0, flagsRemaining: 0,
   });
 
   const after = [allGigs(), rows()];
@@ -138,7 +139,7 @@ function otherProgramRunsFirst(then: (sql: string) => void) {
   const exec = db.exec.bind(db);
   vi.spyOn(db, "exec").mockImplementationOnce((sql) => {
     expect(sql).toBe("BEGIN IMMEDIATE");
-    exec(`INSERT INTO matching_rules_runs VALUES (${MATCHING_RULES_VERSION}, '${at(0)}', '{}', '{}', 0)`);
+    exec(`INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (${MATCHING_RULES_VERSION}, '${at(0)}', '{}', '{}', 0)`);
     then(sql);
     exec(sql);
   });
@@ -169,7 +170,40 @@ it("clears an open issue on a later check, also when another program did the run
   t.db().exec("CREATE TRIGGER broken BEFORE UPDATE ON gigs BEGIN SELECT RAISE(ABORT, 'broken'); END");
   run();
   expect(listIssues({ open: true }, { db: t.db() })).toHaveLength(1);
-  t.db().prepare("INSERT INTO matching_rules_runs VALUES (?, ?, '{}', '{}', 0)").run(MATCHING_RULES_VERSION, at(1));
+  t.db().prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (?, ?, '{}', '{}', 0)").run(MATCHING_RULES_VERSION, at(1));
   expect(run(2)).toBeNull();
   expect(listIssues({ open: true }, { db: t.db() })).toEqual([]);
+});
+
+const flag = (originalRate: Rate, over: Partial<CompAnomaly> = {}): Partial<Gig> => ({ rate: originalRate, compAnomaly: {
+  status: "flagged-unverified", triggers: ["text-unit-mismatch"], source: "heuristic", reason: "test", checkedAt: at(0), originalRate, ...over,
+} });
+
+it("clears a heuristic pay flag that no trigger supports any more, and stores how many were cleared and remain", () => {
+  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Not a yearly salary. Per year reviews." });
+  addGig("pinned", flag({ unit: "hour", max: 1_300 }));
+  setPriorityLevel("src:pinned", { levelId: "part", reasons: ["mine"], source: "manual" }, { db: t.db() });
+  addGig("typo", flag({ unit: "hour", max: 90_000 }));
+  addGig("model", flag({ unit: "hour", max: 1_400 }, { source: "llm" }));
+  addGig("owner", flag({ unit: "hour", max: 1_400 }, { source: "manual", status: "owner-confirmed" }));
+  addGig("applied", flag({ unit: "hour", max: 1_400 }));
+  setStatus("src:applied", "applied", { db: t.db() });
+  enqueueApplication({ gigKey: "src:real", platform: "example", url: "https://example.com/real", role: "Lead", payTop: null }, { db: t.db(), now: at(0) });
+
+  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 1 });
+  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 1 });
+  expect(gig("real").compAnomaly).toBeUndefined();
+  expect(gig("real")).toMatchObject({ rate: { unit: "hour", max: 1_400 }, priorityLevel: "contract", matchBand: "in-band" });
+  expect(gig("real").priorityReasons).not.toContainEqual(expect.stringContaining("check pay"));
+  expect(listApplyQueue({}, { db: t.db() })[0]?.payTop).toBe(1_400 * 2_080);
+  expect(gig("pinned")).toMatchObject({ compAnomaly: undefined, priorityLevel: "part", priorityLevelSource: "manual", matchBand: "in-band" });
+  expect(gig("typo")).toMatchObject({ compAnomaly: { status: "flagged-unverified" }, priorityLevel: "contract" });
+  expect(gig("typo").priorityReasons).toContain("check pay: placed on the posted figure");
+  for (const id of ["model", "owner", "applied"]) expect(gig(id).compAnomaly, id).toBeDefined();
+});
+
+it("judges stored flags by the owner's own limits", () => {
+  addGig("a", flag({ unit: "hour", max: 1_400 }));
+  expect(run(1, { ...config, apply: { ...config.apply, payCheck: { hourlyAbove: 1_000 } } })).toMatchObject({ flagsCleared: 0, flagsRemaining: 1 });
+  expect(gig("a").compAnomaly).toBeDefined();
 });

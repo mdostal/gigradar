@@ -1145,12 +1145,23 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
         buckets[group.id] = { bucket, source: "rule", confirmed: true };
       }
     }
-    rematchGroups(gig, opts.config, { db, populations });
+    const matchedGroupIds = rematchGroups(gig, opts.config, { db, populations });
     db.prepare("UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?, matched_rank_buckets=?, rank_bucket=? WHERE key=?").run(
       JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit,
       JSON.stringify(buckets), JSON.stringify(buckets[scoped[0]?.id ?? ""]) ?? null, key,
     );
     refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
+    if (gig.priorityLevelSource !== "manual") {
+      setPriorityLevel(key, { ...assignPriorityLevel({ ...gig, matchedGroupIds }, opts.config), source: "rule" }, { db });
+    }
     return flag;
   });
+}
+
+/** Drops the gig's pay flag, so its posted pay counts again. The caller matches the gig and sets its level again. */
+export function clearCompAnomaly(gig: StoredGig, { db }: { db: DatabaseSync }): StoredGig {
+  const cleared = { ...gig, compAnomaly: undefined };
+  db.prepare("UPDATE gigs SET comp_anomaly = NULL WHERE key = ?").run(gig.key);
+  refreshQueuePay(db, gig.key, effectiveAnnualPostedPay(cleared));
+  return cleared;
 }

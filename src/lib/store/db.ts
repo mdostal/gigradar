@@ -169,6 +169,9 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // #700: how a scan closed the gig, and when its own page was last asked for. No backfill: for NULL the scan's note tells (closingKind() in gigs.ts).
   ensureColumn(db, "gigs", "closed_as", "TEXT");
   ensureColumn(db, "gigs", "page_read_at", "TEXT");
+  // How many heuristic pay flags a matching rules run cleared and kept.
+  ensureColumn(db, "matching_rules_runs", "flags_cleared", "INTEGER");
+  ensureColumn(db, "matching_rules_runs", "flags_remaining", "INTEGER");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");

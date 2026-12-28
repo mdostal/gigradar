@@ -2,15 +2,16 @@
 // change, they are worked out again for open gigs, once per rules version, so
 // an upgrade reaches gigs that no scan sees again.
 import { scorePopulationsFor } from "../apply/assess.js";
+import { detectCompAnomaly, needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import type { Config } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
 import type { StoredGig } from "./types.js";
-import { listGigs, rematchGroups, setPriorityLevel, type DbOption } from "./gigs.js";
+import { clearCompAnomaly, listGigs, rematchGroups, setPriorityLevel, type DbOption } from "./gigs.js";
 
 /** Raise this by one whenever a change to the matching code should reach stored gigs. */
-export const MATCHING_RULES_VERSION = 1;
+export const MATCHING_RULES_VERSION = 2;
 /** The key for gigs without a level in the counts. Never a valid level id. */
 export const NO_LEVEL = "(no level)";
 const ISSUE_SOURCE = "matching-rules";
@@ -22,6 +23,9 @@ export interface MatchingRulesRun {
   before: Record<string, number>;
   after: Record<string, number>;
   keptManual: number;
+  /** Heuristic pay flags dropped because no trigger applies any more, and those kept. Absent for a run before version 2. */
+  flagsCleared?: number;
+  flagsRemaining?: number;
 }
 
 /** The rules have run, so an earlier report that they could not is out of date. */
@@ -38,9 +42,11 @@ function isCurrent(opts: DbOption): boolean {
 /** The run of the newest rules version, or null when none has run on this store. */
 export function lastMatchingRulesRun(opts: DbOption = {}): MatchingRulesRun | null {
   const row = (opts.db ?? getDb()).prepare("SELECT * FROM matching_rules_runs ORDER BY version DESC LIMIT 1").get() as
-    { version: number; ran_at: string; before_json: string; after_json: string; kept_manual: number } | undefined;
+    { version: number; ran_at: string; before_json: string; after_json: string; kept_manual: number; flags_cleared: number | null; flags_remaining: number | null } | undefined;
   return row ? {
     version: row.version, ranAt: row.ran_at, before: JSON.parse(row.before_json), after: JSON.parse(row.after_json), keptManual: row.kept_manual,
+    ...(row.flags_cleared !== null && { flagsCleared: row.flags_cleared }),
+    ...(row.flags_remaining !== null && { flagsRemaining: row.flags_remaining }),
   } : null;
 }
 
@@ -66,11 +72,21 @@ export function ensureMatchingRules(config: Config, opts: DbOption & { now?: str
         if (gig.unavailableSince) return;
         counts[level ?? NO_LEVEL] = (counts[level ?? NO_LEVEL] ?? 0) + 1;
       };
-      let evaluated = 0, keptManual = 0;
+      let evaluated = 0, keptManual = 0, flagsCleared = 0, flagsRemaining = 0;
       const populations = scorePopulationsFor(config.groups, { db });
-      for (const gig of listGigs({ status: "new" }, { db })) {
+      for (const stored of listGigs({ status: "new" }, { db })) {
+        let gig = stored;
         count(before, gig, gig.priorityLevel);
+        // Only the heuristic's own flags are judged again; the owner's and the model's stay.
+        if (gig.compAnomaly?.source === "heuristic" && needsPayCheck(gig)) {
+          if (detectCompAnomaly(gig, config.apply?.payCheck).length) flagsRemaining++;
+          else {
+            gig = clearCompAnomaly(gig, { db });
+            flagsCleared++;
+          }
+        }
         if (gig.priorityLevelSource === "manual") {
+          if (gig !== stored) rematchGroups(gig, config, { db, populations });
           keptManual++;
           count(after, gig, gig.priorityLevel);
           continue;
@@ -82,14 +98,14 @@ export function ensureMatchingRules(config: Config, opts: DbOption & { now?: str
         evaluated++;
       }
       const ranAt = opts.now ?? new Date().toISOString();
-      db.prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (?, ?, ?, ?, ?)")
-        .run(MATCHING_RULES_VERSION, ranAt, JSON.stringify(before), JSON.stringify(after), keptManual);
-      return { version: MATCHING_RULES_VERSION, ranAt, before, after, keptManual, evaluated };
+      db.prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual, flags_cleared, flags_remaining) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(MATCHING_RULES_VERSION, ranAt, JSON.stringify(before), JSON.stringify(after), keptManual, flagsCleared, flagsRemaining);
+      return { version: MATCHING_RULES_VERSION, ranAt, before, after, keptManual, flagsCleared, flagsRemaining, evaluated };
     });
     clearIssue({ db, now: opts.now });
     if (!run) return null;
     // stderr: an MCP server's stdout carries only its protocol.
-    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} gig(s) with status new, kept ${run.keptManual} manual level(s), in ${Math.round(performance.now() - started)} ms.`);
+    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} gig(s) with status new, kept ${run.keptManual} manual level(s), cleared ${run.flagsCleared} pay flag(s) and left ${run.flagsRemaining}, in ${Math.round(performance.now() - started)} ms.`);
     return run;
   } catch (e) {
     try {

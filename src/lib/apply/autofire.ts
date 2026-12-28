@@ -15,6 +15,7 @@ import { applicationProblems } from "../outbound/application.js";
 // registry, kept fully independent). evaluateAutoFire() only ever calls
 // `adapter.submit(...)` through the registry's opaque interface.
 import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, SubmitMode, SubmitRefusal, SubmitRule, Tier } from "../types.js";
+import { needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
 import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision } from "../store/index.js";
 import type { DbOption } from "../store/index.js";
@@ -471,6 +472,9 @@ export function evaluateSubmitFit(gigKey: string, config: Config, opts: DbOption
  * lists the levels a `graduated` or `auto` submission accepts in place of the
  * tier/band fit; with no levels configured the fit is unchanged.
  *
+ * "Check pay" (a flagged, unverified figure) refuses nothing in any mode: a
+ * decision that passes, dry run included, carries a "pay unknown" note.
+ *
  * Each refusal is returned in `refusals` naming the one rule that refused
  * and the config key that controls it (null for a fixed check).
  */
@@ -485,8 +489,8 @@ export function evaluateAutoFire(
   const channel = route === "browser" ? "agent" : opts.channel ?? "adapter";
   let mode: SubmitMode | undefined;
 
-  const stop = (refusals: SubmitRefusal[], ruleSnapshot?: AutoFireRuleConfig): AutoFireDecision => {
-    const reasons = refusals.map((r) => r.reason);
+  const stop = (refusals: SubmitRefusal[], ruleSnapshot?: AutoFireRuleConfig, notes: string[] = []): AutoFireDecision => {
+    const reasons = [...refusals.map((r) => r.reason), ...notes];
     const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: false, reasons, ruleSnapshot, mode, refusals };
     recordAutoFireDecision(decision, { db: opts.db, now });
     return decision;
@@ -614,8 +618,10 @@ export function evaluateAutoFire(
     return stop(failedChecks, rule);
   }
 
+  // Doubtful pay never refuses a send. A decision that passed says so; a refusal does not, as pay is not its cause.
+  const payNotes = needsPayCheck(gig) ? ["pay unknown: the posted figure needs a check"] : [];
   if (config.submitPolicy?.dryRun === true) {
-    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule);
+    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule, payNotes);
     return { ...decision, dryRun: true };
   }
 
@@ -623,7 +629,7 @@ export function evaluateAutoFire(
   // (submit-runner.ts's attemptSubmit(), or an agent on channel "agent")
   // carries out the submission and the markDraftSubmitting/Submitted/Failed
   // sequence.
-  const reasons = [mode === "graduated" ? "all checks passed" : `all checks passed (submit policy: ${mode})`, ...researchNotes];
+  const reasons = [mode === "graduated" ? "all checks passed" : `all checks passed (submit policy: ${mode})`, ...researchNotes, ...payNotes];
   const decision: AutoFireDecision = { gigKey, decidedAt: now, fired: true, reasons, ruleSnapshot: rule, mode, refusals: [] };
   const auditDecision = channel === "agent"
     ? { ...decision, fired: false, allowed: true, dailyCap: cap }

@@ -373,7 +373,7 @@ export async function runRadar(
         g.compAnomaly = prior;
         g.rate = prior.correctedRate ?? prior.originalRate;
       } else {
-        const triggers = detectCompAnomaly(g);
+        const triggers = detectCompAnomaly(g, config.apply?.payCheck);
         if (triggers.length) {
           const credential = compCalls < COMP_ANOMALY_LLM_CAP ? runOpts.credential : undefined;
           if (credential) compCalls++;

@@ -59,7 +59,16 @@ describe("Config.apply schema", () => {
     expect(result.success && result.data.apply).toEqual(apply);
   });
 
+  it("accepts pay check limits, each optional", () => {
+    for (const payCheck of [{}, { hourlyAbove: 2_000 }, { hourlyAbove: 2_000, monthlyAbove: 100_000, annualAbove: 4_000_000 }]) {
+      const result = ConfigSchema.safeParse({ ...EXAMPLE, apply: { payCheck } });
+      expect(result.success && result.data.apply).toEqual({ payCheck });
+    }
+  });
+
   it.each([
+    ["a zero pay check limit", { payCheck: { hourlyAbove: 0 } }],
+    ["an unknown pay check key", { payCheck: { hourlyBelow: 5 } }],
     ["a negative cap", { rateLimits: { lever: { perDay: -1 } } }],
     ["a fractional cap", { rateLimits: { lever: { perDay: 1.5 } } }],
     ["a negative reserve buffer", { rateLimits: { lever: { perDay: 35, reserveBuffer: -1 } } }],

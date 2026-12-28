@@ -819,13 +819,16 @@ CREATE INDEX IF NOT EXISTS idx_scan_cycles_completed_at ON scan_cycles(completed
 
 -- One row per matching rules version that re-evaluated the open gigs
 -- (store/matching-rules.ts). before_json and after_json count open gigs per
--- level id, never a pay figure.
+-- level id, never a pay figure. flags_cleared and flags_remaining count the
+-- heuristic pay flags the run dropped and kept (null: a run before they existed).
 CREATE TABLE IF NOT EXISTS matching_rules_runs (
   version INTEGER PRIMARY KEY,
   ran_at TEXT,
   before_json TEXT,
   after_json TEXT,
-  kept_manual INTEGER
+  kept_manual INTEGER,
+  flags_cleared INTEGER,
+  flags_remaining INTEGER
 ) STRICT;
 
 -- pantheon-adapter story (PANT-1207). One row per scan run triggered

@@ -46,6 +46,7 @@ import {
 } from "../store/index.js";
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
+import { needsPayCheck } from "../matching/comp-detection.js";
 import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
@@ -374,7 +375,8 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       continue;
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
-    items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey });
+    items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey,
+      ...(needsPayCheck(getGig(gigKey, snapshot)) && { pay: "check-pay" as const }) });
     plan?.take(gigKey, platform);
     selected.add(gigKey);
     selectedRoles.push(item);

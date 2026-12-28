@@ -1146,7 +1146,18 @@ export interface PriorityLevel {
   groupIds?: string[];
 }
 
+/** Posted pay above a limit is marked "check pay". Never a reason to hold or skip a gig. */
+export interface PayCheckConfig {
+  /** Default 2500. */
+  hourlyAbove?: number;
+  /** Default 150000. */
+  monthlyAbove?: number;
+  /** Default 5000000. */
+  annualAbove?: number;
+}
+
 export interface ApplyConfig {
+  payCheck?: PayCheckConfig;
   /** First matching level wins. */
   priorityLevels?: PriorityLevel[];
   /** Defaults to drain-last. */
@@ -1224,7 +1235,9 @@ export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year"
 
 export interface CompAnomaly {
   status: "unit-corrected" | "confirmed-extreme" | "flagged-unverified" | "owner-confirmed";
-  triggers: ("hourly-over-1000" | "annual-under-20000" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  /** "hourly-over-1000" is only read: flags stored before `apply.payCheck` carry it. */
+  triggers: ("hourly-over-1000" | "hourly-over-limit" | "annual-under-20000" | "annual-over-limit" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  /** What the board posted; stays beside a corrected rate. */
   originalRate: Rate;
   correctedRate?: Rate;
   confidence?: "high" | "medium" | "low";
@@ -1232,6 +1245,8 @@ export interface CompAnomaly {
   reason: string;
   checkedAt: string;
   source: "heuristic" | "llm" | "manual";
+  /** Set when the pay was read on the employer's own posting, which beats a board's copy. */
+  readFrom?: "employer";
 }
 
 /** A normalized gig, whatever source it came from. */

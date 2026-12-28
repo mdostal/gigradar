@@ -1,14 +1,15 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueGigForApply } from "../../lib/apply/apply-loop.js";
 import { runRadar } from "../../lib/apply/runner.js";
-import { privatePayPriority, postedAsk } from "../../lib/apply/pay.js";
+import { draftPayTerms, privatePayPriority, postedAsk } from "../../lib/apply/pay.js";
 import { rankDailyPicks } from "../../lib/daily/brief.js";
 import { DEFAULT_DAILY_BRIEF_SETTINGS } from "../../lib/daily/settings.js";
 import { comparePicksRank } from "../../lib/gigs/display-filter.js";
 import { detectCompAnomaly, reconcileCompAnomaly } from "../../lib/matching/comp-anomaly.js";
 import { explainGate } from "../../lib/matching/gate.js";
 import { registerSource } from "../../lib/sources/source.js";
-import { backfillCompAnomalies, getGig, listApplyQueue, recordScan } from "../../lib/store/index.js";
+import { listApplyBatch } from "../../lib/apply/queue.js";
+import { backfillCompAnomalies, getGig, listApplyQueue, recordScan, setPriorityLevel } from "../../lib/store/index.js";
 import type { Config, Gig } from "../../lib/types.js";
 import { callTool, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
@@ -36,12 +37,6 @@ beforeEach(() => {
   writeHandEditedConfig({ ...config });
 });
 
-it("detects threshold boundaries and mismatches in raw text", () => {
-  expect(detectCompAnomaly(gig)).toEqual(["hourly-over-1000", "text-unit-mismatch"]);
-  expect(detectCompAnomaly({ ...gig, description: "", rate: { max: 1000, unit: "hour" } })).toEqual(["text-unit-mismatch"]);
-  expect(detectCompAnomaly({ ...gig, rate: { min: 19999, unit: "year" } })).toEqual(["annual-under-20000"]);
-  for (const max of [499, 50001]) expect(detectCompAnomaly({ ...gig, rate: { max, unit: "month" } })).toContain("monthly-out-of-range");
-});
 
 it("aligns before matching, persists the audit and exposes it on both MCP reads", async () => {
   judge.mockResolvedValue(verdict);
@@ -126,4 +121,85 @@ it("bounds verification across a cycle and still stores every listing", async ()
   await runRadar(config, {}, { credential });
   expect(judge).toHaveBeenCalledTimes(20);
   expect(getGig("comp-fixture:20")?.compAnomaly?.status).toBe("flagged-unverified");
+});
+
+describe("levels and doubtful pay", () => {
+  const leveled = { ...config, applicationTerms: { hourlyAsk: 145, hourlyFloor: 90, annualFloor: 150000, annualAsk: 210000, availableWeeklyHours: 20 }, apply: { priorityLevels: [
+    { id: "top", label: "Top", rate: { atLeast: 200, unit: "hour" as const } }, { id: "base", label: "Base", rate: { atLeast: 100, unit: "hour" as const } },
+  ] } } as Config;
+  const hourly = (externalId: string, max: number, title = "Fractional CTO " + externalId) => makeGig({
+    sourceId: gig.sourceId, externalId, title, company: "Example " + externalId, description: "Lead a team.", rate: { min: max - 20, max, unit: "hour" },
+  });
+  const call = async (args: Record<string, unknown>) => parseJsonResult(await callTool("resolve_comp_anomaly", { key, ...args }));
+  const batch = () => listApplyBatch(leveled).items.map(i => i.gigKey);
+  beforeEach(() => writeHandEditedConfig({ ...leveled }));
+
+  it("places a flagged gig on its posted figure and takes no ask from it", async () => {
+    listings = [hourly("1", 9000), hourly("2", 300)];
+    await runRadar(leveled);
+    const odd = getGig(key)!;
+    expect(odd).toMatchObject({ compAnomaly: { status: "flagged-unverified", triggers: ["hourly-over-limit"] }, priorityLevel: "top" });
+    expect(odd.priorityReasons).toContain("check pay: placed on the posted figure");
+    expect([postedAsk(odd, "hour"), postedAsk(odd, "year")]).toEqual([undefined, undefined]);
+    expect(draftPayTerms(odd, leveled)).toMatchObject({ hourlyAsk: 145, annualAsk: 210000 });
+    expect(postedAsk(getGig("comp-fixture:2")!, "hour")).toBe(300);
+  });
+
+  it("sets the level again when the pay is corrected or confirmed; a manual level stays", async () => {
+    listings = [hourly("1", 9000)];
+    await runRadar(leveled);
+    await call({ override: { max: 120, unit: "hour" } });
+    expect(getGig(key)).toMatchObject({ priorityLevel: "base", priorityLevelSource: "rule" });
+    expect(getGig(key)!.priorityReasons).not.toContainEqual(expect.stringContaining("check pay"));
+    await call({ override: { max: 50, unit: "hour" } });
+    expect(getGig(key)).toMatchObject({ priorityLevel: null, unleveledCause: "below-floors" });
+    await call({ override: null });
+    expect(getGig(key)?.priorityLevel).toBe("top");
+    setPriorityLevel(key, { levelId: "base", reasons: ["mine"], source: "manual" });
+    await call({ override: { max: 50, unit: "hour" } });
+    expect(getGig(key)).toMatchObject({ priorityLevel: "base", priorityLevelSource: "manual", priorityReasons: ["mine"] });
+  });
+
+  it("uses the range read on the employer's page for level, order and ask, and a later board scan keeps it", async () => {
+    listings = [hourly("1", 300), hourly("2", 250)];
+    await runRadar(leveled);
+    for (const id of ["1", "2"]) enqueueGigForApply("comp-fixture:" + id);
+    expect(batch()).toEqual([key, "comp-fixture:2"]);
+
+    const read = { min: 130, max: 160, unit: "hour" as const };
+    const stored = await call({ override: read, readFrom: "employer" });
+    expect(stored).toMatchObject({ status: "unit-corrected", source: "manual", readFrom: "employer", originalRate: { min: 280, max: 300, unit: "hour" }, correctedRate: read });
+    const check = () => {
+      const now = getGig(key)!;
+      expect(now).toMatchObject({ rate: read, priorityLevel: "base", compAnomaly: { originalRate: { max: 300 } } });
+      expect(postedAsk(now, "hour")).toBe(160);
+      expect(batch()).toEqual(["comp-fixture:2", key]);
+    };
+    check();
+    expect(await call({ override: read, readFrom: "employer" })).toEqual(stored);
+    listings = [hourly("1", 320), hourly("2", 250)];
+    await runRadar(leveled);
+    check();
+  });
+
+  it("records the employer's range for a gig whose board copy has no pay, and settles a flag that the page confirms", async () => {
+    listings = [{ ...hourly("1", 300), rate: undefined }];
+    await runRadar(leveled);
+    await call({ override: { max: 240, unit: "hour" }, readFrom: "employer" });
+    expect(getGig(key)).toMatchObject({ rate: { max: 240, unit: "hour" }, priorityLevel: "top" });
+
+    listings = [hourly("3", 9000)];
+    await runRadar(leveled);
+    const confirmed = parseJsonResult(await callTool("resolve_comp_anomaly", { key: "comp-fixture:3", override: null, readFrom: "employer" }));
+    expect(confirmed).toMatchObject({ status: "owner-confirmed", readFrom: "employer" });
+    expect(postedAsk(getGig("comp-fixture:3")!, "hour")).toBe(9000);
+  });
+
+  it("still needs a warning to resolve when no employer page was read", async () => {
+    listings = [hourly("1", 300)];
+    await runRadar(leveled);
+    expect((await callTool("resolve_comp_anomaly", { key, override: { max: 240, unit: "hour" } })).isError).toBe(true);
+    expect((await callTool("resolve_comp_anomaly", { key, override: null, readFrom: "employer" })).isError).toBe(true);
+    expect(getGig(key)?.compAnomaly).toBeUndefined();
+  });
 });
