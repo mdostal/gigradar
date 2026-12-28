@@ -1,6 +1,7 @@
 import type { ClaimApplyItemInput } from "../store/apply-queue.js";
 import { getGig, type DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
+import { needsPayCheck } from "../matching/comp-detection.js";
 import { scoreQueueCandidate } from "./pacing.js";
 import { privatePayPriority } from "./pay.js";
 
@@ -17,6 +18,8 @@ export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {
       needsCheck ? 1 : 0,
       gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
       index < 0 ? 0 : levels.length - index,
+      // Doubtful pay goes first inside its level: a real but unusual rate must not lose to average pay.
+      needsPayCheck(gig) ? 1 : 0,
       scoreQueueCandidate({ ...meta, needsCheck }, gig, config, nowMs),
     ];
   };

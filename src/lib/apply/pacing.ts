@@ -16,7 +16,7 @@
 import { annualPostedPay } from "../daily/brief.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
-import { tier as classifyTier } from "../matching/tiering.js";
+import { recheckedTier, tier as classifyTier } from "../matching/tiering.js";
 import { setMatchBand } from "../store/gigs.js";
 import {
   getDb,
@@ -468,7 +468,8 @@ export function rescoreAndPruneApplyQueue(
       let currentGroupBands = gig.matchedGroupBands;
 
       if (primaryGroup && (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword")) {
-        const recomputed = classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier;
+        const recomputed = recheckedTier(gig.description, gig.tier,
+          classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
         if (recomputed !== gig.tier) {
           setTier(gig.key, recomputed, { db });
           currentTier = recomputed;

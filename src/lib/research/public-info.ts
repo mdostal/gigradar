@@ -57,7 +57,7 @@ export type FactExtractor = (page: { url: string; text: string }, subjectKind: R
 
 export interface ResearchOptions extends DbOption {
   now?: string;
-  config?: Pick<Config, "researchGate" | "scamAlerts">;
+  config?: Pick<Config, "researchGate" | "scamAlerts" | "apply">;
   /** Extra public pages to start from, e.g. the employer's careers or FAQ page. */
   extraUrls?: string[];
   fetchPage?: PageFetcher;
@@ -303,7 +303,7 @@ export async function researchEmployerAndGig(gigKey: string, opts: ResearchOptio
   // The live pay text, checked the same way the scan checks a listing (#432).
   const comp = facts.filter((f) => f.kind === "comp-text");
   if (comp.length && gig.rate) {
-    const triggers = detectCompAnomaly({ ...gig, description: comp.map((f) => f.evidence ?? f.value).join("\n"), raw: undefined });
+    const triggers = detectCompAnomaly({ ...gig, description: comp.map((f) => f.evidence ?? f.value).join("\n"), raw: undefined }, opts.config?.apply?.payCheck);
     if (triggers.length) facts.push({ kind: "comp-anomaly", value: triggers.join(","), sourceUrl: comp[0]!.sourceUrl, evidence: comp[0]!.evidence });
   }
   if (facts.some((f) => f.kind === "listing-status" && f.value === "closed")) {

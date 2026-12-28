@@ -448,6 +448,11 @@ export const ApplyConfigSchema = z
   .object({
     priorityLevels: priorityLevelsSchema(PrivateFloorSchema).optional(),
     unleveled: z.enum(["drain-last", "hold"]).optional(),
+    payCheck: z.object({
+      hourlyAbove: z.number().positive().optional(),
+      monthlyAbove: z.number().positive().optional(),
+      annualAbove: z.number().positive().optional(),
+    }).strict().optional(),
     stuckAfterMinutes: z.number().int().min(1).optional(),
     stuckLeaseMinutes: z.number().int().positive().optional(),
     stuckAutoAbandonDays: z.number().int().positive().optional(),

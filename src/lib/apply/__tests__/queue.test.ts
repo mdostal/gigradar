@@ -822,6 +822,31 @@ describe("priority claim and batch", () => {
     expect(db.prepare("SELECT id FROM apply_reservations").all()).toHaveLength(0);
   });
 
+  it("puts check pay first inside its level, below checks, the floor and higher levels, and marks it in the batch", () => {
+    const config = {
+      ...cfg({ priorityLevels }),
+      groups: [{ id: "demo", label: "Demo", needs: { freshStageOnly: false, remoteOnly: false,
+        engagementProfiles: [{ id: "demo", label: "Demo", types: ["full-time" as const], rateUnit: "year" as const,
+          minRate: 90000, highRate: 150000, maxHours: 40, maxHoursAtHighRate: 40, privateFloor: 80000 }] } }],
+    };
+    const flag = (id: string, status: string) => db.prepare("UPDATE gigs SET comp_anomaly=? WHERE key=?")
+      .run(JSON.stringify({ status, triggers: [], source: "heuristic", originalRate: { unit: "year", max: 1 }, reason: "test", checkedAt: now }), "src:" + id);
+    add("paid", "ash", true, 900000);
+    add("confirmed", "ash", true, 800000);
+    flag("confirmed", "owner-confirmed");
+    add("odd", "ash");
+    flag("odd", "flagged-unverified");
+    add("higher", "oak");
+    add("lower", "elm", true, 200000);
+    add("below", "ash", true, 30000);
+    markApplyItemNeedsCheck(add("check", "ash").id, { db });
+    const expected = ["check", "higher", "odd", "paid", "confirmed", "lower", "below"].map(id => "src:" + id);
+    const batch = listApplyBatch(config, {}, { db, now });
+    expect(batch.items.map(i => i.gigKey)).toEqual(expected);
+    expect(batch.items.filter(i => i.pay === "check-pay").map(i => i.gigKey)).toEqual(["src:odd"]);
+    expect(expected.map(() => nextApplyItem({ platform, config, now }, { db }).item?.gigKey)).toEqual(expected);
+  });
+
   it("skips live leases, retries and unleveled holds before ranking, then stops at budget", () => {
     const config = cfg({ priorityLevels, unleveled: "hold", rateLimits: { greenhouse: { perDay: 1 } } });
     add("leased", "oak");

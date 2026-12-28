@@ -2,8 +2,10 @@
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { listIssues } from "../../notify/issues.js";
 import { getLevelReadiness } from "../../status/level-readiness.js";
-import type { Config, Gig } from "../../types.js";
-import { getGig, recordScan, setPriorityLevel, setStatus } from "../gigs.js";
+import type { CompAnomaly, Config, Gig, Rate } from "../../types.js";
+import { rescoreAndPruneApplyQueue } from "../../apply/pacing.js";
+import { enqueueApplication, listApplyQueue } from "../apply-queue.js";
+import { getGig, recordScan, setCompAnomaly, setPriorityLevel, setStatus } from "../gigs.js";
 import { ensureMatchingRules, lastMatchingRulesRun, MATCHING_RULES_VERSION, NO_LEVEL } from "../matching-rules.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
@@ -52,7 +54,7 @@ it("matches groups and levels again once per version, and stores the counts", ()
   // Only the match and the level are worked out again.
   expect(gig("a").matchedRankBuckets).toEqual({ g: { bucket: "Picked", source: "ai", confirmed: false } });
   expect(lastMatchingRulesRun({ db: t.db() })).toEqual({
-    version: MATCHING_RULES_VERSION, ranAt: at(1), before: { [NO_LEVEL]: 3 }, after: { contract: 1, part: 1, [NO_LEVEL]: 1 }, keptManual: 0,
+    version: MATCHING_RULES_VERSION, ranAt: at(1), before: { [NO_LEVEL]: 3 }, after: { contract: 1, part: 1, [NO_LEVEL]: 1 }, keptManual: 0, flagsCleared: 0, flagsRemaining: 0, matchesLost: 0, matchesKept: 0,
   });
 
   const after = [allGigs(), rows()];
@@ -138,7 +140,7 @@ function otherProgramRunsFirst(then: (sql: string) => void) {
   const exec = db.exec.bind(db);
   vi.spyOn(db, "exec").mockImplementationOnce((sql) => {
     expect(sql).toBe("BEGIN IMMEDIATE");
-    exec(`INSERT INTO matching_rules_runs VALUES (${MATCHING_RULES_VERSION}, '${at(0)}', '{}', '{}', 0)`);
+    exec(`INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (${MATCHING_RULES_VERSION}, '${at(0)}', '{}', '{}', 0)`);
     then(sql);
     exec(sql);
   });
@@ -169,7 +171,153 @@ it("clears an open issue on a later check, also when another program did the run
   t.db().exec("CREATE TRIGGER broken BEFORE UPDATE ON gigs BEGIN SELECT RAISE(ABORT, 'broken'); END");
   run();
   expect(listIssues({ open: true }, { db: t.db() })).toHaveLength(1);
-  t.db().prepare("INSERT INTO matching_rules_runs VALUES (?, ?, '{}', '{}', 0)").run(MATCHING_RULES_VERSION, at(1));
+  t.db().prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (?, ?, '{}', '{}', 0)").run(MATCHING_RULES_VERSION, at(1));
   expect(run(2)).toBeNull();
   expect(listIssues({ open: true }, { db: t.db() })).toEqual([]);
+});
+
+const flag = (originalRate: Rate, over: Partial<CompAnomaly> = {}): Partial<Gig> => ({ rate: originalRate, compAnomaly: {
+  status: "flagged-unverified", triggers: ["text-unit-mismatch"], source: "heuristic", reason: "test", checkedAt: at(0), originalRate, ...over,
+} });
+
+it("clears a heuristic pay flag that no trigger supports any more, and stores how many were cleared and remain", () => {
+  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Lead a team." });
+  addGig("pinned", flag({ unit: "hour", max: 1_300 }));
+  setPriorityLevel("src:pinned", { levelId: "part", reasons: ["mine"], source: "manual" }, { db: t.db() });
+  addGig("typo", flag({ unit: "hour", max: 90_000 }));
+  addGig("model", flag({ unit: "hour", max: 1_400 }, { source: "llm" }));
+  addGig("owner", flag({ unit: "hour", max: 1_400 }, { source: "manual", status: "owner-confirmed" }));
+  addGig("applied", flag({ unit: "hour", max: 1_400 }));
+  setStatus("src:applied", "applied", { db: t.db() });
+  enqueueApplication({ gigKey: "src:real", platform: "example", url: "https://example.com/real", role: "Lead", payTop: null }, { db: t.db(), now: at(0) });
+
+  const byDay = { day: "$1,200/day", bar: "$1,200 | per day", vat: "$1,200 ex VAT per day", dot: "€1.200 per day", bare: "$1,200 day" };
+  const raw = { cardRate: { min: 1_200, max: 1_200, unit: "hour" } };
+  for (const [id, description] of Object.entries(byDay)) addGig(id, { ...flag({ unit: "hour", max: 1_200 }, { triggers: ["hourly-over-1000"] }), description, raw });
+  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 6 });
+  for (const id of Object.keys(byDay)) expect(gig(id).compAnomaly, id).toBeDefined();
+  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 6 });
+  expect(gig("real").compAnomaly).toBeUndefined();
+  expect(gig("real")).toMatchObject({ rate: { unit: "hour", max: 1_400 }, priorityLevel: "contract", matchBand: "in-band" });
+  expect(gig("real").priorityReasons).not.toContainEqual(expect.stringContaining("check pay"));
+  expect(listApplyQueue({}, { db: t.db() })[0]?.payTop).toBe(1_400 * 2_080);
+  expect(gig("pinned")).toMatchObject({ compAnomaly: undefined, priorityLevel: "part", priorityLevelSource: "manual", matchBand: "in-band" });
+  expect(gig("typo")).toMatchObject({ compAnomaly: { status: "flagged-unverified" }, priorityLevel: "contract" });
+  expect(gig("typo").priorityReasons).toContain("check pay: placed on the posted figure");
+  for (const id of ["model", "owner", "applied"]) expect(gig(id).compAnomaly, id).toBeDefined();
+});
+
+it("judges stored flags by the owner's own limits", () => {
+  addGig("a", flag({ unit: "hour", max: 1_400 }));
+  expect(run(1, { ...config, apply: { ...config.apply, payCheck: { hourlyAbove: 1_000 } } })).toMatchObject({ flagsCleared: 0, flagsRemaining: 1 });
+  expect(gig("a").compAnomaly).toBeDefined();
+});
+
+// Judged by an importer that had read the posting; the store holds no text and no score. By its title and pay it fails group g.
+const imported: Partial<Gig> = {
+  rate: { unit: "hour", min: 20 }, matchedGroupIds: ["g"], tier: "green", matchBand: "in-band", matchedProfileIds: ["g-hourly"],
+  matchedGroupTiers: { g: "green" }, matchedGroupBands: { g: "in-band" }, matchedGroupProfileIds: { g: ["g-hourly"] },
+};
+const open = { ...config, sources: [{ id: "src", enabled: true, groupIds: ["g", "easy"] }], groups: [config.groups[0]!, {
+  id: "easy", label: "Easy", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [
+    { id: "easy-hourly", label: "Hourly", types: ["contract"], minRate: 10, highRate: 200, maxHours: 20, maxHoursAtHighRate: 40, rateUnit: "hour" }] },
+}] } as unknown as Config;
+const kept = { tier: "green", matchBand: "in-band", matchedProfileIds: ["g-hourly"], matchedGroupTiers: { g: "green" },
+  matchedGroupBands: { g: "in-band" }, matchedGroupProfileIds: { g: ["g-hourly"] }, matchScore: undefined, matchedGroupScores: undefined };
+
+it.each([undefined, "", "  "])("only adds to a gig without a description: %o", (description) => {
+  addGig("a", { ...imported, description });
+  expect(run(1, open)).toMatchObject({ matchesLost: 0, matchesKept: 1 });
+  expect(gig("a")).toMatchObject({ ...kept, matchedGroupIds: ["g", "easy"],
+    matchedGroupBands: { g: "in-band", easy: "in-band" }, matchedGroupProfileIds: { g: ["g-hourly"], easy: ["easy-hourly"] } });
+  expect(gig("a").matchedGroupTiers).toMatchObject({ g: "green", easy: expect.any(String) });
+  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ matchesLost: 0, matchesKept: 1 });
+});
+
+it("only adds on a pay correction too, and still sets the level by the new pay", () => {
+  addGig("a", { ...imported, rate: { unit: "hour", min: 120 } });
+  setCompAnomaly("src:a", { ...flag({ unit: "hour", min: 120 }).compAnomaly!, source: "manual", status: "unit-corrected", correctedRate: { unit: "hour", min: 20 } }, { db: t.db(), config });
+  expect(gig("a")).toMatchObject({ ...kept, matchedGroupIds: ["g"], priorityLevel: null, unleveledCause: "below-floors" });
+});
+
+it("keeps a flat tier and band that no group entry repeats, when a new group brings its own", () => {
+  addGig("a", { ...imported, matchedGroupTiers: undefined, matchedGroupBands: undefined, matchedGroupProfileIds: undefined });
+  run(1, open);
+  expect(gig("a")).toMatchObject({ ...kept, matchedGroupTiers: { g: "green" }, matchedGroupBands: { g: "in-band", easy: "in-band" },
+    matchedGroupProfileIds: { g: ["g-hourly"], easy: ["easy-hourly"] } });
+});
+
+it("never lowers a tier for a group that newly matches", () => {
+  addGig("a", { ...imported, rate: { unit: "hour", min: 120 }, matchedGroupIds: [] });
+  run();
+  expect(gig("a")).toMatchObject({ matchedGroupIds: ["g"], tier: "green", matchedGroupTiers: { g: "green" } });
+});
+
+it("keeps the level of a gig that has no text and no stored group list", () => {
+  const unassessed = { rate: { unit: "hour", min: 150 }, weeklyHours: 45, matchedGroupIds: undefined, tier: "green" } as const;
+  for (const id of ["a", "b"]) addGig(id, unassessed);
+  setPriorityLevel("src:a", { levelId: "contract", reasons: [], source: "rule" }, { db: t.db() });
+  enqueueApplication({ gigKey: "src:a", platform: "example", url: "https://example.com/a", role: "Lead" }, { db: t.db(), now: at(0) });
+  expect(run()).toMatchObject({ matchesLost: 0, matchesKept: 0 });
+  expect(gig("a")).toMatchObject({ matchedGroupIds: undefined, tier: "green", priorityLevel: "contract" });
+  expect(rescoreAndPruneApplyQueue(config, { db: t.db(), now: at(2) }).evicted).toEqual([]);
+
+  setCompAnomaly("src:b", { ...flag({ unit: "hour", min: 150 }).compAnomaly!, source: "manual", status: "owner-confirmed" }, { db: t.db(), config });
+  expect(gig("b")).toMatchObject({ matchedGroupIds: undefined, priorityLevel: "contract" });
+});
+
+it("keeps a null group list, and the level tied to another group, when a group newly matches", () => {
+  const c = structuredClone(open);
+  c.apply!.priorityLevels = [{ ...config.apply!.priorityLevels![0]!, rate: { atLeast: 15, unit: "hour" } }];
+  const unlisted = { ...imported, matchedGroupIds: undefined, matchedGroupTiers: undefined, matchedGroupBands: undefined, matchedGroupProfileIds: undefined };
+  for (const id of ["a", "b"]) addGig(id, unlisted);
+  setCompAnomaly("src:b", { ...flag({ unit: "hour", min: 20 }).compAnomaly!, source: "manual", status: "owner-confirmed" }, { db: t.db(), config: c });
+  const check = (id: string) => expect(gig(id), id).toMatchObject({ ...kept, matchedGroupIds: undefined, priorityLevel: "contract",
+    matchedGroupTiers: { g: "green", easy: expect.any(String) }, matchedGroupBands: { g: "in-band", easy: "in-band" },
+    matchedGroupProfileIds: { g: ["g-hourly"], easy: ["easy-hourly"] } });
+  check("b");
+  expect(run(1, c)).toMatchObject({ matchesLost: 0, matchesKept: 0 });
+  check("a");
+  check("b");
+});
+
+it("does not replace what a gig with a null group list has stored for a group that matches", () => {
+  addGig("a", { ...imported, rate: { unit: "hour", min: 120 }, matchedGroupIds: undefined, matchBand: "near-band", matchedProfileIds: ["mine"],
+    matchedGroupBands: { g: "near-band" }, matchedGroupProfileIds: { g: ["mine"] } });
+  run();
+  expect(gig("a")).toMatchObject({ matchedGroupIds: undefined, tier: "green", matchBand: "near-band", matchedProfileIds: ["mine"], matchScore: undefined,
+    matchedGroupTiers: { g: "green" }, matchedGroupBands: { g: "near-band" }, matchedGroupProfileIds: { g: ["mine"] } });
+});
+
+it.each([
+  ["an empty map", {}],
+  ["a map without the kept group", { gone: "yellow" }],
+] as const)("does not let a new group hide the flat tier: %s", (_name, matchedGroupTiers) => {
+  const c = structuredClone(open);
+  c.groups[1]!.roleArea = { coreTitles: [], keywords: [], redKeywords: ["lead"] };
+  addGig("a", { ...imported, rate: { unit: "hour", min: 20 }, matchedGroupTiers: { ...matchedGroupTiers }, matchedGroupBands: {}, matchedGroupProfileIds: {} });
+  enqueueApplication({ gigKey: "src:a", platform: "example", url: "https://example.com/a", role: "Lead" }, { db: t.db(), now: at(0) });
+  setPriorityLevel("src:a", { levelId: "contract", reasons: ["mine"], source: "manual" }, { db: t.db() });
+  setCompAnomaly("src:a", { ...flag({ unit: "hour", min: 20 }).compAnomaly!, source: "manual", status: "owner-confirmed" }, { db: t.db(), config: c });
+  expect(gig("a")).toMatchObject({ matchedGroupIds: ["g", "easy"], tier: "green", matchBand: "in-band" });
+  expect(gig("a").matchedGroupTiers).toEqual({ g: "green", easy: "red" });
+  expect(gig("a").matchedGroupBands).toEqual({ g: "in-band", easy: "in-band" });
+  expect(gig("a").matchedGroupProfileIds).toEqual({ g: ["g-hourly"], easy: ["easy-hourly"] });
+  expect(rescoreAndPruneApplyQueue(c, { db: t.db(), now: at(2) }).evicted).toEqual([]);
+});
+
+it("drops a group that is gone or no longer in scope from a gig without text", () => {
+  const all = { matchedGroupIds: ["g", "other", "deleted"], matchedGroupTiers: { g: "green", other: "green", deleted: "green" } } as const;
+  addGig("a", { ...imported, matchedGroupIds: [...all.matchedGroupIds], matchedGroupTiers: all.matchedGroupTiers,
+    matchedGroupBands: { deleted: "in-band" }, matchedGroupProfileIds: undefined });
+  expect(run()).toMatchObject({ matchesLost: 1, matchesKept: 1 });
+  expect(gig("a")).toMatchObject({ matchedGroupIds: ["g"], tier: "green", matchedGroupTiers: { g: "green" }, matchedGroupBands: undefined });
+});
+
+it("takes the match from a gig whose text no longer matches, or that the AI check turned down, and counts it", () => {
+  addGig("text", { ...imported, description: "Lead a team." });
+  addGig("ai", { ...imported, aiFlags: { g: { confirmed: false, reason: "no" } } });
+  expect(run()).toMatchObject({ matchesLost: 2, matchesKept: 0 });
+  expect(gig("text")).toMatchObject({ matchedGroupIds: [], tier: "yellow", matchBand: "out-of-band" });
+  expect(gig("ai")).toMatchObject({ matchedGroupIds: [], tier: "yellow" });
 });

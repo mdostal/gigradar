@@ -133,6 +133,47 @@ describe("evaluateAutoFire under each submit mode", () => {
     expect(listAutoFireDecisions(key, { db })).toHaveLength(1);
   });
 
+  describe("check pay", () => {
+    const NOTE = "pay unknown: the posted figure needs a check";
+    const levels = { apply: { priorityLevels: [{ id: "top", label: "Top", rate: { atLeast: 200, unit: "hour" as const } }] }, sources: [], groups: [] };
+    const eligibleLevels = { auto: ["top"], graduated: ["top"] };
+    const odd: Partial<Gig> = {
+      tier: "yellow", matchBand: "out-of-band", rate: { unit: "hour", max: 9_000 },
+      compAnomaly: { status: "flagged-unverified", originalRate: { unit: "hour", max: 9_000 }, triggers: ["hourly-over-limit"], source: "heuristic", reason: "test", checkedAt: NOW },
+    };
+
+    it("auto: sends a gig of an eligible level, refuses nothing for its pay, and says the pay is unknown", () => {
+      const key = seed("odd", odd);
+      const d = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels }, levels), { db, now: NOW });
+      expect(d).toMatchObject({ fired: true, refusals: [] });
+      expect(d.reasons).toContain(NOTE);
+      expect(listAutoFireDecisions(key, { db })[0]?.reasons).toContain(NOTE);
+      const known = seed("known", { ...odd, compAnomaly: undefined });
+      expect(evaluateAutoFire(known, cfg({ default: "auto", eligibleLevels }, levels), { db, now: NOW }).reasons).not.toContain(NOTE);
+    });
+
+    it("passes in graduated and on-approval too, and says so in a dry run", () => {
+      const key = seed("odd", odd);
+      setDraftStatus(key, "approved", { db, now: NOW });
+      const rules = [{ sourceId: SOURCE, tier: "yellow" as const, enabled: true, minApprovals: 1, dailyCap: 5 }];
+      for (const [policy, extra] of [[{ default: "graduated", eligibleLevels }, { autoFire: { rules } }], [{ default: "on-approval" }, {}]] as [SubmitPolicyConfig, Partial<Config>][]) {
+        const d = evaluateAutoFire(key, cfg(policy, { ...levels, ...extra }), { db, now: NOW });
+        expect(d, policy.default).toMatchObject({ fired: true, refusals: [] });
+        expect(d.reasons).toContain(NOTE);
+      }
+      const dry = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels, dryRun: true }, levels), { db, now: NOW });
+      expect(dry.refusals?.map((r) => r.rule)).toEqual(["dry-run"]);
+      expect(dry.reasons.at(-1)).toBe(NOTE);
+      expect(listAutoFireDecisions(key, { db }).some((d) => !d.fired && d.reasons.includes(NOTE))).toBe(true);
+    });
+
+    it("does not list the pay among the reasons of a refusal", () => {
+      const key = seed("odd", odd);
+      const d = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels }, { ...levels, autoFire: { killSwitch: true, rules: [] } }), { db, now: NOW });
+      expect(d.reasons).toEqual(["kill switch enabled"]);
+    });
+  });
+
   it("auto: green + in-band by default; autoTiers and requireInBand widen it", () => {
     const yellow = seed("a2", { tier: "yellow" });
     const outOfBand = seed("a3", { matchBand: "out-of-band" });

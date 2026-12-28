@@ -463,23 +463,34 @@ export function metricsView(range?: MetricsDateRange, nowMs?: number) {
 
 const groupIdSchema = z.string().optional();
 
-export function resolveCompAnomaly(key: string, override: Rate | null) {
-  const prior = requireGig("resolve_comp_anomaly", key).compAnomaly;
-  if (!prior) throw new Error("No compensation anomaly for this gig");
+function sameRange(a: Rate | undefined, b: Rate | undefined): boolean {
+  return a?.unit === b?.unit && a?.min === b?.min && a?.max === b?.max;
+}
+
+/**
+ * Settles a gig's pay: `override` replaces the posted range, null confirms it.
+ * With `readFrom: "employer"` the range comes from the employer's own posting,
+ * which beats the board's copy, so no earlier warning is needed. The board's
+ * range stays in `originalRate`, and later scans keep the stored pay.
+ */
+export function resolveCompAnomaly(key: string, override: Rate | null, readFrom?: "employer") {
+  const gig = requireGig("resolve_comp_anomaly", key);
+  const prior = gig.compAnomaly;
+  if (!prior && !(readFrom && override)) throw new Error("No compensation anomaly for this gig");
   if (override && (override.min == null && override.max == null ||
       override.min != null && override.max != null && override.min > override.max)) {
     throw new Error("Supply a nonempty ordered pay range");
   }
   const parsed = ConfigSchema.safeParse(readRawConfig());
   if (!parsed.success) throw new Error("Finish config setup before rescoring compensation");
-  const same = prior.source === "manual" && (override
-    ? prior.correctedRate?.unit === override.unit && prior.correctedRate.min === override.min && prior.correctedRate.max === override.max
-    : !prior.correctedRate);
-  if (same) return prior;
+  if (prior?.source === "manual" && prior.readFrom === readFrom && sameRange(prior.correctedRate, override ?? undefined)) return prior;
+  const who = readFrom ? "The employer's posting" : "Owner";
   return setCompAnomaly(key, {
-    ...prior, source: "manual", status: override ? "unit-corrected" : "owner-confirmed",
+    // A board that posted no pay leaves a range without figures.
+    ...(prior ?? { triggers: [], originalRate: gig.rate ?? { unit: override!.unit } }),
+    source: "manual", status: override ? "unit-corrected" : "owner-confirmed", readFrom,
     correctedRate: override ?? undefined, checkedAt: new Date().toISOString(),
-    reason: override ? "Owner supplied pay" : "Owner confirmed original pay",
+    reason: `${who} ${override ? "supplied pay" : "confirmed original pay"}`,
   }, { config: parsed.data as Config });
 }
 
@@ -577,17 +588,18 @@ export function registerGigTools(server: McpServer): void {
     "resolve_comp_anomaly",
     {
       title: "Resolve compensation warning",
-      description: "Confirm the original posted pay with override=null or supply a corrected range. Persists across scans and refreshes matching.",
+      description: "Confirm the original posted pay with override=null or supply a corrected range. Persists across scans, refreshes matching and sets the priority level again. With readFrom \"employer\", also stores a range that differs from the board's, warning or not.",
       inputSchema: {
         key: gigKeySchema,
         override: z.object({
           min: z.number().positive().optional(), max: z.number().positive().optional(),
           unit: z.enum(["hour", "month", "year"]),
         }).nullable(),
+        readFrom: z.enum(["employer"]).optional().describe("Set when the range was read on the employer's own posting, which beats the board's copy."),
       },
       annotations: WRITE_IDEMPOTENT,
     },
-    ({ key, override }) => runTool(() => resolveCompAnomaly(key, override)),
+    ({ key, override, readFrom }) => runTool(() => resolveCompAnomaly(key, override, readFrom)),
   );
 
   server.registerTool(

@@ -1,5 +1,6 @@
 import { bandPoint } from "../apply/pay.js";
 import type { Config, Gig } from "../types.js";
+import { needsPayCheck } from "./comp-detection.js";
 import { inferEngagementType } from "./engagement-type.js";
 import { effectiveEngagementType, normalizeRate } from "./gate.js";
 
@@ -21,6 +22,14 @@ function keywordHit(text: string, terms?: string[]): string | undefined {
     const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return new RegExp(`(?<![\\p{L}\\p{N}_])${literal}(?![\\p{L}\\p{N}_])`, "iu").test(text);
   });
+}
+
+/**
+ * The posted figure in `unit`, also when pay is flagged. Only for placing a
+ * gig: normalizeRate() keeps a flagged figure out of asks and floors.
+ */
+function postedFigure(gig: Gig, value: number, unit: "hour" | "year"): number | null {
+  return gig.rate ? normalizeRate({ ...gig, compAnomaly: undefined, rate: { unit: gig.rate.unit, min: value } }, unit) : null;
 }
 
 export function assignPriorityLevel(
@@ -52,6 +61,7 @@ export function assignPriorityLevel(
   const reasonWithoutGuess = payType ? `type inferred from pay unit: ${payType}` : typeWithoutGuess && `assumed ${typeWithoutGuess} (source default)`;
   // Monthly pay compares with nothing until the weekly hours are known.
   const incomparable = gig.rate?.unit === "month" && !gig.weeklyHours ? "hours-unknown" : "not-comparable";
+  const checkPay = needsPayCheck(gig);
   let cause: UnleveledCause | undefined;
   // With a guess more levels are tried, so a failure on pay that compares says more than another unit.
   let otherUnit: UnleveledCause | undefined;
@@ -80,31 +90,38 @@ export function assignPriorityLevel(
     const point = rate?.compareAt ?? "upper-mid";
     const value = bandPoint(gig.rate, point);
     let reason = `matches ${label}`;
-    if (value == null || gig.compAnomaly?.status === "flagged-unverified") {
-      if (level.unbanded !== "include") {
+    // Flagged pay is placed on its figure, but the figure may be wrong: a level that takes unknown pay still takes the gig.
+    const placeUnknown = level.unbanded === "include";
+    let checkReason = checkPay ? "check pay: placed on the posted figure" : undefined;
+    if (value == null) {
+      if (!placeUnknown) {
         cause ??= "no-rate";
         reasons.push(`no verified rate for ${label}`);
         continue;
       }
       reason = `${label} includes unbanded roles`;
-    } else if (rate && gig.rate) {
+    } else if (rate) {
       // Select the point before normalization so monthly rounding happens once.
-      const comparable = normalizeRate({ ...gig, rate: { unit: gig.rate.unit, min: value } }, rate.unit);
-      if (comparable == null) {
+      const comparable = postedFigure(gig, value, rate.unit);
+      if (comparable != null && comparable >= rate.atLeast) {
+        reason = `clears ${label} at the ${point} of the posted band`;
+      } else if (checkPay && placeUnknown) {
+        reason = `check pay: ${label} includes unbanded roles`;
+        checkReason = undefined;
+      } else if (comparable == null) {
         if (guessed) otherUnit ??= incomparable;
         else cause ??= incomparable;
         reasons.push(`rate not comparable for ${label}`);
         continue;
-      }
-      if (comparable < rate.atLeast) {
+      } else {
         cause ??= "below-floors";
         reasons.push(`below ${label}'s floor`);
         continue;
       }
-      reason = `clears ${label} at the ${point} of the posted band`;
     }
     if (guessed && engagement) reasons.push(fitsGuess ? guessReason : reasonWithoutGuess ?? `${label} accepts unknown types`);
     reasons.push(reason);
+    if (checkReason) reasons.push(checkReason);
     if (title) reasons.push(`title matches ${words(title)}`);
     if (description) reasons.push(`description matches ${words(description)}`);
     return { levelId: level.id, reasons };

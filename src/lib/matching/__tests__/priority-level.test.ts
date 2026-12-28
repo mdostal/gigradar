@@ -34,13 +34,32 @@ it("skips incompatible units even with unbanded inclusion and keeps the first ra
   expect(place({ ...monthly, weeklyHours: 20 }, [top]).levelId).toBe("top");
 });
 
-it("treats missing or flagged compensation as unbanded", () => {
-  const flagged: Gig = { ...gig, compAnomaly: {
-    status: "flagged-unverified", originalRate: gig.rate!, source: "manual", triggers: [], reason: "test", checkedAt: "",
-  } };
-  for (const input of [flagged, { ...gig, rate: undefined }]) {
-    expect(place(input, [top]).cause).toBe("no-rate");
-    expect(place(input, [top, mid]).levelId).toBe("mid");
+it("treats missing compensation as unbanded", () => {
+  const input = { ...gig, rate: undefined };
+  expect(place(input, [top]).cause).toBe("no-rate");
+  expect(place(input, [top, mid]).levelId).toBe("mid");
+});
+
+const flagged = (rate: NonNullable<Gig["rate"]>): Gig => ({ ...gig, rate, compAnomaly: {
+  status: "flagged-unverified", originalRate: rate, source: "heuristic", triggers: [], reason: "test", checkedAt: "",
+} });
+
+it("places flagged pay on the posted figure, and says that it needs a check", () => {
+  const result = place(flagged(gig.rate!), [top, mid]);
+  expect(result.levelId).toBe("top");
+  expect(result.reasons).toContain("check pay: placed on the posted figure");
+  expect(place(gig, [top, mid]).reasons.join(" ")).not.toContain("check pay");
+  expect(place(flagged({ unit: "hour", max: 40 }), [top]).cause).toBe("below-floors");
+  expect(place(flagged({ unit: "year", max: 150 }), [top]).cause).toBe("not-comparable");
+  expect(place(flagged({ unit: "month", max: 200_000 }), [top]).cause).toBe("hours-unknown");
+  expect(place({ ...flagged({ unit: "month", max: 200_000 }), weeklyHours: 20 }, [top]).levelId).toBe("top");
+});
+
+it("keeps flagged pay in a level that takes unknown pay, whatever the doubtful figure says", () => {
+  for (const rate of [{ unit: "hour", max: 40 }, { unit: "year", max: 150 }] as const) {
+    const result = place(flagged(rate), [{ ...top, unbanded: "include" }]);
+    expect(result.levelId).toBe("top");
+    expect(result.reasons).toContain("check pay: Top … includes unbanded roles");
   }
 });
 
