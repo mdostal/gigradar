@@ -74,7 +74,7 @@ const salaried: PriorityLevel = { id: "salaried", label: "Salaried", rate: { uni
 it("places an hourly gig with no stated type, and says the type came from the pay unit", () => {
   const result = place(gig, [salaried, contract]);
   expect(result.levelId).toBe("top");
-  expect(result.reasons).toContain("type inferred from pay unit");
+  expect(result.reasons).toContain("type inferred from pay unit: contract");
   // Too low for the contract level is now the real cause.
   expect(place({ ...gig, rate: { unit: "hour", min: 20 } }, [salaried, contract]).cause).toBe("below-floors");
 });
@@ -82,7 +82,7 @@ it("places an hourly gig with no stated type, and says the type came from the pa
 it("places by a title word, and says so; a stated type needs no such reason", () => {
   const result = place({ ...gig, title: "Fractional Pilot" }, [contract, partTime]);
   expect(result.levelId).toBe("part");
-  expect(result.reasons).toContain("type inferred from title");
+  expect(result.reasons).toContain("type inferred from title: fractional");
   const stated = place({ ...gig, title: "Fractional Pilot", employmentType: "contract" }, [partTime, contract]);
   expect(stated.levelId).toBe("top");
   expect(stated.reasons.join(" ")).not.toContain("inferred");
@@ -106,4 +106,32 @@ it("names the unknown type when a level was skipped for it, in any level order",
   // No level was skipped for the type, so the missing pay is what stops it.
   expect(place(bare, [salaried]).cause).toBe("no-rate");
   expect(place({ ...bare, employmentType: "full-time" }, [contract]).cause).toBe("no-match");
+});
+
+it("keeps a gig in a level that took it without the guess, and names the type that made it fit", () => {
+  const yearly: Gig = { ...gig, title: "Fractional Pilot", rate: { unit: "year", min: 95000 } };
+  const result = place(yearly, [partTime, salaried]);
+  expect(result.levelId).toBe("salaried");
+  expect(result.reasons).toContain("type inferred from pay unit: full-time");
+  expect(result.reasons.join(" ")).not.toContain("inferred from title");
+
+  // An hourly gig counts as a contract, but this level takes gigs of unknown type.
+  const open: PriorityLevel = { ...partTime, engagement: { types: ["fractional"], unknownType: "include" } };
+  const unknown = place(gig, [open, contract]);
+  expect(unknown.levelId).toBe("part");
+  expect(unknown.reasons).toContain("Part accepts unknown types");
+  expect(unknown.reasons.join(" ")).not.toContain("inferred");
+
+  // The source default still counts where the title says something else.
+  const sources: SourceConfig[] = [{ id: "board", enabled: true, assumeEngagementType: "contract" }];
+  const assumed = place({ ...gig, title: "Fractional Pilot" }, [contract, partTime], sources);
+  expect(assumed.levelId).toBe("top");
+  expect(assumed.reasons).toContain("assumed contract (source default)");
+});
+
+it("does not widen for a stated type or a source default", () => {
+  const open: PriorityLevel = { ...partTime, engagement: { types: ["fractional"], unknownType: "include" } };
+  const sources: SourceConfig[] = [{ id: "board", enabled: true, assumeEngagementType: "contract" }];
+  expect(place({ ...gig, title: "Fractional Pilot", employmentType: "contract" }, [open]).levelId).toBeNull();
+  expect(place(gig, [open], sources).levelId).toBeNull();
 });

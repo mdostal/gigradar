@@ -277,6 +277,8 @@ describe("retry_source", () => {
     const result = parseJsonResult(await callTool("retry_source", { sourceId: "gofractional" })) as { foundCount: number; resolvedIssues: number };
     expect(result).toEqual({ ok: true, foundCount: 3, resolvedIssues: 1 });
     expect(mocks.runRadar.mock.calls[0]?.[0].sources).toEqual([expect.objectContaining({ id: "gofractional", enabled: true })]);
+    // The matching rules judge stored gigs of every source.
+    expect(mocks.runRadar.mock.calls[0]?.[2].fullConfig.sources.map((s: { id: string }) => s.id)).toEqual(SOURCES.map((s) => s.id));
     expect(listIssues({ open: true })).toEqual([]);
   });
 

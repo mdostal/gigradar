@@ -33,6 +33,8 @@ export const gridProfiles: Record<string, EngagementProfile[]> = {
   "hourly and salaried": [hourly("contract-hourly", ["contract", "fractional", "contract-to-hire"]), yearly("salaried", ["full-time"])],
   "yearly that also accepts contracts": [yearly("any-yearly", ["full-time", "contract", "fractional"]), hourly("contract-hourly", ["contract"])],
   "low yearly for part-time work first": [yearly("part-yearly", ["fractional", "contract"], 80_000), yearly("salaried", ["full-time"])],
+  // A guess that replaced the salaried profile would reject what it accepts.
+  "stricter yearly for part-time work": [yearly("salaried", ["full-time"]), yearly("part-yearly", ["fractional", "contract"], 280_000)],
   "private hourly floor": [{ ...hourly("private", ["contract"]), privateFloor: 160 }],
 };
 

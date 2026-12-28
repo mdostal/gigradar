@@ -6,6 +6,7 @@ import { assignPriorityLevel } from "../matching/priority-level.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import type { Config } from "../types.js";
 import { getDb, withTransaction } from "./db.js";
+import type { StoredGig } from "./types.js";
 import { listGigs, rematchGroups, setPriorityLevel, type DbOption } from "./gigs.js";
 
 /** Raise this by one whenever a change to the matching code should reach stored gigs. */
@@ -17,10 +18,21 @@ const ISSUE_SOURCE = "matching-rules";
 export interface MatchingRulesRun {
   version: number;
   ranAt: string;
-  /** Open gigs per level id, before and after the run. */
+  /** Open gigs per level id, before and after the run. Like the readiness counts, without gigs whose listing is gone. */
   before: Record<string, number>;
   after: Record<string, number>;
   keptManual: number;
+}
+
+/** The rules have run, so an earlier report that they could not is out of date. */
+function clearIssue(opts: DbOption & { now?: string }) {
+  for (const issue of listIssues({ open: true }, opts)) {
+    if (issue.source === ISSUE_SOURCE) resolveIssue(issue.id, opts);
+  }
+}
+
+function isCurrent(opts: DbOption): boolean {
+  return (lastMatchingRulesRun(opts)?.version ?? 0) >= MATCHING_RULES_VERSION;
 }
 
 /** The run of the newest rules version, or null when none has run on this store. */
@@ -41,29 +53,32 @@ export function lastMatchingRulesRun(opts: DbOption = {}): MatchingRulesRun | nu
 export function ensureMatchingRules(config: Config, opts: DbOption & { now?: string } = {}): (MatchingRulesRun & { evaluated: number }) | null {
   try {
     const db = opts.db ?? getDb();
-    const current = () => (lastMatchingRulesRun({ db })?.version ?? 0) >= MATCHING_RULES_VERSION;
     // Most calls end here, without taking the write lock.
-    if (current()) return null;
+    if (isCurrent({ db })) {
+      clearIssue({ db, now: opts.now });
+      return null;
+    }
     const started = performance.now();
     const run = withTransaction(db, () => {
-      if (current()) return null; // another process ran it meanwhile
+      if (isCurrent({ db })) return null; // another process ran it meanwhile
       const before: Record<string, number> = {}, after: Record<string, number> = {};
-      const count = (counts: Record<string, number>, level: string | null | undefined) => {
+      const count = (counts: Record<string, number>, gig: StoredGig, level: string | null | undefined) => {
+        if (gig.unavailableSince) return;
         counts[level ?? NO_LEVEL] = (counts[level ?? NO_LEVEL] ?? 0) + 1;
       };
       let evaluated = 0, keptManual = 0;
       const populations = scorePopulationsFor(config.groups, { db });
       for (const gig of listGigs({ status: "new" }, { db })) {
-        count(before, gig.priorityLevel);
+        count(before, gig, gig.priorityLevel);
         if (gig.priorityLevelSource === "manual") {
           keptManual++;
-          count(after, gig.priorityLevel);
+          count(after, gig, gig.priorityLevel);
           continue;
         }
         const matchedGroupIds = rematchGroups(gig, config, { db, populations });
         const assignment = assignPriorityLevel({ ...gig, matchedGroupIds }, config);
         setPriorityLevel(gig.key, { ...assignment, source: "rule" }, { db });
-        count(after, assignment.levelId);
+        count(after, gig, assignment.levelId);
         evaluated++;
       }
       const ranAt = opts.now ?? new Date().toISOString();
@@ -71,14 +86,18 @@ export function ensureMatchingRules(config: Config, opts: DbOption & { now?: str
         .run(MATCHING_RULES_VERSION, ranAt, JSON.stringify(before), JSON.stringify(after), keptManual);
       return { version: MATCHING_RULES_VERSION, ranAt, before, after, keptManual, evaluated };
     });
+    clearIssue({ db, now: opts.now });
     if (!run) return null;
     // stderr: an MCP server's stdout carries only its protocol.
-    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} open gig(s), kept ${run.keptManual} manual level(s), in ${Math.round(performance.now() - started)} ms.`);
-    for (const issue of listIssues({ open: true }, { db })) {
-      if (issue.source === ISSUE_SOURCE) resolveIssue(issue.id, { db, now: opts.now });
-    }
+    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} gig(s) with status new, kept ${run.keptManual} manual level(s), in ${Math.round(performance.now() - started)} ms.`);
     return run;
   } catch (e) {
+    try {
+      // The wait for the lock can end after another program did the run.
+      if (isCurrent(opts)) return null;
+    } catch {
+      // The store cannot be read either: report the first failure.
+    }
     // The error text can quote stored rows, so only its kind is logged.
     console.error(`gigradar: open gigs could not be placed by the current matching rules (${e instanceof Error ? e.name : "unknown error"}).`);
     void raiseIssue({

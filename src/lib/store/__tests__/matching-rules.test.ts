@@ -1,6 +1,7 @@
 // ensureMatchingRules(): stored gigs are judged again once per rules version. Invented gigs only.
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import { listIssues } from "../../notify/issues.js";
+import { getLevelReadiness } from "../../status/level-readiness.js";
 import type { Config, Gig } from "../../types.js";
 import { getGig, recordScan, setPriorityLevel, setStatus } from "../gigs.js";
 import { ensureMatchingRules, lastMatchingRulesRun, MATCHING_RULES_VERSION, NO_LEVEL } from "../matching-rules.js";
@@ -43,7 +44,7 @@ it("matches groups and levels again once per version, and stores the counts", ()
 
   expect(run()).toMatchObject({ version: MATCHING_RULES_VERSION, evaluated: 3, keptManual: 0, before: { [NO_LEVEL]: 3 }, after: { contract: 1, part: 1, [NO_LEVEL]: 1 } });
   expect(gig("a")).toMatchObject({ priorityLevel: "contract", priorityLevelSource: "rule", matchedGroupIds: ["g"], matchBand: "in-band" });
-  expect(gig("a").priorityReasons).toContain("type inferred from pay unit");
+  expect(gig("a").priorityReasons).toContain("type inferred from pay unit: contract");
   // An inferred type is never stored as a stated one.
   expect(gig("a").employmentType).toBeUndefined();
   expect(gig("b")).toMatchObject({ priorityLevel: "part", matchedProfileIds: ["g-part"] });
@@ -117,6 +118,58 @@ it("changes nothing and raises one issue when it fails, then clears it when a la
 it("logs how long it took and how many gigs it read, and no pay figure", () => {
   addGig("a");
   run();
-  expect(log.mock.calls).toEqual([[expect.stringMatching(/matching rules .* read 1 open gig\(s\).* in \d+ ms/)]]);
+  expect(log.mock.calls).toEqual([[expect.stringMatching(/matching rules .* read 1 gig\(s\) with status new.* in \d+ ms/)]]);
   expect(log.mock.calls.join()).not.toContain("120");
+});
+
+it("counts only gigs whose listing is still up, as readiness does, but places the others too", () => {
+  addGig("a");
+  addGig("gone");
+  t.db().prepare("UPDATE gigs SET unavailable_since = ? WHERE key = 'src:gone'").run(at(0));
+  expect(run()).toMatchObject({ evaluated: 2, before: { [NO_LEVEL]: 1 }, after: { contract: 1 } });
+  expect(gig("gone").priorityLevel).toBe("contract");
+  const { counts } = getLevelReadiness(config, { db: t.db() });
+  expect(counts.find((c) => c.levelId === "contract")?.openGigs).toBe(1);
+});
+
+/** Another program finishes the run at the moment this one asks for the write lock. */
+function otherProgramRunsFirst(then: (sql: string) => void) {
+  const db = t.db();
+  const exec = db.exec.bind(db);
+  vi.spyOn(db, "exec").mockImplementationOnce((sql) => {
+    expect(sql).toBe("BEGIN IMMEDIATE");
+    exec(`INSERT INTO matching_rules_runs VALUES (${MATCHING_RULES_VERSION}, '${at(0)}', '{}', '{}', 0)`);
+    then(sql);
+    exec(sql);
+  });
+}
+
+it("does nothing when another program did the run while this one waited for the lock", () => {
+  addGig("a");
+  otherProgramRunsFirst(() => {});
+  const prepare = vi.spyOn(t.db(), "prepare");
+  expect(run()).toBeNull();
+  // The version row's key would roll a second run back, so look at the work itself.
+  expect(prepare.mock.calls.filter(([sql]) => /UPDATE gigs|INSERT INTO matching_rules_runs/.test(sql))).toEqual([]);
+  expect(gig("a").priorityLevel).toBeNull();
+  expect(rows()).toHaveLength(1);
+  expect(listIssues({ open: true }, { db: t.db() })).toEqual([]);
+});
+
+it("raises no issue when the wait for the lock timed out but the run was done by another program", () => {
+  addGig("a");
+  otherProgramRunsFirst(() => { throw new Error("database is locked"); });
+  expect(run()).toBeNull();
+  expect(listIssues({ open: true }, { db: t.db() })).toEqual([]);
+  expect(log).not.toHaveBeenCalled();
+});
+
+it("clears an open issue on a later check, also when another program did the run", () => {
+  addGig("a");
+  t.db().exec("CREATE TRIGGER broken BEFORE UPDATE ON gigs BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  run();
+  expect(listIssues({ open: true }, { db: t.db() })).toHaveLength(1);
+  t.db().prepare("INSERT INTO matching_rules_runs VALUES (?, ?, '{}', '{}', 0)").run(MATCHING_RULES_VERSION, at(1));
+  expect(run(2)).toBeNull();
+  expect(listIssues({ open: true }, { db: t.db() })).toEqual([]);
 });

@@ -31,7 +31,8 @@ human-approved assisted apply. Single-user, local install.
   A gig can have no level.
 - **Inferred type** — a guess at the engagement type of a gig that states none,
   always with its basis (title word, yearly pay, source default, hourly pay).
-  Levels use it, and it can add profiles in the gate, never remove one. It is
+  A title or hourly guess only widens: it can add levels a gig fits and
+  profiles in the gate, never take one away. It is
   never stored as a stated type, and pay asks do not use it.
 - **Queue priority** — the order core uses to claim eligible work. With levels,
   `rankKey` compares verification needs, pay-floor eligibility, level rank

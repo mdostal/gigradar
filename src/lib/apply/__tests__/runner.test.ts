@@ -615,6 +615,15 @@ describe("kind workday (#563)", () => {
     expect(getGig("braintrust:1", { db })).toBeDefined();
   });
 
+  it("judges stored gigs of every source by the full config when a snapshot of one source starts the matching rules", async () => {
+    const config = makeConfig();
+    config.sources = [{ ...workday, enabled: false }, { id: "other", enabled: false, assumeEngagementType: "fractional" }];
+    config.apply = { priorityLevels: [{ id: "part", label: "Part", unbanded: "include", engagement: { types: ["fractional"], unknownType: "exclude" } }] };
+    recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+    await importSourceSnapshot(config, "harbor-adjunct", { html: listPage }, { db });
+    expect(getGig("other:stored", { db })).toMatchObject({ priorityLevel: "part" });
+  });
+
   it("imports the rows a signed-in browser read from the list page", async () => {
     const config = { ...makeConfig(), sources: [{ ...workday, enabled: false }] };
 
