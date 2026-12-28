@@ -1,7 +1,7 @@
 id: plt-02-level-readiness
 epic: pay-levels-and-top-end
 title: "One read-only tool names each setting that stops levels from taking effect"
-status: in_progress
+status: complete
 tracker_id: mdostal/gigradar#683
 complexity: small
 methodology: tdd
