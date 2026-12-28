@@ -49,3 +49,46 @@ it("flags the gig's own figure when another unit follows it", () => {
   // The same figure with its own unit is right.
   expect(detectCompAnomaly(gig({ unit: "hour", max: 120 }, "$120 an hour, 40 hours a week"))).toEqual([]);
 });
+
+it.each<[string, Rate, string]>([
+  ["a slash", { unit: "hour", max: 1_200 }, "$1,200/day"],
+  ["a period after it", { unit: "hour", max: 1_200 }, "Rate is $1,200 / day."],
+  ["words", { unit: "hour", max: 1_500 }, "$1,500 per week"],
+  ["an article", { unit: "hour", max: 1_200 }, "$1,200 a day"],
+  ["an adverb", { unit: "hour", max: 1_200 }, "USD 1200 daily"],
+  ["a rate word", { unit: "hour", max: 1_200 }, "a $1,200 day rate"],
+  ["a word between", { unit: "hour", max: 1_200 }, "$1,200 gross per working day"],
+  ["the length of the day", { unit: "hour", max: 1_200 }, "$1,200/8-hour day"],
+  ["a currency in brackets", { unit: "hour", max: 1_200 }, "$1,200 (USD) plus expenses per day"],
+  ["brackets", { unit: "hour", max: 1_200 }, "$1,200 (per day)"],
+  ["a short form", { unit: "hour", max: 1_200 }, "1.2k/wk"],
+  ["a range, lower end", { unit: "hour", min: 1_800 }, "$1,800 - $2,400 per week"],
+  ["a range, upper end", { unit: "hour", max: 2_400 }, "between $1,800 and $2,400 per week"],
+  ["a range with an entity", { unit: "hour", min: 1_800 }, "$1,800&nbsp;&ndash;&nbsp;$2,400/week"],
+  ["a range that shares its k", { unit: "hour", min: 97_000 }, "$97-115k/yr"],
+  ["a unit on the lower end only", { unit: "hour", max: 2_400 }, "$1,800/week - $2,400"],
+  ["monthly before it", { unit: "hour", min: 1_800, max: 2_400 }, "Monthly retainer: $1,800 - $2,400"],
+  ["monthly before its upper end", { unit: "hour", max: 2_400 }, "Monthly retainer: $1,800 - $2,400"],
+  ["three words between", { unit: "hour", max: 2_400 }, "Monthly budget for this: up to $2,400"],
+  ["a day rate before it", { unit: "hour", max: 1_200 }, "Day rate: $1,200"],
+  ["a heading with markup", { unit: "hour", max: 1_200 }, "<b>Daily rate</b>:<br>$1,200"],
+  ["monthly pay on a yearly gig", { unit: "year", max: 60_000 }, "$60,000 per month"],
+  ["a second figure with the right unit", { unit: "hour", min: 100, max: 1_200 }, "$100 per hour or $1,200 per day"],
+])("flags the gig's own figure with another unit: %s", (_name, rate, text) => {
+  for (const g of [gig(rate, text), gig(rate, "", { body: text })]) expect(detectCompAnomaly(g)).toContain("text-unit-mismatch");
+});
+
+it.each<[string, Rate, string]>([
+  ["the figure also has its own unit", { unit: "hour", max: 1_200 }, "$1,200/day. That is $1,200 per hour."],
+  ["its own unit stands before it", { unit: "hour", max: 120 }, "Hourly rate: $120. About $120 a day in costs."],
+  ["another sentence", { unit: "hour", max: 120 }, "Paid monthly. Pays $120."],
+  ["four words between", { unit: "hour", max: 120 }, "Monthly calls with the whole team $120"],
+  ["another figure's unit", { unit: "hour", min: 120, max: 150 }, "$500 per week stipend, $120 - $150"],
+  ["working hours", { unit: "hour", min: 120, max: 150 }, "20 hours per week, $120 - $150"],
+  ["days on site", { unit: "hour", min: 120 }, "3 days a week on site: $120"],
+  ["the age of the listing", { unit: "hour", min: 120 }, "Posted a week ago, $120"],
+  ["a denied unit", { unit: "year", min: 400_000 }, "Salaried, not an hourly role, $400,000"],
+  ["a larger number", { unit: "hour", max: 1_200 }, "$1,200,000 per year in savings"],
+])("does not flag when %s", (_name, rate, text) => {
+  expect(detectCompAnomaly(gig(rate, text))).toEqual([]);
+});

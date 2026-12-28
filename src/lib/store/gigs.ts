@@ -832,12 +832,16 @@ type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedG
  * A gig without a description was matched by someone who had read the posting,
  * and its title cannot overrule that. So groups in `added` get what
  * `computed` says about them, with no lower tier, and the rest stays as stored.
+ * Only entries of groups that `computed` does not know, because they are gone
+ * or out of the source's scope, are dropped.
  */
 function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[], kept: string[], primary: string): StoredMatch {
   const merge = <T>(stored: Record<string, T> | undefined, flat: T | undefined, fresh: Record<string, T>) => {
-    if (!added.length) return stored;
+    const inScope = stored && Object.entries(stored).filter(([id]) => id in computed.groupTiers);
+    if (!added.length) return !stored || inScope!.length === Object.keys(stored).length ? stored : inScope!.length ? Object.fromEntries(inScope!) : undefined;
+    const base: Record<string, T> = Object.fromEntries(inScope ?? []);
     // Readers prefer group entries to the flat value, so the first entries must not hide it.
-    const base = !stored && flat !== undefined && primary ? { [primary]: flat } : { ...stored };
+    if (flat !== undefined && primary && !(primary in base)) base[primary] = flat;
     for (const id of added) base[id] = fresh[id]!;
     return base;
   };
@@ -847,7 +851,8 @@ function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[],
   // Without a stored score the tier stands in for the fit; a title-only score would replace it.
   const addScores = !kept.length || gig.matchedGroupScores !== undefined || gig.matchScore !== undefined;
   return {
-    matchedGroupIds: [...kept, ...added],
+    // No stored list means "every group of the source" to the levels, an empty one means none.
+    matchedGroupIds: gig.matchedGroupIds || added.length ? [...kept, ...added] : undefined,
     matchedGroupTiers: merge(gig.matchedGroupTiers, gig.tier, tiers),
     matchedGroupScores: addScores ? merge(gig.matchedGroupScores, gig.matchScore, computed.groupScores) : undefined,
     matchedGroupBands: merge(gig.matchedGroupBands, gig.matchBand, computed.groupBands),
@@ -862,7 +867,7 @@ function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[],
 /**
  * Matches `gig` against its groups again and stores the result, except rank
  * buckets, which do not depend on the match. A group the AI check turned down
- * stays out. A gig without a description only gains (addToMatch()).
+ * stays out. A gig without a description only gains (addToMatch()), unless a group is gone or out of scope.
  * `populations` holds the scores for "percentile" groups. `lost`: a stored
  * match was removed. `kept`: one stayed only because there is no text to judge.
  */
@@ -870,7 +875,7 @@ export function rematchGroups(
   gig: StoredGig,
   { sources, groups, profile }: Config,
   { db, populations }: { db: DatabaseSync; populations: Record<string, number[]> },
-): { matchedGroupIds: string[]; lost: boolean; kept: boolean } {
+): { matchedGroupIds: string[] | undefined; lost: boolean; kept: boolean } {
   const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
   const scoped = groups.filter(g => !ids || ids.includes(g.id));
   const result = matchGroups(gig, scoped, profile, populations);
@@ -883,8 +888,8 @@ export function rematchGroups(
     matchedGroupBands: result.groupBands, matchedGroupProfileIds: result.groupProfileIds,
     tier: result.groupTiers[primary], matchScore: result.groupScores[primary], matchBand: result.groupBands[primary],
     matchedProfileIds: result.groupProfileIds[primary] ?? [],
-  } : addToMatch(gig, result, matched.filter((id) => !before.includes(id)), before.filter(accepted), primary);
-  const matchedGroupIds = next.matchedGroupIds!;
+  } : addToMatch(gig, result, matched.filter((id) => !before.includes(id)), before.filter((id) => accepted(id) && scoped.some((g) => g.id === id)), primary);
+  const { matchedGroupIds } = next;
   const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
   db.prepare(`UPDATE gigs SET matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,
     matched_group_profile_ids=?, tier=?, match_score=?, match_band=?, matched_profile_ids=? WHERE key=?`).run(
@@ -894,8 +899,8 @@ export function rematchGroups(
   );
   return {
     matchedGroupIds,
-    lost: before.some((id) => !matchedGroupIds.includes(id)),
-    kept: before.some((id) => matchedGroupIds.includes(id) && !matched.includes(id)),
+    lost: before.some((id) => !matchedGroupIds?.includes(id)),
+    kept: before.some((id) => matchedGroupIds?.includes(id) && !matched.includes(id)),
   };
 }
 

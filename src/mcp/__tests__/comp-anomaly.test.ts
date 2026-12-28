@@ -10,6 +10,7 @@ import { explainGate } from "../../lib/matching/gate.js";
 import { registerSource } from "../../lib/sources/source.js";
 import { listApplyBatch } from "../../lib/apply/queue.js";
 import { backfillCompAnomalies, getGig, listApplyQueue, recordScan, setPriorityLevel } from "../../lib/store/index.js";
+import { runStaleGigMaintenance } from "../../lib/store/maintenance.js";
 import type { Config, Gig } from "../../lib/types.js";
 import { callTool, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
@@ -143,6 +144,30 @@ describe("levels and doubtful pay", () => {
     expect([postedAsk(odd, "hour"), postedAsk(odd, "year")]).toEqual([undefined, undefined]);
     expect(draftPayTerms(odd, leveled)).toMatchObject({ hourlyAsk: 145, annualAsk: 210000 });
     expect(postedAsk(getGig("comp-fixture:2")!, "hour")).toBe(300);
+  });
+
+  it.each(["$1,200/day", "$800 - $1,200 per week", "Monthly retainer: $800 - $1,200"])("takes no ask from an hourly figure that the text gives as %s", async (description) => {
+    listings = [{ ...hourly("1", 1200), description }, { ...hourly("2", 1200), description: description + ". Or $1,200 per hour." }];
+    await runRadar(leveled);
+    const [odd, right] = [getGig(key)!, getGig("comp-fixture:2")!];
+    expect(odd).toMatchObject({ compAnomaly: { triggers: ["text-unit-mismatch"] }, priorityLevel: "top" });
+    expect(postedAsk(odd, "hour")).toBeUndefined();
+    expect(draftPayTerms(odd, leveled)).toMatchObject({ hourlyAsk: 145 });
+    expect(right.compAnomaly).toBeUndefined();
+    expect(postedAsk(right, "hour")).toBe(1200);
+  });
+
+  it("uses the owner's limits in a scan and in the maintenance sweep", async () => {
+    const strict = { ...leveled, apply: { ...leveled.apply, payCheck: { hourlyAbove: 250 } } } as Config;
+    listings = [hourly("1", 300), hourly("2", 250)];
+    await runRadar(strict);
+    expect(getGig(key)?.compAnomaly?.triggers).toEqual(["hourly-over-limit"]);
+    expect(getGig("comp-fixture:2")?.compAnomaly).toBeUndefined();
+
+    recordScan([{ sourceId: gig.sourceId, gigs: [hourly("3", 300)], isFullScan: false }]);
+    expect(backfillCompAnomalies(leveled)).toBe(0);
+    runStaleGigMaintenance(strict);
+    expect(getGig("comp-fixture:3")?.compAnomaly?.triggers).toEqual(["hourly-over-limit"]);
   });
 
   it("sets the level again when the pay is corrected or confirmed; a manual level stays", async () => {
