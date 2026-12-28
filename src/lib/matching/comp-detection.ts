@@ -7,7 +7,7 @@ export function listing(gig: Gig) {
 }
 
 const DEFAULT_LIMITS = { hourlyAbove: 2_500, monthlyAbove: 150_000, annualAbove: 5_000_000 };
-/** Above these a wrong unit does the most harm, so any other unit in the text counts, however it is written. */
+/** Above these a wrong unit does the most harm, so any word for another unit counts, whatever it means there. */
 const HIGH_FIGURE: Partial<Record<Rate["unit"], number>> = { hour: 500, month: 30_000 };
 
 type PayUnit = Rate["unit"] | "day" | "week";
@@ -30,9 +30,22 @@ const NO_PAY_UNIT = new RegExp([
   String.raw`\b(?:daily|weekly|monthly)\s+(?:hours?|hrs?)\b`,
   String.raw`\b(?:not|non|no)[\s-]+(?:an?\s+)?(?:hourly|daily|weekly|monthly|yearly|annual)\b`,
 ].join("|"), "gi");
+const LINE_END = /\n|[.;!?](?=\s|$)/;
 const MAX_WORDS_BETWEEN = 3;
 // "$1,800/week - $2,400", "min 1800 per week, max 2400": the second figure shares the unit of the first.
-const SHARES_UNIT = /^\s*(?:[-–—]|to\b|,?\s*max\w*(?:\s\w+)?\s*:?)\s*$/i;
+const SHARES_UNIT = /^(?:[-–—]|to|,?\s*max\w*(?:\s\w+)?\s*:?)$/i;
+// Words and short forms per unit, for high figures: "5 years", "1yr", "/wk", "p.a." all count.
+const UNIT_WORDS: Record<PayUnit, string> = {
+  hour: "hour(?:s|ly)?|hrs?|p[./]?h",
+  day: "(?:work)?days?|daily|diem|p[./]?d",
+  week: "weeks?|(?:bi)?weekly|wks?|fortnight(?:ly)?|p[./]?w",
+  month: "months?|(?:bi|semi)?monthly|mos?|pcm",
+  year: "years?|yearly|yrs?|(?:bi|semi)?annual(?:ly)?|annum|p[./]?a",
+};
+const otherUnitWord = (own: PayUnit) => {
+  const others = (Object.keys(UNIT_WORDS) as PayUnit[]).filter((unit) => unit !== own);
+  return new RegExp(String.raw`(?<![a-z])(?:${others.map((unit) => UNIT_WORDS[unit]).join("|")})(?![a-z])|\/\s*[${others.map((unit) => unit[0]).join("")}](?![a-z])`, "i");
+};
 
 const UNIT_BY_LETTER: Record<string, PayUnit> = { h: "hour", d: "day", w: "week", m: "month", y: "year", a: "year" };
 function unitOf({ groups }: RegExpMatchArray): PayUnit {
@@ -73,32 +86,21 @@ function plain(text: string): string {
     .replace(/&nbsp;|&#160;| /gi, " ").replace(/&[nm]dash;|&#821[12];/gi, "-");
 }
 
-/** Also reads the rarer spellings and the fields of raw data ("unit":"day", "dailyRate"), for high figures. */
-function widened(text: string): string {
-  return text
-    .replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_all, hex?: string, dec?: string) => {
-      const code = hex ? parseInt(hex, 16) : Number(dec);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : " ";
-    })
-    .replace(/https?:\/\/[^\s"<>]+/gi, " ")
-    // A field whose value is a unit reads as "per day"; the currency beside it says nothing.
-    .replace(new RegExp(String.raw`(?:"\w{1,40}\\?"\s?:\s?\\?)?"(?:per[\s_-]?)?(${NOUN}|[hdwmy])\\?"`, "gi"), " per $1 ")
-    .replace(/"currency\w*\\?"\s?:/gi, " ")
-    .replace(/["\\{}[\]]+/g, " ").replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/\bpcm\b/gi, " per month ").replace(/\b(?:workday|shift|night)\b/gi, " day ")
-    // "per full day", "Rate (day)"
-    .replace(new RegExp(String.raw`\b(?:per|an?|each|every)\s+[a-z]+\s+(${NOUN})\b|\((${NOUN})\)`, "gi"), (_all, a?: string, b?: string) => ` per ${a ?? b} `)
-    .replace(/\bfortnight(ly)?\b/gi, " weekly ")
-    .replace(/\b(?:bi|semi)(?=(?:weekly|monthly|annual))/gi, "");
+/** Raw data as text, one field per line. A field whose value is a unit ("unit":"hour") reads as "per hour". */
+function rawText(raw: unknown): string {
+  return (JSON.stringify(raw) ?? "")
+    .replace(new RegExp(String.raw`(?:"\w{1,40}":)?"(?:per[\s_-]?)?(${NOUN})"`, "gi"), " per $1 ")
+    .replace(/"currency\w*":/gi, " ").replace(/,"/g, "\n").replace(/["{}[\]]+/g, " ")
+    .replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2");
 }
 
 /**
  * The rate's own minimum and maximum, by whether `text` ties them to the
  * rate's unit (`right`) or to another one (`wrong`). The unit stands after the
- * figure or its range, or shortly before it in the same phrase. With `strict` a
- * unit before the figure counts only when no other unit follows on its line.
+ * figure or its range, or shortly before it in the same phrase. With `other` the
+ * rate's unit before the figure counts only when no such word is in the same line.
  */
-function ties(rate: Rate, text: string, strict = false): { right: Set<number>; wrong: Set<number> } {
+function ties(rate: Rate, text: string, other?: RegExp): { right: Set<number>; wrong: Set<number> } {
   const own = new Set([rate.min, rate.max].filter((n) => n !== undefined));
   const right = new Set<number>(), wrong = new Set<number>();
   let phraseStart = 0, end = 0;
@@ -109,8 +111,9 @@ function ties(rate: Rate, text: string, strict = false): { right: Set<number>; w
     end = match.index + match[0].length;
     const after = matchUnitAfter(text.slice(end, end + 60));
     const before = text.slice(Math.max(phraseStart, match.index - 200), match.index);
-    const unit = after ? unitOf(after) : previous && SHARES_UNIT.test(gap) ? previous : unitBefore(before);
-    if (strict && !after && unit === rate.unit && unitsIn(withoutWorkingTime(text.slice(end, end + 60).split(/\n|[.;!?](?=\s|$)/)[0]!)).some((m) => unitOf(m) !== unit)) continue;
+    const unit = after ? unitOf(after) : previous && SHARES_UNIT.test(gap.trim()) ? previous : unitBefore(before);
+    if (other && !after && unit === rate.unit &&
+        other.test(before.split(LINE_END).at(-1)! + " " + text.slice(end, end + 60).split(LINE_END)[0]!)) continue;
     if (after) end += after[0].length;
     previous = unit;
     // A pay figure keeps the words before it for itself; "(6 months)" or "20 hours" does not.
@@ -131,12 +134,14 @@ function ties(rate: Rate, text: string, strict = false): { right: Set<number>; w
  * case counts: a false flag leaves the gig in place, a missed one can put a
  * wrong figure in an ask.
  */
-function showsOtherUnit(rate: Rate, amount: number, listed: string): boolean {
-  const high = amount > (HIGH_FIGURE[rate.unit] ?? Infinity);
-  const text = high ? widened(plain(listed)) : plain(listed);
-  const { right, wrong } = ties(rate, text, high);
-  if ([...wrong].some((value) => !right.has(value))) return true;
-  return high && !right.has(amount) && unitsIn(withoutWorkingTime(text)).some((match) => unitOf(match) !== rate.unit);
+function showsOtherUnit(gig: Gig, rate: Rate, amount: number): boolean {
+  const { right, wrong } = ties(rate, plain(listing(gig)));
+  if (amount <= (HIGH_FIGURE[rate.unit] ?? Infinity)) return [...wrong].some((value) => !right.has(value));
+  // Raw data is often where the doubtful unit came from, so it proves nothing beside a description.
+  const text = plain(gig.description?.trim() ? gig.description : rawText(gig.raw));
+  const other = otherUnitWord(rate.unit);
+  const proven = ties(rate, text, other).right;
+  return [...wrong].some((value) => !proven.has(value)) || (!proven.has(amount) && other.test(`${gig.title}\n${text}`));
 }
 
 /** Why the posted pay needs a check, or nothing. `limits` is `apply.payCheck`. */
@@ -149,7 +154,7 @@ export function detectCompAnomaly(gig: Gig, limits: PayCheckConfig = {}): Trigge
   if (rate.unit === "year" && amount < 20000) triggers.push("annual-under-20000");
   if (rate.unit === "year" && amount > (limits.annualAbove ?? DEFAULT_LIMITS.annualAbove)) triggers.push("annual-over-limit");
   if (rate.unit === "month" && (amount < 500 || amount > (limits.monthlyAbove ?? DEFAULT_LIMITS.monthlyAbove))) triggers.push("monthly-out-of-range");
-  if (showsOtherUnit(rate, amount, listing(gig))) triggers.push("text-unit-mismatch");
+  if (showsOtherUnit(gig, rate, amount)) triggers.push("text-unit-mismatch");
   return triggers;
 }
 
