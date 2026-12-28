@@ -8,8 +8,11 @@ import { startProcessHeartbeat } from "../../code-freshness.js";
 const mode = process.argv[2] ?? "";
 if (mode.endsWith("-slow")) process.on("SIGTERM", () => setTimeout(() => process.exit(7), 200));
 if (mode.startsWith("heartbeat")) startProcessHeartbeat("scheduler");
-if (mode === "lock") openIsolatedDb(process.env.GIGRADAR_DB_PATH).exec("BEGIN IMMEDIATE");
+// Kept in a module variable that the "end" handler reads: a connection nobody
+// refers to can be garbage collected, which closes it and frees the lock.
+const locker = mode === "lock" ? openIsolatedDb(process.env.GIGRADAR_DB_PATH) : undefined;
+locker?.exec("BEGIN IMMEDIATE");
 
 process.stdin.resume();
-process.stdin.on("end", () => { process.exitCode = 3; });
+process.stdin.on("end", () => { locker?.close(); process.exitCode = 3; });
 process.stdout.write("ready\n");
