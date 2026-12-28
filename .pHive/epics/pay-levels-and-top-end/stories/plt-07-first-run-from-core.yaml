@@ -31,7 +31,8 @@ description: |
     `levelLabel` is "Pay not posted" for that position. Keep `levelId` and `levelLabel`
     on the item for current readers.
   - Add `core: { version, commit, configSchema, stale, restartStep? }` to the batch, from
-    `evaluateCodeFreshness()` without a remote check and a new `CONFIG_SCHEMA_VERSION`
+    `evaluateCodeFreshness()` without a remote check (`stale` is `isCurrentProcessStale()` from plt-17: only the program
+    that answers) and a new `CONFIG_SCHEMA_VERSION`
     constant in `src/lib/config/schema.ts`. Raise the constant whenever a key is added.
   - Add `skippedSummary` (reason -> count) and keep at most 50 rows in `skipped`, never
     dropping a gig that holds a level without counting it.

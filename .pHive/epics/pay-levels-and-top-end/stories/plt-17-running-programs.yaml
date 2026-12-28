@@ -1,0 +1,194 @@
+id: plt-17-running-programs
+epic: pay-levels-and-top-end
+title: "Every running GigRadar program is seen, with the code it runs"
+status: pending
+tracker_id: mdostal/gigradar#707
+complexity: medium
+methodology: tdd
+depends_on: [plt-02-level-readiness]
+wave: W2
+action_id: PLT-17
+
+description: |
+  Objective: after an update nobody has to guess whether an old GigRadar program is still working by old rules.
+
+  What the owner sees after this: `get_level_readiness`, source health and the dashboard banner name each running
+  program that is on other code, with the client name, process number and start time. A stopped one is not named.
+
+  Context. `process_runtime` keeps one row per role, written once at start and never renewed or removed. Several MCP
+  servers run at once, one per client, sometimes from different copies on disk. The newest start hides the older
+  ones, and a stopped program is called running for ever. Design and reasons: docs/addendum-running-processes.md;
+  its "Words" section defines copy, intended code and program.
+
+  DO:
+  - Add the table `process_instances` (id TEXT PRIMARY KEY, role, copy_id, version, commit_sha, started_at,
+    launch_mode, packaged, pid, client_name, last_seen_at) STRICT, additive. `copy_id` is a short hash of the folder.
+  - Keep the whole record of the current process on `globalThis` (`Symbol.for`), with the commit read once at start.
+    `resetCodeFreshnessCache()` clears it.
+  - `registerCurrentProcess()` writes the row and starts no timer. A new `startProcessHeartbeat()` renews it every 30
+    seconds by upsert, on an unref'd timer and its own store connection with a 50 ms wait; a failed beat is skipped
+    without a log line per beat. It removes the row on a normal exit, SIGTERM and SIGINT, keeping today's exit
+    behaviour and codes, and deletes rows not seen for a day.
+  - Call the heartbeat only from real entry points: `main()` in `src/mcp/server.ts`, the scheduler's command-line
+    entry, and a new `src/instrumentation.ts` (`register()`, Node runtime only) for the dashboard. Remove the
+    register calls from the layout and the health route, unless a launch mode does not run instrumentation; then say
+    so and keep one.
+  - The MCP server fills `client_name` from the client's own name after the handshake, cleaned and cut to 60 characters.
+  - `evaluateCodeFreshness()` reads rows seen in the last 2 minutes plus the current process. Intended code is the
+    version and commit of the program with the latest start. A program is on other code when it differs from the
+    intended code, or when it belongs to the reader's own copy and that copy on disk has moved since. For a program in
+    another copy, only the first rule applies. The reader is judged by the same rules.
+  - Messages say "different code", never "older". They carry role, client name, pid and start time, and the restart step.
+  - `current-build` never passes on an empty table: with only the reader seen, its text says so.
+  - Export `isCurrentProcessStale()` for `core.stale` in plt-07.
+  - Stop reading and writing `process_runtime`. Keep the table for rollback, with a comment.
+
+  DO NOT:
+  - Do not store or show a folder path, a user name or a command line.
+  - Do not stop or restart any program.
+  - Do not write to stdout from the MCP server.
+  - Do not start a timer from code that tests call without asking for it.
+  - Do not change `checkout-behind`.
+
+  Overlap: plt-06 needs this live before its config key is used. plt-07 takes `core.stale` from here. plt-16 watches
+  board runs, not programs.
+
+files_to_modify:
+  - file: src/lib/store/schema.ts
+    change: process_instances table
+  - file: src/lib/store/process-runtime.ts
+    change: "Write, renew, remove and list instances"
+  - file: src/lib/store/index.ts
+    change: Exports
+  - file: src/lib/status/code-freshness.ts
+    change: "Record on globalThis, heartbeat, rules for other code"
+  - file: src/lib/status/level-readiness.ts
+    change: current-build text
+  - file: src/mcp/server.ts
+    change: Heartbeat and client name
+  - file: src/scheduler/index.ts
+    change: Heartbeat in the command-line entry
+  - file: src/instrumentation.ts
+    change: "New: dashboard start"
+  - file: src/app/layout.tsx
+    change: Remove the register call
+  - file: src/app/api/health/route.ts
+    change: Remove the register call
+  - file: src/app/code-freshness-banner.tsx
+    change: New fields
+  - file: docs/ARCHITECTURE.md
+    change: Running programs
+  - file: docs/mcp-setup.md
+    change: What to restart after an update
+
+acceptance_criteria:
+  - "Given two MCP servers on different commits, when either is asked, then both are listed and the one that started first is on different code, also when it is the one asked."
+  - "Given two copies on disk with different commits, when the old copy's program reads, then it does not tell the owner to restart the new one."
+  - "Given a program that ended normally or by SIGTERM, when freshness is read, then it is not listed; given one that was killed, then it is not listed 2 minutes after its last sign of life."
+  - "Given a program whose copy on disk moved after its start, when freshness is read, then it is on different code, also when a second copy of the module loads later in the same process."
+  - "Given a rollback, when the older build starts last, then programs on the newer build are on different code."
+  - "Given a program that was not counted because it slept, when it beats again, then it is listed again."
+  - "Given a store locked by another writer, when a beat is due, then the program is held up less than 200 ms and the next beat works."
+  - "Given an empty table, when readiness runs, then `current-build` names only the program that answers and does not claim that all run the current code."
+  - "Given `next build`, when it finishes, then no dashboard row was written; given `next start`, then one row exists before the first page is opened."
+  - "Given the real MCP server started over stdio with a named client, when it is listed, then the client name shows, stdout holds only protocol messages, and it ends when stdin closes."
+  - "Given a store from before this change, when it is opened, then the table is added and all other rows stay; given the older code on that store, then it still works."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: after the deploy, the system's process list shows no GigRadar program that started before it. The programs in `get_level_readiness` match the process list in number and role, and `current-build` passes. Then one MCP client is stopped and is gone from the list within 2 minutes."
+
+metric:
+  applies: true
+  name: processes.unseen_programs
+  direction: down
+  unit: count
+  baseline: 1
+  target: 0
+  window: story activate step
+  source:
+    kind: manual
+    ref: "GigRadar programs in the system's process list minus programs listed by get_level_readiness"
+  verify_at: activate
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read code-freshness.ts, process-runtime.ts, their callers and tests, the grill record, and the Next.js 15 instrumentation docs."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Use real child processes for exit, stdio and the lock; fake clocks elsewhere."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Table, record, heartbeat, entry points, reader rules, texts. Change no test to make it pass; tests of the old one-row rule may be replaced, each named in the pull request."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no paths or names), scope, and that no test leaves a timer or a store file open."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-17-running-programs` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, end programs from before the deploy, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/status/code-freshness.ts
+      purpose: "Records the process and judges others"
+    - path: src/lib/store/process-runtime.ts
+      purpose: "Today one row per role"
+    - path: src/mcp/server.ts
+      purpose: "main() is the real entry point; createServer() is used by tests"
+  tech_stack: "TypeScript, node:sqlite, Next.js 15, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: The program that started last sets the intended code.
+    rationale: "It is true after a deploy and after a rollback, and it lets an old program see that it is old (U1)."
+  - decision: One old client makes the check fail.
+    rationale: "It can still send applications by old rules (U3)."
+  - decision: The old table is not read.
+    rationale: "It cannot prove that anything runs (H1, H2)."
+
+risks:
+  - severity: medium
+    description: "A developer starts a program from a test checkout on the live store and becomes the intended code."
+    mitigation: "The message names the program; stopping it clears the check within 2 minutes."
+  - severity: medium
+    description: Signal handling changes how a program ends.
+    mitigation: "Exit codes and timing are tested with real processes."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/addendum-running-processes.md
+    relevant_excerpt: "A program is on other code when its commit is not the intended code, or its own copy on disk has moved since it started."
+
+code_examples:
+  - path: src/mcp/server.ts
+    note: The entry point.
+    snippet: |
+      async function main(): Promise<void> {
+        registerCurrentProcess("mcp");
+        const server = createServer();
+        const transport = new StdioServerTransport();
+        await server.connect(transport);
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: running programs. docs/mcp-setup.md: restart every client after an update or a rollback."
+  - concern: data-migration
+    action: "One additive table; the old one stays and is no longer used."
+  - concern: performance
+    action: "One small write per program every 30 seconds."
+  - concern: rollback
+    action: "Revert and restart every client. The older build does not see programs that still run the newer one."

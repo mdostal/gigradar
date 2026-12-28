@@ -44,7 +44,7 @@ stories:
   - id: plt-06-queue-fills-by-level
     title: The queue fills itself by level after each scan
     complexity: medium
-    depends_on: [plt-05-good-gigs-keep-their-place]
+    depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs]
   - id: plt-07-first-run-from-core
     title: The first scheduled run takes its work from core
     complexity: medium
@@ -85,3 +85,7 @@ stories:
     title: "A run that did not happen, or did not finish, is seen the same day"
     complexity: medium
     depends_on: [plt-07-first-run-from-core, plt-12-high-pay-searches-in-runs]
+  - id: plt-17-running-programs
+    title: "Every running GigRadar program is seen, with the code it runs"
+    complexity: medium
+    depends_on: [plt-02-level-readiness]

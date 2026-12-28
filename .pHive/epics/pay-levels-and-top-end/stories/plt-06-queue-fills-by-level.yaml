@@ -5,7 +5,7 @@ status: pending
 tracker_id: mdostal/gigradar#687
 complexity: medium
 methodology: tdd
-depends_on: [plt-05-good-gigs-keep-their-place]
+depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs]
 wave: W5
 action_id: PLT-06
 
@@ -98,7 +98,7 @@ acceptance_criteria:
   - "Given research set to required and none on file, when a fill runs, then the gig is still added."
   - "Given a config with `turnGroup` on two levels, when it is saved and loaded, then it is accepted and the order does not change."
   - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
-  - "LIVE: all clients are restarted on this build first. Then a dry run is recorded, `apply.queueFill.enabled` is switched on for the chosen levels, and after the next scan the stored fill shows added rows in at least one level and names what it left out."
+  - "LIVE: all clients are restarted on this build first, and `current-build` in `get_level_readiness` passes. Then a dry run is recorded, `apply.queueFill.enabled` is switched on for the chosen levels, and after the next scan the stored fill shows added rows in at least one level and names what it left out."
 
 metric:
   applies: true

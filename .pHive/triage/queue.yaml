@@ -1,6 +1,25 @@
 entries:
-  - id: t-034
+  - id: t-035
     state: prioritized
+    kind: bug
+    title: "A packaged app may not report its version"
+    description: |
+      From the grill of plt-17 (H8), read in the code and not tested: the packaged app sets no version or mode, so
+      its version is probably 0.0.0 and it cannot be told apart from another build.
+    reporter: "grill (plt-17)"
+    reported_at: "2026-12-28T06:55:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T06:55:00Z"
+      - state: clarified
+        at: "2026-12-28T06:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T06:55:00Z"
+
+  - id: t-034
+    state: plan-ready
     kind: bug
     title: "An old program that is still running can go unseen after an update"
     description: |
@@ -13,6 +32,8 @@ entries:
     reported_at: "2026-12-28T05:45:00Z"
     priority: p1
     severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-17-running-programs
     state_history:
       - state: inbox
         at: "2026-12-28T05:45:00Z"
@@ -20,6 +41,8 @@ entries:
         at: "2026-12-28T05:46:00Z"
       - state: prioritized
         at: "2026-12-28T05:46:00Z"
+      - state: plan-ready
+        at: "2026-12-28T06:55:00Z"
 
   - id: t-033
     state: prioritized
