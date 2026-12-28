@@ -1,4 +1,49 @@
 entries:
+  - id: t-045
+    state: prioritized
+    kind: feature
+    title: "Hiring posts as a source, not only job listings"
+    description: |
+      linkedin-feed reads listings and alerts, not posts. Wanted: find posts by people who hire for fractional or
+      interim CTO, technical cofounder, founding or principal engineer; LinkedIn first, then other public places.
+      Tell hiring apart from selling, job seeking and agency ads: in a first sample 1 of 7 posts was a real hire, so this
+      check matters most. Keep author, link, date, text, wanted contact way, equity-only or paid, country. Dedupe
+      reposts. Research company and founder before ranking. Then draft a message that waits for approval (t-044).
+      Limits: signed-in pages only in the visible browser, at a person's pace. Phrases and limits live in config,
+      core stays generic, fixtures are invented. Plan after t-044; the finding part does not depend on it.
+    reporter: "owner request"
+    reported_at: "2026-12-28T17:05:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T17:05:00Z"
+      - state: clarified
+        at: "2026-12-28T17:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T17:05:00Z"
+  - id: t-044
+    state: prioritized
+    kind: feature
+    title: "Outgoing messages go through Human Review, later also Votum's rules"
+    description: |
+      Rule: an agent may send a message only when the owner approved that exact text. No approval, or any later change to
+      the text, means no send. Pattern to follow: src/lib/scheduling/send.ts. Applications keep their submit policy.
+      Likely first slice: GigRadar plus Human Review; Votum's rules join when its open work is merged. The plan confirms it.
+      To settle in the plan: Human Review needs a running service, and signing commands that are not merged yet.
+      The present send block outside this repository stays on until the replacement passed its refusal tests and one
+      real approval. Plan this first, once plt-18 is live.
+    reporter: "owner request"
+    reported_at: "2026-12-28T17:05:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T17:05:00Z"
+      - state: clarified
+        at: "2026-12-28T17:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T17:05:00Z"
   - id: t-043
     state: prioritized
     kind: bug
