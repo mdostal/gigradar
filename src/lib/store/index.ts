@@ -270,8 +270,8 @@ export type { HoldEventInput, HoldLimitType, StoredHoldEvent } from "./apply-hol
 export { foldText, keyTokens } from "./text-key.js";
 export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";
-export { getProcessRuntime, listProcessRuntimes, recordProcessRuntime } from "./process-runtime.js";
-export type { ProcessLaunchMode, ProcessRole, RecordProcessRuntimeInput, StoredProcessRuntime } from "./process-runtime.js";
+export { listProcessInstances, pruneProcessInstances, removeProcessInstance, writeProcessInstance } from "./process-runtime.js";
+export type { ProcessInstance, ProcessLaunchMode, ProcessRole } from "./process-runtime.js";
 export {
   BILLABLE_MODES,
   BILLING_CADENCES,

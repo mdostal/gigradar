@@ -63,7 +63,7 @@ import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 import { registerForensicsTools } from "./tools/forensics.js";
 import { registerAnalyticsTools } from "./tools/analytics.js";
-import { registerCurrentProcess } from "../lib/status/code-freshness.js";
+import { setCurrentClientName, startProcessHeartbeat } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -144,8 +144,9 @@ export function createServer(): McpServer {
 }
 
 async function main(): Promise<void> {
-  registerCurrentProcess("mcp");
+  startProcessHeartbeat("mcp");
   const server = createServer();
+  server.server.oninitialized = () => setCurrentClientName(server.server.getClientVersion()?.name);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
