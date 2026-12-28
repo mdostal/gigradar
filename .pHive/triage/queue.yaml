@@ -1,4 +1,26 @@
 entries:
+  - id: t-032
+    state: prioritized
+    kind: bug
+    title: "Pay written as `$150K - 180K` or `$180-250K` loses its top figure or gives no pay"
+    description: |
+      From plt-01 round 4 (review-r4.yaml, R4-3; also R4-1, R4-2 and R4-4 as smaller cases). Of 1,212
+      stored listings with a dollar figure, 7 use the first form and 14 the second. The first keeps only
+      its minimum, the second gives no pay at all, so good jobs rank too low. The patterns that cut pay
+      out of descriptions and cards stop before a figure without a dollar sign and need the same change.
+      `$150K - 401k, dental` must stay a single figure.
+    reporter: "reviewer (plt-01 round 4)"
+    reported_at: "2026-12-28T03:20:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T03:20:00Z"
+      - state: clarified
+        at: "2026-12-28T03:21:00Z"
+      - state: prioritized
+        at: "2026-12-28T03:21:00Z"
+
   - id: t-031
     state: prioritized
     kind: bug

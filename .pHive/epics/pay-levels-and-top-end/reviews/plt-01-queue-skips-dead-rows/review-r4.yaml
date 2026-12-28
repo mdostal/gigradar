@@ -1,0 +1,61 @@
+skill_invoked: skills/review/SKILL.md
+round: 4
+story_id: plt-01-queue-skips-dead-rows
+epic_id: pay-levels-and-top-end
+pull_request: 703
+reviewed_at_commit: 513c572b435d3196c33ca8754c4e55e3404470ef
+scope: "e775d85e..513c572b in full; unchanged parts carried from review-r3.yaml"
+evidence: verify-r4.md
+audit: "audit-first walk: complete (8/9 ACs evidenced); the ninth is LIVE and absent before a deploy"
+rubric:
+  source: "default rubric in hive/agents/reviewer.md; the caller passed no other"
+  criteria:
+    - {id: spec-fidelity, severity: critical, outcome: pass, evidence: "src/lib/sources/ladders-parse.ts:101-109 is the rule in REWORK 3; AC-3 to AC-5 were run"}
+    - {id: domain-compliance, severity: critical, outcome: pass, evidence: "Both changed files are in the story's list"}
+    - {id: security, severity: critical, outcome: pass, evidence: "Pure text parsing; no new input or output"}
+    - {id: architecture, severity: critical, outcome: pass, evidence: "No change of interface at src/lib/sources/ladders-parse.ts:80"}
+    - {id: convention-adherence, severity: improvement, outcome: pass, evidence: "One rule replaces the list of exceptions"}
+    - {id: performance, severity: improvement, outcome: pass, evidence: "src/lib/sources/ladders-parse.ts:68 is anchored at the start and has no nested repeats"}
+    - {id: test-coverage, severity: improvement, outcome: pass, evidence: "src/lib/sources/__tests__/ladders.test.ts:92-144 has cases for each condition"}
+change_verdict: passed
+round_3_findings:
+  - {id: R3-1, status: closed, note: "No text in the finding has a false maximum. 6,048 generated texts gave 1,785 false maximums before and 0 now."}
+  - {id: R3-2, status: closed, note: "The rule is implemented as suggested and the exceptions are removed."}
+findings:
+  - id: R4-1
+    severity: nit
+    category: correctness
+    file: src/lib/sources/ladders-parse.ts:68
+    must_fix_before_merge: false
+    why: "The wording is unusual, none was found in the stored listings, and the error is at most three times the first figure when both have the same period."
+    title: "A separator or pay word directly before a noun still lets a count through"
+    detail: "`$120K - 150,000, employees worldwide` and `$120K - 150,000 benefits members` give 150,000; dev and e775d85e give no maximum. `$120K - 150,000 | employees`, `... bonus shares` and `... base stations` also do; dev gives none. This follows from the rule in the story."
+  - id: R4-2
+    severity: nit
+    category: correctness
+    file: src/lib/sources/ladders-parse.ts:103
+    must_fix_before_merge: false
+    why: "Nobody was found to write this, and a rate this high should be caught by the pay anomaly check; that was not run here."
+    title: "A yearly-looking first figure takes an hourly unit from the second"
+    detail: "`$50K - 60,000 an hour` gives 50,000 to 60,000 an hour; dev and e775d85e give 50,000 a year. The same behaviour is needed for `$5K - 7,500 per month`, an acceptance criterion."
+  - id: R4-3
+    severity: improvement
+    category: correctness
+    file: src/lib/sources/ladders-parse.ts:63
+    must_fix_before_merge: false
+    why: "Same as dev, and the error is on the low side."
+    title: "Follow-up: ranges with one dollar sign and K"
+    detail: "`$150K - 180K` occurs in 7 of 1,212 stored listings with a dollar figure (0.6%); 130 have a dollar sign on both. Of the 7, 3 already have both figures from the source, and only 1 of the other 4 is still open. `$180-250K` is more common, in 14 listings, and gives no pay at all, on dev too."
+    suggestion: "Do both forms together, and exclude 401k by name. The patterns that cut pay out of a description (free-boards.ts:362, linkedin-repost.ts:111) and out of a card need the same change, because they cut the text at a second figure without a dollar sign. A change in the parser alone would not reach most of these listings."
+  - id: R4-4
+    severity: nit
+    category: correctness
+    file: src/lib/sources/ladders-parse.ts:68
+    must_fix_before_merge: false
+    why: "Only a missed maximum, as on dev."
+    title: "Some true ranges keep only the minimum"
+    detail: "After the second figure: `+`, `(USD)`, `CAD`, `DOE`, `yearly`, `based on experience`, `(inclusive of ...)`, or a location with no separator. A line break directly after the figure also drops it, because the optional space in FIGURE takes the break, so `\\n` in TOP_END_RE rarely matches."
+notes:
+  - "The queue part is unchanged since round 3, where it passed."
+  - "After the merge, the LIVE criterion is still to be done."
+  - "Story status, scope-drift metrics and episode files were not written, because the caller limited output to these two files."
