@@ -35,14 +35,15 @@ description: |
     rejects an id that is not a configured level.
   - In `orderedCandidates()`, `unleveled: "hold"` does not hold a gig in that slot.
   - In `rescoreAndPruneApplyQueue()`, a gig with a level is not evicted for low fit or
-    age. A red tier evicts it only when no core title and no keyword of its groups
-    matches. Otherwise it stays, and `last_note` says "kept: red title word, but a
+    age, and a gig in the "pay not posted" slot not for age (review r1, F1). A red
+    title word evicts a leveled gig only when no core title and no keyword of its groups
+    matches; red from a low score counts as low fit (F3). Otherwise it stays, and `last_note` says "kept: red title word, but a
     core title or keyword also matches". A private pay floor, a closed gig and an
     unavailable listing still evict.
   - Add `reviveEvictedApplyItems(config, { db, now })` to `src/lib/store/apply-queue.ts`:
     rows in state `parked`, `last_status` `skipped` and a note that starts with
-    "evicted before apply" go back to `queued` when the gig is open and now has a
-    position. Call it after a rules run and after `rescoreAndPruneApplyQueue()`.
+    "evicted before apply" go back to `queued` when the gig is open, now has a
+    position and cleanup would not evict it again (review r1, F7). Call it after a rules run and after `rescoreAndPruneApplyQueue()`.
 
   DO NOT:
   - Do not store the position. It is computed from config each time.
@@ -97,7 +98,7 @@ metric:
   window: story integrate step
   source:
     kind: manual
-    ref: "Count open green gigs with no posted pay that have no position"
+    ref: "Count open green gigs with no posted pay that have no position, without title-only imports and gigs the owner pinned to no level"
   verify_at: story integrate step
   owner: tester
 

@@ -1,0 +1,103 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-05-good-gigs-keep-their-place
+round: 1
+pr: 715
+head: 624d1ec479b07efe195daea96d7de8520faec19f
+change_verdict: needs_optimization
+audit: "audit-first walk: complete (7/7 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read)"
+earlier_findings: none, first round
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  correctness: fail  # improvement, F1, F3, F4, F5
+  test-coverage: fail  # improvement, F6
+findings:
+  - id: F1
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/pacing.ts:493-499
+    must_fix_before_merge: false
+    finding: >
+      Age still takes a good gig out only because its pay is not posted. A green gig in the "pay not posted" position without a score, or with one of 0.7, is evicted after `evictAfterDays` (7 by default).
+      A leveled gig with the same score and age stays. The row keeps its creation date, so it never comes back without a level or a draft.
+    why: >
+      It works against the objective, "a good gig is not lost because its pay is not posted". The position is near the end of the order, so its gigs are the ones that wait longest.
+      Not blocking: the story's DO list spares only gigs with a level, the docs say so, and it was the same before.
+      Low fit and band need no change. Low fit says the gig is weak, and pay that is absent or not comparable counts as in-band.
+    suggestion: "Decide with the story owner. To change it, skip only the age rule when the slot is not `none`. Then age evictions of such gigs also come back."
+  - id: F2
+    severity: improvement
+    category: spec-fidelity
+    where: src/lib/store/matching-rules.ts:16, src/scheduler/daily-apply.ts:58
+    must_fix_before_merge: false
+    finding: >
+      With the rules version left at 2, a store that already ran version 2 gets no revival from a rules run. The only other caller is cleanup, which runs only in the scheduled apply,
+      and only with pacing or `apply.ranking` set, `rescoreBeforeApply` on and the kill switch off.
+    why: >
+      On an install that applies only through agents no evicted row ever comes back, and the LIVE criterion has nothing to record. Keeping the version is right in itself: no matching rule changed.
+    suggestion: "Before the deploy, check these settings and whether version 2 has already run. If scheduled apply does not run there, revive once at start, or give `reviveEvictedApplyItems()` another caller."
+  - id: F3
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/pacing.ts:456-465, :486
+    must_fix_before_merge: false
+    finding: >
+      Red does not always mean a red title word. In a group whose tier comes from the score, red means a low score. A leveled gig there is evicted as red when no keyword matches, which is low fit by another name.
+      When a keyword matches, it stays with a note about a red title word that the title does not have. Reproduced with a stored red group tier and a title without a red word.
+    why: "The story spares leveled gigs from low fit and wants the note to tell the owner why the gig stayed. Not blocking: the code follows the story's words, and it needs a group with a score tier."
+    suggestion: "Apply the red rule only when a red word is in the title of one of the gig's groups. Otherwise treat red in a level like low fit: keep, no note."
+  - id: F4
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/company-slots.ts:99-115, :218
+    must_fix_before_merge: false
+    finding: >
+      Company slots rank by level and give the position rank 0. At an employer with one slot left, a role in the last level takes it and the unposted role is held with "a higher-level role at this employer is open", although the position is above the last level.
+      Preview and claim agree with each other. Only the choice between siblings differs from the queue order.
+    why: "Not blocking: the pull request says so, and plt-09 names this exact change."
+    suggestion: "Keep it in plt-09, and say in the \"Position\" paragraph of the docs that company slots do not use it yet."
+  - id: F5
+    severity: nit
+    category: correctness
+    where: src/lib/store/apply-queue.ts:404, src/lib/apply/pacing.ts:569
+    must_fix_before_merge: false
+    finding: >
+      Revival runs after cleanup has refreshed `pay_top` and `has_draft`, and does not refresh them itself. A row whose draft was saved while it was parked came back with `has_draft` 0, so it lacks the draft bonus until the next cleanup.
+    why: "It affects only the order inside a position, until the next cleanup."
+    suggestion: "Set both fields in `reviveEvictedRow()`; the draft and the gig are already loaded there."
+  - id: F6
+    severity: improvement
+    category: test-coverage
+    where: src/lib/store/queue-revive.ts:8
+    must_fix_before_merge: false
+    finding: >
+      No revival test covers a gig whose draft is `submitting` or `submitted` with no application on record. With that guard removed, the tests for the position, cleanup and revival still pass, and so do all 29 tests in `reopen-returned.test.ts`.
+    why: "The guard prevents a second application. The code is right today; a later edit could drop it unseen."
+    suggestion: "Add that case to P \"puts a row evicted for low fit back...\"."
+  - id: F7
+    severity: nit
+    category: spec-fidelity
+    where: stories/plt-05-good-gigs-keep-their-place.yaml, DO item 6 and metric
+    must_fix_before_merge: false
+    finding: >
+      The story text still asks to revive every evicted row whose gig has a position. The metric's target of 0 counts green gigs that are title-only or pinned to no level, which the rules leave without a position on purpose.
+    why: "The next reader or the LIVE check could take the deviation for a fault."
+    suggestion: "Correct both sentences in the story."
+judged:
+  rules_version_stays_2: right, with the check in F2
+  narrower_revival: right; the literal text would evict and revive in the same cleanup
+  position_not_protected: low fit and band right, age is F1
+  pin_to_no_level: right; the owner's decision wins over a derived place
+  files_outside_the_list: all needed, none goes further than its reason
+checked_without_fault:
+  - Preview, claims and the scheduled drain agree on the position, with zero to four levels and a configured place. Reservations take the gigs the caller names and count the position under no level.
+  - No loop of eviction and revival in repeated cleanups, and one winner when three programs clean at once.
+  - An application on record, a rejected draft, an ignored gig, a row that needs a check and a second active row block revival. A merged gig's rows move to the gig that is kept. A copy of the role under another gig is caught by the duplicate check at claim.
+  - A gig the owner ignored and later set back to new does come back. Setting it to new is the owner's own act.
+  - The red rule and plt-04's `recheckedTier()` agree. Without a description a better stored tier stays, so the red rule is not reached.
+  - New notes and tool fields hold no figure and no private floor. The fit figures in the older eviction notes are unchanged.
+  - Older code rejects a config with the new key; the docs and the rollback step say so.
