@@ -1,4 +1,27 @@
 entries:
+  - id: t-031
+    state: prioritized
+    kind: bug
+    title: "Resume copies: keep a parked tab's copy sooner, and clear leftovers when the queue is empty"
+    description: |
+      From plt-08 round 3 (review-r3.yaml, R3-1 and R3-2). Nothing wrong is ever sent.
+      1. apply-loop.ts: call `keepFor()` after `recordApplyResult()`. Today another run that starts in
+         between can delete the resume of a tab still waiting for a person.
+      2. daily-apply.ts: call `sweepResumeCopies()` at the start of `runDailyApply()`, so a run with an
+         empty queue clears copies too, as the docs say.
+      Also write the one-day limit for tab copies into the plt-08 story.
+    reporter: "reviewer (plt-08 round 3)"
+    reported_at: "2026-12-28T01:40:00Z"
+    priority: p2
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:40:00Z"
+      - state: clarified
+        at: "2026-12-28T01:41:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:41:00Z"
+
   - id: t-030
     state: prioritized
     kind: bug
