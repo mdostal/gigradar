@@ -93,3 +93,7 @@ stories:
     title: "A scan judges a known job with the text it already has"
     complexity: low
     depends_on: [plt-04-check-pay]
+  - id: plt-19-checks-on-linux
+    title: "Pull request checks run on Linux and start at once"
+    complexity: low
+    depends_on: []

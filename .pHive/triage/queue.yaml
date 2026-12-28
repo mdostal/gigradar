@@ -66,7 +66,7 @@ entries:
         at: "2026-12-28T08:15:00Z"
 
   - id: t-036
-    state: prioritized
+    state: plan-ready
     kind: feature
     title: "Pull requests wait for a Mac that is often not available"
     description: |
@@ -77,6 +77,8 @@ entries:
     reported_at: "2026-12-28T07:50:00Z"
     priority: p2
     severity: moderate
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-19-checks-on-linux
     state_history:
       - state: inbox
         at: "2026-12-28T07:50:00Z"
@@ -84,6 +86,8 @@ entries:
         at: "2026-12-28T07:50:00Z"
       - state: prioritized
         at: "2026-12-28T07:50:00Z"
+      - state: plan-ready
+        at: "2026-12-28T14:45:00Z"
 
   - id: t-035
     state: prioritized
