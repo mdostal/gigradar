@@ -80,7 +80,7 @@ entries:
         at: "2026-12-28T06:55:00Z"
 
   - id: t-034
-    state: plan-ready
+    state: closed
     kind: bug
     title: "An old program that is still running can go unseen after an update"
     description: |
@@ -104,6 +104,10 @@ entries:
         at: "2026-12-28T05:46:00Z"
       - state: plan-ready
         at: "2026-12-28T06:55:00Z"
+      - state: closed
+        at: "2026-12-28T09:20:00Z"
+    closed_reason: "shipped in PR #709, live check met"
+    closed_at: "2026-12-28T09:20:00Z"
 
   - id: t-033
     state: prioritized

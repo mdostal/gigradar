@@ -1,7 +1,7 @@
 id: plt-17-running-programs
 epic: pay-levels-and-top-end
 title: "Every running GigRadar program is seen, with the code it runs"
-status: in_progress
+status: complete
 tracker_id: mdostal/gigradar#707
 complexity: medium
 methodology: tdd
