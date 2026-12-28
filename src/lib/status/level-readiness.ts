@@ -1,0 +1,118 @@
+// Whether priority levels act on this install, and which setting stops them
+// if not. Read-only. Names settings, never their values: no text here may
+// hold a threshold, floor, ceiling or target figure.
+import { LEGACY_DEFAULT_SUBMIT_MODE } from "../apply/submit-policy.js";
+import { listApplyQueue } from "../store/apply-queue.js";
+import { closedGigReason } from "../store/apply-reservations.js";
+import { getDb } from "../store/db.js";
+import { getGig, type DbOption } from "../store/gigs.js";
+import type { Config } from "../types.js";
+import { evaluateCodeFreshness } from "./code-freshness.js";
+
+export type ReadinessCheck = { id: string; ok: boolean; setting: string; why: string; fix: string };
+
+export type LevelReadiness = {
+  ready: boolean;
+  checks: ReadinessCheck[];
+  /** One entry per configured level in order, then `null` for gigs in none. */
+  counts: { levelId: string | null; openGigs: number; queued: number }[];
+  /** Why open gigs have no level, with how many; `unknown` when no cause is stored. */
+  causes: Record<string, number>;
+};
+
+interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts"> {
+  config: Partial<Config>;
+}
+
+/** `why` says what the setting does to levels now; `fix` is empty when there is nothing to do. */
+function result(id: string, setting: string, ok: boolean, text: { good: string; bad: string; fix: string }): ReadinessCheck {
+  return { id, ok, setting, why: ok ? text.good : text.bad, fix: ok ? "" : text.fix };
+}
+
+/** Each entry is one check. Add a check by adding a function. */
+const CHECKS: ((input: CheckInput) => ReadinessCheck)[] = [
+  ({ config }) => result("levels-configured", "apply.priorityLevels", !!config.apply?.priorityLevels?.length, {
+    good: "Priority levels are configured.",
+    bad: "No priority levels are set, so nothing is ordered by level.",
+    fix: "Add your levels to apply.priorityLevels, most wanted first.",
+  }),
+  ({ counts }) => result("open-gigs-in-levels", "apply.priorityLevels", counts.some((c) => c.levelId !== null && c.openGigs > 0), {
+    good: "Open gigs are placed in levels.",
+    bad: "No open gig is in a level, so levels have nothing to order.",
+    fix: "Run a scan. If gigs still have no level, read `causes` and adjust the rules in apply.priorityLevels.",
+  }),
+  ({ counts }) => result("queued-gigs-in-levels", "apply queue", counts.some((c) => c.levelId !== null && c.queued > 0), {
+    good: "Open gigs in levels are waiting on the apply queue.",
+    bad: "No open gig in a level is on the apply queue, so level order has nothing to hand out.",
+    fix: "Queue open gigs from your levels with enqueue_application.",
+  }),
+  ({ config }) => result("daily-target", "apply.pacing.dailyTarget", !!config.apply?.pacing?.dailyTarget, {
+    good: "A daily target is set, so slots can be reserved.",
+    bad: "The daily target is not set, so slots are never reserved.",
+    fix: "Set apply.pacing.dailyTarget to the applications you want per day.",
+  }),
+  eligibleLevels,
+  ({ config }) => result("dry-run-off", "submitPolicy.dryRun", config.submitPolicy?.dryRun !== true, {
+    good: "Dry run is off.",
+    bad: "Dry run is on, so every submit check that passes is still a refusal and nothing is sent.",
+    fix: "Turn submitPolicy.dryRun off when you want applications to be sent.",
+  }),
+  ({ config }) => result("kill-switch-off", "autoFire.killSwitch", config.autoFire?.killSwitch !== true, {
+    good: "The kill switch is off.",
+    bad: "The kill switch is on, so nothing is sent in any mode.",
+    fix: "The owner turns autoFire.killSwitch off in the dashboard's config page.",
+  }),
+  currentBuild,
+];
+
+/** Only `graduated` and `auto` check fit, so only they need levels marked eligible. */
+function eligibleLevels({ config }: CheckInput): ReadinessCheck {
+  const policy = config.submitPolicy;
+  const used = [policy?.default ?? LEGACY_DEFAULT_SUBMIT_MODE, ...(policy?.overrides ?? []).map((o) => o.mode)];
+  const levelIds = (config.apply?.priorityLevels ?? []).map((level) => level.id);
+  const missing = (["graduated", "auto"] as const).filter((mode) =>
+    used.includes(mode) && !policy?.eligibleLevels?.[mode]?.some((id) => levelIds.includes(id)));
+  const setting = missing.map((mode) => `submitPolicy.eligibleLevels.${mode}`).join(", ") || "submitPolicy.eligibleLevels";
+  return result("eligible-levels", setting, missing.length === 0, {
+    good: "Every automatic submit mode in use names eligible levels, or none is in use.",
+    bad: `The submit policy uses ${missing.join(" and ")} mode without an eligible level, so levels are ignored there and tier and rate band decide alone.`,
+    fix: `List level ids in ${setting}.`,
+  });
+}
+
+/** Running processes against the code on disk. Whether the checkout is behind its remote is not asked: that needs the network. */
+function currentBuild({ db }: CheckInput): ReadinessCheck {
+  const { hasWarnings, warnings } = evaluateCodeFreshness({ db, includeRemote: false });
+  const steps = [...new Set(warnings.flatMap((w) => w.restartStep ?? []))];
+  return result("current-build", "running processes", !hasWarnings, {
+    good: "Every recorded process runs the current code.",
+    bad: "A running process is on different code, so it may ignore newer level settings.",
+    fix: steps.join(" ") || "Restart the dashboard, the scheduler and every MCP client.",
+  });
+}
+
+export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}): LevelReadiness {
+  const db = opts.db ?? getDb();
+  const counts: LevelReadiness["counts"] = [...(config.apply?.priorityLevels ?? []).map((level) => level.id), null]
+    .map((levelId) => ({ levelId, openGigs: 0, queued: 0 }));
+  const none = counts.at(-1)!;
+  const causes: Record<string, number> = {};
+  const placed = new Map<string, LevelReadiness["counts"][number]>();
+  for (const { key } of db.prepare("SELECT key FROM gigs").all() as { key: string }[]) {
+    if (closedGigReason(db, key)) continue;
+    const gig = getGig(key, { db, readOnly: true });
+    const count = counts.find((c) => c.levelId === (gig?.priorityLevel ?? null)) ?? none;
+    count.openGigs++;
+    placed.set(key, count);
+    if (count === none) {
+      const cause = gig?.unleveledCause ?? "unknown";
+      causes[cause] = (causes[cause] ?? 0) + 1;
+    }
+  }
+  for (const { gigKey } of listApplyQueue({ state: ["queued", "deferred"] }, { db })) {
+    const count = placed.get(gigKey);
+    if (count) count.queued++;
+  }
+  const checks = CHECKS.map((check) => check({ config, db, counts }));
+  return { ready: checks.every((check) => check.ok), checks, counts, causes };
+}
