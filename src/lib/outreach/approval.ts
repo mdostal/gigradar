@@ -1,0 +1,223 @@
+// The owner's passkey approval for one outgoing message (PANT-3743).
+//
+//   request  file the exact message with Votum; the same draft gives the same row
+//   release  Votum's permission to send it, once
+//   finish   what came of it
+//
+// Each step reads and writes `outreach_messages`. A step that fails leaves the
+// message unsent. A lost answer makes the row `unknown`, which is final.
+import { getDb, withTransaction } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
+import type { Config } from "../types.js";
+import {
+  canonicalJson, checkMessage, NO_THREAD, openMessage, reportMessage, sha256, useMessage, waitForMessage, VotumError,
+  type ApprovalState, type ContactType, type Conversation, type MessageOpening, type OutgoingMessage, type VotumSettings,
+} from "../votum/client.js";
+
+export type OutreachSource = "scheduling" | "assessment" | "draft";
+export type OutreachState = "filing" | "waiting" | "approved" | "refused" | "ended" | "releasing" | "released" | "sent" | "failed" | "unknown";
+
+export interface OutreachRow {
+  id: number;
+  draftKey: string;
+  attempt: number;
+  source: OutreachSource;
+  sourceRef: string;
+  mode: "on-approval" | "auto";
+  opening: MessageOpening;
+  subjectHash: string | null;
+  state: OutreachState;
+  reason: string | null;
+  reference: string | null;
+  reported: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OutreachDraft {
+  source: OutreachSource;
+  /** What the message belongs to, such as a scheduling request's id. A newer text for it replaces the older request. */
+  ref: string;
+  mode: "on-approval" | "auto";
+  message: OutgoingMessage;
+  thread: Conversation | null;
+  contactType: ContactType;
+  why: string;
+}
+
+/** How long a release may take before its answer counts as lost. */
+const RELEASE_MS = 120_000;
+
+const SELECT = `SELECT id, draft_key AS draftKey, attempt, source, source_ref AS sourceRef, mode, opening, subject_hash AS subjectHash,
+  state, reason, reference, reported, created_at AS createdAt, updated_at AS updatedAt FROM outreach_messages`;
+
+function toRow(value: unknown): OutreachRow | undefined {
+  if (!value) return undefined;
+  const row = value as Omit<OutreachRow, "opening"> & { opening: string };
+  return { ...row, opening: JSON.parse(row.opening) as MessageOpening };
+}
+
+export function getOutreach(id: number, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
+  return toRow(db.prepare(`${SELECT} WHERE id = ?`).get(id));
+}
+
+/** The request the owner or an agent made for this source and that is still open, if any. */
+export function openRequestFor(source: OutreachSource, ref: string, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
+  return toRow(db.prepare(`${SELECT} WHERE source = ? AND source_ref = ? AND mode = 'on-approval'
+    AND state IN ('filing', 'waiting', 'approved') ORDER BY id DESC LIMIT 1`).get(source, ref));
+}
+
+export function latestFor(source: OutreachSource, ref: string, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
+  return toRow(db.prepare(`${SELECT} WHERE source = ? AND source_ref = ? ORDER BY id DESC LIMIT 1`).get(source, ref));
+}
+
+/** The owner said no to this text. That holds for automatic sending also after the setting is switched off. */
+export function wasRefused(source: OutreachSource, ref: string, body: string, opts: DbOption = {}): boolean {
+  const last = latestFor(source, ref, opts);
+  return last?.state === "refused" && last.opening.message.body === body;
+}
+
+/** Null while the setting is off. */
+export function approvalSettings(config: Pick<Config, "outreachApproval">) {
+  return config.outreachApproval?.enabled ? config.outreachApproval : null;
+}
+
+function draftKey({ source, ref, message, thread }: OutreachDraft): string {
+  return sha256(canonicalJson({ source, ref, message, threadId: thread?.id ?? null, threadState: thread?.state ?? NO_THREAD }));
+}
+
+function latest(key: string, opts: DbOption): OutreachRow | undefined {
+  return toRow((opts.db ?? getDb()).prepare(`${SELECT} WHERE draft_key = ? ORDER BY attempt DESC LIMIT 1`).get(key));
+}
+
+function move(row: OutreachRow, from: OutreachState[], to: OutreachState, set: { reason?: string | null; subjectHash?: string; reference?: string | null } = {}, opts: DbOption = {}): boolean {
+  const { reason = null, subjectHash = row.subjectHash, reference = row.reference } = set;
+  return (opts.db ?? getDb()).prepare(`UPDATE outreach_messages SET state = ?, reason = ?, subject_hash = ?, reference = ?, updated_at = ?
+    WHERE id = ? AND state IN (${from.map(() => "?").join(", ")})`)
+    .run(to, reason, subjectHash, reference, new Date().toISOString(), row.id, ...from).changes > 0;
+}
+
+const reread = (row: OutreachRow, opts: DbOption) => getOutreach(row.id, opts)!;
+
+/**
+ * Files the draft, or finds the request it already has, and brings it up to
+ * date. `again` allows a new request after one that ended without an answer
+ * or failed. `resume` never files: it returns undefined when there is nothing.
+ */
+export async function requestApproval(config: Pick<Config, "outreachApproval">, draft: OutreachDraft,
+  opts: DbOption & { again?: boolean; resume?: boolean } = {}): Promise<OutreachRow | undefined> {
+  const settings = approvalSettings(config);
+  if (!settings) throw new Error("Outreach approval is off.");
+  const db = opts.db ?? getDb();
+  const key = draftKey(draft);
+  const row = withTransaction(db, () => {
+    const last = latest(key, { db });
+    if (last && !(opts.again && (last.state === "ended" || last.state === "failed"))) return last;
+    if (opts.resume) return undefined;
+    const attempt = (last?.attempt ?? 0) + 1;
+    const opening: MessageOpening = {
+      ballotId: `gigradar-${key.slice(0, 40)}-${attempt}`,
+      subjectId: `gigradar:${draft.source}:${draft.ref}`,
+      message: draft.message, thread: draft.thread, contactType: draft.contactType, why: draft.why,
+    };
+    const now = new Date().toISOString();
+    const { lastInsertRowid } = db.prepare(`INSERT INTO outreach_messages
+      (draft_key, attempt, source, source_ref, mode, opening, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'filing', ?, ?)`)
+      .run(key, attempt, draft.source, draft.ref, draft.mode, JSON.stringify(opening), now, now);
+    return getOutreach(Number(lastInsertRowid), { db });
+  });
+  return row && refreshApproval(config, row, { db });
+}
+
+/** Finishes a filing that was cut off, asks Votum for the answer, and delivers a result it did not get yet. */
+export async function refreshApproval(config: Pick<Config, "outreachApproval">, row: OutreachRow, opts: DbOption & { waitMs?: number } = {}): Promise<OutreachRow> {
+  if (row.state === "releasing" && Date.now() - Date.parse(row.updatedAt) > RELEASE_MS) {
+    move(row, ["releasing"], "unknown", { reason: "The release was cut off." }, opts);
+    row = reread(row, opts);
+  }
+  const settings = approvalSettings(config);
+  if (!settings) return row;
+  if (row.state === "sent" || row.state === "failed" || row.state === "unknown") {
+    await deliverResult(settings, row, opts);
+    return row;
+  }
+  if (row.state === "filing") {
+    try {
+      const { subjectHash } = await openMessage(settings, row.opening, { person: settings.person, seat: settings.seat ?? "owner" });
+      move(row, ["filing"], "waiting", { subjectHash }, opts);
+    } catch (e) {
+      // Filed before under another token, so this row can't follow it. The next request gets a new round.
+      if (!(e instanceof VotumError && e.code === "ballot-exists")) throw e;
+      move(row, ["filing"], "ended", { reason: e.code }, opts);
+    }
+    row = reread(row, opts);
+  }
+  if ((row.state === "waiting" || row.state === "approved") && row.subjectHash) {
+    const answer: ApprovalState = opts.waitMs
+      ? await waitForMessage(settings, row.opening.ballotId, row.subjectHash, opts.waitMs)
+      : await checkMessage(settings, row.opening.ballotId, row.subjectHash);
+    move(row, ["waiting", "approved"], answer.state, { reason: "reason" in answer ? answer.reason : null }, opts);
+    row = reread(row, opts);
+  }
+  return row;
+}
+
+export type Release =
+  | { ok: true; message: OutgoingMessage; threadId: string | null; usedAt: string }
+  /** `lost`: whether Votum gave the permission is not known. Final, like a send with a lost answer. */
+  | { ok: false; code: string; lost: boolean };
+
+/**
+ * Takes the permission, once. `threadState` is what the conversation is right
+ * now, or `none`. Only `ok` allows sending, and only the message in it.
+ */
+export async function releaseApproval(config: Pick<Config, "outreachApproval">, row: OutreachRow, threadState: string, opts: DbOption = {}): Promise<Release> {
+  const settings = approvalSettings(config);
+  if (!settings) return { ok: false, code: "off", lost: false };
+  if (!row.subjectHash || !move(row, ["approved"], "releasing", {}, opts)) return { ok: false, code: reread(row, opts).state, lost: false };
+  const { ballotId, message, thread } = row.opening;
+  try {
+    const used = await useMessage(settings, ballotId, row.subjectHash, threadState, { message, threadId: thread?.id ?? null });
+    // A row that was given up as lost meanwhile stays lost.
+    if (!move(row, ["releasing"], "released", {}, opts)) return { ok: false, code: "unknown", lost: true };
+    return { ok: true, ...used };
+  } catch (e) {
+    const { kind, code } = e instanceof VotumError ? e : { kind: "unknown", code: "error" };
+    // Nobody else uses this ballot, so "already used" means an earlier answer got lost.
+    if (kind === "unknown" || code === "already-used") {
+      move(row, ["releasing"], "unknown", { reason: code }, opts);
+      await deliverResult(settings, reread(row, opts), opts);
+      return { ok: false, code, lost: true };
+    }
+    const over = ["shadow-mode", "thread-changed", "approval-expired", "not-approved"].includes(code);
+    move(row, ["releasing"], over ? "ended" : "approved", { reason: code }, opts);
+    return { ok: false, code, lost: false };
+  }
+}
+
+/** Records what came of a released message, here first, then in Votum. */
+export async function finishOutreach(config: Pick<Config, "outreachApproval">, row: OutreachRow, outcome: "sent" | "failed" | "unknown",
+  detail: { reference?: string; note?: string } = {}, opts: DbOption = {}): Promise<OutreachRow> {
+  const now = reread(row, opts);
+  if (!move(now, ["released"], outcome, { reason: detail.note ?? null, reference: detail.reference ?? null }, opts) && now.state !== outcome) {
+    throw new Error(`This message is ${now.state}, so ${outcome} can't be recorded.`);
+  }
+  const settings = approvalSettings(config);
+  if (settings) await deliverResult(settings, reread(row, opts), opts);
+  return reread(row, opts);
+}
+
+/** Votum only keeps the result as a record, so a failure here changes nothing about the send. The next refresh tries again. */
+async function deliverResult(settings: VotumSettings, row: OutreachRow, { db = getDb() }: DbOption): Promise<void> {
+  if (row.reported) return;
+  try {
+    await reportMessage(settings, row.opening.ballotId, {
+      outcome: row.state as "sent" | "failed" | "unknown",
+      ...(row.reference ? { reference: row.reference } : {}),
+      ...(row.reason ? { note: row.reason.slice(0, 1_000) } : {}),
+    });
+  } catch (e) {
+    if (!(e instanceof VotumError && (e.code === "not-used" || e.code === "has-result"))) return;
+  }
+  db.prepare("UPDATE outreach_messages SET reported = 1 WHERE id = ?").run(row.id);
+}

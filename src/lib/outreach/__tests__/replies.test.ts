@@ -1,0 +1,219 @@
+// Scheduling and assessment replies behind the owner's approval (PANT-3743). Everyone here is invented.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runAssessmentReplies, sendAssessmentReply } from "../../assessments/replies.js";
+import { listSchedulingRequests, listSchedulingSendLog } from "../../scheduling/requests.js";
+import { runSchedulingReview, sendSchedulingReply } from "../../scheduling/send.js";
+import type { GmailMessage } from "../../sources/gmail-digest-source.js";
+import { recordApplication } from "../../store/applications.js";
+import { assessmentRequestId, listAssessmentRequests } from "../../store/assessments.js";
+import { ensureGig } from "../../store/gigs.js";
+import { recordInboxMessages } from "../../store/inbox-followups.js";
+import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import type { AssessmentPolicy, Config } from "../../types.js";
+import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
+
+const temp = useTempDb("outreach-replies");
+const account = "owner@example.test";
+const sender = "Robin Example <robin@northwind.example>";
+const source = { id: "work-mail", kind: "gmail-digest" as const, enabled: true };
+const policy: AssessmentPolicy = { maxMinutes: 90, weekdaysOnly: true };
+const now = Date.parse(at(10));
+
+let votum: FakeVotum;
+let config: Config;
+let thread: GmailMessage[];
+let deliver: ReturnType<typeof vi.fn<(message?: { subject?: string; body: string }) => Promise<string>>>;
+
+const mail = (id: string, text: string, labelIds: string[] = []): GmailMessage => ({
+  id, labelIds, internalDate: String(Date.parse(at(5))),
+  payload: { mimeType: "text/plain", body: { data: Buffer.from(text).toString("base64url") }, headers: [{ name: "From", value: sender }, { name: "Subject", value: "Platform Lead" }] },
+});
+
+beforeEach(async () => {
+  votum = await fakeVotum();
+  config = {
+    sources: [source], groups: [], profile: { name: "Applicant", roles: [], skills: [], timezone: "UTC" },
+    applyProfile: { email: account, bookingUrl: "https://booking.example/default" },
+    assessmentPolicy: policy,
+    outreachApproval: { enabled: true, person: "alice@example.com", ...votum.settings },
+  };
+  thread = [mail("message-1", "Could you share your availability for an interview?")];
+  deliver = vi.fn(async () => "delivery-1");
+});
+afterEach(() => votum.close());
+
+const io = () => ({
+  db: temp.db(), getConfig: () => config,
+  prepareDelivery: vi.fn(async () => deliver),
+  readThread: vi.fn(async () => ({ original: thread[0]!, messages: thread, replied: thread.some((m) => m.labelIds?.includes("SENT")) })),
+});
+
+function seed(body: string) {
+  const db = temp.db();
+  const { key } = ensureGig({ sourceId: "board", externalId: "lead", title: "Platform Lead", company: "Northwind Robotics", url: "https://northwind.example/jobs/lead" }, { db });
+  recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(0) }, { db });
+  recordInboxMessages(account, [{ id: "message-1", threadId: "thread-1", receivedAt: Date.parse(at(5)), sender, subject: "Northwind Robotics Platform Lead", body }], { db }, source.id);
+}
+
+const flows = {
+  scheduling: {
+    seed: () => seed("Could you share your availability for a technical interview?"),
+    review: () => runSchedulingReview(config, io(), now),
+    row: () => listSchedulingRequests({ db: temp.db() }, true)[0]!,
+    state: () => flows.scheduling.row().state as string | null,
+    idle: "drafted",
+    async approve() { const { id, draft } = flows.scheduling.row(); return sendSchedulingReply(id, { mode: "on-approval", approvedDraft: draft! }, io()); },
+  },
+  assessment: {
+    seed: () => seed("Please complete the quiz within 48 hours. The quiz has a 3 hour time limit, must be completed in one sitting, and there is no going back between sections."),
+    review: () => runAssessmentReplies(config, io()),
+    row: () => listAssessmentRequests({ db: temp.db(), policy })[0]!,
+    state: () => flows.assessment.row().replyState as string | null,
+    idle: null,
+    async approve() { const row = flows.assessment.row(); return sendAssessmentReply(assessmentRequestId(row.source, row.key), { mode: "on-approval", approvedDraft: row.draft! }, io()); },
+  },
+};
+
+describe.each(["scheduling", "assessment"] as const)("%s replies while approval is on", (name) => {
+  const flow = flows[name];
+  const auto = () => { config = { ...config, schedulingPolicy: { mode: "auto", autoSenders: ["robin@northwind.example"] } }; };
+  beforeEach(async () => { flow.seed(); await flow.review(); });
+
+  it("asks instead of sending, and the next review sends what the owner approved, once", async () => {
+    expect(await flow.approve()).toBe("waiting");
+    expect(await flow.approve()).toBe("waiting");
+    expect(votum.only().message).toMatchObject({ channel: "email", account, to: ["robin@northwind.example"], subject: "Platform Lead", body: flow.row().draft });
+    await flow.review();
+    expect(deliver).not.toHaveBeenCalled();
+
+    votum.answer("approve");
+    await flow.review();
+    expect(deliver.mock.calls).toEqual([[votum.only().message]]);
+    expect(flow.state()).toBe("sent");
+    expect(votum.only().result).toMatchObject({ outcome: "sent", reference: "delivery-1" });
+    await flow.review();
+    expect(deliver).toHaveBeenCalledOnce();
+  });
+
+  it("asks in auto mode too", async () => {
+    auto();
+    await flow.review();
+    expect(votum.ballots.size).toBe(1);
+    expect(deliver).not.toHaveBeenCalled();
+    votum.answer("approve");
+    await flow.review();
+    expect(deliver).toHaveBeenCalledOnce();
+  });
+
+  it("sends nothing when the owner refuses, and does not ask again by itself", async () => {
+    auto();
+    await flow.review();
+    votum.answer("reject", "I will call them");
+    await flow.review();
+    await flow.review();
+    expect(await flow.approve()).toBe("refused");
+    expect([votum.ballots.size, deliver.mock.calls.length, flow.state()]).toEqual([1, 0, flow.idle]);
+
+    // Switching the setting off must not send what was refused.
+    config = { ...config, outreachApproval: undefined };
+    await flow.review();
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("asks again about the new conversation when somebody wrote meanwhile", async () => {
+    auto();
+    await flow.review();
+    votum.answer("approve");
+    thread = [...thread, mail("message-2", "Friday would be best.")];
+    await flow.review();
+    expect(deliver).not.toHaveBeenCalled();
+    expect([...votum.ballots.values()].map((ballot) => ballot.over)).toEqual(["superseded", null]);
+  });
+
+  it("does not send when a message arrives between the check and the use", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } },
+      { run: () => { thread = [...thread, mail("message-2", "One more thing")]; } });
+    expect(await flow.approve()).toBe("not-released");
+    expect([deliver.mock.calls.length, flow.state(), votum.only().over]).toEqual([0, flow.idle, "thread-changed"]);
+  });
+
+  it("sends nothing on a shadow approval, or when Votum is stopped or down", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    votum.state.mode = "shadow";
+    expect(await flow.approve()).toBe("ended");
+    votum.state.mode = "live";
+    expect(await flow.approve()).toBe("waiting");
+    votum.answer("approve");
+    votum.state.stopped = true;
+    expect(await flow.approve()).toBe("not-released");
+    await votum.stop();
+    await expect(flow.approve()).rejects.toThrow("can't be reached");
+    expect([deliver.mock.calls.length, flow.state()]).toEqual([0, flow.idle]);
+  });
+
+  it("marks a lost answer to the use, and a lost send, as unknown and never tries again", async () => {
+    auto();
+    await flow.review();
+    votum.answer("approve");
+    votum.trap(/use$/, "hang-up");
+    await flow.review();
+    expect([flow.state(), deliver.mock.calls.length, votum.only().result?.outcome]).toEqual(["check-send", 0, "unknown"]);
+    await flow.review();
+    expect(votum.calls.filter((call) => call.endsWith("/use"))).toHaveLength(1);
+  });
+
+  it("marks a send that Gmail never confirmed as unknown", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    deliver.mockRejectedValueOnce(new Error("socket closed"));
+    expect(await flow.approve()).toBe("check-send");
+    await flow.review();
+    expect([deliver.mock.calls.length, votum.only().result?.outcome]).toEqual([1, "unknown"]);
+  });
+
+  it("obeys a kill switch that is set before or during the release", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    const on = config;
+    const killed = { ...on, autoFire: { killSwitch: true, rules: [] } };
+    config = killed;
+    await flow.review();
+    expect(await flow.approve()).toBe("policy");
+    expect(votum.only().used).toBe(false);
+
+    config = on;
+    votum.trap(/use$/, { status: 200, json: { message: votum.only().message, threadId: "thread-1", usedAt: "2026-01-01T00:00:00Z" } }, { run: () => { config = killed; } });
+    expect(await flow.approve()).toBe("not-released");
+    expect([deliver.mock.calls.length, votum.only().result?.outcome]).toEqual([0, "failed"]);
+  });
+
+  it("does not send when the setting is switched while it works", async () => {
+    await flow.approve();
+    votum.answer("approve");
+    votum.trap(/^GET/, { status: 200, json: { ballotId: votum.only().id, subjectHash: votum.only().subjectHash, mode: "live", state: "decided", outcome: true } },
+      { run: () => { config = { ...config, outreachApproval: undefined }; } });
+    expect(await flow.approve()).toBe("unavailable");
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  it("never asks Votum while the setting is off", async () => {
+    config = { ...config, outreachApproval: { ...config.outreachApproval!, enabled: false } };
+    expect(await flow.approve()).toBe("sent");
+    expect(deliver.mock.calls).toEqual([[]]);
+    expect(votum.calls).toEqual([]);
+  });
+});
+
+it("keeps a line in the send log for a refused release", async () => {
+  const flow = flows.scheduling;
+  flow.seed();
+  await flow.review();
+  await flow.approve();
+  votum.answer("approve");
+  votum.state.stopped = true;
+  await flow.approve();
+  expect(listSchedulingSendLog(flow.row().id, { db: temp.db() })).toMatchObject([{ mode: "on-approval", result: "not-released: stopped" }]);
+});

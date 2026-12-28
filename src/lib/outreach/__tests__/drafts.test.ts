@@ -1,0 +1,168 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import type { Config } from "../../types.js";
+import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
+import { getOutreach } from "../approval.js";
+import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../drafts.js";
+
+const temp = useTempDb("outreach");
+let votum: FakeVotum;
+let config: Config;
+beforeEach(async () => {
+  votum = await fakeVotum();
+  config = {
+    sources: [], groups: [], profile: { name: "Alice", roles: [], skills: [], timezone: "UTC" },
+    outreachApproval: { enabled: true, person: "alice@example.com", ...votum.settings },
+  };
+});
+afterEach(() => votum.close());
+
+const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "yesterday", text: "Can you send the menu?", mine: false }] };
+const draft: DraftInput = {
+  channel: "gmail", account: "alice@example.com", to: ["priya@example.com"], subject: "Re: The menu",
+  body: "Hi Priya,\n\nThe menu is attached.", why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", conversation,
+};
+const opts = () => ({ db: temp.db(), readGmail: vi.fn(async () => undefined) });
+const file = (more: Partial<DraftInput> = {}) => fileDraft(config, { ...draft, ...more }, opts());
+const release = (id: number, now: DraftInput["conversation"] = conversation, tabId = "tab-1") => releaseDraft(() => config, id, { conversation: now, tabId }, opts());
+
+describe("outreach drafts", () => {
+  it("files once, releases once and records the result", async () => {
+    const filed = await file();
+    expect(filed.state).toBe("waiting");
+    expect((await file()).id).toBe(filed.id);
+    expect(votum.only()).toMatchObject({ asked: 1, message: { to: ["priya@example.com"], body: draft.body } });
+    expect(await release(filed.id)).toMatchObject({ released: false, state: "waiting" });
+
+    votum.answer("approve");
+    // "yesterday" is "2 days ago" by now. That is no change to the conversation.
+    const later = { ...conversation, messages: [{ ...conversation.messages[0]!, at: "2 days ago" }] };
+    const released = await release(filed.id, later);
+    expect(released).toMatchObject({ released: true, release: { message: { body: draft.body }, threadId: "18c2f", site: "mail.google.com", tabId: "tab-1", ballotId: votum.only().id } });
+    expect(await release(filed.id)).toMatchObject({ released: false, state: "released" });
+
+    expect(await recordDraftResult(config, filed.id, "sent", { reference: "m-1" }, opts())).toMatchObject({ state: "sent" });
+    expect(votum.only().result).toMatchObject({ outcome: "sent", reference: "m-1" });
+    await expect(recordDraftResult(config, filed.id, "failed", {}, opts())).rejects.toThrow("can't be recorded");
+    expect((await file({ again: true })).state).toBe("sent");
+  });
+
+  it("works for a new conversation, and stops when one exists by now", async () => {
+    const filed = await file({ channel: "linkedin", to: ["https://www.linkedin.com/in/priya-example"], subject: undefined, conversation: null });
+    expect(votum.only()).toMatchObject({ threadId: null, threadState: "none" });
+    votum.answer("approve");
+    await expect(release(filed.id, conversation)).rejects.toThrow("not the conversation");
+    expect(await release(filed.id, null)).toMatchObject({ released: true, release: { threadId: null, site: "www.linkedin.com" }, next: expect.stringContaining("stays blocked") });
+  });
+
+  it("gives the reason back when the owner refuses, also when asked again", async () => {
+    const { id } = await file();
+    votum.answer("reject", "Don't promise the menu yet");
+    const refused = { state: "refused", reason: "Don't promise the menu yet" };
+    expect(await readDraft(config, id, opts())).toMatchObject(refused);
+    expect(await file({ again: true })).toMatchObject({ id, ...refused });
+    expect(await release(id)).toMatchObject({ released: false, ...refused });
+    const changed = await file({ body: "Hi Priya, the menu follows next week." });
+    expect(changed).toMatchObject({ state: "waiting" });
+    expect(changed.id).not.toBe(id);
+  });
+
+  it("ends the approval when the conversation or the text changed", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    const newer = { ...conversation, messages: [...conversation.messages, { from: "Priya", at: "now", text: "Never mind!", mine: false }] };
+    expect(await release(id, newer)).toMatchObject({ released: false, state: "ended", reason: "thread-changed" });
+    expect(await release(id)).toMatchObject({ released: false, state: "ended" });
+
+    const first = await file({ again: true });
+    votum.answer("approve");
+    await file({ body: "Hi Priya, another text." });
+    expect(await release(first.id)).toMatchObject({ released: false, state: "ended", reason: "superseded" });
+  });
+
+  it("asks again after a request that ended only when told to", async () => {
+    const { id } = await file();
+    votum.only().over = "no-answer";
+    expect(await file()).toMatchObject({ id, state: "ended" });
+    expect(await file({ again: true })).toMatchObject({ state: "waiting" });
+    expect(votum.ballots.size).toBe(2);
+  });
+
+  it("never releases a shadow approval", async () => {
+    votum.state.mode = "shadow";
+    const { id } = await file();
+    votum.answer("approve");
+    expect(await release(id)).toMatchObject({ released: false, state: "ended", reason: "shadow-mode" });
+    expect(votum.calls.some((call) => call.endsWith("/use"))).toBe(false);
+  });
+
+  it("records a lost answer to the release as unknown and never asks again", async () => {
+    for (const reply of ["hang-up", "not-json"] as const) {
+      const { id } = await file({ body: `Text for ${reply}` });
+      votum.answer("approve");
+      votum.trap(/use$/, reply);
+      expect(await release(id)).toMatchObject({ released: false, state: "unknown" });
+      const uses = () => votum.calls.filter((call) => call.endsWith("/use")).length;
+      const before = uses();
+      expect(await release(id)).toMatchObject({ released: false, state: "unknown" });
+      expect(await file({ body: `Text for ${reply}`, again: true })).toMatchObject({ id, state: "unknown" });
+      expect(uses()).toBe(before);
+      expect([...votum.ballots.values()].at(-1)!.result).toMatchObject({ outcome: "unknown" });
+    }
+  });
+
+  it("counts a release that was cut off as unknown", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    temp.db().prepare("UPDATE outreach_messages SET state = 'releasing', updated_at = '2026-01-01T00:00:00Z' WHERE id = ?").run(id);
+    expect(await release(id)).toMatchObject({ released: false, state: "unknown" });
+  });
+
+  it("keeps the approval when Votum is stopped or down at the release", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    votum.state.stopped = true;
+    expect(await release(id)).toMatchObject({ released: false, reason: "stopped" });
+    votum.state.stopped = false;
+    await votum.stop();
+    await expect(release(id)).rejects.toThrow("can't be reached");
+    await votum.start();
+    expect(await release(id)).toMatchObject({ released: true });
+  });
+
+  it("finishes a filing that was cut off, as the same request", async () => {
+    votum.trap(/human-requests$/, "hang-up", { before: true });
+    await expect(file()).rejects.toThrow();
+    expect(await file()).toMatchObject({ state: "waiting" });
+    expect(votum.only().asked).toBe(1);
+  });
+
+  it("files and releases nothing with the setting off or the kill switch on", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    const on = config;
+    config = { ...on, autoFire: { killSwitch: true, rules: [] } };
+    await expect(file()).rejects.toThrow("kill switch");
+    await expect(release(id)).rejects.toThrow("kill switch");
+    config = { ...on, outreachApproval: { ...on.outreachApproval!, enabled: false } };
+    await expect(file()).rejects.toThrow("is off");
+    await expect(release(id)).rejects.toThrow("is off");
+    expect(votum.only().used).toBe(false);
+    expect(getOutreach(id, { db: temp.db() })?.state).toBe("waiting");
+  });
+
+  it("reads a connected Gmail thread itself, whatever the agent says", async () => {
+    const mail = (id: string, labelIds: string[] = []) => ({ id, labelIds, internalDate: "1767258000000", payload: { headers: [{ name: "From", value: "priya@example.com" }], mimeType: "text/plain", body: { data: Buffer.from("Hello").toString("base64url") } } });
+    const readGmail = vi.fn(async () => [mail("m1"), mail("m2", ["DRAFT"])]);
+    const { id } = await fileDraft(config, draft, { db: temp.db(), readGmail });
+    votum.answer("approve");
+    readGmail.mockResolvedValue([mail("m1"), mail("m3")]);
+    expect(await releaseDraft(() => config, id, { conversation }, { db: temp.db(), readGmail })).toMatchObject({ released: false, reason: "thread-changed" });
+  });
+
+  it("refuses text with a placeholder or hidden characters before it asks anybody", async () => {
+    await expect(file({ body: "Hi {{name}}" })).rejects.toThrow("Outbound verification failed");
+    await expect(file({ body: "Hi\u200b Priya" })).rejects.toThrow("Outbound verification failed");
+    expect(votum.calls).toEqual([]);
+  });
+});

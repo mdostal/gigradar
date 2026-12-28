@@ -502,6 +502,15 @@ export const SchedulingPolicySchema = z.object({
   autoStages: z.array(z.enum(APPLICATION_STAGES)).optional(),
 }).strict();
 
+/** Mirrors `OutreachApprovalConfig` in src/lib/types.ts (PANT-3743). */
+export const OutreachApprovalSchema = z.strictObject({
+  enabled: z.boolean(),
+  person: z.string().trim().min(1).max(200),
+  seat: z.string().trim().min(1).max(100).optional(),
+  socket: z.string().startsWith("/", "Use an absolute path"),
+  tokenFile: z.string().startsWith("/", "Use an absolute path"),
+});
+
 export const CalendarWritePolicySchema = z.object({
   mode: z.enum(["propose", "dry-run", "auto"]).optional(),
   calendarId: z.string().trim().min(1).optional(),
@@ -644,6 +653,7 @@ export const ConfigObjectSchema = z.object({
   }).strict().optional(),
   submitPolicy: SubmitPolicySchema.optional(),
   schedulingPolicy: SchedulingPolicySchema.optional(),
+  outreachApproval: OutreachApprovalSchema.optional(),
   calendarWritePolicy: CalendarWritePolicySchema.optional(),
   assessmentPolicy: AssessmentPolicySchema.optional(),
   apply: ApplyConfigSchema.optional(),

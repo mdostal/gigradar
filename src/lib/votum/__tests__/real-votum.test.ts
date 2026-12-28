@@ -1,0 +1,162 @@
+// The client, the drafts and the guard against the real Votum. Runs only with
+//   GIGRADAR_VOTUM_REPO=<a checkout of mdostal/votum> npx vitest run src/lib/votum
+// It starts that Votum on a free port with its own store and policy in a new
+// temp folder, and a stand-in for the passkey check. Everyone here is invented.
+import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { guardIn } from "../../../../guard/__tests__/harness.js";
+import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../../outreach/drafts.js";
+import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import type { Config } from "../../types.js";
+import { canonicalJson, sha256, votumHealth } from "../client.js";
+
+const repo = process.env.GIGRADAR_VOTUM_REPO;
+const PERSON = "alice@example.com";
+const temp = useTempDb("real-votum");
+
+describe.skipIf(!repo)("against the real Votum", () => {
+  let dir: string, config: Config, server: ChildProcess, guard: ReturnType<typeof guardIn>, relayToken: string;
+  const socket = () => path.join(dir, "ledger.jsonl.service", "votum.sock");
+  const env = () => ({ ...process.env, NODE_OPTIONS: "", VOTUM_STORE: path.join(dir, "ledger.jsonl"), VOTUM_POLICIES: path.join(dir, "policies") });
+  const cli = (...args: string[]) => execFileSync(process.execPath, [path.join(repo!, "src/cli/votum.ts"), ...args], { env: env(), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const token = (scope: string) => {
+    const file = path.join(dir, `${scope}.token`);
+    fs.writeFileSync(file, cli("token", "issue", "--scope", scope, "--expires-in", "3600"), { mode: 0o600 });
+    return file;
+  };
+  const policy = (mode: string) => fs.writeFileSync(path.join(dir, "policies", "message-send.json"), JSON.stringify({
+    ...JSON.parse(fs.readFileSync(path.join(repo!, "policies/message-send.json"), "utf8")), mode,
+    seats: [{ id: "owner", holder: "person", rule: "must-approve", voter: PERSON }], overruleBy: [PERSON],
+  }));
+  const start = async () => {
+    server = spawn(process.execPath, [path.join(repo!, "src/cli/votum.ts"), "serve", "--port", "0"], { env: env(), stdio: "ignore" });
+    for (let i = 0; i < 200 && !(await votumHealth(socket())).ok; i += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+  };
+  const stop = async () => { const gone = new Promise((resolve) => server.once("exit", resolve)); server.kill("SIGTERM"); await gone; };
+
+  beforeAll(async () => {
+    dir = fs.mkdtempSync(path.join(process.env.GIGRADAR_VOTUM_DIR ?? os.tmpdir(), "run-"));
+    fs.mkdirSync(path.join(dir, "policies"));
+    policy("live");
+    // Says yes only to exactly what was signed, as a passkey does.
+    const verifier = path.join(dir, "verifier.cjs");
+    fs.writeFileSync(verifier, `const q = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+if (q.proof.signed !== q.payloadHash) process.exit(1);
+console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person: q.person, userVerified: true }));`);
+    fs.writeFileSync(path.join(dir, "verifiers.json"), JSON.stringify({ fake: { command: [process.execPath, verifier] } }), { mode: 0o600 });
+    const tokenFile = token("opener");
+    relayToken = fs.readFileSync(token("relay"), "utf8");
+    guard = guardIn({ socket: socket(), tokenFile: token("reader") });
+    config = { sources: [], groups: [], profile: { name: "Alice", roles: [], skills: [], timezone: "UTC" }, outreachApproval: { enabled: true, person: PERSON, socket: socket(), tokenFile } };
+    await start();
+  }, 60_000);
+  afterAll(async () => { if (!repo) return; await stop(); guard.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+
+  const relay = (method: string, url: string, body?: unknown) => new Promise<any>((resolve, reject) => {
+    const text = body === undefined ? undefined : JSON.stringify(body);
+    const req = http.request({ socketPath: socket(), method, path: url, headers: { host: "localhost", authorization: `Bearer ${relayToken}`, ...(text ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}) } }, (res) => {
+      let answer = "";
+      res.on("data", (chunk) => { answer += chunk; });
+      res.on("end", () => (res.statusCode === 200 ? resolve(JSON.parse(answer)) : reject(new Error(answer))));
+    });
+    req.on("error", reject);
+    req.end(text);
+  });
+  /** What Human Review does after the owner used their passkey. */
+  async function person(choice: "approve" | "reject", reason?: string) {
+    const { requests } = await relay("GET", "/v1/human-requests");
+    const { requestHash, request } = await relay("GET", `/v1/human-requests/${requests.at(-1).requestHash}`);
+    expect(requestHash).toBe(sha256(canonicalJson(request)));
+    const signed = { requestHash, choice, person: PERSON, ...(reason ? { reason } : {}) };
+    await relay("POST", "/v1/human-decisions", { format: "votum.human-decision/1", ...signed, decidedAt: new Date().toISOString(), proof: { type: "fake", signed: sha256(canonicalJson(signed)) } });
+    return request;
+  }
+
+  const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "2026-01-01 9:00", text: "Can you send the menu? – P", mine: false }] };
+  const draft = (n: number, more: Partial<DraftInput> = {}): DraftInput => ({
+    channel: "gmail", account: PERSON, to: [`priya${n}@example.com`], subject: "Re: The menu", body: `Hi Priya,\n\n"Menu" ${n} – here it is. 🍰\n\nAlice`,
+    why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", conversation: { ...conversation, id: `18c2f${n}` }, ...more,
+  });
+  const opts = () => ({ db: temp.db(), readGmail: vi.fn(async () => undefined) });
+  const release = (id: number, now: DraftInput["conversation"], tabId = "tab-1") => releaseDraft(() => config, id, { conversation: now, tabId }, opts());
+
+  it("asks, releases once, lets the guard check it, and records the result", async () => {
+    const input = draft(1);
+    const { id, state } = await fileDraft(config, input, opts());
+    expect(state).toBe("waiting");
+    expect((await fileDraft(config, input, opts())).id).toBe(id);
+    expect(await release(id, input.conversation)).toMatchObject({ released: false, state: "waiting" });
+    expect(await person("approve")).toMatchObject({ format: "votum.human-request/2", message: { body: input.body }, warnings: [] });
+
+    const answer = await release(id, input.conversation);
+    if (!answer.released) throw new Error(JSON.stringify(answer));
+    expect(answer.release.message).toEqual({ channel: "gmail", account: PERSON, to: input.to, subject: input.subject, body: input.body });
+    expect(await release(id, input.conversation)).toMatchObject({ released: false, state: "released" });
+
+    await guard.atPage("https://mail.google.com/mail/u/0/");
+    expect((await guard.release({ ...answer.release, message: { ...answer.release.message, body: "Other text" } })).says).toContain("did not release");
+    expect((await guard.release(answer.release)).says).toBe("");
+    expect((await guard.read({
+      gigradarCompose: 1, site: "mail.google.com", top: true, sends: 1, boxes: 1, to: input.to, cc: [], bcc: [], everyone: input.to, typed: 0,
+      subject: input.subject, body: input.body, media: 0, hidden: false, files: 0, account: `google account: (${PERSON})`, dialog: false, threads: ["18c2f1"],
+    })).says).toBe("");
+    expect((await guard.click()).blocked).toBe(false);
+    expect((await guard.click()).blocked).toBe(true);
+
+    expect(await recordDraftResult(config, id, "sent", { reference: "m-1" }, opts())).toMatchObject({ state: "sent" });
+    const { items } = await relay("GET", "/v1/history?limit=1");
+    expect(items[0]).toMatchObject({ state: "used", result: { outcome: "sent", reference: "m-1" } });
+  });
+
+  it("brings the refusal's reason back, and takes changed text as a new request", async () => {
+    const input = draft(2, { conversation: null });
+    const { id } = await fileDraft(config, input, opts());
+    expect((await person("reject", "No menu yet")).newConversation).toBe(true);
+    expect(await readDraft(config, id, opts())).toMatchObject({ state: "refused", reason: "No menu yet" });
+    expect(await release(id, null)).toMatchObject({ released: false, state: "refused" });
+    const next = await fileDraft(config, { ...input, body: "Hi Priya, the menu follows." }, opts());
+    expect(next.state).toBe("waiting");
+    await person("approve");
+    expect(await release(next.id, null)).toMatchObject({ released: true, release: { threadId: null } });
+  });
+
+  it("ends an approval when the conversation changed or a newer text replaced it", async () => {
+    const input = draft(3);
+    const { id } = await fileDraft(config, input, opts());
+    await person("approve");
+    const changed = { ...input.conversation!, messages: [...conversation.messages, { from: "Priya", at: "now", text: "Never mind", mine: false }] };
+    expect(await release(id, changed)).toMatchObject({ released: false, reason: "thread-changed" });
+    expect(await release(id, input.conversation)).toMatchObject({ released: false, reason: "thread-changed" });
+
+    const other = draft(4);
+    const first = await fileDraft(config, other, opts());
+    await person("approve");
+    await fileDraft(config, { ...other, body: "Hi Priya, newer text." }, opts());
+    expect(await release(first.id, other.conversation)).toMatchObject({ released: false, state: "ended", reason: "superseded" });
+  });
+
+  it("releases nothing while Votum is stopped, down or in shadow mode", async () => {
+    const input = draft(5);
+    const { id } = await fileDraft(config, input, opts());
+    await person("approve");
+    await relay("POST", "/v1/stop", {});
+    expect(await release(id, input.conversation)).toMatchObject({ released: false, reason: "stopped" });
+    cli("resume");
+    await stop();
+    await expect(release(id, input.conversation)).rejects.toThrow("can't be reached");
+    await start();
+    expect(await release(id, input.conversation)).toMatchObject({ released: true });
+
+    policy("shadow");
+    const quiet = draft(6);
+    const shadow = await fileDraft(config, quiet, opts());
+    await person("approve");
+    expect(await release(shadow.id, quiet.conversation)).toMatchObject({ released: false, state: "ended", reason: "shadow-mode" });
+    policy("live");
+  }, 60_000);
+});

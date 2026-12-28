@@ -4,6 +4,7 @@ import { loadConfig } from "../../lib/config/load.js";
 import { saveConfig } from "../../lib/config/save.js";
 import { SchedulingPolicySchema } from "../../lib/config/schema.js";
 import { recordConfirmedBooking } from "../../lib/scheduling/booking.js";
+import { latestFor } from "../../lib/outreach/approval.js";
 import { listSchedulingRequests, listSchedulingSendLog, markSchedulingAnswered } from "../../lib/scheduling/requests.js";
 import { runSchedulingReview, sendSchedulingReply } from "../../lib/scheduling/send.js";
 import { DEFAULT_STALE_AFTER_DAYS, triageSchedulingRequests } from "../../lib/scheduling/triage.js";
@@ -48,10 +49,14 @@ export function registerSchedulingTools(server: McpServer): void {
 
   server.registerTool("approve_scheduling_reply", {
     title: "Approve and send a scheduling reply",
-    description: "Approve the exact displayed draft and send it using the mailbox's separate send grant, subject to the policy and kill switch.",
+    description: "Approve the exact displayed draft and send it using the mailbox's separate send grant, subject to the policy and kill switch. While outreach approval is on, this only asks the owner for a passkey approval in Votum; the scheduler sends the reply once it is approved, and the answer has the request's state and reason.",
     inputSchema: { id, draft: z.string().min(1).max(8192) },
     annotations: WRITE_OPEN_WORLD,
-  }, ({ id, draft }) => runTool(() => sendSchedulingReply(id, { mode: "on-approval", approvedDraft: draft })));
+  }, ({ id, draft }) => runTool(async () => {
+    const result = await sendSchedulingReply(id, { mode: "on-approval", approvedDraft: draft });
+    const approval = latestFor("scheduling", String(id));
+    return approval ? { result, approval: { id: approval.id, state: approval.state, reason: approval.reason } } : result;
+  }));
 
   server.registerTool("mark_scheduling_answered", {
     title: "Mark a scheduling request answered",

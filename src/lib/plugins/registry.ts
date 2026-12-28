@@ -4,6 +4,9 @@
  * Powers the GigRadar Assistants Dock and plugin health tiles without
  * hardcoding user-specific endpoints or credentials in OSS core.
  */
+import { peekRawConfig } from "../config/save.js";
+import { OutreachApprovalSchema } from "../config/schema.js";
+import { votumHealth } from "../votum/client.js";
 
 export type PluginId = "cardea" | "recordings" | "mnemosyne" | "votum" | "janus";
 
@@ -18,6 +21,8 @@ export interface PluginSlotDescriptor {
   untrustedBoundary: boolean;
   capabilities: string[];
   health: PluginHealth;
+  /** Shown in place of `health`. */
+  healthLabel?: string;
   statusDetail: string;
 }
 
@@ -28,10 +33,30 @@ export interface PluginRegistrySnapshot {
   checkedAt: string;
 }
 
-export function getPluginRegistrySnapshot(env: Record<string, string | undefined> = process.env): PluginRegistrySnapshot {
+/** Off, on, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
+export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig):
+  Promise<Pick<PluginSlotDescriptor, "health" | "healthLabel" | "statusDetail">> {
+  let setting: unknown;
+  try {
+    setting = readConfig().outreachApproval;
+  } catch {
+    return { health: "fail_closed", healthLabel: "unknown", statusDetail: "The config can't be read, so it is not known whether Votum is on." };
+  }
+  if (setting === undefined) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
+  const parsed = OutreachApprovalSchema.safeParse(setting);
+  if (!parsed.success) return { health: "fail_closed", healthLabel: "not set up", statusDetail: "The outreachApproval setting is not valid. Nothing is sent." };
+  if (!parsed.data.enabled) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
+  const health = await votumHealth(parsed.data.socket);
+  return health.ok
+    ? { health: "connected", healthLabel: "on", statusDetail: "On, and Votum answers. Outreach goes out only after the owner approved that text with a passkey." }
+    : { health: "fail_closed", healthLabel: "can't be reached", statusDetail: `On, but nothing is sent. ${health.why}` };
+}
+
+export async function getPluginRegistrySnapshot(env: Record<string, string | undefined> = process.env,
+  readConfig?: () => Record<string, unknown>): Promise<PluginRegistrySnapshot> {
   const cardeaUrl = env.CARDEA_API_URL?.trim();
   const mnemosyneUrl = env.MNEMOSYNE_URL?.trim();
-  const votumUrl = env.VOTUM_API_URL?.trim() || env.CONSUS_API_URL?.trim();
+  const votum = await votumStatus(readConfig);
   const hasCircleback = Boolean(env.CIRCLEBACK_API_KEY?.trim() || env.CIRCLEBACK_WEBHOOK_SECRET?.trim());
   const hasFathom = Boolean(env.FATHOM_API_KEY?.trim());
   const hasLoom = Boolean(env.LOOM_API_KEY?.trim());
@@ -86,16 +111,13 @@ export function getPluginRegistrySnapshot(env: Record<string, string | undefined
     },
     {
       id: "votum",
-      name: "Votum / Consus",
-      tagline: "Human-in-the-loop approval gate for contracts, emails & invoices",
+      name: "Votum",
+      tagline: "The owner's passkey approval for outreach",
       readOnly: false,
       failClosed: true,
       untrustedBoundary: false,
-      capabilities: ["contract_esign_gate", "invoice_send_gate", "outreach_gate"],
-      health: votumUrl ? "connected" : "fail_closed",
-      statusDetail: votumUrl
-        ? "Connected — high-stakes sends require explicit Votum/Consus approval."
-        : "Fail-closed local guard active: e-sign & live invoice sends require explicit local approval.",
+      capabilities: ["outreach_gate"],
+      ...votum,
     },
     {
       id: "janus",

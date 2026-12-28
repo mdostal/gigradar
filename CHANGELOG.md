@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
+  default. With `outreachApproval` on, scheduling and assessment replies
+  (also in `auto` mode) and messages agents file with `file_outreach` go out
+  only after the owner approved that exact text, once. Adds
+  `check_outreach`, `release_outreach`, `record_outreach_result`, a version
+  of the send guard that lets one released Gmail click through
+  (`guard/send_guard.py`, not installed by itself), and a Votum card that
+  asks Votum instead of an environment variable. Update every GigRadar
+  process before switching it on: see `docs/outreach-approval.md`.
+
 - **Scheduling backlog triage and application approach (PANT-3577).**
   `triage_scheduling_requests` labels every open scheduling request
   `answered` (a reply, a booked round or a later stage shows it),

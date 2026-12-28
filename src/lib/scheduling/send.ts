@@ -4,10 +4,13 @@ import { loadConfig } from "../config/load.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
+import { approvalSettings, openRequestFor, wasRefused, type OutreachRow } from "../outreach/approval.js";
+import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread } from "./gmail.js";
 import { getSchedulingRequest, hasSchedulingReply, listSchedulingRequests, markSchedulingAnswered, prepareSchedulingRequests } from "./requests.js";
 
-type SendIntent = { mode: "on-approval"; approvedDraft: string } | { mode: "auto" };
+/** `resume` goes on with a request that was filed with Votum before, and never files one. */
+type SendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
 
 interface Options extends DbOption {
   getConfig?: () => Config;
@@ -24,9 +27,11 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   const source = config().sources.find((s) => s.id === request.sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
 
+  const needsOwner = Boolean(approvalSettings(config()));
   const allowed = () => {
     if (blockedReply({ db }, request.sender ?? "", request.gigKey, request)) return false;
     const latest = config();
+    if (Boolean(approvalSettings(latest)) !== needsOwner) return false;
     if (latest.autoFire?.killSwitch || !latest.sources.some((s) => s.id === source.id && s.enabled && s.kind === source.kind)) return false;
     const policy = latest.schedulingPolicy;
     if (intent.mode === "on-approval") return policy?.mode !== "manual";
@@ -37,14 +42,31 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
       (typeof application?.stage === "string" && policy.autoStages?.includes(application.stage)));
   };
   if (!allowed()) return "policy";
+  if (intent.mode === "auto" && wasRefused("scheduling", String(id), request.draft, { db })) return "refused";
 
-  const signal = AbortSignal.timeout(25_000);
-  const thread = await (opts.readThread ?? readGmailSchedulingThread)(source, request, signal);
-  if (thread.replied || hasSchedulingReply(request, { db })) {
+  const signal = AbortSignal.timeout(needsOwner ? 90_000 : 25_000);
+  const readThread = () => (opts.readThread ?? readGmailSchedulingThread)(source, request, signal, ...(needsOwner ? [true] as const : []));
+  const answered = (replied: boolean) => {
+    if (!replied && !hasSchedulingReply(request, { db })) return false;
     markSchedulingAnswered(id, { db });
-    return "answered";
+    return true;
+  };
+  let thread = await readThread();
+  if (answered(thread.replied)) return "answered";
+  let approval: OutreachRow | undefined;
+  if (needsOwner) {
+    const resume = intent.mode === "on-approval" && intent.resume;
+    approval = await replyApproval(config(), {
+      source: "scheduling", ref: String(id), mode: intent.mode,
+      why: `${mailboxAddress(request.sender) ?? "Somebody"} asked for a time to talk. This is the reply GigRadar drafted.`,
+    }, request, thread, { db, resume, again: intent.mode === "on-approval" && !resume });
+    if (approval?.state !== "approved") return approval?.state ?? "unavailable";
   }
   const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, request, thread.original, signal, config().outbound?.asciiOnlyDomains);
+  if (approval) {
+    thread = await readThread();
+    if (answered(thread.replied)) return "answered";
+  }
   const attemptedAt = new Date().toISOString();
   const logId = withTransaction(db, () => {
     if (!allowed() || hasSchedulingReply(request, { db })) return;
@@ -56,21 +78,24 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   });
   if (logId === undefined) return "unavailable";
 
-  let deliveryRef: string;
+  let outcome: ReplyOutcome;
   try {
-    deliveryRef = await deliver();
+    outcome = approval
+      ? await sendReleased(config, approval, request, thread, deliver, allowed, { db })
+      : { result: "sent", reference: await deliver() };
   } catch {
-    withTransaction(db, () => {
-      db.prepare("UPDATE scheduling_requests SET state = 'check-send' WHERE id = ?").run(id);
-      db.prepare("UPDATE scheduling_send_log SET result = 'check-send' WHERE id = ?").run(logId);
-    });
-    return "check-send";
+    outcome = { result: "check-send" };
   }
   withTransaction(db, () => {
-    db.prepare("UPDATE scheduling_requests SET state = 'sent', delivery_ref = ? WHERE id = ?").run(deliveryRef, id);
-    db.prepare("UPDATE scheduling_send_log SET result = 'sent' WHERE id = ?").run(logId);
+    if (outcome.result === "sent") {
+      db.prepare("UPDATE scheduling_requests SET state = 'sent', delivery_ref = ? WHERE id = ?").run(outcome.reference, id);
+    } else {
+      db.prepare("UPDATE scheduling_requests SET state = ? WHERE id = ?").run(outcome.result === "check-send" ? "check-send" : "drafted", id);
+    }
+    db.prepare("UPDATE scheduling_send_log SET result = ? WHERE id = ?")
+      .run(outcome.result === "not-released" ? `not-released: ${outcome.code}` : outcome.result, logId);
   });
-  return "sent";
+  return outcome.result;
 }
 
 export async function runSchedulingReview(config: Config, opts: Options = {}, now = Date.now()) {
@@ -102,10 +127,14 @@ export async function runSchedulingReview(config: Config, opts: Options = {}, no
     }
   }
   prepareSchedulingRequests(config, opts, now, checkedMail);
-  if (config.schedulingPolicy?.mode !== "auto" || config.autoFire?.killSwitch) return;
+  if (config.autoFire?.killSwitch) return;
+  const auto = config.schedulingPolicy?.mode === "auto";
   for (const request of listSchedulingRequests(opts)) {
+    // Votum's answer comes later than the approval on Today, so the review sends what the owner approved meanwhile.
+    const resume = approvalSettings(config) && request.draft && openRequestFor("scheduling", String(request.id), opts);
+    if (!resume && !auto) continue;
     try {
-      await sendSchedulingReply(request.id, { mode: "auto" }, opts);
+      await sendSchedulingReply(request.id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, opts);
     } catch {
       // A read or send-consent failure leaves the draft available to the applicant.
     }

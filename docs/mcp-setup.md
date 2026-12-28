@@ -201,7 +201,11 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_scheduling_requests` | read-only | Scheduling requests and their drafts. Pass `includeClosed` to find an answered or sent request. |
 | `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
 | `review_scheduling_requests` | write, open-world | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
-| `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. |
+| `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. While [outreach approval](outreach-approval.md) is on, it only asks the owner in Votum. |
+| `file_outreach` | write, open-world | Ask the owner to approve one Gmail or LinkedIn message with a passkey ([outreach approval](outreach-approval.md)). The same draft gives the same request. Sends nothing. |
+| `check_outreach` | write, idempotent | A filed message's state, with the owner's reason when it was refused. |
+| `release_outreach` | write, open-world | Take the permission to send an approved message, once. Ends the approval if the conversation changed. |
+| `record_outreach_result` | write, idempotent | Record `sent`, `failed` or `unknown` for a released message. |
 | `mark_scheduling_answered` | write, idempotent | Close a request after answering directly. |
 | `triage_scheduling_requests` | write, idempotent | Label open requests `answered`, `stale` or `owes-reply` with a reason and, for `owes-reply`, a suggested reply. Sends nothing; the suggested reply is kept apart from the send path. Dry run by default; `dryRun: false` stores the labels and closes answered requests. |
 | `set_scheduling_policy` | write, idempotent | Set manual, on-approval or auto with named senders or stages. |

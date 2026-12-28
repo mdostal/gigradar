@@ -284,6 +284,27 @@ CREATE TABLE IF NOT EXISTS scheduling_send_log (
   result TEXT NOT NULL
 );
 
+-- Messages filed with Votum for the owner's passkey approval (PANT-3743, src/lib/outreach/approval.ts).
+-- One row per request: the same draft gives the same row. A row never goes back from released.
+CREATE TABLE IF NOT EXISTS outreach_messages (
+  id INTEGER PRIMARY KEY,
+  draft_key TEXT NOT NULL,           -- hash over what is sent, where, and the conversation it answers
+  attempt INTEGER NOT NULL,
+  source TEXT NOT NULL CHECK (source IN ('scheduling', 'assessment', 'draft')),
+  source_ref TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('on-approval', 'auto')),
+  opening TEXT NOT NULL,             -- JSON, exactly as Votum gets it
+  subject_hash TEXT,
+  state TEXT NOT NULL CHECK (state IN ('filing', 'waiting', 'approved', 'refused', 'ended', 'releasing', 'released', 'sent', 'failed', 'unknown')),
+  reason TEXT,
+  reference TEXT,
+  reported INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (draft_key, attempt)
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_outreach_messages_source ON outreach_messages(source, source_ref);
+
 CREATE TABLE IF NOT EXISTS inbox_followups (
   mailbox TEXT NOT NULL,
   message_id TEXT NOT NULL,
