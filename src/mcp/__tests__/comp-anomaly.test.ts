@@ -146,7 +146,7 @@ describe("levels and doubtful pay", () => {
     expect(postedAsk(getGig("comp-fixture:2")!, "hour")).toBe(300);
   });
 
-  it.each(["$1,200/day", "$800 - $1,200 per week", "Monthly retainer: $800 - $1,200"])("takes no ask from an hourly figure that the text gives as %s", async (description) => {
+  it.each(["$1,200/day", "$800 - $1,200 per week", "Monthly retainer: $800 - $1,200", "$1,200 | per day", "€1.200 per day"])("takes no ask from an hourly figure that the text gives as %s", async (description) => {
     listings = [{ ...hourly("1", 1200), description }, { ...hourly("2", 1200), description: description + ". Or $1,200 per hour." }];
     await runRadar(leveled);
     const [odd, right] = [getGig(key)!, getGig("comp-fixture:2")!];

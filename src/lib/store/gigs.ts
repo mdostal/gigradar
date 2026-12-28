@@ -832,35 +832,37 @@ type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedG
  * A gig without a description was matched by someone who had read the posting,
  * and its title cannot overrule that. So groups in `added` get what
  * `computed` says about them, with no lower tier, and the rest stays as stored.
+ * No stored list means "every group of the source" to the levels, so it stays
+ * unset, and a group that matches only fills in what is not stored.
  * Only entries of groups that `computed` does not know, because they are gone
  * or out of the source's scope, are dropped.
  */
 function addToMatch(gig: StoredGig, computed: GroupMatchResult, added: string[], kept: string[], primary: string): StoredMatch {
+  const listed = gig.matchedGroupIds !== undefined;
   const merge = <T>(stored: Record<string, T> | undefined, flat: T | undefined, fresh: Record<string, T>) => {
     const inScope = stored && Object.entries(stored).filter(([id]) => id in computed.groupTiers);
     if (!added.length) return !stored || inScope!.length === Object.keys(stored).length ? stored : inScope!.length ? Object.fromEntries(inScope!) : undefined;
     const base: Record<string, T> = Object.fromEntries(inScope ?? []);
     // Readers prefer group entries to the flat value, so the first entries must not hide it.
     if (flat !== undefined && primary && !(primary in base)) base[primary] = flat;
-    for (const id of added) base[id] = fresh[id]!;
+    for (const id of added) if (listed || !(id in base)) base[id] = fresh[id]!;
     return base;
   };
   const tiers = Object.fromEntries(added.map((id) =>
     [id, recheckedTier(gig.description, gig.matchedGroupTiers?.[id] ?? (id === primary ? gig.tier : undefined), computed.groupTiers[id]!)]));
   const primaryAdded = added.includes(primary);
   // Without a stored score the tier stands in for the fit; a title-only score would replace it.
-  const addScores = !kept.length || gig.matchedGroupScores !== undefined || gig.matchScore !== undefined;
+  const addScores = (listed && !kept.length) || gig.matchedGroupScores !== undefined || gig.matchScore !== undefined;
   return {
-    // No stored list means "every group of the source" to the levels, an empty one means none.
-    matchedGroupIds: gig.matchedGroupIds || added.length ? [...kept, ...added] : undefined,
-    matchedGroupTiers: merge(gig.matchedGroupTiers, gig.tier, tiers),
+    matchedGroupIds: listed ? [...kept, ...added] : undefined,
+    matchedGroupTiers: merge(gig.matchedGroupTiers && { ...gig.matchedGroupTiers, ...tiers }, gig.tier, tiers),
     matchedGroupScores: addScores ? merge(gig.matchedGroupScores, gig.matchScore, computed.groupScores) : undefined,
     matchedGroupBands: merge(gig.matchedGroupBands, gig.matchBand, computed.groupBands),
     matchedGroupProfileIds: merge(gig.matchedGroupProfileIds, gig.matchedProfileIds, computed.groupProfileIds),
     tier: primaryAdded ? recheckedTier(gig.description, gig.tier, computed.groupTiers[primary]!) : gig.tier,
     matchScore: primaryAdded && addScores ? computed.groupScores[primary] : gig.matchScore,
-    matchBand: primaryAdded ? computed.groupBands[primary] : gig.matchBand,
-    matchedProfileIds: primaryAdded ? computed.groupProfileIds[primary] : gig.matchedProfileIds,
+    matchBand: primaryAdded && (listed || !gig.matchBand) ? computed.groupBands[primary] : gig.matchBand,
+    matchedProfileIds: primaryAdded && (listed || !gig.matchedProfileIds) ? computed.groupProfileIds[primary] : gig.matchedProfileIds,
   };
 }
 

@@ -181,7 +181,7 @@ const flag = (originalRate: Rate, over: Partial<CompAnomaly> = {}): Partial<Gig>
 } });
 
 it("clears a heuristic pay flag that no trigger supports any more, and stores how many were cleared and remain", () => {
-  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Not a yearly salary. Per year reviews." });
+  addGig("real", { ...flag({ unit: "hour", max: 1_400 }, { triggers: ["hourly-over-1000"] }), description: "Not a yearly salary. 20 hours per week." });
   addGig("pinned", flag({ unit: "hour", max: 1_300 }));
   setPriorityLevel("src:pinned", { levelId: "part", reasons: ["mine"], source: "manual" }, { db: t.db() });
   addGig("typo", flag({ unit: "hour", max: 90_000 }));
@@ -191,10 +191,11 @@ it("clears a heuristic pay flag that no trigger supports any more, and stores ho
   setStatus("src:applied", "applied", { db: t.db() });
   enqueueApplication({ gigKey: "src:real", platform: "example", url: "https://example.com/real", role: "Lead", payTop: null }, { db: t.db(), now: at(0) });
 
-  addGig("day", { ...flag({ unit: "hour", max: 1_200 }, { triggers: ["hourly-over-1000"] }), description: "$1,200/day" });
-  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 2 });
-  expect(gig("day").compAnomaly).toBeDefined();
-  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 2 });
+  const byDay = { day: "$1,200/day", bar: "$1,200 | per day", vat: "$1,200 ex VAT per day", dot: "€1.200 per day" };
+  for (const [id, description] of Object.entries(byDay)) addGig(id, { ...flag({ unit: "hour", max: 1_200 }, { triggers: ["hourly-over-1000"] }), description });
+  expect(run()).toMatchObject({ flagsCleared: 2, flagsRemaining: 5 });
+  for (const id of Object.keys(byDay)) expect(gig(id).compAnomaly, id).toBeDefined();
+  expect(lastMatchingRulesRun({ db: t.db() })).toMatchObject({ flagsCleared: 2, flagsRemaining: 5 });
   expect(gig("real").compAnomaly).toBeUndefined();
   expect(gig("real")).toMatchObject({ rate: { unit: "hour", max: 1_400 }, priorityLevel: "contract", matchBand: "in-band" });
   expect(gig("real").priorityReasons).not.toContainEqual(expect.stringContaining("check pay"));
@@ -262,6 +263,29 @@ it("keeps the level of a gig that has no text and no stored group list", () => {
 
   setCompAnomaly("src:b", { ...flag({ unit: "hour", min: 150 }).compAnomaly!, source: "manual", status: "owner-confirmed" }, { db: t.db(), config });
   expect(gig("b")).toMatchObject({ matchedGroupIds: undefined, priorityLevel: "contract" });
+});
+
+it("keeps a null group list, and the level tied to another group, when a group newly matches", () => {
+  const c = structuredClone(open);
+  c.apply!.priorityLevels = [{ ...config.apply!.priorityLevels![0]!, rate: { atLeast: 15, unit: "hour" } }];
+  const unlisted = { ...imported, matchedGroupIds: undefined, matchedGroupTiers: undefined, matchedGroupBands: undefined, matchedGroupProfileIds: undefined };
+  for (const id of ["a", "b"]) addGig(id, unlisted);
+  setCompAnomaly("src:b", { ...flag({ unit: "hour", min: 20 }).compAnomaly!, source: "manual", status: "owner-confirmed" }, { db: t.db(), config: c });
+  const check = (id: string) => expect(gig(id), id).toMatchObject({ ...kept, matchedGroupIds: undefined, priorityLevel: "contract",
+    matchedGroupTiers: { g: "green", easy: expect.any(String) }, matchedGroupBands: { g: "in-band", easy: "in-band" },
+    matchedGroupProfileIds: { g: ["g-hourly"], easy: ["easy-hourly"] } });
+  check("b");
+  expect(run(1, c)).toMatchObject({ matchesLost: 0, matchesKept: 0 });
+  check("a");
+  check("b");
+});
+
+it("does not replace what a gig with a null group list has stored for a group that matches", () => {
+  addGig("a", { ...imported, rate: { unit: "hour", min: 120 }, matchedGroupIds: undefined, matchBand: "near-band", matchedProfileIds: ["mine"],
+    matchedGroupBands: { g: "near-band" }, matchedGroupProfileIds: { g: ["mine"] } });
+  run();
+  expect(gig("a")).toMatchObject({ matchedGroupIds: undefined, tier: "green", matchBand: "near-band", matchedProfileIds: ["mine"], matchScore: undefined,
+    matchedGroupTiers: { g: "green" }, matchedGroupBands: { g: "near-band" }, matchedGroupProfileIds: { g: ["mine"] } });
 });
 
 it.each([
