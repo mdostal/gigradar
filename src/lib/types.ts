@@ -1169,6 +1169,11 @@ export interface ApplyConfig {
   priorityLevels?: PriorityLevel[];
   /** Defaults to drain-last. */
   unleveled?: "drain-last" | "hold";
+  /**
+   * The level id that good gigs with unknown pay go just before. Defaults to
+   * the last level; with one level they go after it.
+   */
+  payNotPostedBefore?: string;
   /** Minutes without an outcome before an application needs attention. Defaults to 20. */
   stuckAfterMinutes?: number;
   stuckLeaseMinutes?: number;

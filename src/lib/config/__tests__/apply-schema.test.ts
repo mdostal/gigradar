@@ -119,3 +119,12 @@ it("accepts submit-mode eligible levels only when they name a configured priorit
   expect(parse({ graduated: ["top"] }).success).toBe(false);
   expect(parse({ manual: ["top"] }, [level]).success).toBe(false);
 });
+
+it("accepts apply.payNotPostedBefore only when it names a configured priority level", () => {
+  const parse = (apply: unknown) => ConfigSchema.safeParse({ ...EXAMPLE, apply });
+  const priorityLevels = [{ id: "top", label: "Top" }];
+  expect(parse({ priorityLevels, payNotPostedBefore: "top" }).success).toBe(true);
+  expect(parse({ priorityLevels, payNotPostedBefore: "missing" }).error?.issues)
+    .toEqual([expect.objectContaining({ path: ["apply", "payNotPostedBefore"], message: "Select a configured priority level" })]);
+  expect(parse({ payNotPostedBefore: "top" }).success).toBe(false);
+});

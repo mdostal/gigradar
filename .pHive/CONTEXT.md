@@ -29,14 +29,19 @@ human-approved assisted apply. Single-user, local install.
   is not a project rule.
 - **Level** — the first matching apply priority rule, unless manually set.
   A gig can have no level.
+- **Position** — a gig's place in the apply order: its level, "pay not posted",
+  or none. Worked out from the config each time, never stored.
+- **Pay not posted** — the position of a green gig that no level takes because its
+  pay is not posted or cannot be compared. Just before the last level unless
+  `apply.payNotPostedBefore` names another. Not a level.
 - **Inferred type** — a guess at the engagement type of a gig that states none,
   always with its basis (title word, yearly pay, source default, hourly pay).
   A title or hourly guess only widens: it can add levels a gig fits and
   profiles in the gate, never take one away. It is
   never stored as a stated type, and pay asks do not use it.
 - **Queue priority** — the order core uses to claim eligible work. With levels,
-  `rankKey` compares verification needs, pay-floor eligibility, level rank
-  and pacing score. Without levels the existing numeric priority applies.
+  `rankKey` compares verification needs, pay-floor eligibility, position,
+  check pay and pacing score. Without levels the existing numeric priority applies.
 - **Tier** — green, yellow or red role-area fit from title and keyword rules.
 - **Band** — how the rate compares with the applicable profile floor
   (in-band, near-band or out-of-band).
