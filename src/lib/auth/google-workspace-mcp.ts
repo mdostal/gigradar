@@ -45,11 +45,11 @@ export interface WorkspaceMcpClient {
  * The child's environment: the parent's, plus the shared OAuth client and,
  * when given, the credentials directory and mailbox address. Never print it.
  */
-export function workspaceMcpEnv(
-  base: NodeJS.ProcessEnv,
+export function workspaceMcpEnv<E extends Record<string, string | undefined>>(
+  base: E,
   client: WorkspaceMcpClient,
   opts: { credentialsDir?: string; email?: string } = {},
-): NodeJS.ProcessEnv {
+): E {
   return {
     ...base,
     GOOGLE_OAUTH_CLIENT_ID: client.clientId,
