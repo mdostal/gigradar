@@ -71,6 +71,7 @@ import { registerOfferTools } from "./tools/offers.js";
 import { registerSearchProfileTools } from "./tools/search-profiles.js";
 import { scopeToolsToSearchProfile } from "./profile-scope.js";
 import { registerReferralTools } from "./tools/referrals.js";
+import { registerLocalOpeningsTools } from "./tools/local-openings.js";
 import { setCurrentClientName, startProcessHeartbeat } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -157,6 +158,7 @@ export function createServer(): McpServer {
   registerOfferTools(server);
   registerSearchProfileTools(server);
   registerReferralTools(server);
+  registerLocalOpeningsTools(server);
   registerApps(server);
   return server;
 }
