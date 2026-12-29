@@ -33,6 +33,11 @@ export function postedAsk(gig: Gig, unit: RateUnit): number | undefined {
 }
 
 /** Used inside the queue transaction. The ordinal never leaves the claim. */
+/** True when a private floor applies to the gig, so privatePayPriority() can tell 1 (clears it) from 0. */
+export function hasPrivatePayFloor(gig: Gig, config: Partial<PayConfig>): boolean {
+  return applicableProfiles(gig, config).some((profile) => profile.privateFloor !== undefined);
+}
+
 export function privatePayPriority(gig: Gig, config: Partial<PayConfig>): number {
   const profiles = applicableProfiles(gig, config);
   if (!profiles.some((profile) => profile.privateFloor !== undefined)) return 0;
