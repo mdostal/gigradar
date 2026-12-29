@@ -126,22 +126,32 @@ Layout under `/pantheon/state/gigradar` (`GIGRADAR_SERVICE_ROOT`):
 | Path | Meaning |
 | --- | --- |
 | `current` | A symlink to the code that runs. Must be a link: an install whose `current` is a plain folder is updated by hand. |
-| `releases/<version>` | Each version, cloned from the running checkout's tag `v<version>`, built with `npm ci` and `npm run build`. |
-| `update.hold` | While it exists, `run.sh` starts no dashboard, scheduler or MCP server. |
+| `releases/<version>` | Each version, a shallow clone of tag `v<version>` from the upstream (`GIGRADAR_RELEASE_REPO`, default the running checkout's `origin`), built with `npm ci` and `npm run build`. |
+| `update.hold` | Holds the updater's pid. While it exists and that process lives, `run.sh` starts no dashboard, scheduler or MCP server. |
 | `update-request.json` | Written by the dashboard's buttons; its appearance starts `gigradar-update@.service`. |
+| `update-request.taken.json` | The request after the unit moved it aside, before the updater runs, so a start that fails cannot fire the unit again and again. |
 
 The dashboard never restarts itself. Its buttons write the request file;
 `gigradar-update@.path` starts the oneshot `gigradar-update@.service`
 (`run.sh update`), which runs outside the dashboard's cgroup. It writes
 the hold, stops the dashboard and scheduler (SIGTERM to the pids in
-`process_instances`; systemd's `Restart=always` brings them back, and they
-wait at the hold), swaps `current` atomically, lifts the hold and checks
-health. The result goes to `<dataDir>/update-state.json`, outside the
-database so a restore does not erase it.
+`process_instances`; systemd brings them back: the dashboard unit has
+`Restart=always`, the scheduler unit `RestartForceExitStatus=SIGTERM 143`,
+and they wait at the hold), swaps `current` atomically, lifts the hold and
+checks health, including that the scheduler signed in again. The result
+goes to `<dataDir>/update-state.json`, outside the database so a restore
+does not erase it. While an update or restore waits or runs, the card
+offers no buttons.
+
+A hold is never left behind: every outcome lifts it, the unit's
+`ExecStopPost` removes it when the updater is killed, and `run.sh` removes
+a hold whose pid no longer runs.
 
 MCP servers are stdio processes owned by their client. New sessions wait
 at the hold and start on the new code; a session already open keeps the
-old code, and the card says how many to restart to see the new tools.
+old code, and the card says how many to restart to see the new tools. A
+restore ends open sessions first (they keep the store open), so their
+clients start new ones on the restored data.
 
 The first update from a version whose `run.sh` has no hold wait leaves
 about five seconds in which systemd may restart a program on the old link;

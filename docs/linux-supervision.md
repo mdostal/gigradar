@@ -117,6 +117,12 @@ enable the update units once, the same way as the others:
 sudo systemctl enable --now "gigradar-update@${account}.path"
 ```
 
+The scheduler unit gained `RestartForceExitStatus=SIGTERM 143` so it comes
+back after the updater stops it: refresh the admin-managed copy of
+`gigradar-scheduler@.service` too, and run `systemctl daemon-reload`.
+Releases are cloned from the checkout's `origin`; set
+`GIGRADAR_RELEASE_REPO` in `service.env` when that is not the upstream.
+
 To move an existing install over, make the checkout a release and point
 `current` at it: move it to `/pantheon/state/gigradar/releases/<version>`
 and run `ln -s releases/<version> /pantheon/state/gigradar/current` while
