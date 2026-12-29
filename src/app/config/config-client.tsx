@@ -1644,10 +1644,30 @@ export function applyRoleTemplate<G extends DraftGroup>(group: G, templateId: st
   };
 }
 
-function FocusPresetPicker({ draft, setDraft }: { draft: DraftConfig; setDraft: (next: DraftConfig) => void }) {
+// First-run settings have a single blank group. Save needs a pay profile,
+// so collect the owner's limits separately from the generic presets.
+export function firstSearchProfile(unit: "hour" | "year", minimum: string, hours: string): DraftEngagementProfile {
+  return {
+    id: "initial", label: "All engagement types",
+    types: ["contract", "fractional", "contract-to-hire", "full-time"],
+    rateUnit: unit, minRate: minimum, highRate: minimum,
+    maxHours: hours, maxHoursAtHighRate: hours, privateFloor: "", askRate: "",
+  };
+}
+
+function FocusPresetPicker({ draft, setDraft, firstRun }: { firstRun: boolean; draft: DraftConfig; setDraft: (next: DraftConfig) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [applied, setApplied] = useState<{ notes: FocusConflictNote[]; roleTemplateIds: string[] } | null>(null);
   const selectedGroup = draft.groups.find((g) => g.id === draft.selectedGroupId) ?? draft.groups[0];
+  const pay = selectedGroup?.needs.engagementProfiles[0] ?? firstSearchProfile("hour", "", "");
+  function setPay(profile: DraftEngagementProfile) {
+    setDraft({
+      ...draft,
+      groups: draft.groups.map((g) => g === selectedGroup
+        ? { ...g, needs: { ...g.needs, engagementProfiles: [profile] } }
+        : g),
+    });
+  }
   return (
     <section className={sectionClass}>
       <h2 className="text-lg font-semibold text-theme-text">What are you looking for?</h2>
@@ -1711,6 +1731,28 @@ function FocusPresetPicker({ draft, setDraft }: { draft: DraftConfig; setDraft: 
             </div>
           )}
         </div>
+      )}
+      {firstRun && selectedGroup && (
+        <fieldset className="mt-4 flex flex-wrap gap-3 text-sm">
+          <legend>Starting pay limits for all engagement types</legend>
+          <label className={labelClass}>Pay period
+            <select className={inputClass} value={pay.rateUnit}
+              onChange={(e) => setPay(firstSearchProfile(e.target.value === "year" ? "year" : "hour", "", ""))}>
+              <option value="hour">Hourly</option>
+              <option value="year">Annual</option>
+            </select>
+          </label>
+          <label className={labelClass}>Minimum pay ($ per {pay.rateUnit})
+            <input className={inputClass} type="number" required min="0.01" step="0.01" value={pay.minRate}
+              onChange={(e) => setPay(firstSearchProfile(pay.rateUnit, e.target.value, pay.maxHours))} />
+          </label>
+          {pay.rateUnit === "hour" && (
+            <label className={labelClass}>Maximum weekly hours
+              <input className={inputClass} type="number" required min="1" max="168" value={pay.maxHours}
+                onChange={(e) => setPay(firstSearchProfile("hour", pay.minRate, e.target.value))} />
+            </label>
+          )}
+        </fieldset>
       )}
       {selectedGroup && (
         <label className="mt-4 flex flex-col gap-1 text-sm text-theme-text">
@@ -2204,7 +2246,7 @@ export function ConfigClient({
         </div>
       )}
 
-      {sections.includes("focus") && <FocusPresetPicker draft={draft} setDraft={setDraft} />}
+      {sections.includes("focus") && <FocusPresetPicker draft={draft} setDraft={setDraft} firstRun={initial.groups[0]?.needs.engagementProfiles.length === 0} />}
 
       {sections.includes("llm") && (
       <section className={sectionClass}>

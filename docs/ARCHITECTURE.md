@@ -1070,6 +1070,9 @@ them:
 - Each conflict yields a note, shown in the UI, saying which value won.
 
 `applyFocusPresets()` changes only the draft. Save writes ordinary config.
+For a blank first-run group, the owner supplies a minimum hourly or annual
+rate and, for hourly work, a weekly hours cap. Both rate tiers use the same
+limits across all engagement types. Existing pay profiles stay intact.
 No mode is stored, and no code branches on a preset id. Tests in
 `focus-presets.test.ts` enforce this: only `src/app/config` may import the
 module, and no other file names a preset id.

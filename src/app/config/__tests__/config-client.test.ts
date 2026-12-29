@@ -10,7 +10,8 @@
 // established convention) -- isSourceSaved() is exported specifically so
 // this exact condition is testable without rendering the component.
 import { describe, expect, it } from "vitest";
-import { applyFocusPresets, applyRoleTemplate, configToDraft, draftToEdits, isSourceSaved } from "../config-client.js";
+import { blankConfig } from "../config-data";
+import { firstSearchProfile, applyFocusPresets, applyRoleTemplate, configToDraft, draftToEdits, isSourceSaved } from "../config-client.js";
 import { combineFocusPresets, FOCUS_PRESETS } from "@/lib/config/focus-presets";
 import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
 import { ConfigSchema } from "@/lib/config/schema";
@@ -55,6 +56,23 @@ describe("applyFocusPresets / applyRoleTemplate", () => {
     sources: [{ id: "indeed", enabled: false }],
   } as unknown as Config;
   const byLabel = (label: string) => FOCUS_PRESETS.find((p) => p.label.startsWith(label))!.id;
+
+  it.each(["hour", "year"] as const)("saves a first-run draft with the owner's %s limits", (unit) => {
+    const initial = blankConfig();
+    const { draft } = applyFocusPresets(configToDraft(initial), [byLabel("Local")]);
+    const group = draft.groups[0]!;
+    expect(group.needs.engagementProfiles).toEqual([]);
+    const minimum = unit === "hour" ? "20" : "42000";
+    group.needs.engagementProfiles = [firstSearchProfile(unit, minimum, unit === "hour" ? "30" : "")];
+    const combined = applyFocusPresets(draft, [byLabel("Full-Time"), byLabel("Local")]);
+    const saved = ConfigSchema.parse(draftToEdits(combined.draft));
+    expect(saved.groups[0]!.needs.radiusMiles).toBe(25);
+    const [profile] = saved.groups[0]!.needs.engagementProfiles;
+    expect(profile).toMatchObject({ rateUnit: unit, minRate: Number(minimum), highRate: Number(minimum) });
+    expect(profile!.maxHours).toBe(unit === "hour" ? 30 : undefined);
+    expect(profile!.maxHoursAtHighRate).toBe(profile!.maxHours);
+    expect(initial.groups[0]!.needs.engagementProfiles).toEqual([]);
+  });
 
   it("unions sources, sets needs on every group, and saves as valid ordinary config", () => {
     const draft = configToDraft(base);
