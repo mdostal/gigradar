@@ -574,6 +574,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     programPages: [],
     notificationPages: [],
   },
+  // PANT-3982: local employers' own careers pages, which the owner lists in
+  // the local-openings source's settings. No account and no single site.
+  {
+    id: "local-openings",
+    label: "Local employers' careers pages",
+    // No home site of its own: this is the posting standard the adapters read.
+    home: "https://schema.org/JobPosting",
+    sourceIds: ["local-openings"],
+    trackerIds: [],
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
   // PANT-3192: the fractional and executive portals with no hand-written
   // adapter. Addresses seen live on 2026-12-20 carry that date; the rest
   // are unverified hints. The origin allowlists are PLATFORM_ORIGINS in

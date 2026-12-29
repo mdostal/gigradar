@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { StoredGig } from "@/lib/store";
-import { FALLBACK_GIG_LIMIT, fallbackGigRows } from "../gig-rows";
+import { FALLBACK_GIG_LIMIT, fallbackGigRows, howToApplyChips } from "../gig-rows";
 
 function gig(n: number, over: Partial<StoredGig>): StoredGig {
   return {
@@ -38,5 +38,26 @@ describe("fallbackGigRows", () => {
     const { rows } = fallbackGigRows([gig(1, { company: "Acme", description: "long text" } as Partial<StoredGig>)]);
 
     expect(rows[0]).toEqual({ key: "src:1", title: "Gig 1", company: "Acme", url: "https://example.test/1", sourceId: "src", status: "new", tier: "green" });
+  });
+});
+
+describe("howToApplyChips (PANT-3982)", () => {
+  it("returns nothing for a gig with no actions", () => {
+    expect(howToApplyChips(undefined)).toEqual([]);
+    expect(howToApplyChips([])).toEqual([]);
+  });
+
+  it("labels each action and carries its evidence in the title", () => {
+    expect(
+      howToApplyChips([
+        { kind: "apply-online", url: "https://jobs.example.test/1" },
+        { kind: "contact", channel: "phone", value: "+1 555 010 0199", publishedOn: "https://jobs.example.test" },
+        { kind: "walk-in", address: "1 Main St, Town, ZZ", mapUrl: "https://www.openstreetmap.org/search?query=1", askFor: "the store manager", why: "Retail stores take walk-ins." },
+      ]),
+    ).toEqual([
+      { label: "Apply online", title: "https://jobs.example.test/1" },
+      { label: "Call", title: "the employer: +1 555 010 0199 (published on https://jobs.example.test)" },
+      { label: "Walk in", title: "1 Main St, Town, ZZ; ask for the store manager; Retail stores take walk-ins." },
+    ]);
   });
 });

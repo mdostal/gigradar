@@ -245,6 +245,8 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "jooble", label: "Jooble", auth: "browser-session" },
   { id: "simplyhired", label: "SimplyHired", auth: "browser-session" },
   { id: "hiringcafe", label: "Hiring Cafe", auth: "browser-session" },
+  // PANT-3982: src/lib/sources/local-openings.ts, owner-listed local employer careers pages.
+  { id: "local-openings", label: "Local openings (employer careers pages)", auth: "none" },
 ];
 
 /**

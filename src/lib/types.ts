@@ -1380,6 +1380,37 @@ export interface CompAnomaly {
 }
 
 /** A normalized gig, whatever source it came from. */
+/** One way to apply for a local opening (Gig.howToApply), each carrying its evidence. */
+export type HowToApplyAction =
+  | {
+      kind: "apply-online";
+      /** The listing's own page, or the employer's apply link it names. */
+      url: string;
+    }
+  | {
+      kind: "contact";
+      channel: "email" | "phone";
+      /** The address or number exactly as the employer published it. */
+      value: string;
+      /** Who it reaches, as a role the employer named ("Hiring", "Front desk"); never a person's name. */
+      role?: string;
+      /** The page the contact was published on. */
+      publishedOn: string;
+    }
+  | {
+      kind: "walk-in";
+      /** The workplace address the listing or employer states. */
+      address: string;
+      /** A map search for that address, built from the address alone. */
+      mapUrl: string;
+      /** The role to ask for at the counter ("the store manager"); never a person's name. */
+      askFor: string;
+      /** Why walking in is reasonable here: the listing says so, or the kind of workplace takes walk-ins. */
+      why: string;
+      /** A quieter time to stop by. Always an estimate, with what it rests on. */
+      offPeak?: { window: string; estimate: true; basis: string };
+    };
+
 export interface Gig {
   /** Current resume selection when returned by a resume-aware scan or read surface. */
   resumeChoice?: ResumeChoice;
@@ -1406,6 +1437,16 @@ export interface Gig {
    * `Needs.radiusMiles`.
    */
   geo?: { lat: number; lng: number };
+  /**
+   * How to apply for a local, in-person opening (PANT-3982), when the source
+   * found evidence for each way. Built only by
+   * `local-openings/how-to-apply.ts` `buildHowToApply()`, which drops any
+   * action whose evidence is missing: apply online needs the listing's own
+   * URL, contact needs a contact the employer published (with the page it
+   * was published on), walk in needs a stated address and a reason to walk
+   * in. Unset for every other source.
+   */
+  howToApply?: HowToApplyAction[];
   contractToHire?: boolean;
   /**
    * A source's EXPLICIT engagement-type signal, when it has one (e.g.

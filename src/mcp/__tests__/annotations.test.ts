@@ -11,6 +11,9 @@ useIsolatedGigradarHome();
 const EXPECTED = {
   list_gigs: READ_ONLY,
   get_gig: READ_ONLY,
+  list_local_leads: READ_ONLY,
+  dismiss_local_lead: WRITE_IDEMPOTENT,
+  read_local_openings_page: WRITE_IDEMPOTENT,
   explain_gate: READ_ONLY,
   get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,

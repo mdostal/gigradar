@@ -347,6 +347,34 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(snapshot(m.root())).toMatchSnapshot();
   });
 
+  it("gig-detail shows How to apply only when the gig has actions, each with its own evidence (PANT-3982)", () => {
+    expect(render("gig-detail", GIG).root().querySelector(".how-to-apply-list")).toBeNull();
+    const howToApply = [
+      { kind: "apply-online", url: "https://careers.tallowbrook-diner.example/jobs/line-cook" },
+      { kind: "contact", channel: "email", value: "hiring@tallowbrook-diner.example", role: "Hiring manager", publishedOn: "https://careers.tallowbrook-diner.example/jobs" },
+      {
+        kind: "walk-in",
+        address: "14 Mill Street, Brookmere, ZZ, 00012",
+        mapUrl: "https://www.openstreetmap.org/search?query=14%20Mill%20Street",
+        askFor: "the shift lead",
+        why: "The listing says walk-ins are welcome.",
+        offPeak: { window: "2-4pm on weekdays", estimate: true, basis: "between the lunch and dinner rush at a restaurant" },
+      },
+    ];
+    const root = render("gig-detail", { ...GIG, gig: { ...GIG.gig, howToApply } }).root();
+    const items = [...root.querySelectorAll(".how-to-apply-list li")].map((li) => li.textContent);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toContain("Apply online");
+    expect(items[0]).toContain("https://careers.tallowbrook-diner.example/jobs/line-cook");
+    expect(items[1]).toContain("Email Hiring manager");
+    expect(items[1]).toContain("hiring@tallowbrook-diner.example");
+    expect(items[2]).toContain("Ask for: the shift lead");
+    expect(items[2]).toContain("Quieter time (estimate): 2-4pm on weekdays");
+    // A walk-in without an off-peak estimate shows no quieter-time line.
+    const bare = render("gig-detail", { ...GIG, gig: { ...GIG.gig, howToApply: [{ ...howToApply[2], offPeak: undefined }] } }).root();
+    expect(bare.querySelector(".how-walk-in")!.textContent).not.toContain("Quieter time");
+  });
+
   it("draft-review, editable and approved", () => {
     expect(snapshot(render("draft-review", DRAFT_EDITABLE).root())).toMatchSnapshot();
     expect(snapshot(render("draft-review", DRAFT_APPROVED).root())).toMatchSnapshot();

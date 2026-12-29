@@ -66,7 +66,41 @@ function renderOverview(v) {
   var desc = h("section", { class: "card" },
     h("h2", null, "Job description"),
     v.gig.description ? h("div", { class: "jd" }, v.gig.description) : h("p", { class: "muted" }, "The source gave no description. Open the job page."));
-  return h("div", null, gateSection, desc);
+  return h("div", null, gateSection, howToApplySection(v.gig.howToApply), desc);
+}
+
+// PANT-3982: how to apply for a local opening. Each action was built only
+// from evidence the source read (local-openings/how-to-apply.ts), so this
+// shows what is there and nothing else. Links stay text here (no
+// openLink/window.open); the job page opens through "Open job page".
+function howToApplySection(actions) {
+  if (!actions || !actions.length) return null;
+  var line = function (label, value) {
+    return value ? h("div", null, h("span", { class: "muted" }, label + ": "), value) : null;
+  };
+  var items = actions.map(function (a) {
+    if (a.kind === "apply-online") {
+      return h("li", { class: "how-to-apply how-online" }, h("strong", null, "Apply online"), line("Listing", a.url));
+    }
+    if (a.kind === "contact") {
+      var who = a.role ? a.role : "the employer";
+      return h("li", { class: "how-to-apply how-contact" },
+        h("strong", null, (a.channel === "email" ? "Email " : "Call ") + who),
+        line(a.channel === "email" ? "Email" : "Phone", a.value),
+        line("Published on", a.publishedOn));
+    }
+    if (a.kind === "walk-in") {
+      return h("li", { class: "how-to-apply how-walk-in" },
+        h("strong", null, "Walk in"),
+        line("Address", a.address),
+        line("Map", a.mapUrl),
+        line("Ask for", a.askFor),
+        line("Why", a.why),
+        a.offPeak ? line("Quieter time (estimate)", a.offPeak.window + " — " + a.offPeak.basis) : null);
+    }
+    return null;
+  });
+  return h("section", { class: "card" }, h("h2", null, "How to apply"), h("ul", { class: "how-to-apply-list" }, items));
 }
 
 function renderPrep(v) {

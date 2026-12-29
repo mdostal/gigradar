@@ -65,8 +65,8 @@ export const FOCUS_PRESETS: FocusPreset[] = [
   {
     id: "focus-local-in-person",
     label: "Local & In-Person",
-    description: "On-site and hourly work near your home base, on the boards that list local openings.",
-    sourceIds: ["indeed", "ziprecruiter", "simplyhired", "jooble", "lensa"],
+    description: "On-site and hourly work near your home base, on the boards that list local openings and on local employers' own careers pages.",
+    sourceIds: ["indeed", "ziprecruiter", "simplyhired", "jooble", "lensa", "local-openings"],
     needs: { remoteOnly: false, radiusMiles: 25 },
     roleTemplateIds: ["general-part-time", "customer-success", "operations-manager"],
   },
