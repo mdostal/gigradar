@@ -8,6 +8,8 @@ import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { listMailMoves, listReceiptCandidates } from "../../store/mail-moves.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { SourceConfig } from "../../types.js";
+import { listIssues } from "../../notify/issues.js";
+import { RECEIPT_FILING_ISSUE_SOURCE, sweepMailbox } from "../mailboxes.js";
 import { DEFAULT_RECEIPT_LABEL, fileReceipts, receiptFilingOverview, receiptFilingSettings, receiptLabelProblem, undoMailMove } from "../receipt-filing.js";
 import { startFakeImap, type FakeImap } from "./imap-test-server.js";
 
@@ -45,14 +47,17 @@ const imapSource = (port: number, settings: Record<string, unknown> = {}): Sourc
 interface Call { method: string; path: string; body?: unknown }
 
 /** A Gmail API that knows the labels given and records every request. */
-function stubGmail(options: { labels?: { id: string; name: string }[]; fail?: Record<string, number> } = {}): Call[] {
+function stubGmail(options: { labels?: { id: string; name: string }[]; fail?: Record<string, number>; reason?: string } = {}): Call[] {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string | URL, init?: RequestInit) => {
     const path = String(url).replace(/^.*\/users\/me/, "");
     const method = init?.method ?? "GET";
     calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const status = options.fail?.[`${method} ${path}`];
-    if (status) return new Response("secret-server-text", { status });
+    if (status) {
+      const body = options.reason ? JSON.stringify({ error: { message: "secret-server-text", errors: [{ reason: options.reason }] } }) : "secret-server-text";
+      return new Response(body, { status });
+    }
     if (method === "GET" && path === "/labels") return Response.json({ labels: options.labels ?? [] });
     if (method === "POST" && path === "/labels") return Response.json({ id: "Label_new" });
     return Response.json({});
@@ -165,13 +170,31 @@ describe("Gmail", () => {
     seed(); readMail(ids);
     const calls = stubGmail();
     const result = await fileReceipts(gmailSource({ fileReceipts: true }), MAILBOX, { db: temp.db(), gmailAccess: access(READ_SCOPE) });
-    expect(result).toMatchObject({ moved: 0, failed: 1 });
+    expect(result).toMatchObject({ moved: 0, failed: 1, needsModifyScope: true });
     expect(result.error).toMatch(/connect this mailbox to Google again/);
     expect(calls).toEqual([]);
     const [move] = listMailMoves({ db: temp.db() });
     expect(move).toMatchObject({ state: "failed", attempts: 0 });
     // Not counted as the message's own failure: it is retried once permission is there.
     expect(listReceiptCandidates(MAILBOX, { db: temp.db() })).toHaveLength(1);
+  });
+
+  it("stops at the first write Gmail refuses for permission, and does not count it against the message (#487)", async () => {
+    seed(); readMail(ids);
+    const calls = stubGmail({ fail: { "POST /labels": 403 }, reason: "insufficientPermissions" });
+    const result = await fileReceipts(gmailSource({ fileReceipts: true }), MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE) });
+    expect(result).toMatchObject({ moved: 0, failed: 1, needsModifyScope: true });
+    expect(result.error).toMatch(/connect this mailbox to Google again/);
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "failed", attempts: 0 });
+  });
+
+  it("counts a rate-limited write as the message's own failure, not a permission problem (#487)", async () => {
+    seed(); readMail(ids);
+    stubGmail({ fail: { "POST /messages/g-receipt/modify": 403 }, reason: "rateLimitExceeded" });
+    const result = await fileReceipts(gmailSource({ fileReceipts: true }), MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE) });
+    expect(result).toEqual({ moved: 0, wouldMove: 0, failed: 1 });
+    expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "failed", attempts: 1, detail: "gigradar gmail-digest-source: Gmail API request failed (403 rateLimitExceeded)." });
   });
 
   it("never repeats what Gmail or the network said", async () => {
@@ -219,6 +242,40 @@ describe("Gmail", () => {
     expect(after).toMatchObject({ state: "moved" });
     expect(after!.detail).toMatch(/^Undo did not work/);
     expect(after!.detail).not.toMatch(/secret-server-text/);
+  });
+});
+
+describe("a read-only Gmail grant with filing on (#487)", () => {
+  it("skips filing, raises one issue however many sweeps, and resolves it once the grant can write", async () => {
+    seed(); readMail({ receipt: "g-receipt", rejection: "g-rejection", interview: "g-interview", assessment: "g-assessment" });
+    const calls = stubGmail();
+    const source = gmailSource({ fileReceipts: true });
+    const sweep = (scope: string, now: string) => sweepMailbox(source, new Set(), { db: temp.db(), sweepGmail: async () => MAILBOX, gmailAccess: access(scope), now: Date.parse(now) });
+    const filingIssues = () => listIssues({}, { db: temp.db() }).filter((i) => i.source === RECEIPT_FILING_ISSUE_SOURCE);
+
+    const first = await sweep(READ_SCOPE, "2026-11-03T00:00:00Z");
+    expect(first).toMatchObject({ outcome: "ok", filing: { moved: 0, needsModifyScope: true } });
+    await sweep(READ_SCOPE, "2026-11-04T00:00:00Z");
+    expect(calls).toEqual([]);
+    const issues = filingIssues();
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ severity: "warning", title: `Mailbox needs gmail.modify for receipt filing: ${MAILBOX}`, resolvedAt: null, context: { sourceId: "gmail-a" } });
+    expect(JSON.stringify(issues)).not.toMatch(/invented-token|403/);
+
+    const fixed = await sweep(`${READ_SCOPE} ${GMAIL_MODIFY_SCOPE}`, "2026-11-05T00:00:00Z");
+    expect(fixed.filing).toMatchObject({ moved: 1 });
+    expect(filingIssues()).toMatchObject([{ resolvedAt: "2026-11-05T00:00:00.000Z" }]);
+  });
+
+  it("resolves the issue when filing is turned off", async () => {
+    seed(); readMail({ receipt: "g-receipt", rejection: "g-rejection", interview: "g-interview", assessment: "g-assessment" });
+    stubGmail();
+    const opts = { db: temp.db(), sweepGmail: async () => MAILBOX, gmailAccess: access(READ_SCOPE) };
+    await sweepMailbox(gmailSource({ fileReceipts: true }), new Set(), opts);
+    expect(listIssues({ open: true }, { db: temp.db() })).toHaveLength(1);
+    const off = await sweepMailbox(gmailSource(), new Set(), opts);
+    expect(off.filing).toBeUndefined();
+    expect(listIssues({ open: true }, { db: temp.db() })).toEqual([]);
   });
 });
 

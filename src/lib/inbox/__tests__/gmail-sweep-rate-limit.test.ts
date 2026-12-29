@@ -9,7 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/index.js";
 import { getMailboxCursor, mailWindowDays, saveMailboxCursor } from "../../store/mailbox-runs.js";
-import { gmailApiFetch } from "../../sources/gmail-digest-source.js";
+import { GmailApiError, gmailApiFetch, gmailApiPost, gmailErrorReason } from "../../sources/gmail-digest-source.js";
 import type { SourceConfig } from "../../types.js";
 
 const getValidAccessTokenMock = vi.fn();
@@ -248,17 +248,36 @@ describe("gmailApiFetch() rate-limit retry (#454)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it("does not retry a 403 that is not a rate limit", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { errors: [{ reason: "insufficientPermissions" }] } }), { status: 403 }));
+  it("does not retry a 403 that is not a rate limit, and says Google's reason (#487)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 403, message: "invented server text", errors: [{ reason: "insufficientPermissions" }], status: "PERMISSION_DENIED" } }), { status: 403 }));
     global.fetch = fetchMock as unknown as typeof fetch;
-    await expect(gmailApiFetch("/messages/x", "token", undefined, { baseDelayMs: 1 })).rejects.toThrow("Gmail API request failed (403).");
+    const error = await gmailApiFetch("/messages/x", "token", undefined, { baseDelayMs: 1 }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(GmailApiError);
+    expect(error).toMatchObject({ status: 403, reason: "insufficientPermissions", rateLimited: false });
+    expect((error as Error).message).toBe("gigradar gmail-digest-source: Gmail API request failed (403 insufficientPermissions).");
+    expect((error as Error).message).not.toMatch(/invented server text|token/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("gives up after its retries with the status only", async () => {
+  it("says the reason of a refused write too, without the body or the token (#487)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { message: "invented server text", errors: [{ reason: "insufficientPermissions" }] } }), { status: 403 }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    await expect(gmailApiPost("/labels", "invented-token", { name: "x" })).rejects.toThrow(/^gigradar gmail-digest-source: Gmail API request failed \(403 insufficientPermissions\)\.$/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the reason from errors[0], then status, and only when it is a bare code", () => {
+    expect(gmailErrorReason(JSON.stringify({ error: { errors: [{ reason: "forbidden" }], status: "PERMISSION_DENIED" } }))).toBe("forbidden");
+    expect(gmailErrorReason(JSON.stringify({ error: { status: "UNAUTHENTICATED" } }))).toBe("UNAUTHENTICATED");
+    expect(gmailErrorReason(JSON.stringify({ error: { errors: [{ reason: "has spaces and a token ya29.x" }] } }))).toBeUndefined();
+    expect(gmailErrorReason("<html>not json</html>")).toBeUndefined();
+    expect(gmailErrorReason("null")).toBeUndefined();
+  });
+
+  it("gives up after its retries with the status and Google's reason", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => rateLimited(429));
     global.fetch = fetchMock as unknown as typeof fetch;
-    await expect(gmailApiFetch("/messages/x", "token", undefined, { retries: 2, baseDelayMs: 1 })).rejects.toThrow(/^gigradar gmail-digest-source: Gmail API request failed \(429\)\.$/);
+    await expect(gmailApiFetch("/messages/x", "token", undefined, { retries: 2, baseDelayMs: 1 })).rejects.toThrow(/^gigradar gmail-digest-source: Gmail API request failed \(429 rateLimitExceeded\)\.$/);
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
