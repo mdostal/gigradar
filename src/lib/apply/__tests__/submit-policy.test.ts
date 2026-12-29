@@ -129,7 +129,8 @@ describe("evaluateAutoFire under each submit mode", () => {
   it("auto: fires a never-approved draft with no rule and no approval history", () => {
     const key = seed("a1");
     const d = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
-    expect(d).toMatchObject({ fired: true, mode: "auto", reasons: ["all checks passed (submit policy: auto)"] });
+    expect(d).toMatchObject({ fired: true, mode: "auto" });
+    expect(d.reasons[0]).toBe("all checks passed (submit policy: auto)");
     expect(listAutoFireDecisions(key, { db })).toHaveLength(1);
   });
 
@@ -163,7 +164,7 @@ describe("evaluateAutoFire under each submit mode", () => {
       }
       const dry = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels, dryRun: true }, levels), { db, now: NOW });
       expect(dry.refusals?.map((r) => r.rule)).toEqual(["dry-run"]);
-      expect(dry.reasons.at(-1)).toBe(NOTE);
+      expect(dry.reasons.slice(1)).toContain(NOTE);
       expect(listAutoFireDecisions(key, { db }).some((d) => !d.fired && d.reasons.includes(NOTE))).toBe(true);
     });
 

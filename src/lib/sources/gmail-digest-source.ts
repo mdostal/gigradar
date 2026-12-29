@@ -149,15 +149,42 @@ export interface GmailRetryOptions {
 }
 
 /**
- * True for Gmail's "slow down" answers (#454): a 429, or a 403 whose reason
- * is a rate limit. A 403 for anything else (a missing scope, a disabled
- * API) is not retried.
+ * A failed Gmail API call (#487): the HTTP status and Google's own reason
+ * code (`error.errors[0].reason`, else `error.status`), e.g. 403
+ * insufficientPermissions vs 403 rateLimitExceeded. Never the response
+ * body, a header or the token. The status is `httpStatus`, not `status`:
+ * runner.ts's classifySourceError reads a numeric `status` as a headless
+ * page's answer, which an OAuth API call is not.
  */
-async function isRateLimited(res: Response): Promise<boolean> {
-  if (res.status === 429) return true;
-  if (res.status !== 403) return false;
+export class GmailApiError extends Error {
+  /** `rateLimited`: Gmail's "slow down" answer, a 429 or a 403 rate limit (#454). */
+  constructor(readonly httpStatus: number, readonly reason?: string, readonly rateLimited = false) {
+    super(`${MODULE_PREFIX}: Gmail API request failed (${httpStatus}${reason ? ` ${reason}` : ""}).`);
+    this.name = "GmailApiError";
+  }
+}
+
+/** Google's reason code from an error body, only when it is a bare identifier, so no text the server wrote is repeated. */
+export function gmailErrorReason(text: string): string | undefined {
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const error = (body as { error?: { errors?: Array<{ reason?: unknown }>; status?: unknown } } | null)?.error;
+  const reason = error?.errors?.[0]?.reason ?? error?.status;
+  return typeof reason === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(reason) ? reason : undefined;
+}
+
+/** The error for a failed response. */
+async function failureOf(res: Response): Promise<GmailApiError> {
   const text = await res.text().catch(() => "");
-  return /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(text);
+  // A 429, or a 403 whose reason is a rate limit (#454). A 403 for anything
+  // else (a missing scope, a disabled API) is not retried.
+  const rateLimited = res.status === 429 ||
+    (res.status === 403 && /rateLimitExceeded|userRateLimitExceeded|quotaExceeded|RESOURCE_EXHAUSTED/i.test(text));
+  return new GmailApiError(res.status, gmailErrorReason(text), rateLimited);
 }
 
 function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
@@ -178,7 +205,7 @@ function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
 /**
  * A Gmail API read. A rate-limit answer (429, or 403 rateLimitExceeded) is
  * retried with exponential backoff, honouring Retry-After, until `signal`
- * aborts (#454). The error carries the status only, never the response.
+ * aborts (#454). A failure throws a GmailApiError.
  */
 export async function gmailApiFetch(path: string, accessToken: string, signal?: AbortSignal, retry: GmailRetryOptions = {}): Promise<unknown> {
   const retries = retry.retries ?? 4;
@@ -186,9 +213,8 @@ export async function gmailApiFetch(path: string, accessToken: string, signal?: 
   for (let attempt = 0; ; attempt++) {
     const res = await fetch(`${GMAIL_API_BASE}${path}`, { headers: { Authorization: `Bearer ${accessToken}` }, signal });
     if (res.ok) return res.json();
-    if (attempt >= retries || !(await isRateLimited(res))) {
-      throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
-    }
+    const error = await failureOf(res);
+    if (attempt >= retries || !error.rateLimited) throw error;
     const retryAfterMs = Number(res.headers.get("retry-after")) * 1000;
     const backoffMs = baseDelayMs * 2 ** attempt * (1 + Math.random() / 2);
     await waitFor(Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? Math.min(retryAfterMs, 30_000) : backoffMs, signal);
@@ -197,8 +223,8 @@ export async function gmailApiFetch(path: string, accessToken: string, signal?: 
 
 /**
  * A Gmail API write (#295). Only receipt filing calls it, for a mailbox
- * whose owner turned filing on and granted `gmail.modify`. The error
- * carries the status only, never the response.
+ * whose owner turned filing on and granted `gmail.modify`. A failure
+ * throws a GmailApiError.
  */
 export async function gmailApiPost(path: string, accessToken: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
   const res = await fetch(`${GMAIL_API_BASE}${path}`, {
@@ -207,9 +233,7 @@ export async function gmailApiPost(path: string, accessToken: string, body: unkn
     body: JSON.stringify(body),
     signal,
   });
-  if (!res.ok) {
-    throw new Error(`${MODULE_PREFIX}: Gmail API request failed (${res.status}).`);
-  }
+  if (!res.ok) throw await failureOf(res);
   return res.json();
 }
 
@@ -236,11 +260,14 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 }
 
 /** A message's own text, plain text first, and whether it is still HTML. */
-export function gmailMessageText(payload: GmailMessagePart | undefined): { text: string; isHtml: boolean } {
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string } {
   const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
   const all = parts(payload).filter((part) => part.body?.data && !part.filename);
-  const found = all.find((part) => part.mimeType === "text/plain") ?? all.find((part) => part.mimeType === "text/html");
-  return { text: found ? Buffer.from(found.body!.data!, "base64url").toString("utf8") : "", isHtml: found?.mimeType === "text/html" };
+  const read = (mimeType: string) => {
+    const found = all.find((part) => part.mimeType === mimeType);
+    return found && Buffer.from(found.body!.data!, "base64url").toString("utf8");
+  };
+  return { plain: read("text/plain"), html: read("text/html") };
 }
 
 /**

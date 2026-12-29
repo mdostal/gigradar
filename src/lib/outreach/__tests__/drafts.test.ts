@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import { importIncidents } from "../../store/incident-log.js";
+import { recordInteraction, upsertPerson } from "../../store/people.js";
 import type { Config } from "../../types.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 import { getOutreach } from "../approval.js";
@@ -21,7 +23,7 @@ afterEach(() => votum.close());
 const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "yesterday", text: "Can you send the menu?", mine: false }] };
 const draft: DraftInput = {
   channel: "gmail", account: "alice@example.com", to: ["priya@example.com"], subject: "Re: The menu",
-  body: "Hi Priya,\n\nThe menu is attached.", why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", conversation,
+  body: "Hi Priya,\n\nThe menu is attached.", why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", company: "Example Bistro", conversation,
 };
 const opts = () => ({ db: temp.db(), readGmail: vi.fn(async () => undefined) });
 const file = (more: Partial<DraftInput> = {}) => fileDraft(config, { ...draft, ...more }, opts());
@@ -180,6 +182,86 @@ describe("outreach drafts", () => {
     votum.answer("approve");
     readGmail.mockResolvedValue([mail("m1"), mail("m3")]);
     expect(await releaseDraft(() => config, id, { conversation }, { db: temp.db(), readGmail })).toMatchObject({ released: false, reason: "thread-changed" });
+  });
+
+  const SCAM = "marked as a scam";
+  const mark = (fields: Record<string, unknown>) => importIncidents(JSON.stringify({
+    id: `mark-${JSON.stringify(fields)}`, occurredAt: "2026-01-02T00:00:00Z", channel: "email", type: "fake-job", verdict: "scam", ...fields,
+  }), { db: temp.db() });
+  const profile = "https://www.linkedin.com/in/priya-example";
+  const linkedin = { channel: "linkedin" as const, to: [profile], subject: undefined, conversation: null } satisfies Partial<DraftInput>;
+  const markProfile = () => {
+    const person = upsertPerson({ name: "Priya Example", handles: [{ channel: "linkedin", handle: profile }] }, { db: temp.db() });
+    recordInteraction({ personId: person.id, kind: "fact", summary: "scam", source: "owner" }, { db: temp.db() });
+  };
+
+  it("refuses a marked company when filing, and one marked after the approval at the release", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    mark({ claimedOrg: "Example Bistro" });
+    await expect(release(id)).rejects.toThrow(SCAM);
+    expect(votum.only().used).toBe(false);
+    await expect(file({ body: "Hi Priya, another text." })).rejects.toThrow(SCAM);
+    expect(votum.ballots.size).toBe(1);
+  });
+
+  it("keeps the company of a text that is filed again without it, and tells the owner which one was named", async () => {
+    const { id } = await file();
+    expect((await file({ company: null })).id).toBe(id);
+    expect(getOutreach(id, { db: temp.db() })).toMatchObject({ about: { companies: ["Example Bistro"], gigKeys: [] }, opening: { why: expect.stringContaining("Company: Example Bistro.") } });
+    const none = await file({ company: null, body: "Hi Priya, another text." });
+    expect(getOutreach(none.id, { db: temp.db() })!.opening.why).toContain("no company behind this contact");
+    votum.answer("approve");
+    mark({ claimedOrg: "Example Bistro" });
+    expect(await release(none.id)).toMatchObject({ released: true });
+  });
+
+  it("checks the gig and its company, and refuses a gig it doesn't know", async () => {
+    await expect(file({ gigKey: "no-such-gig" })).rejects.toThrow("no gig with the key");
+    const key = "board:42";
+    temp.db().prepare("INSERT INTO gigs (key, source_id, external_id, title, company, url, status, first_seen, last_seen) VALUES (?, 'board', '42', 'Engineer', 'Quillbyte', 'https://example.com/42', 'new', '2026-01-01', '2026-01-01')").run(key);
+    const { id } = await file({ company: null, gigKey: key });
+    votum.answer("approve");
+    mark({ claimedOrg: "Quillbyte" });
+    await expect(release(id)).rejects.toThrow(SCAM);
+  });
+
+  it("refuses a conversation labelled as a likely scam, by mail and on LinkedIn", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    temp.db().prepare("INSERT INTO inbox_followups (mailbox, message_id, thread_id, received_at, kind, recruiter_label) VALUES ('alice@example.com', 'm1', '18c2f', 1, 'other', 'likely-scam')").run();
+    await expect(release(id)).rejects.toThrow(SCAM);
+    await expect(file({ account: "Alice@Example.com" })).rejects.toThrow(SCAM);
+    temp.db().prepare(`INSERT INTO board_message_threads (tracker_id, thread_id, counterpart, url, last_message_at, direction, observed_at, recruiter_label)
+      VALUES ('linkedin', '2-abc', 'Priya', 'https://www.linkedin.com/messaging/thread/2-abc/', '2026-01-01T00:00:00Z', 'inbound', '2026-01-01T00:00:00Z', 'likely-scam')`).run();
+    await expect(file({ ...linkedin, conversation: { ...conversation, id: "2-abc" } })).rejects.toThrow(SCAM);
+  });
+
+  it.each([profile, `${profile}/`, `${profile}?trk=x`, `${profile}/de#about`, "linkedin.com/in/Priya-Example", "https://de.linkedin.com/in/priya%2Dexample", "http://linkedin.com/pub/priya-example"])(
+    "knows a marked LinkedIn profile as %s", async (to) => {
+      markProfile();
+      await expect(file({ ...linkedin, to: [to] })).rejects.toThrow(SCAM);
+    });
+
+  it("refuses a recipient without an address, because the scam check goes by it", async () => {
+    for (const to of ["Priya Example", "https://www.linkedin.com/company/example", "https://www.linkedin.com@evil.example/in/priya", "https://evil.example/?x=//linkedin.com/in/priya"]) {
+      await expect(file({ ...linkedin, to: [to] }), to).rejects.toThrow("address of their profile");
+    }
+    await expect(file({ to: ["Priya"] })).rejects.toThrow("needs an email address");
+    expect(votum.calls).toEqual([]);
+  });
+
+  it.each([
+    'See <a href="https://evil.example">https://example.com</a>', "[https://example.com](https://evil.example/x)", "[example.com](<https://evil.example>)",
+    "[priya@example.com](mailto:priya@evil.example)", "https://example.com@evil.example/menu", "https://example.com\\@evil.example/menu", "https://ex\u0430mple.com/menu",
+  ])("refuses a link that looks like another one: %s", async (body) => {
+    await expect(file({ body })).rejects.toThrow("Write the plain address instead");
+    expect(votum.calls).toEqual([]);
+  });
+
+  it("lets honest links through", async () => {
+    const body = "The menu: https://www.example.com/a?mail=x@y.z, [our page](https://example.com/b), [www.example.com](https://example.com), [me@example.com](mailto:me@example.com) (a < b).";
+    expect(await file({ body })).toMatchObject({ state: "waiting", message: { body } });
   });
 
   it("refuses text with a placeholder or hidden characters before it asks anybody", async () => {
