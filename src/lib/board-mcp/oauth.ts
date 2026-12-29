@@ -18,6 +18,7 @@ import {
 } from "../auth/oauth2.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
 import type { SessionBackendId } from "../auth/session-backend.js";
+import { runInProfile } from "../store/profile-context.js";
 import type { SourceConfig } from "../types.js";
 
 export function oauthProviderForPlatform(platform: PlatformDescriptor): OAuthProvider | undefined {
@@ -70,8 +71,9 @@ export async function finishBoardMcpOAuth(
 ): Promise<{ connected: true; platformId: string; sourceId: string }> {
   const { provider } = requirePlatformMcpProvider(platformId);
   const resolver = resolveCredentials ?? ((sid: string) => resolveOAuthClientCredentials(sid, provider));
-  const { sourceId, tokenSet } = await exchangeCodeForTokens(provider, code, state, resolver);
-  await storeTokenSet(provider, sourceId, tokenSet, backend);
+  const { sourceId, profileId, tokenSet } = await exchangeCodeForTokens(provider, code, state, resolver);
+  // Search profiles (#660): stored for whoever started the sign-in.
+  await runInProfile(profileId, () => storeTokenSet(provider, sourceId, tokenSet, backend));
   return { connected: true, platformId, sourceId };
 }
 

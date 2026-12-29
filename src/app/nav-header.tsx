@@ -9,6 +9,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { IssuesBadgeInfo } from "./issues-badge";
+import { SearchProfileSwitcher, type SearchProfileNav } from "./search-profile-switcher";
 
 /** Exported so it's directly assertable in tests without rendering. */
 export const NAV_LINKS = [
@@ -32,8 +33,17 @@ const BADGE_COLOR_CLASS: Record<IssuesBadgeInfo["color"], string> = {
  * and passed down as a plain prop. It sits on the "/" link, where the
  * "Needs you" section lists the issues. `null` (zero open issues) renders
  * no badge at all.
+ *
+ * `searchProfiles` (#660) is set only when the install runs more than one
+ * search; the switcher then names the profile every page shows.
  */
-export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInfo | null }) {
+export function NavHeader({
+  issuesBadge = null,
+  searchProfiles = null,
+}: {
+  issuesBadge?: IssuesBadgeInfo | null;
+  searchProfiles?: SearchProfileNav | null;
+}) {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-20 h-12 border-b border-brand-border bg-brand-bg/95 backdrop-blur supports-[backdrop-filter]:bg-brand-bg/90">
@@ -70,6 +80,7 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
             );
           })}
         </div>
+        {searchProfiles && <SearchProfileSwitcher nav={searchProfiles} />}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}

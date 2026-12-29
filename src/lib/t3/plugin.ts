@@ -17,7 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { getDefaultDataDir } from "../store/path.js";
+import { getInstallDataDir } from "../store/path.js";
 
 export interface T3PluginManifest {
   name: string;
@@ -54,7 +54,7 @@ export function defaultT3SettingsPath(home = os.homedir()): string {
 
 /** The XDG_DATA_HOME that keeps gigradar's data where it is now: the parent of today's data directory. */
 export function currentDataHome(): string {
-  return path.dirname(getDefaultDataDir());
+  return path.dirname(getInstallDataDir());
 }
 
 /** The active XDG_CONFIG_HOME when set (e.g., when the vault key lives outside $HOME). */

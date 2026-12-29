@@ -665,6 +665,8 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         // Digest extraction can be in backoff independently of reading replies.
         inboxSources: config.sources,
         fullConfig: config,
+        // Other search profiles (#660) scan every cycle, all their sources, outside this backoff.
+        fanOut: true,
       });
 
       const erroredIds = new Set(result.errors.map((e) => e.sourceId));

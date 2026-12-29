@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { renderedProfile } from "@/app/profile-binding";
+import { enterProfile } from "@/lib/store/profile-context";
 import {
   confirmCalendarPlaceholder,
   handPlaceholderToCardea,
@@ -9,6 +11,7 @@ export async function POST(
   request: Request,
   context: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
+  enterProfile(await renderedProfile());
   const { id } = await context.params;
   if (!id) {
     return NextResponse.json({ error: "Missing placeholder id" }, { status: 400 });

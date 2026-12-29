@@ -21,11 +21,14 @@ import {
 } from "@/lib/career-graph/live-interview";
 import type { CareerDepthProfile, CareerNodeKind, InterviewControl } from "@/lib/store/career-graph";
 import type { InterviewModality, InterviewProposal, InterviewSession } from "@/lib/store/career-interviews";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export async function startInterviewAction(input: {
   depthProfile: "auto" | CareerDepthProfile;
   modality: InterviewModality;
 }): Promise<ActionResult<InterviewState>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(startCareerInterview({ depthProfile: input.depthProfile, modality: input.modality, origin: "owner" }));
   } catch (error) {
@@ -34,6 +37,7 @@ export async function startInterviewAction(input: {
 }
 
 export async function resumeInterviewAction(sessionId: number): Promise<ActionResult<InterviewState>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(resumeCareerInterview(sessionId));
   } catch (error) {
@@ -53,6 +57,7 @@ export async function continueInterviewAction(input: {
   control?: InterviewControl;
   attachTo?: { kind: CareerNodeKind; name: string };
 }): Promise<ActionResult<InterviewTurnResult>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(continueCareerInterview(input));
   } catch (error) {
@@ -65,6 +70,7 @@ export async function decideProposalsAction(input: {
   confirm?: "all" | number[];
   reject?: number[];
 }): Promise<ActionResult<InterviewDecisions & { session: InterviewSession }>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(decideInterviewProposals(input));
   } catch (error) {
@@ -78,6 +84,7 @@ export async function completeInterviewAction(input: {
   confirm?: "all" | number[];
   reject?: number[];
 }): Promise<ActionResult<CompletedInterview & { decided?: InterviewDecisions }>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(completeCareerInterview(input));
   } catch (error) {
@@ -86,6 +93,7 @@ export async function completeInterviewAction(input: {
 }
 
 export async function listProposalsAction(sessionId: number): Promise<ActionResult<InterviewProposal[]>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(getCareerInterview(sessionId).proposals);
   } catch (error) {

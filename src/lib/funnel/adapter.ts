@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CardeaContext } from "../outreach/history.js";
 
 const text = z.string().trim().min(1);
 export const company = z.strictObject({
@@ -33,6 +34,7 @@ export type Prospect = z.infer<typeof prospect>;
 export type Plan = z.infer<typeof plan>;
 export type Outcome = z.infer<typeof page>["outcomes"][number];
 export type Batch = Plan & { batchId: string; opportunityId: string };
+export type ContactContext = { contact: string; history: CardeaContext };
 export const pipelineStage = (event: Outcome) => stages[event.kind];
 
 export interface FunnelAdapter {
@@ -44,7 +46,8 @@ export interface FunnelAdapter {
 }
 
 export interface CommsChannel {
-  dispatchToCommsChannel(cardeaAgentId: string, approvedBatch: Batch): Promise<void>;
+  /** `contexts` holds each contact's history across channels (#671), in the order of `approvedBatch.contacts`. */
+  dispatchToCommsChannel(cardeaAgentId: string, approvedBatch: Batch, contexts?: ContactContext[]): Promise<void>;
   pullOutcomes(sinceCursor: string | null): Promise<z.infer<typeof page>>;
 }
 

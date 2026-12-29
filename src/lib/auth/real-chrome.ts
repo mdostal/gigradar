@@ -464,6 +464,11 @@ export function closeRealChrome(handle: RealChromeHandle): void {
 // that exact profile dir, an edge case real-chrome.ts's own header comment
 // already accepts as a v1 risk) is never registered here — it's a one-off,
 // closed directly by its own sole caller, unchanged from today's behavior.
+//
+// Search profiles (#660): the persistent Chrome profile lives in each
+// search profile's own data dir and holds that person's logins, so there is
+// one shared session per search profile, keyed by that directory. A flow
+// for one person never gets another person's already-open browser.
 // -----------------------------------------------------------------------
 
 interface SharedPersistentEntry {
@@ -473,9 +478,7 @@ interface SharedPersistentEntry {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- deliberate untyped globalThis cast; see session-capture.ts's file header for why this exact idiom is required.
-const sharedState: { current: SharedPersistentEntry | null } = ((globalThis as any).__gigradarSharedRealChrome ??= {
-  current: null,
-});
+const sharedSessions: Map<string, SharedPersistentEntry> = ((globalThis as any).__gigradarSharedRealChromeByProfile ??= new Map());
 
 /**
  * Acquires a real Chrome browser connection: reuses the currently-live
@@ -487,7 +490,8 @@ const sharedState: { current: SharedPersistentEntry | null } = ((globalThis as a
  * acquired this way — see releaseRealChrome()'s own doc comment).
  */
 export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; browser: Browser }> {
-  const existing = sharedState.current;
+  const key = persistentProfileDir();
+  const existing = sharedSessions.get(key);
   if (existing) {
     if (existing.browser.isConnected()) {
       existing.refCount += 1;
@@ -497,7 +501,7 @@ export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; b
     // releaseRealChrome() (e.g. the human closed the real Chrome window
     // directly rather than clicking "Finish"/"Cancel"/"I'm done" in the
     // app). Drop it so the spawn below replaces it with a fresh one.
-    sharedState.current = null;
+    sharedSessions.delete(key);
   }
 
   const handle = await spawnRealChrome();
@@ -510,7 +514,7 @@ export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; b
   }
 
   if (handle.persistent) {
-    sharedState.current = { handle, browser, refCount: 1 };
+    sharedSessions.set(key, { handle, browser, refCount: 1 });
     // Belt-and-suspenders: if the human closes this window directly, clear
     // the shared registry entry immediately rather than waiting for the
     // NEXT acquireRealChrome() call's isConnected() check to notice — a
@@ -518,7 +522,7 @@ export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; b
     // CaptureEntry.disconnectedListener doc comment) that coexists fine
     // with each individual consumer's OWN disconnect listener.
     browser.on("disconnected", () => {
-      if (sharedState.current?.browser === browser) sharedState.current = null;
+      if (sharedSessions.get(key)?.browser === browser) sharedSessions.delete(key);
     });
   }
 
@@ -536,11 +540,11 @@ export async function acquireRealChrome(): Promise<{ handle: RealChromeHandle; b
  * same posture as closeRealChrome() itself).
  */
 export async function releaseRealChrome(browser: Browser, handle: RealChromeHandle): Promise<void> {
-  const existing = sharedState.current;
-  if (existing && existing.handle === handle) {
+  for (const [key, existing] of sharedSessions) {
+    if (existing.handle !== handle) continue;
     existing.refCount -= 1;
     if (existing.refCount > 0) return; // still in use elsewhere — leave the shared browser open
-    sharedState.current = null;
+    sharedSessions.delete(key);
   }
 
   try {

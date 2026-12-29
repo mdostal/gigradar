@@ -155,9 +155,21 @@ function resultText(result) {
     .join("\n");
 }
 
+// Search profiles (#660): the profile the open_* tool ran for, read from the
+// "Search profile: <label> (<id>)" line gigradar adds once an install runs
+// more than one search. Every call from this app goes to that profile.
+var searchProfile = null;
+
+function searchProfileOf(result) {
+  var match = /^Search profile: .* \(([a-z0-9-]+)\)$/m.exec(resultText(result));
+  return match ? match[1] : null;
+}
+
 /** Calls a gigradar tool through the host. Returns structuredContent, or the parsed JSON text block. */
 function callTool(name, args) {
-  return app.callServerTool({ name: name, arguments: args || {} }).then(function (result) {
+  var sent = Object.assign({}, args || {});
+  if (searchProfile && sent.searchProfile === undefined) sent.searchProfile = searchProfile;
+  return app.callServerTool({ name: name, arguments: sent }).then(function (result) {
     if (result && result.isError) throw new Error(resultText(result).replace(/^Error:\s*/, "") || name + " failed");
     if (result && result.structuredContent) return result.structuredContent;
     var text = resultText(result);
@@ -480,6 +492,7 @@ function applyHostContext(ctx) {
 
 // The open_* tool's own result: the data this app was rendered for.
 app.ontoolresult = function (result) {
+  searchProfile = searchProfileOf(result);
   if (result.isError) {
     state.error = resultText(result).replace(/^Error:\s*/, "");
     render();

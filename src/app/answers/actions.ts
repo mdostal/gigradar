@@ -7,6 +7,8 @@
 // MCP tool reaches them (src/mcp/ may not import src/app).
 import { revalidatePath } from "next/cache";
 import { confirmAnswer } from "@/lib/apply/answer-memory";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 const MAX_ANSWER = 5000;
 
@@ -16,12 +18,14 @@ function field(formData: FormData, name: string): string {
 
 /** Confirms one saved answer as the owner saw it. */
 export async function confirmAnswerAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   confirmAnswer(field(formData, "topic"), { seen: field(formData, "seen") });
   revalidatePath("/answers");
 }
 
 /** Replaces one saved answer with the owner's edit and confirms it. */
 export async function editAnswerAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   const edited = field(formData, "answer").trim();
   if (!edited) throw new Error("Type an answer first.");
   if (edited.length > MAX_ANSWER) throw new Error(`That answer is too long (${MAX_ANSWER} characters at most).`);

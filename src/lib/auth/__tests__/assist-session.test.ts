@@ -55,6 +55,8 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 const readSessionViaPortunusMock = vi.fn();
 vi.mock("../session-backend.js", () => ({
   PORTUNUS_SESSION_ACCOUNT: "gigradar",
+  portunusAccountFor: () => "gigradar",
+  pantheonProjectTagFor: () => "gigradar",
   readSessionViaPortunus: (...args: unknown[]) => readSessionViaPortunusMock(...args),
 }));
 

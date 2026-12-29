@@ -5,8 +5,11 @@ import { ContentConfigSchema, MAX_CONTENT_BYTES } from "@/lib/content/schema";
 import { ingestContentFile, ingestContentUrl, refreshContentSources } from "@/lib/content/ingest";
 import { readRawConfig } from "@/lib/config/save";
 import { addContent, deleteContent, editContent } from "@/lib/store/content";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export async function changeContent(_previous: string, form: FormData): Promise<string> {
+  enterProfile(await renderedProfile());
   const get = (name: string) => String(form.get(name) ?? "");
   let message = "Content saved.";
   try {
