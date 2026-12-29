@@ -204,7 +204,7 @@ export function registerApps(server: McpServer): void {
       _meta: { ui: { resourceUri: APP_URIS["now-today"] } },
     },
     () =>
-      runAppTool(() => {
+      runAppTool(async () => {
         const now = new Date();
         // Read-only: derives the stuck episodes, never calls sweepStuck.
         const allIssues = currentIssues(now.getTime(), peekRawConfig());
@@ -222,7 +222,7 @@ export function registerApps(server: McpServer): void {
             burn: getRetainerBurn(e.id, periodYm),
           }))
           .filter((a) => a.findings.length > 0 || a.burn.warningLevel !== "none");
-        const plugins = getPluginRegistrySnapshot();
+        const plugins = await getPluginRegistrySnapshot();
         const view = {
           generatedAt: now.toISOString(),
           periodYm,

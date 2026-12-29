@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
+  default. With `outreachApproval` on, scheduling and assessment replies
+  (also in `auto` mode) and messages agents file with `file_outreach` go out
+  only after the owner approved that exact text, once. Adds
+  `check_outreach`, `release_outreach`, `record_outreach_result`, a version
+  of the send guard that lets one released Gmail click through
+  (`guard/send_guard.py`, not installed by itself), and a Votum card that
+  asks Votum instead of an environment variable. Switching it off
+  keeps replies held that were put up for approval, and a setting that
+  vanishes from the config stops sending. While it is on, contracts are not
+  sent through DocuSeal unless the owner allows it, and older builds refuse
+  the config. Update every GigRadar process
+  before switching it on: see `docs/outreach-approval.md`.
+
 - **GigRadar asks Sosia (so-07).** Behind the new `Config.sosia`
   setting, a staged draft's requirements are put to Sosia's `prove` and
   every answer that differs from GigRadar's own is logged in

@@ -211,7 +211,7 @@ export function registerEngagementTools(server: McpServer) {
     {
       title: "Send a contract for e-signature",
       description:
-        "Compiles/renders the contract PDF if needed (refusing unresolved brackets) and dispatches it via DocuSeal (when provider='docuseal' and DOCUSEAL_BASE_URL + DOCUSEAL_API_KEY are configured) or the manual fallback.",
+        "Compiles/renders the contract PDF if needed (refusing unresolved brackets) and dispatches it via DocuSeal (when provider='docuseal' and DOCUSEAL_BASE_URL + DOCUSEAL_API_KEY are configured) or the manual fallback. While outreach approval is on, DocuSeal is refused unless the owner allowed contracts: leave it for the owner to send.",
       inputSchema: {
         contractId: z.string().trim().min(1),
         provider: z.enum(["docuseal", "manual"]).default("manual"),

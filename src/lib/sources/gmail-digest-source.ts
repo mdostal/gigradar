@@ -235,6 +235,14 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
   return walk(payload) ?? fallback;
 }
 
+/** A message's own text, plain text first, and whether it is still HTML. */
+export function gmailMessageText(payload: GmailMessagePart | undefined): { text: string; isHtml: boolean } {
+  const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
+  const all = parts(payload).filter((part) => part.body?.data && !part.filename);
+  const found = all.find((part) => part.mimeType === "text/plain") ?? all.find((part) => part.mimeType === "text/html");
+  return { text: found ? Buffer.from(found.body!.data!, "base64url").toString("utf8") : "", isHtml: found?.mimeType === "text/html" };
+}
+
 /**
  * llm-provider-harness epic, custom-llm-source-credential-migration story:
  * replaces the raw @anthropic-ai/sdk forced tool-use call with the same
