@@ -259,7 +259,7 @@ describe("syncCircleback", () => {
     }) as typeof fetch;
     const first = await syncCircleback({ apiKey: KEY, db, fetchFn, sleep: noSleep, now: "2026-12-05T12:00:00Z" });
     expect(first).toMatchObject({ pending: 1, inserted: 0, errors: [] });
-    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([{ id: "q1", runs: 0, since: "2026-12-04T00:00:00Z" }]);
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([{ id: "q1", runs: 0, since: "2026-12-04T00:00:00Z", pending: true }]);
 
     detail.status = "READY";
     const second = await syncCircleback({ apiKey: KEY, db, fetchFn, sleep: noSleep, now: "2026-12-06T12:00:00Z" });
@@ -280,6 +280,31 @@ describe("syncCircleback", () => {
     for (let run = 2; run <= 5; run++) result = await syncCircleback({ apiKey: KEY, db, fetchFn: answering(404), sleep: noSleep, now: "2026-12-06T00:00:00Z" });
     expect(result.errors.at(-1)).toMatch(/m9: dropped from the retry queue \(not found 5 runs running\)/);
     expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([]);
+  });
+
+  it("does not drop a pending meeting whose detail is not found while it processes", async () => {
+    setEpisodeCursor("circleback", "2026-12-05T00:00:00Z", { db });
+    setEpisodeCursor(CIRCLEBACK_RETRY_KEY, JSON.stringify([{ id: "q2", runs: 0, since: "2026-12-04T00:00:00Z", pending: true }]), { db });
+    const fetchFn = (async (input: string | URL) =>
+      new URL(String(input)).pathname === "/api/meetings" ? new Response("[]", { status: 200 }) : new Response("", { status: 404 })) as typeof fetch;
+    for (let run = 1; run <= 6; run++) await syncCircleback({ apiKey: KEY, db, fetchFn, sleep: noSleep, now: "2026-12-06T00:00:00Z" });
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([{ id: "q2", runs: 0, since: "2026-12-04T00:00:00Z", pending: true }]);
+  });
+
+  it("waits the capped time for a long Retry-After on the listing instead of failing the run", async () => {
+    const api = fakeApi([[meeting("m1", "2026-12-01T10:00:00Z")]]);
+    let refused = false;
+    const fetchFn = (async (input: string | URL, init?: RequestInit) => {
+      if (!refused && new URL(String(input)).pathname === "/api/meetings") {
+        refused = true;
+        return new Response("", { status: 429, headers: { "retry-after": "600" } });
+      }
+      return api.fetchFn(input, init);
+    }) as typeof fetch;
+    const sleeps: number[] = [];
+    const result = await syncCircleback({ apiKey: KEY, db, fetchFn, pauseMs: 0, sleep: async (ms) => void sleeps.push(ms) });
+    expect(result).toMatchObject({ inserted: 1, retries: 1, errors: [] });
+    expect(sleeps.filter((ms) => ms > 0)).toEqual([60_000]);
   });
 
   it("does not retry early when Retry-After is longer than it will wait, and queues the meeting", async () => {

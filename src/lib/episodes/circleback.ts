@@ -100,6 +100,8 @@ interface RetryEntry {
   id: string;
   runs: number;
   since: string;
+  /** Last seen not READY: a 404 while it processes does not count as gone. */
+  pending?: boolean;
 }
 
 /** Runs after which a meeting the API reports gone (404/410) is dropped from the retry queue. */
@@ -160,7 +162,7 @@ export function meetingReadiness(meeting: CirclebackMeeting, nowMs = Date.now())
 function readRetryQueue(dbOpts: DbOption): RetryEntry[] {
   try {
     const parsed = JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, dbOpts) ?? "[]") as unknown;
-    return Array.isArray(parsed) ? parsed.filter((e): e is RetryEntry => !!e && typeof e.id === "string").map((e) => ({ id: e.id, runs: Number(e.runs) || 0, since: typeof e.since === "string" ? e.since : "" })) : [];
+    return Array.isArray(parsed) ? parsed.filter((e): e is RetryEntry => !!e && typeof e.id === "string").map((e) => ({ id: e.id, runs: Number(e.runs) || 0, since: typeof e.since === "string" ? e.since : "", pending: e.pending === true })) : [];
   } catch {
     return [];
   }
@@ -302,7 +304,8 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
   const headers = { Authorization: `Bearer ${opts.apiKey.trim()}`, Accept: "application/json", "User-Agent": "gigradar-episodes" };
   const result: CirclebackSyncResult = { listed: 0, fetched: 0, inserted: 0, updated: 0, unchanged: 0, pending: 0, unavailable: 0, retries: 0, cursor: stored, failedIds: [], errors: [] };
 
-  const get = async (url: string): Promise<{ body: unknown; link: string | null }> => {
+  /** `waitCapped`: wait at most the cap even when Retry-After asks for more (the listing has no later pass). */
+  const get = async (url: string, waitCapped = false): Promise<{ body: unknown; link: string | null }> => {
     for (let attempt = 0; ; attempt++) {
       const response = await fetchFn(url, { headers });
       if (response.ok) return { body: await response.json(), link: response.headers.get("link") };
@@ -311,9 +314,9 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
       if (!RETRY_STATUSES.has(response.status) || attempt >= maxRetries) throw error;
       const delay = retryAfterMs(response.headers.get("retry-after")) ?? Math.min(retryBaseMs * 2 ** attempt, maxRetryDelayMs);
       // Asked to wait longer than we will: leave it to the end-of-run pass or the next run.
-      if (delay > maxRetryDelayMs) throw error;
+      if (delay > maxRetryDelayMs && !waitCapped) throw error;
       result.retries++;
-      await sleep(delay);
+      await sleep(Math.min(delay, maxRetryDelayMs));
     }
   };
 
@@ -326,7 +329,7 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
   let url: string | null = `${baseUrl}/meetings?ownership=All`;
   for (let page = 0; url && page < maxPages; page++) {
     if (page) await sleep(pauseMs);
-    const { body, link } = await get(url);
+    const { body, link } = await get(url, true);
     const meetings = meetingsOf(body);
     result.listed += meetings.length;
     let fresh = 0;
@@ -439,11 +442,12 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
     const before = previous.get(id);
     const since = before?.since || runAt;
     const error = failures.get(id);
-    const gone = error instanceof HttpError && GONE_STATUSES.has(error.status);
+    const pending = pendingIds.has(id) || (!!before?.pending && failures.has(id));
+    const gone = !pending && error instanceof HttpError && GONE_STATUSES.has(error.status);
     const runs = gone ? (before?.runs ?? 0) + 1 : 0;
     const expired = nowMs() - Date.parse(since) > RETRY_MAX_AGE_MS;
     if (runs >= MAX_GONE_RUNS || expired) result.errors.push(`meeting ${id}: dropped from the retry queue (${expired ? "queued over 30 days" : `not found ${runs} runs running`})`);
-    else nextQueue.push({ id, runs, since });
+    else nextQueue.push(pending ? { id, runs, since, pending } : { id, runs, since });
   }
   if (nextQueue.length || queued.length) setEpisodeCursor(CIRCLEBACK_RETRY_KEY, JSON.stringify(nextQueue), { db: opts.db, now: opts.now });
   if (latest && latest !== stored) setEpisodeCursor(CIRCLEBACK_SOURCE, latest, { db: opts.db, now: opts.now });
