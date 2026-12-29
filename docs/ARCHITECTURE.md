@@ -1378,13 +1378,21 @@ failure).
 Step 2 of moving the twin out of GigRadar (Sosia's own
 `docs/ARCHITECTURE.md`, "Moving out of GigRadar"). With `Config.sosia`
 set to `{ enabled: true, command: [...] }`, `stageApplication()` puts every
-requirement the draft matched (`DraftContent.careerGraph`) to Sosia's
-`prove`, by running `<command...> prove <requirement>` and reading the JSON
-it prints. GigRadar never learns where a twin lives: the owner's command and
+skill the draft matched (`DraftContent.careerGraph`) to Sosia's `prove`, by
+running `<command...> prove -- <skill>` and reading the JSON it prints.
+GigRadar never learns where a twin lives: the owner's command and
 environment decide that.
 
-- **The draft does not change.** It is written from GigRadar's own graph
-  before Sosia is asked, and stays that way until the switch (so-15).
+- **The draft does not change, and is saved first.** It is written from
+  GigRadar's own graph and saved before Sosia is asked; afterwards only
+  `content.sosia` is stamped onto it (`stampDraftSosia()`), so an edit or
+  approval made meanwhile is kept. Nothing about asking Sosia (a slow
+  command, a failed log write) can fail staging: it is caught and logged by
+  the error's name only. GigRadar keeps its own answer until the switch
+  (so-15).
+- **Only skills are asked about.** `prove` looks up skills; a domain or
+  deployment requirement would always come back unknown, so requirements
+  that do not name a skill node of the career graph are left out.
 - **Differences are written down** in `sosia_differences`, one row per
   requirement where the answers disagree (`direct` against `proven`,
   `cross_knowledge` against `not proven yet`, `unknown` against `unknown`
@@ -1392,13 +1400,23 @@ environment decide that.
   things, or when Sosia holds a dispute or the owner's denial: the switch
   waits for two weeks without one of those. `listSosiaDifferences()` reads
   them.
-- **A Sosia that is down is said, not hidden.** All questions go out at
-  once (`timeoutMs`, default 5000, bounds the wait). If any fails, nothing is
-  compared and the draft carries `sosia.note`: "Sosia did not answer
-  (<reason>). GigRadar used its own answer." The reason never repeats
-  Sosia's output, which may hold the owner's material.
-- **Off is off.** Absent or `enabled: false`, nothing is asked and the
-  draft is byte-for-byte what it was.
+- **Every ask is written down** in `sosia_asks` (questions asked, answered,
+  differences, the reason any went unanswered; `listSosiaAsks()`), so a
+  Sosia that was down is told apart from one that agreed.
+- **A Sosia that is down is said, not hidden.** At most
+  `SOSIA_CONCURRENCY` (3) questions run at once and the first failure stops
+  new ones. `timeoutMs` (default 5000) is GigRadar's own timer per question:
+  when it runs out the answer is given up at once and the command's process
+  group is sent SIGKILL, which it cannot ignore. Answers that came back are
+  still compared; the draft carries `sosia.note` ("Sosia did not answer
+  (<reason>)…" or "Sosia answered N of M questions (<reason>)…"). The reason
+  never repeats Sosia's output, which may hold the owner's material. The T3
+  draft screen shows the note.
+- **The command gets a small environment**: PATH, HOME, locale and temp
+  settings, `SOSIA_*`, and the names listed in `Config.sosia.env`. Never the
+  rest of GigRadar's environment, which holds its secrets.
+- **Off is off.** Absent or `enabled: false` (which needs no command),
+  nothing is asked and the draft is byte-for-byte what it was.
 
 The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
 directly and does not ask Sosia.
