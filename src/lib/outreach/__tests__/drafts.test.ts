@@ -7,7 +7,7 @@ import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 import { getOutreach } from "../approval.js";
 import { setMarker } from "../marker.js";
 import { fileDraft, NoDraftError, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../drafts.js";
-import type { GmailReader } from "../history-read.js";
+import { contactHistory, type GmailReader } from "../history-read.js";
 
 const temp = useTempDb("outreach");
 let votum: FakeVotum;
@@ -344,6 +344,15 @@ describe("the history before a draft (#671)", () => {
     recordInteraction({ personId: person.id, kind: "board-thread", occurredAt: "2026-01-01T00:00:00Z", source: "tracker:board", summary: "Received a board message" }, { db: temp.db() });
     const filed = await file();
     expect(filed).toMatchObject({ status: "incomplete", history: { unread: [{ channel: "linkedin", account: null, reason: "Nobody read this channel." }] } });
-    expect(filed.history.read).toContainEqual({ channel: "tracker:board", account: null });
+    expect(filed.history.read).toContainEqual({ channel: "memory:tracker:board", account: null });
+    // A summary saved under "linkedin" is no read of LinkedIn.
+    recordInteraction({ personId: person.id, kind: "inbound-message", occurredAt: "2026-01-02T00:00:00Z", source: "linkedin", summary: "Wrote on LinkedIn" }, { db: temp.db() });
+    expect(await file({ body: "Hi Priya, the menu again." })).toMatchObject({ status: "incomplete", history: { unread: [{ channel: "linkedin" }] } });
+  });
+
+  it("reads a funnel contact's history with LinkedIn and the phone expected", async () => {
+    const history = await contactHistory(config, { db: temp.db() })({ email: "priya@example.com", linkedin: "https://www.linkedin.com/in/priya-example", phone: "555" });
+    expect(history.unread.map(({ channel }) => channel)).toEqual(["linkedin", "phone"]);
+    expect(history.complete).toBe(false);
   });
 });

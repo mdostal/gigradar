@@ -117,4 +117,37 @@ describe("a person's history across channels", () => {
     expect(context).toMatchObject({ verdict: "reply", status: "ready", complete: true, lastSpoke: { who: "them" } });
     expect(JSON.parse(JSON.stringify(context))).toEqual(context);
   });
+
+  it("never refuses on a guessed order: a LinkedIn answer without a readable time after the owner's mail", () => {
+    const history = buildPersonHistory([
+      read("email", "owner@example.com", [msg("email", "2026-12-01T09:00:00Z", true, "Would Tuesday suit for a call?")]),
+      read("linkedin", null, [msg("linkedin", "yesterday", false, "Tuesday works, which time?")]),
+    ]);
+    expect(history.orderKnown).toBe(false);
+    const assessment = assessReply(history);
+    expect(assessment).toMatchObject({ verdict: "reply", status: "incomplete" });
+    expect(assessment.reasons[0]).toContain("is a guess, so this is not a refusal");
+  });
+
+  it("judges what the sender wrote, not the quoted mail or the signature below it", () => {
+    const history = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T10:00:00Z", true, "Hi Robin, great to meet you today!"),
+      msg("email", "2026-11-01T11:00:00Z", false, "Thanks Owner, likewise!\n-- \nRobin Example\nSenior Recruiter, Example Corp\n\nOn Mon, Nov 1 Owner wrote:\n> Hi Robin, great to meet you today!"),
+    ])]);
+    expect(history.messages.at(-1)!.text).toBe("Thanks Owner, likewise!");
+    expect(assessReply(history).verdict).toBe("no-reply-needed");
+    const quoted = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T11:00:00Z", false, "Happy to chat.\n\nOn Mon, Nov 1 Owner wrote:\n> Is this a mandate or a contract?"),
+    ])]);
+    expect(assessReply(quoted).checks).toEqual([]);
+  });
+
+  it("doesn't call a person a sequence because a third party's automated mail sits in the history", () => {
+    const history = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T10:00:00Z", false, "Thanks for applying, a few questions."),
+      msg("email", "2026-11-02T10:00:00Z", false, "Your interview is booked. Unsubscribe from these notices.", { from: "Scheduler <no-reply@ats.example.com>" }),
+      msg("email", "2026-11-03T10:00:00Z", false, "Can you do Tuesday instead?"),
+    ])]);
+    expect(assessReply(history).verdict).toBe("reply");
+  });
 });

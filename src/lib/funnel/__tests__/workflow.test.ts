@@ -127,6 +127,8 @@ it("reads each contact's history first, skips who needs no message and passes th
   const none = vi.fn(async () => true);
   expect(await outreach(db, registry, "dealframe", channel, async () => buildPersonHistory([{ channel: "linkedin", account: null, messages: [
     { channel: "linkedin", account: null, from: "Owner", at: "2026-11-01T10:00:00Z", text: "Following up.", mine: true }] }])).run(target, "sales", none)).toBeNull();
-  expect(none).toHaveBeenCalledTimes(1);
+  expect(none).toHaveBeenCalledTimes(2);
+  expect(none).toHaveBeenLastCalledWith({ action: "skip", agent: "sales", opportunityId: target.opportunityId,
+    skipped: [{ contact: "Pat", assessment: expect.objectContaining({ verdict: "wait" }) }, { contact: "Sam", assessment: expect.objectContaining({ verdict: "wait" }) }] });
   expect(request).toHaveBeenCalledTimes(1);
 });

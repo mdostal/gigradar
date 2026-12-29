@@ -50,6 +50,8 @@ export interface PersonHistory {
   unread: Array<ChannelKey & { reason: string }>;
   /** Every channel was read and the order is known. A draft from an incomplete history is never ready. */
   complete: boolean;
+  /** Who spoke last across channels is known, not guessed from a time that can't be read. */
+  orderKnown: boolean;
   /** Why the history is not complete, in plain words. */
   gaps: string[];
 }
@@ -60,6 +62,12 @@ const MAX_MESSAGES = 200;
 const sameKey = (a: ChannelKey, b: ChannelKey) =>
   a.channel === b.channel && (a.account ?? "").toLowerCase() === (b.account ?? "").toLowerCase();
 const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
+/** What the message itself says: quoted earlier mail and a signature are cut, so they can't speak for the sender. */
+export function ownWords(text: string): string {
+  const own = text.split(/(?:^|\n)\s*(?:On .{0,250}wrote:|>+\s|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n)/i)[0]?.trim() ?? "";
+  return own || text;
+}
+
 const time = (at: string) => {
   const ms = /\d{4}-\d{2}-\d{2}/.test(at) ? Date.parse(at) : NaN;
   return Number.isNaN(ms) ? null : ms;
@@ -93,8 +101,10 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
   for (const failed of reads) if ("error" in failed) miss({ channel: failed.channel, account: failed.account }, failed.error);
   for (const { channel, account } of expected) miss({ channel, account }, "Nobody read this channel.");
 
-  const clip = (message: HistoryMessage): HistoryMessage =>
-    ({ ...message, text: message.text.length > MAX_TEXT ? `${message.text.slice(0, MAX_TEXT)}\n[cut]` : message.text });
+  const clip = (message: HistoryMessage): HistoryMessage => {
+    const text = ownWords(message.text);
+    return { ...message, text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[cut]` : text };
+  };
   const channels = ok.map((r) => r.messages.map((message) => clip({ ...message, channel: message.channel || r.channel, account: message.account ?? r.account })));
   const said = channels.map((messages) => messages.filter((message) => !message.draft)).filter((messages) => messages.length > 0);
   const messages = timeline(said).slice(-MAX_MESSAGES);
@@ -103,12 +113,13 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
   const gaps = unread.map((gap) => `Could not read ${label(gap)}: ${gap.reason}`);
   // Who spoke last is only known when the last message of every channel but one has a time.
   const untimed = said.filter((messages) => time(messages.at(-1)!.at) === null);
-  if (said.length > 1 && untimed.length > 0) {
+  const orderKnown = said.length <= 1 || untimed.length === 0;
+  if (!orderKnown) {
     gaps.push(`The times on ${[...new Set(untimed.map((messages) => label(messages.at(-1)!)))].join(", ")} can't be read, so who spoke last across channels is a guess.`);
   }
   const last = messages.at(-1);
   return {
-    messages, drafts, read, unread, gaps, complete: gaps.length === 0,
+    messages, drafts, read, unread, gaps, orderKnown, complete: gaps.length === 0,
     lastSpoke: last ? { who: last.mine ? "owner" : "them", channel: last.channel, account: last.account, at: last.at, from: last.from } : null,
   };
 }
@@ -148,9 +159,11 @@ export function isPleasantry(text: string): boolean {
 /** The other side's messages look like an automated or sales sequence, not a person writing to the owner. */
 export function isSequence(history: PersonHistory): string | undefined {
   const theirs = history.messages.filter((message) => !message.mine && !message.recorded);
-  if (theirs.length === 0) return undefined;
-  if (theirs.some((message) => isAutomatedSender(message.from))) return "The sender's address belongs to an automated or bulk mailer.";
-  if (theirs.some((message) => hasNewsletterFooter(message.text))) return "Their mail carries an unsubscribe or newsletter footer.";
+  const latest = theirs.at(-1);
+  if (!latest) return undefined;
+  // Only the latest: one automated note from a third party earlier on says nothing about the person now.
+  if (isAutomatedSender(latest.from)) return "The latest message comes from an automated or bulk mailer.";
+  if (hasNewsletterFooter(latest.text)) return "The latest message carries an unsubscribe or newsletter footer.";
   const ownerWrote = history.messages.some((message) => message.mine);
   let streak = 0;
   for (const message of [...history.messages].reverse()) {
@@ -189,6 +202,11 @@ export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean
   } else if (last && isPleasantry(last.text) && history.messages.slice(0, -1).some((message) => message.mine)) {
     verdict = "no-reply-needed";
     reasons.push(`${last.from} only returned the greeting on ${label(last)} (${last.at}).`);
+  }
+  if (verdict !== "reply" && !sequence && !history.orderKnown) {
+    // A guessed order never refuses a draft: the draft goes ahead, marked incomplete.
+    reasons.push(`${reasons.pop()} But who spoke last across channels is a guess, so this is not a refusal.`);
+    verdict = "reply";
   }
   if (history.drafts.length > 0) {
     reasons.push(`The owner already has ${history.drafts.length} unsent draft(s) to this person, on ${[...new Set(history.drafts.map(label))].join(", ")}.`);

@@ -11,6 +11,7 @@ import type { Config, SourceConfig } from "../types.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
+const PARALLEL = 5;
 
 /** The people a message goes to, as people memory knows them, with every address and profile they have. */
 export function recipients(addresses: string[], opts: DbOption = {}) {
@@ -58,10 +59,15 @@ export const readGmailMailbox: GmailReader = async (source, emails, signal) => {
   const { emailAddress } = await gmailApiFetch("/profile", token, signal) as { emailAddress?: string };
   const q = emails.map((email) => `from:${email} OR to:${email} OR cc:${email}`).join(" OR ");
   const list = await gmailApiFetch(`/messages?${new URLSearchParams({ q, maxResults: String(MAX_MAIL) })}`, token, signal) as { messages?: { id: string }[] };
-  const messages: GmailMessage[] = [];
-  for (const { id } of list.messages ?? []) {
-    messages.push(await gmailApiFetch(`/messages/${encodeURIComponent(id)}?format=full`, token, signal) as GmailMessage);
-  }
+  const ids = (list.messages ?? []).map(({ id }) => id);
+  const messages: GmailMessage[] = new Array(ids.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, ids.length) }, async () => {
+    while (next < ids.length) {
+      const index = next++;
+      messages[index] = await gmailApiFetch(`/messages/${encodeURIComponent(ids[index]!)}?format=full`, token, signal) as GmailMessage;
+    }
+  }));
   return { account: emailAddress?.toLowerCase() ?? source.id, messages: messages.reverse() };
 };
 
@@ -75,7 +81,7 @@ export async function readMailboxes(config: Config, emails: string[], readGmail:
     }
     if (emails.length === 0) continue;
     try {
-      const { account, messages } = await readGmail(source, emails, AbortSignal.timeout(30_000));
+      const { account, messages } = await readGmail(source, emails, AbortSignal.timeout(60_000));
       reads.push({ channel: "email", account, messages: messages.map((message) => mailMessage(account, message)) });
     } catch (error) {
       // The reason only, never the error text: it may quote what Google sent back.
@@ -85,19 +91,22 @@ export async function readMailboxes(config: Config, emails: string[], readGmail:
   return reads;
 }
 
-/** Messages people memory recorded from boards and from the owner. Mail is left out: the mailboxes are read themselves. */
+/**
+ * Messages people memory recorded from boards and from the owner, each source as channel "memory:<source>".
+ * They are summaries, so they never count as a read of LinkedIn or a mailbox. Mail is left out: the mailboxes are read themselves.
+ */
 export function recordedMessages(people: StoredPerson[], opts: DbOption = {}): ChannelRead[] {
   if (people.length === 0) return [];
   const rows = listInteractions({ personIds: people.map(({ id }) => id), kinds: ["inbound-message", "outbound-message", "board-thread"] }, opts)
-    .filter((row) => row.source !== "mail").reverse();
+    .filter((row) => !/^(?:mail|email|gmail|imap)\b/i.test(row.source)).reverse();
   const bySource = new Map<string, HistoryMessage[]>();
   for (const row of rows) {
     const name = people.find(({ id }) => id === row.personId)?.name ?? "them";
     const list = bySource.get(row.source) ?? [];
-    list.push({ channel: row.source, account: null, from: row.kind === "outbound-message" ? "the owner" : name, at: row.occurredAt, text: row.summary, mine: row.kind === "outbound-message", recorded: true });
+    list.push({ channel: `memory:${row.source}`, account: null, from: row.kind === "outbound-message" ? "the owner" : name, at: row.occurredAt, text: row.summary, mine: row.kind === "outbound-message", recorded: true });
     bySource.set(row.source, list);
   }
-  return [...bySource].map(([channel, messages]) => ({ channel, account: null, messages }));
+  return [...bySource].map(([source, messages]) => ({ channel: `memory:${source}`, account: null, messages }));
 }
 
 export interface HistoryRequest {
@@ -127,4 +136,12 @@ export async function readPersonHistory(config: Config, request: HistoryRequest,
   ];
   const expected = [...(request.expected ?? []), ...(profiles.length > 0 ? [{ channel: "linkedin", account: null }] : [])];
   return buildPersonHistory(reads, expected.filter((key) => key.channel !== "linkedin" || !reads.some((read) => read.channel === "linkedin" && "messages" in read)));
+}
+
+/** The history of one funnel contact: their address and profile, and the channels GigRadar can't read (LinkedIn, the phone) named as expected. */
+export function contactHistory(config: Config, opts: DbOption & { readGmail?: GmailReader } = {}) {
+  return (contact: { email?: string; linkedin?: string; phone?: string }) => readPersonHistory(config, {
+    to: [contact.email, contact.linkedin].filter((to): to is string => Boolean(to)),
+    expected: [...(contact.linkedin ? [{ channel: "linkedin", account: null }] : []), ...(contact.phone ? [{ channel: "phone", account: null }] : [])],
+  }, opts);
 }

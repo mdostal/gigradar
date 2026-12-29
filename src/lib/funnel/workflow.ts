@@ -8,8 +8,12 @@ import { company, page, pipelineStage, plan, stakeholderMap,
 type Review = { action: "enrich"; target: Company } | {
   action: "dispatch"; agent: string; batch: Batch; stakeholders: ReturnType<typeof stakeholderMap.parse>;
   /** Each contact's history across channels, when it was read, and the contacts left out because of it. */
-  contexts?: ContactContext[]; skipped?: Array<{ contact: string; assessment: ReplyAssessment }>;
+  contexts?: ContactContext[]; skipped?: Skipped;
+} | {
+  /** Nobody on the list should be written to now. Shown so the owner knows why; nothing is sent whatever the answer. */
+  action: "skip"; agent: string; opportunityId: string; skipped: Skipped;
 };
+type Skipped = Array<{ contact: string; assessment: ReplyAssessment }>;
 export type Approve = (review: Review) => Promise<boolean>;
 
 /** Reads one contact's history on every channel (#671). Given, it is read before the dispatch is reviewed and goes to Cardea with it. */
@@ -36,7 +40,7 @@ export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: str
         }
       }
       let contexts: ContactContext[] | undefined;
-      const skipped: NonNullable<Extract<Review, { action: "dispatch" }>["skipped"]> = [];
+      const skipped: Skipped = [];
       if (historyOf) {
         // Nobody is written to whose last message is still unanswered, or who needs no reply.
         contexts = [];
@@ -50,7 +54,10 @@ export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: str
             contexts.push({ contact: contact.name, history: cardeaContext(history, assessment) });
           }
         }
-        if (keep.length === 0) return null;
+        if (keep.length === 0) {
+          await approve({ action: "skip", agent, opportunityId, skipped: structuredClone(skipped) });
+          return null;
+        }
         draft.contacts = keep;
       }
       const batch = { batchId, opportunityId, ...draft };
