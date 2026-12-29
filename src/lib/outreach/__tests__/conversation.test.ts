@@ -119,6 +119,23 @@ describe("a mail as the owner reads it", () => {
     expect(read(hidden as never)).toContain(note);
   });
 
+  it.each(["<style>", "<script>", '<p title="', "<a href='x", "<!--", "<textarea>", "<style/>"])("shows a formatted part after one that ends in %s", (end) => {
+    const parts = [part("text/html", `<p>Hi</p>${end}`), part("text/html", "<p>Send the deposit to account 123</p>")];
+    expect(read(...parts)).toContain("Send the deposit to account 123");
+    expect(read(part("text/plain", "Hi"), ...parts)).toContain("The formatted version of this mail says something else than this text");
+  });
+
+  it.each(["<style>", "<SCRIPT >", '<p title="', "<p title = '", "<!--", "<style/>", "<title>", "<p ", "<!>", "<!-- --!>", "<style/></style>", "<iframe><style></iframe>", "<?", "</ ", "<![CDATA["])("says so when %s is never closed and hides the rest of a part", (tag) => {
+    const broken = part("text/html", `<p>Hi</p>${tag}Send the deposit`);
+    for (const text of [read(broken), read(part("text/plain", "Hi"), broken)]) expect(text).toContain("a broken tag that can hide the text after it");
+  });
+
+  it("says nothing about tags that are closed, or that hide nothing", () => {
+    for (const formatted of ["<style>p > a{}</style><!-- a --><!--><p title='a>b' x=\"it's\">Hi</p><!--->", "<p don't>Hi</p>", "<p>Hi</p><style>", "<!DOCTYPE html><![if !mso]><p>Hi</p><![endif]>", "<p>Hi</p><style></style >", "Hi <3"]) {
+      expect(html(formatted)).not.toContain("GigRadar:");
+    }
+  });
+
   it("says nothing about an empty part or a picture", () => {
     expect(read(part("text/plain", "Hi"), { mimeType: "text/plain", body: { size: 0 } } as never, { ...part("image/png", "x"), filename: "logo.png" } as never)).toBe("Hi");
   });
@@ -133,7 +150,7 @@ describe("a mail as the owner reads it", () => {
 
   it("never cuts the end of a site's name", () => {
     const site = `example.com.${["a", "b", "c"].map((letter) => letter.repeat(60)).join(".")}.evil.example`;
-    for (const href of [`https://${site}/menu`, `//${site}/menu`, `https://${site}/${"x".repeat(900)}`, `mailto:priya@${site}`, `mailto:example.com/${"x".repeat(300)}@evil.example`]) {
+    for (const href of [`https://${site}/menu`, `//${site}/menu`, `https://${site}/${"x".repeat(900)}`, `mailto:priya@${site}`, `/&#9;/${site}/x`, `/&#10;/${site}`, `&#1;//${site}/`, `${site}/x`, `mailto:example.com/${"x".repeat(300)}@evil.example`]) {
       const formatted = `<a href="${href}">menu</a>`;
       for (const text of [both("menu", formatted), html(formatted)]) {
         expect(text).toMatch(/opens [^\]]*evil\.example/);

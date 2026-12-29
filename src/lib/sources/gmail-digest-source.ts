@@ -263,7 +263,7 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 export interface HiddenPart { type: string; name: string; unread: boolean }
 
 /** A message's own text, plain and formatted, and every other text part it has, so that none is left out silently (#768). */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; hidden: HiddenPart[] } {
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html: string[]; hidden: HiddenPart[] } {
   const texts: Record<string, string[]> = { "text/plain": [], "text/html": [] };
   const hidden: HiddenPart[] = [];
   const walk = (part: GmailMessagePart) => {
@@ -281,9 +281,9 @@ export function gmailMessageBodies(payload: GmailMessagePart | undefined): { pla
     part.parts?.forEach(walk);
   };
   if (payload) walk(payload);
-  // Mail programs show every part, one below the other.
-  const all = (type: string) => texts[type]!.length ? texts[type]!.join("\n") : undefined;
-  return { plain: all("text/plain"), html: all("text/html"), hidden };
+  // Mail programs show every part, one below the other. The formatted ones stay apart: joined, a tag left open in one would swallow the next.
+  const [plain, html] = [texts["text/plain"]!, texts["text/html"]!];
+  return { plain: plain.length ? plain.join("\n") : undefined, html, hidden };
 }
 
 /**

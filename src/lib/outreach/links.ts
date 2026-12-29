@@ -44,7 +44,7 @@ const HTML_TAG = /<\/?(?:a|applet|area|audio|base|button|embed|form|frame|iframe
 const HTML_ATTRIBUTE = /\bhref\s*=|<[a-z][^<]*[\s"'/](?:action|background|cite|data|formaction|ping|poster|src|srcset|style|xlink:href|on[a-z]+)\s*=/i;
 
 const START = String.raw`(?<![^\s(<["'*_])`;
-const SITE = String.raw`(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}`;
+const SITE = String.raw`(?:(?:[\p{L}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|\p{L}{2,})\.?|\d{1,3}(?:\.\d{1,3}){3})`;
 /**
  * A name in front of the site without `https://`, which mail programs link too
  * (#768): `good.example:x@evil.example`, `www.good.example@evil.example`,
@@ -100,11 +100,12 @@ function markdownLinks(text: string): { label: string; address: string }[] {
 export function requireHonestLinks(text: string): void {
   const refuse = (why: string) => { throw new Error(`Outbound verification failed: ${why}. Write the plain address instead.`); };
   if (HTML_TAG.test(text) || HTML_ATTRIBUTE.test(text)) refuse("an HTML link, form, picture or other active HTML");
+  const [read] = withoutEntities([text]); // `&#64;` is an `@` where the text is shown as HTML.
+  if (BARE_NAME.test(text) || BARE_NAME.test(read!) || [...read!.matchAll(AUTHORITY)].some(([, authority]) => authority!.includes("@"))) refuse("an address with a name in front of the site");
   for (const [, authority] of text.matchAll(AUTHORITY)) {
     if (authority!.includes("@")) refuse("an address with a name in front of the site");
     if (/[^\x00-\x7f]|%/.test(authority!.replace(SENTENCE_END, ""))) refuse("an address whose site is not written in plain letters");
   }
-  if (BARE_NAME.test(text)) refuse("an address with a name in front of the site");
   if (FAKE_SLASH.test(text)) refuse("an address with a sign that only looks like a slash");
   for (const { label, address } of markdownLinks(text)) {
     if (namesAnotherSite(readable(label), address)) refuse("a link whose label names another address");
@@ -115,7 +116,8 @@ export function requireHonestLinks(text: string): void {
 
 /** The address as the owner reads it. The site always comes first, and a name in front of it is left out. */
 function shown(href: string): string {
-  if (!URL.canParse(href)) return href;
+  // Browsers drop these signs, so `/<tab>/site` is `//site`.
+  if (!URL.canParse(href)) return href.replace(/[\t\r\n]/g, "").replace(/^[\0- ]+/, "");
   const url = new URL(href);
   if (url.protocol === "mailto:") return `${url.pathname}${/[?&](?:to|cc|bcc)=/i.test(url.search) ? url.search : ""}`;
   return url.host ? `${url.protocol}//${url.host}${url.pathname}${url.search}${url.hash}` : url.href;
@@ -168,13 +170,15 @@ export interface HtmlMail {
   words: string;
   /** Everything that opens an address. */
   links: MailLink[];
+  /** A broken tag or comment: what stands after it may be missing here. */
+  unclosed: boolean;
 }
 
 const cut = (text: string) => text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
 
 /** Cut like `cut()`, but never at the end of the site: that part says who it belongs to. */
 function cutAddress(address: string): string {
-  const site = (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2,}[^/\\?#]*/i.exec(address) ?? /^[^?]*@[^?]*/.exec(address) ?? [""])[0];
+  const site = (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2,}[^/\\?#]*/i.exec(address) ?? /^[^?]*@[^?]*/.exec(address) ?? /^[^/\\?#]*/.exec(address)!)[0];
   if (site.length <= MAX_SHOWN) return cut(address);
   return `…${site.slice(-MAX_SHOWN)}${address.length > site.length ? "…" : ""}`;
 }
@@ -197,8 +201,51 @@ function addressesInSource(html: string): string[] {
   return withoutEntities(found).map((address) => address.trim()).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
 }
 
+/** Elements whose content is not read as HTML, up to their closing tag. */
+const RAW = /^(?:script|style|title|textarea|xmp|iframe|noembed|noframes|plaintext)$/i;
+
+/** Whether a comment, a tag or a raw element is never closed, or read in another way by browsers, with words after it. Quotes count as in a browser: only after a `=`. */
+function hidesItsEnd(html: string): boolean {
+  const next = /<!--|<\/?([a-z][^\s/>]*)|<[!?/]/gi;
+  for (let found = next.exec(html); found; found = next.exec(html)) {
+    const start = next.lastIndex;
+    const words = (from: number) => /[\p{L}\p{N}]/u.test(html.slice(from));
+    const after = (end: RegExp, from: number) => { end.lastIndex = from; return end.test(html) ? end.lastIndex : -1; };
+    if (!found[1]) {
+      // `<!-->` is a whole comment, and `<!`, `<?` or `</` without a name is one up to the next `>`.
+      const end = found[0] === "<!--" ? Math.max(after(/-?>/y, start), 0) || after(/--!?>/g, start) : after(/>/g, start);
+      // Our parser drops what follows `<!>`, `<![CDATA[` and `<!-- --!>`, and browsers show it.
+      const odd = found[0] === "<!--" ? html[end - 2] === "!" : found[0] === "<!" && /^(?:>|\[CDATA\[)/i.test(html.slice(start, start + 7));
+      if (end < 0 || odd) return words(Math.max(end, start));
+      next.lastIndex = end;
+      continue;
+    }
+    let at = start;
+    while (at < html.length && html[at] !== ">") {
+      const quote = html[at] === "=" ? /\s*(["'])/y : undefined;
+      const open = quote ? after(quote, at + 1) : -1;
+      if (open < 0) { at++; continue; }
+      const close = html.indexOf(html[open - 1]!, open);
+      if (close < 0) return words(open);
+      at = close + 1;
+    }
+    if (at >= html.length) return words(start);
+    next.lastIndex = at + 1;
+    if (found[0][1] === "/" || !RAW.test(found[1])) continue;
+    if (html[at - 1] === "/") return words(at + 1); // Browsers don't take `<style/>` as closed.
+    const end = after(new RegExp(`</${found[1]}(?=[\\s/>])`, "gi"), at + 1);
+    if (end < 0) return words(at + 1);
+    const close = end - found[1].length - 2;
+    // Our parser reads tags inside an `<iframe>` and the like, and browsers don't.
+    if (!/^(?:script|style|title|textarea)$/i.test(found[1]) && html.slice(at + 1, close).includes("<")) return words(end);
+    next.lastIndex = close;
+  }
+  return false;
+}
+
 export function readHtmlMail(html: string): HtmlMail {
   const links: MailLink[] = [];
+  const unclosed = hidesItsEnd(html);
   /** Links that have no place in the text. `files`: what the mail only loads. */
   const unplaced = (files: string[] = []) => {
     const known = new Set([...links.map(({ key }) => key), ...files.map((href) => mailLink("", href).key)]);
@@ -225,10 +272,10 @@ export function readHtmlMail(html: string): HtmlMail {
       }
     }
     const text = htmlToText(document.toString());
-    return { text: text + unplaced(files), words, links };
+    return { text: text + unplaced(files), words, links, unclosed };
   } catch {
     const words = htmlToText(html);
-    return { text: `[GigRadar could not read the links in this mail. Open the thread to see them.]\n${words}${unplaced()}`, words, links };
+    return { text: `[GigRadar could not read the links in this mail. Open the thread to see them.]\n${words}${unplaced()}`, words, links, unclosed };
   }
 }
 

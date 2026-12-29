@@ -279,6 +279,8 @@ describe("outreach drafts", () => {
   it.each([
     "example.com:pw@evil.example/login", "example.com:pw@evil.example", "example.com:@evil.example", "www.example.com@evil.example", "example.com@evil.example/login", "example.com@evil.example:443", "example.com@evil.example?a=1",
     "example.com%2flogin.evil.example", "example.com%40evil.example", "(example.com:pw@evil.example)", "[menu](example.com:pw@evil.example)", "[menu](example.com@evil.example/login)", "menu:example.com:pw@evil.example",
+    "example.com@evil.xn--p1ai/login", "example.xn--p1ai:pw@evil.example", "example.com@203.0.113.5/login", "203.0.113.5:pw@evil.example", "example.com@evil.example./login", "example.com.:pw@evil.example",
+    "example.com&#64;evil.example/login", "example.com&#58;pw@evil.example", "https://example.com&#64;evil.example/", "https://example.com&commat;evil.example/",
   ])("refuses a name in front of a site without https: %s", async (body) => {
     await expect(file({ body: `See ${body} for the menu.` })).rejects.toThrow("Write the plain address instead");
     expect(votum.calls).toEqual([]);

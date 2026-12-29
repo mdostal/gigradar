@@ -39,7 +39,8 @@ Greek, a subdomain of a marked domain, or another tag when the mark itself has o
 address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes, and `example.com:x@other.example` without `https://`) and sites with look-alike letters or slashes.
 In a mail you got, the request shows the real address after each link whose label says something else. If a mail has a plain and a formatted version, the request lists
 every link address that only the formatted one has, and says so if the words differ. Every plain part is shown. A text part that isn't shown, such as an attached
-text or mail, an invitation or a version for AMP, is named, and so is one that GigRadar could not read. Other attachments are not named. All of this only works when GigRadar reads the thread itself. Pictures, frames and other
+text or mail, an invitation or a version for AMP, is named, and so is one that GigRadar could not read. A tag or comment
+that is never closed, and can hide the text after it, gets a note too. Other attachments are not named. All of this only works when GigRadar reads the thread itself. Pictures, frames and other
 content that a mail only loads are not listed.
 
 ## What it promises
@@ -67,6 +68,7 @@ If the Gmail account is connected to GigRadar, it reads the thread itself. Other
 Before `file_outreach` asks anybody, GigRadar builds one history of the person across every channel: every connected Gmail mailbox (sent mail and drafts too), what people memory recorded from boards, the conversation passed in, and what the agent read itself in `history.read` (LinkedIn, an IMAP mailbox). The person's other addresses and profile come from people memory.
 
 - The answer says who spoke last, on which channel and when (`history.lastSpoke`), and which channels were read.
+- A mail with a part that GigRadar doesn't show, such as an attached mail or text, also makes the draft `incomplete`, and the text names the part. An invitation or a version for AMP next to a text doesn't.
 - A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
 - When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
 - Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.

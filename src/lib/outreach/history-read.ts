@@ -9,6 +9,7 @@ import { mailboxAddress } from "../outbound/recipient.js";
 import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
+import { partNotes } from "./conversation.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
@@ -40,15 +41,18 @@ export function recipients(addresses: string[], opts: DbOption = {}) {
 const header = (message: GmailMessage, name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
 function mailMessage(account: string, message: GmailMessage): HistoryMessage {
-  const { plain, html } = gmailMessageBodies(message.payload);
+  const { plain, html, hidden } = gmailMessageBodies(message.payload);
+  const text = (plain ?? html.map((part) => part.replace(/<[^>]*>/g, " ")).join("\n")).trim();
+  // An invitation or a version for AMP next to the text says nothing new. Anything else could be the answer itself (#768).
+  const partial = hidden.some(({ type, unread }) => !text || unread || !/^text\/(?:calendar|x-amp-html)$/.test(type));
   const draft = Boolean(message.labelIds?.includes("DRAFT"));
   return {
     channel: "email", account,
     from: header(message, "from").replace(/[\r\n]+/g, " ").slice(0, 320) || "unknown",
     at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-    text: (plain ?? html?.replace(/<[^>]*>/g, " ") ?? "").trim(),
+    text: [...partNotes(hidden).map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
     mine: draft || Boolean(message.labelIds?.includes("SENT")),
-    ...(draft ? { draft } : {}),
+    ...(draft ? { draft } : {}), ...(partial ? { partial } : {}),
   };
 }
 

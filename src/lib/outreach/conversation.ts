@@ -50,7 +50,7 @@ function linkNotes(links: MailLink[]): string[] {
 }
 
 /** One line for each text part that the owner doesn't see here. */
-function partNotes(parts: HiddenPart[]): string[] {
+export function partNotes(parts: HiddenPart[]): string[] {
   const short = (text: string) => oneLine(text.replace(/[\p{Cf}"[\]]/gu, "")).slice(0, 100);
   const lines = parts.slice(0, MAX_PART_NOTES).map(({ type, name, unread }) =>
     unread && type === "text/html" ? "GigRadar could not read the formatted version of this mail. Open the thread to read it."
@@ -64,15 +64,16 @@ function partNotes(parts: HiddenPart[]): string[] {
 function mailText(payload: GmailMessage["payload"]): string {
   const { plain, html, hidden } = gmailMessageBodies(payload);
   const unread = partNotes(hidden);
+  const mails = html.map(readHtmlMail);
+  if (mails.some((mail) => mail.unclosed)) unread.push("The formatted version of this mail has a broken tag that can hide the text after it. Open the thread to read it.");
   const noted = (notes: string[], text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
-  if (html === undefined) return noted(unread, plain ?? "");
-  const mail = readHtmlMail(html);
-  if (plain === undefined) return noted(unread, mail.text);
+  if (mails.length === 0) return noted(unread, plain ?? "");
+  if (plain === undefined) return noted(unread, mails.map((mail) => mail.text).join("\n"));
   const inText = addressesIn(plain);
   return noted([
     ...unread,
-    ...(sameWords(plain, mail.words) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
-    ...linkNotes(mail.links.filter((link) => link.misleading || !inText.has(link.key))),
+    ...(sameWords(plain, mails.map((mail) => mail.words).join("\n")) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
+    ...linkNotes(mails.flatMap((mail) => mail.links).filter((link) => link.misleading || !inText.has(link.key))),
   ], plain);
 }
 

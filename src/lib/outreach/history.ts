@@ -22,6 +22,8 @@ export interface HistoryMessage {
   recorded?: boolean;
   /** Someone else wrote it, such as a scheduling robot with the person in copy. It stays in the history but speaks for nobody. */
   thirdParty?: boolean;
+  /** Part of it is not in `text`, such as an attached mail. A note in the text names it. */
+  partial?: boolean;
 }
 
 /** One channel as it was read, or why it could not be. */
@@ -140,6 +142,9 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
   const orderKnown = said.length <= 1 || untimed.length === 0;
   if (!orderKnown) {
     gaps.push(`The times on ${[...new Set(untimed.map((messages) => label(messages.at(-1)!)))].join(", ")} can't be read, so who spoke last across channels is a guess.`);
+  }
+  for (const { channel, account, from, at } of messages.filter((message) => message.partial)) {
+    gaps.push(`Part of the message from ${from} on ${label({ channel, account })} (${at}) could not be read.`);
   }
   const last = messages.filter((message) => !message.thirdParty).at(-1);
   return {
@@ -270,10 +275,11 @@ export function cardeaContext(history: PersonHistory, assessment: ReplyAssessmen
 /** The history in a few lines, for the owner's approval screen. */
 export function historyNote(history: PersonHistory, assessment: ReplyAssessment): string {
   const { lastSpoke } = history;
+  const missing = [...history.unread.map(label), ...(history.messages.some((message) => message.partial) ? ["part of a mail"] : [])];
   return [
     lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : lastSpoke.from}, on ${label(lastSpoke)}, ${lastSpoke.at}.` : "No earlier messages with this person on any channel read.",
     `Read: ${history.read.map(label).join(", ") || "nothing"}.`,
-    ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${history.unread.map(label).join(", ") || "order unknown"} could not be read.`] : []),
+    ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${missing.join(", ") || "order unknown"} could not be read.`] : []),
     ...assessment.checks.map(({ reason }) => `CHECK: ${reason}`),
   ].join("\n");
 }
