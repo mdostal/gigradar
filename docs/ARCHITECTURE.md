@@ -2408,7 +2408,9 @@ cycle; if that reload fails the cycle is skipped.
   `blocking` (kill switch, caps, already applied, mode, rejected draft)
   apart from `missingInfo`. It takes `posting` (pay, description,
   engagement type, location) that the agent has read, saves it on the
-  stored gig, and scores the gig again before it decides.
+  stored gig, and scores the gig again before it decides. A gig held as a
+  possible scam keeps its stored text and pay: an agent's reading never lifts
+  that hold.
 - **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
   listing posts no figure is marked `payUnknown`. That marker is separate
   from the match band (where a gig with no rate counts as in-band) and from
