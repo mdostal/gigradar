@@ -30,7 +30,7 @@ export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
  * DraftSource/pairs shape — not imported from config-client.tsx directly
  * since that's a "use client" module and this runs in a Server Component.
  */
-function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
+export function needsBrowserSessionAuth(cfg: SourceConfig): boolean {
   if (cfg.id in SOURCE_ORIGINS || (platformAllowlist(cfg.id) && (cfg.settings?.sessionBackend || cfg.settings?.sessionStatePath))) return true;
   return cfg.settings?.customAuth === "browser-session" ||
     (cfg.kind !== "gmail-digest" && cfg.kind !== "imap-mailbox" && !!resolveLoginUrl(cfg.id, cfg) && !!resolveAllowedOrigins(cfg.id, cfg));
