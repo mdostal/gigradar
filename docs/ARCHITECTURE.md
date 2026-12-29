@@ -4665,6 +4665,29 @@ Where it is enforced:
 
 See [research-gate.md](research-gate.md).
 
+## Hiring posts (`src/lib/hiring-posts/`, `src/lib/store/hiring-posts.ts`)
+
+A hiring post is not a `Gig`. A gig is a listing you apply to; a post is a
+person you write to. As a gig it would be queued for a form that does not
+exist, count as a listing in market numbers, and be compared with real
+applications. So it has its own tables, `hiring_posts` and
+`hiring_post_readings`, made on first use, and no post creates a gig or a
+person.
+
+- The agent reads the post, and core checks the proof: `checkReading()`
+  refuses a quote that is not in the text, and `hiring` without a quote for
+  the hire and the role. Core has no phrase rules, calls no model and opens
+  no post or profile link.
+- A reading counts for the text it was made on; the owner's counts over the
+  agent's, and all are kept.
+- `aside` is worked out when listing, from the reading, `Config.hiringPosts`
+  and scam marks. The tools return what a post says only as marked outside
+  data (`wrapUntrustedBoardData()`).
+- Every write first erases posts not seen for `keepDays`, unless a
+  networking follow-up (`hiring-post:<id>:message`) is open.
+
+See [hiring-posts.md](hiring-posts.md).
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context

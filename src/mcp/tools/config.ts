@@ -22,6 +22,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
+import { HiringPostsSchema } from "../../lib/config/hiring-posts.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
@@ -102,6 +103,7 @@ export const ConfigSectionEditsSchema = z
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),
+    hiringPosts: HiringPostsSchema.optional(),
   })
   .strict()
   .refine((edits) => Object.keys(edits).length > 0, { message: "pass at least one section to save" });

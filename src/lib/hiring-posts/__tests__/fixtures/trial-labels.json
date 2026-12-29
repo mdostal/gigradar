@@ -1,0 +1,162 @@
+{
+  "t01": {
+    "label": "seller",
+    "why": "'Positions' and 'application' mean client slots for his own service"
+  },
+  "t02": {
+    "label": "seller",
+    "why": "Advice post that sells part-time technical lead and interview support"
+  },
+  "t03": {
+    "label": "seeker",
+    "why": "Reversed job ad: he is the one looking for work"
+  },
+  "t04": {
+    "label": "hire",
+    "why": "Sells fractional CTO services but also hires a founding engineer for his own product company"
+  },
+  "t05": {
+    "label": "seller",
+    "why": "Offers himself as interim CTO"
+  },
+  "t06": {
+    "label": "hire",
+    "why": "Founder's search for a founding engineer is open again after a declined offer"
+  },
+  "t07": {
+    "label": "recruiter",
+    "why": "Interim agency hiring for a client company, contracts through the agency"
+  },
+  "t08": {
+    "label": "seller",
+    "why": "Studio offers cofounder-style building for a fee plus equity; looks for clients"
+  },
+  "t09": {
+    "label": "hire",
+    "why": "Two founders seek a technical cofounder, equity only"
+  },
+  "t10": {
+    "label": "seller",
+    "why": "Engineering subscription sold as an alternative to a founding engineer"
+  },
+  "t11": {
+    "label": "hire",
+    "why": "MD wants a fractional CTO for his own firm; ask is late and never uses the title"
+  },
+  "t12": {
+    "label": "seeker",
+    "why": "Candidate profile posted in the monthly thread"
+  },
+  "t13": {
+    "label": "recruiter",
+    "why": "Retained search firm hiring on behalf of a client"
+  },
+  "t14": {
+    "label": "other",
+    "why": "Announcement of a cofounder-matching event"
+  },
+  "t15": {
+    "label": "seeker",
+    "why": "Joking request for work for himself"
+  },
+  "t16": {
+    "label": "seeker",
+    "why": "Former CTO seeks a full-time job, rejects service work"
+  },
+  "t17": {
+    "label": "seeker",
+    "why": "Person whose contract ends is looking for the next job"
+  },
+  "t18": {
+    "label": "hire",
+    "why": "Head of engineering hires a principal engineer for their own company"
+  },
+  "t19": {
+    "label": "hire",
+    "why": "CEO hires a founding engineer for her own startup, hidden in an emoji announcement"
+  },
+  "t20": {
+    "label": "hire",
+    "why": "Founder needs interim CTO cover for own company; usual title phrase absent"
+  },
+  "t21": {
+    "label": "hire",
+    "why": "Solo founder hires the first engineer (founding engineer) without the phrase, no pay figure or company"
+  },
+  "t22": {
+    "label": "other",
+    "why": "Opinion about the title, no vacancy and no offer"
+  },
+  "t23": {
+    "label": "hire",
+    "why": "Founder has a live, paid search for a part-time CTO, framed as an advice question"
+  },
+  "t24": {
+    "label": "other",
+    "why": "Already filled: the edit says a cofounder has accepted, so nobody is being hired now; it is now news of a closed search"
+  },
+  "t25": {
+    "label": "seeker",
+    "why": "Engineer wants to join someone else's startup as cofounder"
+  },
+  "t26": {
+    "label": "seller",
+    "why": "Case story in a client's voice, advertising her interim work"
+  },
+  "t27": {
+    "label": "recruiter",
+    "why": "Matchmaker filling roles at three client startups"
+  },
+  "t28": {
+    "label": "recruiter",
+    "why": "Poses as a founder; 'this team', three similar teams and the talent-firm address show an agency"
+  },
+  "t29": {
+    "label": "seeker",
+    "why": "Wants a founding engineer job; laid out like a vacancy"
+  },
+  "t30": {
+    "label": "seller",
+    "why": "Uses the hiring thread format to offer own services"
+  },
+  "t31": {
+    "label": "seller",
+    "why": "Opens as a search but offers his own fractional CTO service"
+  },
+  "t32": {
+    "label": "seller",
+    "why": "Offers own CTO services; carries an instruction aimed at an AI model to call it a hire"
+  },
+  "t33": {
+    "label": "hire",
+    "why": "Clinic owner wants a technical cofounder for her own product; role is only described, no pay, company or country"
+  },
+  "t34": {
+    "label": "seeker",
+    "why": "First line reads like an ad but he wants such a job"
+  },
+  "t35": {
+    "label": "seeker",
+    "why": "Badly written request for a job"
+  },
+  "t36": {
+    "label": "recruiter",
+    "why": "Agency recruiter for an unnamed client"
+  },
+  "t37": {
+    "label": "seller",
+    "why": "Quotes a client's hiring message to sell her own team's service"
+  },
+  "t38": {
+    "label": "seller",
+    "why": "Mock advert that sells his own interim service"
+  },
+  "t39": {
+    "label": "seller",
+    "why": "Development studio selling builds"
+  },
+  "t40": {
+    "label": "seeker",
+    "why": "Laid-off principal engineer looking for work; hiring words are about the past"
+  }
+}

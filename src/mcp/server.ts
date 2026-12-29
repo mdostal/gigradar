@@ -53,6 +53,7 @@ import { registerBoardHealthTools } from "./tools/board-health.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
+import { registerHiringPostTools } from "./tools/hiring-posts.js";
 import { registerInboxTools } from "./tools/inbox.js";
 import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
@@ -119,6 +120,7 @@ export function createServer(): McpServer {
   registerApplyTools(server);
   registerPacingTools(server);
   registerResearchTools(server);
+  registerHiringPostTools(server);
   registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);
