@@ -16,7 +16,8 @@ All notable changes to this project are documented in this file.
   Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
   profile as well (the owner's keys are unchanged). Removing a profile
   deletes its data, including its Portunus entries. A dashboard action
-  runs for the profile its page shows, even from a stale tab. Every MCP tool takes an optional
+  runs for the profile its page shows, even from a stale tab, and a
+  mail sign-in is stored for the profile that started it. Every MCP tool takes an optional
   `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
   `pause_search_profile`, `resume_search_profile`,
   `remove_search_profile` and `suggest_profile_matches`, a header

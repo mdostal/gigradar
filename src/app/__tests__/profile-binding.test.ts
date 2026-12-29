@@ -173,4 +173,26 @@ describe("every dashboard server action is bound", () => {
     expect(files.filter((f) => fs.readFileSync(f, "utf8").includes('"use server"')).length).toBeGreaterThan(20);
     expect(files.flatMap(unbound)).toEqual([]);
   });
+
+  // API routes the dashboard calls bind the same way; the rest say why not.
+  const ROUTES_NOT_BOUND: Record<string, string> = {
+    "api/health/route.ts": "reports on the process, not a profile",
+    "api/import-status/route.ts": "reads one install-wide stamp file",
+    "api/plugin-status/gigradar/route.ts": "reports on the install, not a profile",
+    "api/oauth/[provider]/callback/route.ts": "runs for the profile stored with the sign-in it completes",
+  };
+  it("binds each dashboard API route, and pins Pantheon's to the owner", () => {
+    const routes = sourceFiles(path.join(appDir, "api")).filter((f) => path.basename(f) === "route.ts");
+    const wrong = routes.flatMap((file) => {
+      const rel = path.relative(appDir, file);
+      const text = fs.readFileSync(file, "utf8");
+      if (rel in ROUTES_NOT_BOUND) return [];
+      if (rel.startsWith("api/pantheon/")) return text.includes("handlePantheonRequest(") ? [] : [rel];
+      const handlers = text.match(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g) ?? [];
+      const bound = text.match(/\): Promise<\w+> \{\n  enterProfile\(await renderedProfile\(\)\);/g) ?? [];
+      return handlers.length > 0 && bound.length === handlers.length ? [] : [rel];
+    });
+    expect(routes.length).toBeGreaterThan(8);
+    expect(wrong).toEqual([]);
+  });
 });
