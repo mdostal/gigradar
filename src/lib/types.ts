@@ -95,6 +95,14 @@ export interface Needs {
    * rule off.
    */
   locations?: string[];
+  /**
+   * How far from `Profile.homeBase` (in miles) an on-site or hybrid gig may
+   * be. The gate's `distance` rule (matching/gate.ts) measures the
+   * great-circle distance from the home base to the gig's `geo`. Remote gigs
+   * and gigs without coordinates always pass with an info reason, so the
+   * rule never drops a gig it cannot measure. Unset turns the rule off.
+   */
+  radiusMiles?: number;
 }
 
 /** GREEN/YELLOW/RED role-area classification — see matching/tiering.ts. */
@@ -1320,6 +1328,13 @@ export interface Gig {
    * `Needs.locations` (matching/gate.ts).
    */
   location?: string;
+  /**
+   * Coordinates of the workplace, when the source states them (a listing's
+   * own lat/lng, or a geocode the source itself supplies). Unset means the
+   * source gave none; never a guess. The gate's `distance` rule reads it for
+   * `Needs.radiusMiles`.
+   */
+  geo?: { lat: number; lng: number };
   contractToHire?: boolean;
   /**
    * A source's EXPLICIT engagement-type signal, when it has one (e.g.

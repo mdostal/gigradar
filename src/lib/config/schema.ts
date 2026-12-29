@@ -67,6 +67,7 @@ export const NeedsSchema = z.object({
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
   locations: z.array(z.string().min(1)).optional(),
+  radiusMiles: z.number().positive().optional(),
 });
 
 /**

@@ -63,16 +63,17 @@ export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAr
  * structured view can never disagree with the real verdict.
  *
  * `id` is stable per rule kind (`engagement-type`, `profile:<profile id>`,
- * `fresh-stage`, `remote`, `location`, `role-fit`, `role-area`); `label` is the
+ * `fresh-stage`, `remote`, `location`, `distance`, `role-fit`, `role-area`); `label` is the
  * user-facing rule name, taken from the user's own config where one exists
  * (an engagement profile's own label). Which rules appear at all is driven
  * by the config passed in: one row per configured engagement profile (never
  * a hardcoded list), fresh-stage/remote only when that Needs flag is on,
- * location only when Needs.locations lists a region,
+ * location only when Needs.locations lists a region, distance only when
+ * Needs.radiusMiles is set,
  * role-area only when a RoleAreaConfig was passed.
  *
  * `blocking` is true when this rule's `fail` alone decides the gate verdict
- * (engagement-type, fresh-stage, remote, location, role-fit, and -- only when NO
+ * (engagement-type, fresh-stage, remote, location, distance, role-fit, and -- only when NO
  * profile cleared -- each applicable profile row). It is false for a
  * profile row that failed while another profile cleared, and for the
  * role-area tier (a classification shown next to the gate, never part of
@@ -109,6 +110,36 @@ export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?:
     rules.push({ id: "title-only", label: "Assessment", outcome: "info", blocking: false, reason: TITLE_ONLY_ASSESSMENT_REASON });
   }
   return { pass, rules };
+}
+
+const EARTH_RADIUS_MILES = 3958.8;
+
+/** Great-circle (haversine) distance in miles between two lat/lng points. Pure. */
+export function milesBetween(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * EARTH_RADIUS_MILES * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/**
+ * The `distance` rule for `Needs.radiusMiles`. It only fails a gig it can
+ * measure: a remote gig, a gig without `geo`, or a profile without a home
+ * base passes with an info reason saying why the radius was not applied.
+ */
+function distanceVerdict(gig: Gig, profile: Profile, radiusMiles: number): { outcome: GateRuleOutcome; reason: string } {
+  const limit = `limit ${radiusMiles} mi`;
+  if (gig.remote === true) return { outcome: "info", reason: `listing is remote — the ${radiusMiles} mi radius applies only to on-site and hybrid work` };
+  const home = profile.homeBase;
+  if (!home) return { outcome: "info", reason: `no home base set — set one in your profile to apply the ${radiusMiles} mi radius` };
+  if (!gig.geo) return { outcome: "info", reason: `listing has no coordinates — distance unknown, not rejected (${limit})` };
+  const miles = milesBetween(home, gig.geo);
+  const shown = miles < 10 ? miles.toFixed(1) : String(Math.round(miles));
+  const where = gig.location ? ` (${gig.location})` : "";
+  return miles <= radiusMiles
+    ? { outcome: "pass", reason: `${shown} mi from ${home.city}${where}, ${limit}` }
+    : { outcome: "fail", reason: `${shown} mi from ${home.city}${where} — beyond your ${radiusMiles} mi radius` };
 }
 
 function evaluateGate(
@@ -212,6 +243,13 @@ function evaluateGate(
     const verdict = locationVerdict(gig.location, allowedLocations);
     if (verdict.outcome === "fail") fail(`location "${gig.location}" not in ${allowedLocations.join("/")}`);
     rule("location", "Location", verdict.outcome, verdict.reason, verdict.outcome === "fail");
+  }
+
+  // ---- distance ----
+  if (needs.radiusMiles !== undefined) {
+    const verdict = distanceVerdict(gig, profile, needs.radiusMiles);
+    if (verdict.outcome === "fail") fail(verdict.reason);
+    rule("distance", "Distance from home", verdict.outcome, verdict.reason, verdict.outcome === "fail");
   }
 
   // ---- fit ----
