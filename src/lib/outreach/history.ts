@@ -219,6 +219,7 @@ export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean
   let verdict: ReplyVerdict = "reply";
   const spoken = history.messages.filter((message) => !message.thirdParty);
   const last = spoken.at(-1);
+  const previous = spoken.at(-2);
   const sequence = isSequence(history);
   if (sequence) {
     verdict = "no-reply-needed";
@@ -226,7 +227,7 @@ export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean
   } else if (last?.mine) {
     verdict = "wait";
     reasons.push(`The owner's message on ${label(last)} (${last.at}) is the last one and nobody has answered it.`);
-  } else if (last && isPleasantry(last.text) && spoken.slice(0, -1).some((message) => message.mine)) {
+  } else if (last && previous?.mine && isPleasantry(previous.text) && isPleasantry(last.text)) {
     verdict = "no-reply-needed";
     reasons.push(`${last.from} only returned the greeting on ${label(last)} (${last.at}).`);
   }

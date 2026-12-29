@@ -75,6 +75,17 @@ describe("a person's history across channels", () => {
     expect(assessReply(first).verdict).toBe("reply");
   });
 
+  it.each(["Yes please, thanks!", "Sure, thanks!", "Thanks, Tuesday works", "Approved, thanks", "No thanks"])(
+    "keeps a short answer to a question eligible for a reply: %s", (answer) => {
+      const history = buildPersonHistory([read("email", "owner@example.com", [
+        msg("email", "2026-11-01T09:00:00Z", true, "Hi Robin, great to connect!"),
+        msg("email", "2026-11-01T10:00:00Z", true, "Shall I send over my portfolio and rates?"),
+        msg("email", "2026-11-01T11:00:00Z", false, answer),
+      ])]);
+      expect(assessReply(history).verdict).toBe("reply");
+    },
+  );
+
   it("needs no reply to a sales sequence", () => {
     const nudges = buildPersonHistory([read("email", "owner@example.com", [
       msg("email", "2026-11-01T10:00:00Z", false, "We help consultants fill their pipeline."),
