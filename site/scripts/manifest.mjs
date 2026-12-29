@@ -1,10 +1,16 @@
-// What the docs site publishes. Curation is explicit: every markdown file in
-// ../docs must be listed in PAGES or EXCLUDED (test/manifest.test.mjs
-// enforces this), so a new doc forces a decision instead of silently
-// appearing on, or missing from, the public site.
+// What the docs site publishes. PAGES places a doc deliberately (section,
+// route, title); EXCLUDED keeps one off the public site, with the reason.
+// Any other ../docs/*.md is published automatically under design notes,
+// titled from its own `# ` heading (see discoverPages in lib.mjs), so a PR
+// that adds a doc never breaks the site build. Move it into PAGES to give it
+// a better home or a shorter route.
 //
 // `slug` is the route under the site base, `title` overrides the document's
 // own `# ` heading when set.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { discoverPages } from "./lib.mjs";
 
 export const PAGES = [
   // Getting started
@@ -51,6 +57,7 @@ export const PAGES = [
   { src: "docs/PANT-3251.md", slug: "design/notes/himalayas-profile-review", title: "Himalayas profile review" },
   { src: "docs/PANT-3912.md", slug: "design/notes/in-person-tab", title: "In person tab" },
   { src: "docs/PANT-3926.md", slug: "design/notes/voice-career-interviews", title: "Career interviews by voice" },
+  { src: "docs/PANT-3931.md", slug: "design/notes/plugin-manager", title: "Plugins window and plugin manager" },
   { src: "docs/ateam-fast-apply.md", slug: "design/notes/ateam-applied-cards", title: "A.Team Applied cards" },
   { src: "docs/axial-applications.md", slug: "design/notes/axial-applications", title: "Axial Search applications" },
   { src: "docs/gofractional-review.md", slug: "design/notes/gofractional-review", title: "GoFractional account review" },
@@ -79,3 +86,21 @@ export const MIRROR = [
   "docs/m7-ui",
   "public/icons/iso-radar.png",
 ];
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+/** docs/*.md that PAGES and EXCLUDED do not mention, as auto-placed pages. */
+export function autoPages(repo = REPO) {
+  const files = fs
+    .readdirSync(path.join(repo, "docs"))
+    .filter((f) => f.endsWith(".md"))
+    .map((f) => `docs/${f}`);
+  const listed = new Set([...PAGES.map((p) => p.src), ...Object.keys(EXCLUDED)]);
+  const read = (rel) => fs.readFileSync(path.join(repo, rel), "utf8");
+  return discoverPages(files, read, listed, new Set(PAGES.map((p) => p.slug)));
+}
+
+/** Everything published from the manifest: PAGES plus auto-placed docs. */
+export function allPages(repo = REPO) {
+  return [...PAGES, ...autoPages(repo)];
+}

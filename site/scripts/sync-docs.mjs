@@ -11,7 +11,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PAGES, MIRROR } from "./manifest.mjs";
+import { allPages as manifestPages, autoPages, MIRROR } from "./manifest.mjs";
 import {
   extractTitle,
   frontmatter,
@@ -66,7 +66,10 @@ const records = epics
   .map((e) => ({ src: e.design, slug: `design/records/${e.name}`, title: e.title }));
 
 // 3. Map of every published markdown source to its route, for link rewriting.
-const allPages = [...PAGES, ...records];
+//    Unlisted docs/*.md are placed automatically; name them so the manifest
+//    can give them a deliberate home later.
+for (const p of autoPages(REPO)) console.log(`sync-docs: auto-placed ${p.src} at /${p.slug}/ (not in manifest PAGES)`);
+const allPages = [...manifestPages(REPO), ...records];
 const published = new Map(allPages.map((p) => [p.src, `/${p.slug}/`]));
 const mirrored = (rel) => MIRROR.some((m) => rel === m || rel.startsWith(`${m}/`));
 

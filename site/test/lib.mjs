@@ -1,7 +1,7 @@
 // node --test (run from site/: npm test). Invented inputs only.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { extractTitle, rewriteLinks, privacyScrub, yamlScalar, countStories, BASE, REPO_URL } from "../scripts/lib.mjs";
+import { extractTitle, rewriteLinks, privacyScrub, yamlScalar, countStories, noteTitle, discoverPages, BASE, REPO_URL } from "../scripts/lib.mjs";
 
 test("extractTitle takes the leading H1 and removes it", () => {
   const { title, body } = extractTitle("# Hello world\n\nBody text\n## Sub\n");
@@ -70,4 +70,39 @@ test("yamlScalar and countStories read epic.yaml", () => {
   assert.equal(yamlScalar(yaml, "created_at"), "2026-01-02T00:00:00Z");
   assert.equal(countStories(yaml), 2);
   assert.equal(countStories("name: x\n"), 0);
+});
+
+test("noteTitle strips ticket bookkeeping from an H1", () => {
+  assert.equal(noteTitle("Plugins window (PANT-9001, GitHub #12)"), "Plugins window");
+  assert.equal(noteTitle("PANT-9002 · Board outcomes (#34)"), "Board outcomes");
+  assert.equal(noteTitle("Weekly checks (#56)"), "Weekly checks");
+  assert.equal(noteTitle("Plain title (with a note)"), "Plain title (with a note)");
+});
+
+test("discoverPages places unlisted docs under design notes, titled from the H1", () => {
+  const docs = {
+    "docs/PANT-9001.md": "# Widget review (PANT-9001, GitHub #12)\n\nBody\n",
+    "docs/listed.md": "# Listed\n",
+    "docs/no-heading.md": "Just prose.\n",
+    "docs/clash.md": "# Taken route\n",
+  };
+  const pages = discoverPages(
+    Object.keys(docs),
+    (rel) => docs[rel],
+    new Set(["docs/listed.md"]),
+    new Set(["design/notes/taken-route"]),
+  );
+  assert.deepEqual(pages, [
+    { src: "docs/PANT-9001.md", slug: "design/notes/widget-review", title: "Widget review" },
+    { src: "docs/clash.md", slug: "design/notes/clash", title: "Taken route" },
+    { src: "docs/no-heading.md", slug: "design/notes/no-heading", title: "no-heading" },
+  ]);
+});
+
+test("discoverPages never hands out the same route twice", () => {
+  const docs = { "docs/a.md": "# Same\n", "docs/b.md": "# Same\n" };
+  const pages = discoverPages(Object.keys(docs), (rel) => docs[rel], new Set(), new Set(["design/notes/b"]));
+  const slugs = pages.map((p) => p.slug);
+  assert.equal(new Set(slugs).size, slugs.length);
+  assert.deepEqual(slugs, ["design/notes/same", "design/notes/b-2"]);
 });
