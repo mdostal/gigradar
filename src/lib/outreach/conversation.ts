@@ -2,7 +2,7 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { addressesIn, readHtmlMail, saysTheSame, type HtmlMail, type MailLink } from "./links.js";
+import { addressesIn, notIn, readHtmlMail, saysTheSame, type HtmlMail, type MailLink } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
@@ -51,6 +51,15 @@ function linkNotes(links: VersionLink[]): string[] {
   return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted versions are not listed here. Open the thread to see them.`];
 }
 
+/** One line with the texts of attributes that the shown text lacks. */
+export function extraNotes(version: string, extras: string[]): string[] {
+  if (extras.length === 0) return [];
+  let room = MAX_LINK_NOTES;
+  const fit = extras.findIndex((extra) => (room -= extra.length + 4) < 0);
+  const listed = extras.slice(0, fit < 0 ? undefined : fit).map((extra) => `"${extra}"`).join(", ");
+  return [`In the ${version}, pictures, fields or hints also say: ${listed}${fit < 0 ? "" : ` and ${extras.length - fit} more. Open the thread to read them.`}`];
+}
+
 const FORMATTED = "formatted version";
 const AMP = "AMP version (Gmail shows it for some senders)";
 
@@ -68,7 +77,7 @@ function readParts(parts: string[]): HtmlMail {
   const mails = parts.map(readHtmlMail);
   return {
     text: mails.map(({ text }) => text).join("\n"), words: mails.map(({ words }) => words).join("\n"),
-    links: mails.flatMap(({ links }) => links), unclosed: mails.some(({ unclosed }) => unclosed),
+    extras: [...new Set(mails.flatMap(({ extras }) => extras))], links: mails.flatMap(({ links }) => links), unclosed: mails.some(({ unclosed }) => unclosed),
   };
 }
 
@@ -95,6 +104,7 @@ function mailText(payload: GmailMessage["payload"]): string {
   const known = new Set([...addressesIn(text), ...(first?.mail.links ?? []).map(({ key }) => key)]);
   for (const { version, mail } of others.filter((other) => other !== undefined)) {
     if (!saysTheSame(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+    notes.push(...extraNotes(version, notIn(text, mail.extras)));
   }
   const links = others.flatMap((other) => other ? other.mail.links.map((link) => ({ ...link, version: other.version })) : []);
   notes.push(...linkNotes(links.filter((link) => link.misleading || !known.has(link.key))));

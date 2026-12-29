@@ -9,8 +9,8 @@ import { mailboxAddress } from "../outbound/recipient.js";
 import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
-import { partNotes } from "./conversation.js";
-import { readHtmlMail, saysTheSame } from "./links.js";
+import { extraNotes, partNotes } from "./conversation.js";
+import { notIn, readHtmlMail, saysTheSame } from "./links.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
@@ -48,6 +48,7 @@ function mailMessage(account: string, message: GmailMessage): HistoryMessage {
   const mails = (html.length ? html : amp).map(readHtmlMail);
   const formatted = mails.map(({ words }) => words).join("\n");
   const text = (plain ?? formatted).trim();
+  const extras = notIn(text, [...new Set(mails.flatMap((mail) => mail.extras))]);
   const differs = plain !== undefined && mails.length > 0 && !saysTheSame(plain, formatted);
   // An invitation or a contact card next to the text says nothing new. Anything else that was not read could be the answer itself (#768).
   const partial = differs || mails.some(({ unclosed }) => unclosed) || (!text ? unreadHtml || hidden.length > 0 : hidden.some(({ type }) => !/^text\/(?:calendar|(?:x-)?vcard)$/.test(type)));
@@ -56,7 +57,7 @@ function mailMessage(account: string, message: GmailMessage): HistoryMessage {
     channel: "email", account,
     from: header(message, "from").replace(/[\r\n]+/g, " ").slice(0, 320) || "unknown",
     at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-    text: [...[...partNotes({ unreadHtml, hidden }), ...(differs ? [DIFFERS] : [])].map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
+    text: [...[...partNotes({ unreadHtml, hidden }), ...(differs ? [DIFFERS] : []), ...extraNotes("formatted version", extras)].map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
     mine: draft || Boolean(message.labelIds?.includes("SENT")),
     ...(draft ? { draft } : {}), ...(partial ? { partial } : {}),
   };

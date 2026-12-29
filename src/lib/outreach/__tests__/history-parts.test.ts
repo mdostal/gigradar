@@ -33,6 +33,15 @@ describe("a mail in the history with parts that are not shown", () => {
     expect(historyNote(history, assessment)).toContain("INCOMPLETE, not ready: part of a mail could not be read.");
   });
 
+  it("names the description of a picture that the text lacks", async () => {
+    const picture = part("text/html", '<p>Hi</p><img alt="Please stop writing">');
+    for (const parts of [[part("text/plain", "Hi"), picture], [picture]]) {
+      const { history } = await historyOf(parts);
+      expect(history.messages[0]!.text).toBe('[GigRadar: In the formatted version, pictures, fields or hints also say: "Please stop writing"]\nHi');
+      expect(history.complete).toBe(true);
+    }
+  });
+
   it("stays complete when the mail has its text and an invitation or a version for AMP", async () => {
     const { history, assessment } = await historyOf([part("text/plain", "See you then"), part("text/html", "<p>See <b>you</b> then</p>"), part("text/calendar", "BEGIN:VCALENDAR"), part("text/x-amp-html", "<p>See you then</p>")]);
     expect(history.messages[0]!.text).toContain("See you then");

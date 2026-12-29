@@ -1,4 +1,4 @@
-import { parse, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
+import { html as standard, parse, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it } from "vitest";
 import type { GmailMessage } from "../../sources/gmail-digest-source.js";
 import { gmailConversation } from "../conversation.js";
@@ -154,7 +154,7 @@ describe("a mail as the owner reads it", () => {
     "<p>Hi</p><!-- <style> --><p>Send deposit to 123</p><!-- </style> -->", '<p>Hi</p><i title="<script>"></i><p>Send deposit to 123</p><i title="</script>"></i>',
     "<p>Hi</p><!--[if mso]><style>p{}<![endif]--><p>Send deposit to 123</p><!--[if mso]></style><![endif]-->", "Hi <textarea>a < Send deposit to 123</textarea>", "Hi <5 Send deposit to 123",
     "Hi<!>Send deposit to 123", "Hi<!-- --!>Send deposit to 123", "Hi<style/></style>Send deposit to 123", "Hi<iframe><style></iframe>Send deposit to 123", 'Hi</b x="><p title=">Send deposit to 123',
-    "Hi<select><style></select></style><option>Send deposit to 123", '<input value="Send deposit to 123">', "<title>Hi</title><body><title>Send deposit to 123</title>",
+    "Hi<select><style></select></style><option>Send deposit to 123", "<title>Hi</title><body><title>Send deposit to 123</title>",
   ])("shows all the text of %s", (formatted) => {
     expect(html(formatted)).toContain("Send deposit to 123");
     expect(both("Hi", formatted)).toContain("says something else");
@@ -164,6 +164,9 @@ describe("a mail as the owner reads it", () => {
   it.each([
     "<p>Hi</p><math><mtext><![CDATA[Send deposit to 123]]></mtext></math>", "<p>Hi</p><math><mi><![CDATA[Send deposit to 123]]></mi></math>",
     "<svg width=400 height=50><foreignObject width=400 height=50><![CDATA[Send deposit to 123]]></foreignObject></svg>", "<p>Hi</p><select><option><xmp><b title='Send deposit to 123'></xmp></select>",
+    "<svg width=400 height=60><title>Hi</title><foreignObject width=400 height=60><input size=40 value='Send deposit to 123'></foreignObject></svg>", "<svg><title>Hi</title><foreignObject><input placeholder='Send deposit to 123'></foreignObject></svg>",
+    "<svg><title>Hi</title><foreignObject><input type=submit value='Send deposit to 123'></foreignObject></svg>", "<p>Hi</p><option label='Send deposit to 123'></option>", "<p>Hi</p><optgroup label='Send deposit to 123'></optgroup>",
+    "<p>Hi</p><textarea placeholder='Send deposit to 123'></textarea>", "<p>Hi</p><iframe src='https://evil.example/'></iframe>", "<p>Hi</p><x-pay>Send deposit to 123</x-pay>", "<p>Hi</p><bdo dir=rtl>321</bdo>",
     "<p>Hi</p><![CDATA[Send deposit to 123]]>", "<p>Hi</p><svg><text>Send deposit to 123</text></svg>", "<p>Hi</p><svg><title>Send deposit to 123</title></svg>", "<p>Hi</p><svg><style>Send deposit to 123</style></svg>",
     "<p>Hi</p><svg><!-- Send deposit to 123 --></svg>", "<p>Hi</p><select><option>Send deposit to 123</select>", "<p>Hi</p><select><option label='Send deposit to 123'></select>", "<p>Hi</p><svg><title>Hi<b>Send deposit to 123</b></title></svg>", "<p>Hi</p><select><!-- Send deposit to 123 --></select>", "<p>Hi</p><template><p>Send deposit to 123</p></template>",
     "<p>Hi</p><template><template><!-- Send deposit to 123 --></template></template>", "<p>Hi</p><template><select><xmp><b title='Send deposit to 123'></xmp></select></template>",
@@ -175,6 +178,34 @@ describe("a mail as the owner reads it", () => {
     '<p>Hi</p><svg viewBox="0 0 24 24" class="icon"><path d="M12 2L2 7"/></svg>', "<p>Hi</p><svg><title>Hi</title><path d='M12 2'/></svg>", "<p>Hi</p><select></select><template></template><math></math>",
   ])("gives no note for %s", (formatted) => {
     expect([html(formatted), both("Hi", formatted)]).toEqual(["Hi", "Hi"]);
+  });
+
+  it("shows or notes the text of every element there is, and of every attribute that can put text on screen", () => {
+    const newer = "abbr acronym audio bdi bdo blink canvas cite data datalist del dfn dialog fencedframe geolocation hgroup ins isindex kbd legend map meter multicol o:p output picture portal progress q samp search selectedcontent slot sub sup time var video x-custom amp-img feimage text tspan use";
+    const names = [...new Set([...Object.values(standard.TAG_NAMES), ...newer.split(" ")].map((name) => name.toLowerCase()))];
+    expect(names.length).toBeGreaterThan(150);
+    const secret = "Send deposit to 123";
+    const check = (mail: string) => {
+      const alone = html(mail);
+      if (!alone.includes(secret) && !alone.includes("may be missing here")) expect.fail(`Lost in ${mail}: ${alone}`);
+      if (!both("Hi", mail).includes("[GigRadar: ")) expect.fail(`No note for ${mail}`);
+    };
+    for (const name of names) {
+      for (const [before, after] of [["<p>Hi</p>", ""], ["<p>Hi</p><table>", "</table>"], ["<p>Hi</p><table><tr><td>", "</table>"], ["<p>Hi</p><select>", "</select>"], ["<p>Hi</p><svg><title>Hi</title>", "</svg>"], ["", "<p>Hi</p>"]]) {
+        if (!["style", "script"].includes(name) && !(name === "title" && !before)) check(`${before}<${name}>${secret}</${name}>${after}`); // These show no text anywhere.
+        for (const attribute of ["value", "label", "placeholder", "alt", "title"]) {
+          check(`${before}<${name} ${attribute}="${secret}"></${name}>${after}`);
+          check(`${before}<${name} x=" ${attribute}=" ${attribute}='Send deposit&#32;to 123'>${after}`);
+        }
+      }
+    }
+  });
+
+  it("shows the description of a picture, and lists it when the text lacks it", () => {
+    expect(html('Hi <img alt="Our new office">')).toBe("Hi [also says: Our new office]");
+    expect(both("Hi", 'Hi <img alt="Our new office"><a title="Our new office"></a><img alt="Hi">')).toBe('[GigRadar: In the formatted version, pictures, fields or hints also say: "Our new office"]\nHi');
+    expect(both("Hi\n[image: Our new office]", 'Hi <img alt="Our new office">')).not.toContain("GigRadar:");
+    expect(both("Hi", Array.from({ length: 2_000 }, (_, n) => `<img alt="Office number ${n}">`).join(""))).toMatch(/and \d+ more\. Open the thread/);
   });
 
   it("copes with many icons and deep templates", () => {
@@ -209,6 +240,8 @@ describe("a mail as the owner reads it", () => {
       '<div dir="ltr">Sounds good, see you at 15:30!</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, 5 Jan 2026 at 10:12, Alice Example &lt;<a href="mailto:alice@example.com">alice@example.com</a>&gt; wrote:<br></div><blockquote class="gmail_quote"><div>Can we meet <b>tomorrow</b>?</div><div>\u2014&nbsp;Alice</div></blockquote></div>'],
     ["a reply in Outlook", "Hi Alice,\r\n\r\nPlease see our site<https://example.com/jobs>.\r\n\r\n[cid:logo.png@01DC]\r\nKim\r\n________________________________\r\nFrom: Alice <alice@example.com>\r\nSent: Monday\r\n",
       '<html xmlns:o="urn:x"><head><meta charset="utf-8"><style><!-- p.MsoNormal {margin:0} --></style><title>Mail</title></head><body><!--[if gte mso 9]><xml></xml><![endif]--><p class="MsoNormal">Hi Alice,<o:p></o:p></p><p>Please see <a href="https://example.com/jobs">our site</a>.</p><p><img src="cid:logo.png@01DC"></p><p>Kim</p><hr><b>From:</b> Alice &lt;alice@example.com&gt;<br><b>Sent:</b> Monday</body></html>'],
+    ["a reply from an iPhone", "Works for me.\n\nSent from my iPhone\n\n> On 5 Jan 2026, at 10:12, Alice <alice@example.com> wrote:\n> \n> \ufeffCan we meet?\n",
+      '<html><head><meta http-equiv="content-type" content="text/html; charset=utf-8"></head><body dir="auto">Works for me.<br><br><div dir="ltr">Sent from my iPhone</div><div dir="ltr"><br><blockquote type="cite">On 5 Jan 2026, at 10:12, Alice &lt;alice@example.com&gt; wrote:<br><br></blockquote></div><blockquote type="cite"><div dir="ltr">\ufeffCan we meet?</div></blockquote></body></html>'],
     ["a newsletter", "[image: Logo]\n\n** NEWS OF THE WEEK **\n--------------------\n\n1. Rust 1.90 is out\nRead more [1]\n2. Save 20% (now \u20ac1,500.00)\n\nUnsubscribe: https://news.example/u?id=1\n\n[1] https://news.example/rust\n",
       '<!DOCTYPE html><html><head><title>News</title><style>@media{p{}}</style></head><body><table><tr><td><img alt="Logo" src="https://news.example/l.png"></td></tr><tr><td><h1>News of the week</h1></td></tr><tr><td><ol><li>Rust 1.90 is out<br><a href="https://news.example/rust">Read more</a></li><li>Save 20% (now <b>\u20ac1,500.00</b>)</li></ol></td></tr><tr><td><a href="https://news.example/u?id=1">Unsubscribe</a>&#8203;: https://news.example/u?id=1</td></tr></table></body></html>'],
     ["other quotes and dashes", "It's \"fine\" - really...", "<p>It\u2019s \u201cfine\u201d \u2013 re<b>ally</b>\u2026</p>"],
@@ -243,11 +276,12 @@ describe("a mail as the owner reads it", () => {
 
   it("reads large hostile mails in time, and says when it gave up", () => {
     const started = performance.now();
-    for (const unit of ["<div>", "<style", "<p><b>", "<table>", "<a href=x>", "<svg><a href=x>", "<select><option>", "<p title= ", "</x>", "!", "a.", "&#", "1. "]) {
+    for (const unit of ["<div>", "<style", "<p><b>", "<table>", "<a href=x>", "<svg><a href=x>", "<select><option>", "<p title= ", "</x>", "!", "a.", "&#", "1. ", "/href=", "/alt="]) {
       const text = both("Hi", `${unit.repeat(1_200_000 / unit.length)}Send deposit to 123`);
       expect(text).toContain("some of its text may be missing here");
       both("Hi", unit.repeat(900_000 / unit.length));
     }
+    expect(both("Hi", `<p>Hi</p>${"/alt=".repeat(180_000)}`)).toContain("some of its text may be missing here");
     both("Hi", `<a ${Array.from({ length: 100_000 }, (_, n) => `a${n}=">"`).join(" ")}`);
     expect(performance.now() - started).toBeLessThan(30_000);
   });
