@@ -277,7 +277,8 @@ export async function runCareerInterviewCall(input: CareerInterviewCallInput, op
     const said = reply.kind === "answer" || reply.kind === "hangup" ? reply.text?.trim() ?? "" : "";
     if (reply.kind === "hangup" && !said) return finish("paused", "hangup");
 
-    const words = reply.kind === "answer" && reply.choice && !said.includes(reply.choice) ? `${reply.choice}. ${said}`.trim() : said;
+    const picked = reply.kind === "answer" ? reply.choice?.trim() : undefined;
+    const words = picked && !said.includes(picked) ? (said ? `${picked}. ${said}` : picked) : said;
     const result = continueCareerInterview(
       {
         sessionId,

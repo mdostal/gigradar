@@ -1414,7 +1414,8 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
     const probe = sameTarget ? pending.probe ?? "gap" : "gap";
 
     const priorOwnerTurns = turns.filter((turn) => turn.role === "owner" && !turn.retractedAt).length;
-    if (session.modality !== modality) {
+    // A skip or a bare control carries no words, so it says nothing about how the owner answers.
+    if (answer && session.modality !== modality) {
       session = setInterviewProgress(session.id, { modality: priorOwnerTurns ? "mixed" : modality }, write);
     }
     const ownerText = answer || (input.skip ? "(skip)" : control ? CONTROL_TEXT[control] : "");
