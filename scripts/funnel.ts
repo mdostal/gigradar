@@ -69,7 +69,7 @@ async function main() {
     const batch = await workflow.run({
       opportunityId: id!, domain: domain!, name: gig?.company ?? name!, icp: gig?.title ?? icp!,
     }, agent!, confirm);
-    console.log(batch ? `Dispatched batch ${batch}` : "Cancelled before dispatch");
+    console.log(batch ? `Dispatched batch ${batch}` : "No batch dispatched.");
   } finally {
     await client.close();
   }
