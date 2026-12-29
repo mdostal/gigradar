@@ -19,13 +19,14 @@
 // create a dropped table again.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { domainsNamed, type RequirementEvidence } from "../career-graph/requirements.js";
 import { ensureCareerInterviewSchema } from "../store/career-interviews.js";
 import { ensureCorpusSourceSchema } from "../store/corpus-sources.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { ensureEpisodeSchema } from "../store/episodes.js";
 import type { DbOption } from "../store/gigs.js";
-import type { SosiaConfig } from "../types.js";
-import { readSosia, runSosiaCommand, SosiaUnavailableError } from "./compare.js";
+import type { Config, DraftContent, Gig, SosiaConfig } from "../types.js";
+import { ProofSchema, readSosia, runSosiaCommand, SOSIA_CONCURRENCY, SosiaUnavailableError, type SosiaProof } from "./compare.js";
 
 /** Every table Sosia's import copies (GRAPH_TABLES and CARRIED_TABLES in its import-gigradar.ts), and the interview's waiting proposals. */
 export const SOSIA_OWNED_TABLES = [
@@ -176,4 +177,109 @@ export async function checkSosiaSwitch(
     return { asked: true, state: { ...last, checkedAt: (opts.now ?? new Date()).toISOString() } };
   }
   return { asked: true, state: applySosiaSwitch(answer, opts) };
+}
+
+/** A draft that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
+export class SosiaOwnsCareerFactsError extends Error {
+  constructor(
+    readonly since: string,
+    readonly reason: string,
+  ) {
+    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no draft was made. Try again once Sosia answers.`);
+    this.name = "SosiaOwnsCareerFactsError";
+  }
+}
+
+export interface SosiaFactsClient {
+  /** `<command> named -- <text>`: the owner's skills the text names, each as prove gives it. */
+  named(text: string): Promise<SosiaProof[]>;
+  prove(skill: string): Promise<SosiaProof>;
+}
+
+/** A listing longer than this is cut before it is handed to Sosia as an argument. */
+export const NAMED_TEXT_LIMIT = 20_000;
+
+export function sosiaFactsClient(config: SosiaConfig): SosiaFactsClient {
+  return {
+    named: async (text) => readSosia(z.array(ProofSchema), await runSosiaCommand(config, ["named", "--", text])),
+    prove: async (skill) => readSosia(ProofSchema, await runSosiaCommand(config, ["prove", "--", skill])),
+  };
+}
+
+const FACT = /^sosia:fact\/(\d+)$/;
+
+/** One of Sosia's answers as a draft requirement. proven is direct experience with the evidence that counts; anything else is unknown, never no. */
+function requirementOf(requirement: string, proof: SosiaProof): RequirementEvidence {
+  const nodeId = Number(FACT.exec(proof.link ?? "")?.[1] ?? NaN);
+  if (proof.answer !== "proven" || !Number.isInteger(nodeId)) return { requirement, status: "unknown", direct: [], crossKnowledge: [] };
+  const evidence = (proof.evidence ?? [])
+    .filter((piece) => piece.counts && piece.stance !== "denies" && !piece.setAside && piece.says)
+    .map((piece) => ({ source: piece.link, passage: piece.says!, ownerConfirmed: proof.confirmed === true }));
+  return { requirement, status: "direct", direct: [{ nodeId, kind: "skill", name: proof.skill ?? requirement, evidence }], crossKnowledge: [] };
+}
+
+/**
+ * A draft's requirements once Sosia owns the facts: the owner's skills the
+ * listing names (Sosia's `named`), and a prove for every domain the listing's
+ * wording points to that was not already named. The same order and limit as
+ * careerGraphRequirements(). Cross-knowledge is not given by Sosia's door, so
+ * none comes back. Any question Sosia does not answer throws: the draft stops.
+ */
+export async function sosiaRequirements(texts: readonly string[], client: SosiaFactsClient, opts: { limit?: number } = {}): Promise<RequirementEvidence[]> {
+  const text = texts.join("\n").slice(0, NAMED_TEXT_LIMIT);
+  if (!text.trim()) return [];
+  const found = new Map<string, RequirementEvidence>();
+  for (const proof of await client.named(text)) {
+    const name = proof.skill ?? "";
+    if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), requirementOf(name, proof));
+  }
+  const domains = domainsNamed(texts)
+    .filter(({ domain, words }) => ![domain, ...words].some((word) => found.has(word.toLowerCase())))
+    .map(({ domain }) => domain);
+  let next = 0;
+  const ask = async () => {
+    while (next < domains.length) {
+      const domain = domains[next++]!;
+      found.set(domain.toLowerCase(), requirementOf(domain, await client.prove(domain)));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SOSIA_CONCURRENCY, domains.length) }, ask));
+  const order = { direct: 0, cross_knowledge: 1, unknown: 2 } as const;
+  return [...found.values()]
+    .sort((a, b) => order[a.status] - order[b.status] || a.requirement.localeCompare(b.requirement))
+    .slice(0, opts.limit ?? 12);
+}
+
+export interface DraftFactsOptions extends DbOption {
+  now?: Date;
+  /** Overrides asking `<command> switch state` (tests). */
+  ask?: () => Promise<unknown>;
+  /** Overrides the client built from `config.sosia.command` (tests). */
+  client?: SosiaFactsClient;
+}
+
+/**
+ * The career facts a draft is written from, and the note it carries. Undefined
+ * while GigRadar owns them: the draft reads its own tables (so-07 behaviour).
+ * Once Sosia owns them (asked now; the last answer stands when Sosia cannot
+ * be asked), they come from Sosia or the draft stops with
+ * SosiaOwnsCareerFactsError before anything is saved. A switch GigRadar
+ * already saw holds even with the setting turned off: the way back is in Sosia.
+ */
+export async function draftCareerFacts(
+  gig: Pick<Gig, "title" | "description">,
+  config: Pick<Config, "sosia">,
+  opts: DraftFactsOptions = {},
+): Promise<{ requirements: RequirementEvidence[]; sosia: NonNullable<DraftContent["sosia"]> } | undefined> {
+  const settings = config.sosia?.enabled ? config.sosia : undefined;
+  const state = settings ? (await checkSosiaSwitch(settings, opts)).state : readSosiaSwitch(opts);
+  if (state?.mode !== "own") return undefined;
+  const since = state.switchedAt ?? "the switch";
+  if (!settings) throw new SosiaOwnsCareerFactsError(since, "the Sosia setting is off");
+  try {
+    const requirements = await sosiaRequirements([gig.title, gig.description ?? ""], opts.client ?? sosiaFactsClient(settings));
+    return { requirements, sosia: { asked: requirements.length, differences: 0, note: `The career facts came from Sosia, which owns them since ${since}.` } };
+  } catch (error) {
+    throw new SosiaOwnsCareerFactsError(since, error instanceof SosiaUnavailableError ? error.message : "its answer could not be used");
+  }
 }
