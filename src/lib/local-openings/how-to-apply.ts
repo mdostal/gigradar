@@ -176,3 +176,33 @@ export function buildHowToApply(evidence: HowToApplyEvidence): HowToApplyAction[
   }
   return actions;
 }
+
+const isText = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+
+/**
+ * Stored how-to-apply actions, read back from JSON. Any entry that no longer
+ * has the shape (and the evidence fields) of an action is dropped, so a
+ * hand-edited or older row can never show an action without its evidence.
+ */
+export function parseHowToApply(json: string): HowToApplyAction[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) return [];
+  const actions: HowToApplyAction[] = [];
+  for (const a of parsed as Record<string, unknown>[]) {
+    if (!a || typeof a !== "object") continue;
+    if (a.kind === "apply-online" && isText(a.url) && httpUrl(a.url)) actions.push({ kind: "apply-online", url: a.url });
+    else if (a.kind === "contact" && (a.channel === "email" || a.channel === "phone") && isText(a.value) && isText(a.publishedOn) && httpUrl(a.publishedOn)) {
+      actions.push({ kind: "contact", channel: a.channel, value: a.value, ...(isText(a.role) && { role: a.role }), publishedOn: a.publishedOn });
+    } else if (a.kind === "walk-in" && isText(a.address) && isText(a.mapUrl) && isText(a.askFor) && isText(a.why)) {
+      const o = a.offPeak as Record<string, unknown> | undefined;
+      const offPeak = o && isText(o.window) && isText(o.basis) && o.estimate === true ? { window: o.window, estimate: true as const, basis: o.basis } : undefined;
+      actions.push({ kind: "walk-in", address: a.address, mapUrl: a.mapUrl, askFor: a.askFor, why: a.why, ...(offPeak && { offPeak }) });
+    }
+  }
+  return actions;
+}

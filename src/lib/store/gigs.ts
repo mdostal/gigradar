@@ -17,6 +17,7 @@ import { matchGroups, type GroupMatchResult } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { recheckedTier } from "../matching/tiering.js";
 import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
+import { parseHowToApply } from "../local-openings/how-to-apply.js";
 import type { GigAssessment } from "../apply/assess.js";
 import { getDb, withTransaction } from "./db.js";
 import { currentStage, gigStatusForStage, recordUndatedApplication, stageBeforeScanExpiry, syncStageFromGigStatus, syncStageFromOutcome, writeStage, type StageChangeMeta, type StageSource } from "./application-stages.js";
@@ -65,6 +66,7 @@ interface GigRow {
   location: string | null;
   paywalled: number | null;
   visible_browser_only: number | null;
+  how_to_apply: string | null;
   board_match_score: number | null;
   board_match_source: string | null;
   assessment: string | null;
@@ -178,6 +180,7 @@ function toStoredGig(row: GigRow, db: DatabaseSync, readOnly = false): StoredGig
     location: row.location ?? undefined,
     ...(row.paywalled === 1 && { paywalled: true }),
     ...(row.visible_browser_only === 1 && { visibleBrowserOnly: true }),
+    ...(row.how_to_apply && { howToApply: parseHowToApply(row.how_to_apply) }),
     boardMatchScore: row.board_match_score ?? undefined,
     ...(row.board_match_score !== null && { boardMatchSource: row.board_match_source ?? row.source_id }),
     ...(row.assessment !== null && { assessment: row.assessment as GigAssessmentKind }),
@@ -356,6 +359,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
     location: gig.location ?? null,
     paywalled: gig.paywalled ? 1 : null,
     visible_browser_only: gig.visibleBrowserOnly ? 1 : null,
+    how_to_apply: gig.howToApply?.length ? JSON.stringify(gig.howToApply) : null,
     board_match_score: gig.boardMatchScore ?? null,
     board_match_source: gig.boardMatchScore !== undefined ? gig.sourceId : null,
     assessment: gig.assessment ?? null,
@@ -368,12 +372,12 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
          key, source_id, external_id, title, company, url, comp_anomaly, rate_min, rate_max, rate_unit,
          weekly_hours, remote, contract_to_hire, employment_type, stage, posted_at, description, raw, tier,
          matched_profile_ids, matched_group_ids, matched_group_tiers, ai_flags, match_score, matched_group_scores,
-         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, priority_level, priority_reasons, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, visible_browser_only, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
+         matched_group_bands, match_band, matched_group_profile_ids, matched_rank_buckets, rank_bucket, priority_level, priority_reasons, closes_at, apply_url, location, board_match_score, board_match_source, paywalled, visible_browser_only, how_to_apply, assessment, status, first_seen, last_seen, unavailable_since, reappeared_at
        ) VALUES (
          :key, :source_id, :external_id, :title, :company, :url, :comp_anomaly, :rate_min, :rate_max, :rate_unit,
          :weekly_hours, :remote, :contract_to_hire, :employment_type, :stage, :posted_at, :description, :raw, :tier,
          :matched_profile_ids, :matched_group_ids, :matched_group_tiers, :ai_flags, :match_score, :matched_group_scores,
-         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :priority_level, :priority_reasons, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :visible_browser_only, :assessment, 'new', :now, :now, NULL, NULL
+         :matched_group_bands, :match_band, :matched_group_profile_ids, :matched_rank_buckets, :rank_bucket, :priority_level, :priority_reasons, :closes_at, :apply_url, :location, :board_match_score, :board_match_source, :paywalled, :visible_browser_only, :how_to_apply, :assessment, 'new', :now, :now, NULL, NULL
        )`,
     ).run(params);
     return { key, inserted: true, reappeared: false };
@@ -413,6 +417,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
        location = coalesce(:location, location),
        paywalled = :paywalled,
        visible_browser_only = :visible_browser_only,
+       how_to_apply = :how_to_apply,
        -- A score another board gave this gig (its listing merged here) stays
        -- when this source's own scan carries none (PANT-1961).
        board_match_score = CASE WHEN :board_match_score IS NULL AND board_match_source IS NOT NULL AND board_match_source <> source_id
@@ -459,6 +464,7 @@ function upsertOne(db: DatabaseSync, gig: Gig, now: string, distinctApplication 
     location: params.location,
     paywalled: params.paywalled,
     visible_browser_only: params.visible_browser_only,
+    how_to_apply: params.how_to_apply,
     board_match_score: params.board_match_score,
     board_match_source: params.board_match_source,
     assessment: params.assessment,
