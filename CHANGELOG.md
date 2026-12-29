@@ -16,6 +16,15 @@ All notable changes to this project are documented in this file.
   `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
   the Google Calendar API to your Google Cloud project before re-granting.
 
+- **Career interviews by voice (PANT-3926).** A voice agent plugs in as a
+  `ConversationEngine` and `runCareerInterviewCall()` runs a career
+  interview for one project or employer over it: GigRadar picks the gaps,
+  never re-asks a confirmed fact, asks conflicting sources as a choice,
+  and saves every reply as it comes, so a hang-up pauses the interview to
+  resume at the same question. Extracted facts stay proposed until the
+  owner confirms them. `createTextConversationEngine()` runs the same
+  interview by text with no voice engine installed.
+
 - **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
   time: a panel on the page shows the company, role, what the company does,
   the pay asked, the resume and numbered steps, and highlights the control
