@@ -11,7 +11,8 @@ All notable changes to this project are documented in this file.
   the same platform return `signedOut.alreadyReported: true` without an
   owner action, `list_apply_batch` skips the platform's gigs (`signed out`)
   and `get_apply_overview` shows `signedOutSince`, until a started, filled,
-  needs-answer or new `signed-in` report. `docs/t3-integration.md` records
+  needs-answer or new `signed-in` report, or for 24 hours at most. Repeat
+  blocks raise no stuck notification of their own. `docs/t3-integration.md` records
   what is still missing to fill a Portunus password into the T3 tab.
 
 - **Board care (#661).** On by default: every account in the registry gets

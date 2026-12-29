@@ -289,7 +289,16 @@ gigs with the reason `signed out`, so later paced slots move on to other
 boards instead of asking again. The stretch ends with the next `started`,
 `filled` or `needs-answer` report on the platform, or a `signed-in` report
 (`report_browser_apply` with `result: { status: "signed-in" }`) once the
-agent sees the board signed in. The state is read from the browser reports
+agent sees the board signed in. A stretch also lapses 24 hours after the
+report that opened it: the platform leaves the skip list and the next
+sign-in block asks the owner again.
+
+Which report opened a stretch is decided in arrival order and fixed once
+stored, so a retry with the same `reportId` answers the same way and a
+block observed earlier but delivered late does not ask again. Repeat
+sign-in blocks raise no stuck notification of their own: the owner gets
+one per stretch, and every blocked gig is still listed with the stuck
+applications. The state is read from the browser reports
 (`src/lib/apply/signed-out.ts`); nothing else is stored.
 
 ### Filling a stored password into the T3 tab: what is still missing
