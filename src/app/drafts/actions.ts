@@ -12,6 +12,8 @@ import type { DraftStatus } from "@/lib/store";
 import type { DraftContent } from "@/lib/types";
 import { saveApplicantDraftEdit, saveDraftVoiceExemplar } from "@/lib/store/draft-learning";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 /**
  * Server Actions for the `/drafts` review/approve UI (`draft-review-ui`
@@ -26,6 +28,7 @@ export async function updateDraftContentAction(
   gigKey: string,
   content: DraftContent,
 ): Promise<ActionResult<{ gigKey: string }>> {
+  enterProfile(await renderedProfile());
   try {
     saveApplicantDraftEdit(gigKey, content);
   } catch (e) {
@@ -40,6 +43,7 @@ export async function saveDraftVoiceExemplarAction(
   gigKey: string,
   content: DraftContent,
 ): Promise<ActionResult<{ id: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const id = saveDraftVoiceExemplar(gigKey, content);
     revalidatePath("/content");
@@ -61,6 +65,7 @@ export async function setDraftStatusAction(
   gigKey: string,
   status: "approved" | "rejected",
 ): Promise<ActionResult<{ gigKey: string; status: DraftStatus; submit?: SubmitOutcome }>> {
+  enterProfile(await renderedProfile());
   let submit: SubmitOutcome | undefined;
   try {
     // Under the "on-approval" submit mode approving also sends the
@@ -85,6 +90,7 @@ export async function setDraftStatusAction(
  * src/lib/actions/result.ts for the same discipline).
  */
 export async function markSubmittedAction(gigKey: string): Promise<ActionResult<{ gigKey: string }>> {
+  enterProfile(await renderedProfile());
   try {
     markDraftSubmitted(gigKey, { timeZone: ownerTimeZone() });
   } catch (e) {
@@ -96,6 +102,7 @@ export async function markSubmittedAction(gigKey: string): Promise<ActionResult<
 
 
 export async function setDraftResumeAction(key: string, resumeId: string | null): Promise<ActionResult<{ gigKey: string }>> {
+  enterProfile(await renderedProfile());
   try {
     if (resumeId !== null && !readResumeProfile()?.resumes?.some((record) => record.id === resumeId)) {
       throw new Error("Choose a stored resume.");

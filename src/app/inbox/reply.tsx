@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { saveInboxDraft } from "@/lib/store/inbox-actions";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export function Reply({ id, saved, destination }: { id: number; saved?: string; destination?: string }) {
   async function draft(form: FormData) {
     "use server";
+    enterProfile(await renderedProfile());
     const body = String(form.get("body") ?? "").trim();
     try {
       saveInboxDraft(id, body);

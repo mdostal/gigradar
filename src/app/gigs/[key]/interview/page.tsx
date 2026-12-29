@@ -3,6 +3,7 @@ import { roundEvaluations } from "@/lib/store/interview-evaluations";
 import { notFound } from "next/navigation";
 import { InterviewWorkspaceClient } from "./interview-workspace-client";
 import { loadInterviewWorkspaceData } from "./interview-data";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 // gigradar-command-center epic, interview-workspace-page story. Same
 // force-dynamic reasoning as every other data-reading route in this app
@@ -22,5 +23,10 @@ export default async function InterviewWorkspacePage({ params }: { params: Promi
   const data = loadInterviewWorkspaceData(decodeURIComponent(key));
   if (!data) notFound();
 
-  return <InterviewWorkspaceClient {...data} rounds={data.rounds.map(refreshLearning)} evaluations={data.rounds.flatMap(r => roundEvaluations(r.id))} />;
+  return (
+    <>
+      <RenderedProfileMarker />
+      <InterviewWorkspaceClient {...data} rounds={data.rounds.map(refreshLearning)} evaluations={data.rounds.flatMap(r => roundEvaluations(r.id))} />
+    </>
+  );
 }

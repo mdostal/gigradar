@@ -149,6 +149,91 @@ The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
 result log, needs-answer and consent stores" below.
 
+## Search profiles (`src/lib/profiles/`, `src/lib/store/profile-context.ts`, #660)
+
+One install can run separate job searches for more than one person. The
+install's own search is the default profile (id `owner`); a single-profile
+install works exactly as before, from the same paths.
+
+**Data.** Every other profile is one entry in `<data dir>/profiles.json`
+(id, label, status, created time and the consent record; encrypted at rest
+like `config.json`) and one directory `<data dir>/profiles/<id>/` holding
+that person's own `config.json` (profile, needs, rates, location, sources,
+submit policy, daily cap, kill switch), `.env`, local sessions, resumes,
+answers and `gigs.db` (gigs, drafts, applications, mail outcomes, statuses,
+dedupe and caps). The vault key and the LLM credential are install-wide.
+Sign-ins and mail tokens kept in a vault are keyed by profile too
+(`src/lib/auth/session-backend.ts`): Portunus entries use the account
+`gigradar` for the owner and `gigradar-profile-<id>` for everyone else, and
+Pantheon browser sessions use the tag `project=gigradar` for the owner and
+`project=gigradar-profile-<id>` for everyone else. The owner's keys are the
+ones a single-profile install already has.
+
+**Which profile a call runs for.** `activeProfileId()` reads, in order: a
+`runInProfile()` scope (AsyncLocalStorage), `GIGRADAR_PROFILE`, the
+dashboard's process-wide pick (`setProcessProfile()`), then `owner`. Every
+path helper (`getDefaultDataDir()`, config, env, sessions, resumes, answer
+memory) and the db connection follow it, so nothing in one profile's
+directory is read while another is active.
+
+**Isolation.** A non-default profile's `.env` is never written into
+`process.env`: `resolveEnvString()` reads it from a per-profile map, and
+the memory backend (`src/lib/memory/`) skips `process.env` there. A new profile copies only the
+owner's public sources (no sign-in, no `env:` setting, no mailbox or
+custom-LLM kind) and nothing else of the owner's. `suggestProfileMatches()`
+returns only another profile's id, label, score and tier.
+
+**Adding, pausing, removing.** `addProfile()` requires a consent record
+(what may be sent for the person) and starts the profile in `manual`
+submit mode with no auto-fire rules; the owner can change that per profile
+like any submit policy. A paused profile is skipped by scans and refused by
+`evaluateAutoFire()`. `removeProfile(id, confirm)` first removes every
+Portunus entry under the profile's account (if Portunus cannot be asked,
+nothing is deleted and the owner can retry), then deletes the profile's
+directory, so that person's data goes with it. Pantheon vault entries are
+read-only to gigradar; the operator removes a person's
+`project=gigradar-profile-<id>` entries in the vault.
+
+**Scans.** `runRadar()` for the owner then runs once per active other
+profile, each under `runInProfile()` with that profile's own config. A
+public board (no sign-in, no key in its settings: `sharedFetchKey()`) is
+fetched once and the listing is scored separately per profile; anything
+signed in or keyed is fetched by each profile itself. The run returns
+`profileRuns`. Scoring is the existing gate and score; the five-part
+score of #658 is not built yet.
+
+**Surfaces.** Every MCP tool takes an optional `searchProfile`
+(`src/mcp/profile-scope.ts`), defaults to `owner`, and once the install
+has more than one profile ends each result with a `Search profile:` line.
+The dashboard shows a switcher in the header when there is more than one
+profile and a "Search profiles" section in Settings.
+Because the pick is one value per process, every dashboard server action,
+and every API route the dashboard calls, starts with
+`enterProfile(await renderedProfile())` (`src/app/profile-binding.ts`).
+Each page renders a `RenderedProfileMarker` with the profile it was
+rendered for (pages render again on navigation; the root layout does not),
+and the tab adds that id as the header `x-gigradar-profile` to its own
+same-origin requests (`src/app/rendered-profile-client.ts`). The action
+runs for that profile even when another tab or a switch mid-action has
+picked someone else since; a header naming a removed profile is refused.
+Without the header the action runs for the pick at its start.
+`src/app/__tests__/profile-binding.test.ts` fails when a page, a server
+action or a dashboard API route skips this. The Pantheon adapter routes
+always run for the owner, and an OAuth callback runs for the profile that
+started the sign-in. Cached session readiness
+(`src/app/config/readiness-cache.ts`) is kept per profile and cleared on
+a switch, and the shared real Chrome session (`src/lib/auth/real-chrome.ts`)
+is one per profile. Removing a profile whose sources keep no sign-ins in
+Portunus goes on when Portunus cannot be asked.
+
+**Not yet.** The scheduler's auto-draft, auto-submit and notifications
+run for the owner's profile only, and its per-source backoff tracks the
+owner's sources only: every cycle scans each other profile's sources in
+full (`fanOut`). A single-source retry scans the owner's profile only. The dashboard's pick is one per server
+process and resets to `owner` on restart. `runRadar()`,
+`stageApplication()` and `attemptSubmit()` pin the profile active when they
+start (`pinProfile()`), so a switch only applies to work started after it.
+
 ## Tiering (`src/lib/matching/tiering.ts`)
 
 A pure function, sibling to `gate.ts`, that classifies a gated gig as
@@ -4216,9 +4301,27 @@ MCP. Registration lives in the process that loads the adapter.
 Replies to applications are read from the owner's mailboxes. A mailbox is a
 `sources` row, so each has its own id, credentials and health.
 
+- **One Google grant, shared with the google-workspace MCP (#490).** The
+  scope set lives in `src/lib/auth/oauth-providers/gmail.ts`
+  (`gmailScopesFor`, `missingGmailScopes`). Settings shows each Gmail
+  mailbox's granted scope names (`gmailGrantOverview` in
+  `mailbox-setup.ts`; never tokens) and a Re-grant button when scopes are
+  missing. `scripts/google-workspace-mcp.ts` (`npm run
+  mcp:google-workspace`, pure parts in `src/lib/auth/google-workspace-mcp.ts`)
+  starts `uvx workspace-mcp` with the same client, resolved into the
+  child's environment only, and `--permissions` matching the grant. It
+  hands the stored sign-in to the MCP through a 0700 temp dir that is
+  removed when the MCP exits (and swept on the next start if the launcher
+  died): the one copy of a token outside gigradar's token store.
+  `gmail.compose`/`gmail.modify` can also send through the API, so "no
+  send" rests on the launcher leaving out send tools and on
+  `guard/send_guard.py`. Scheduling sends keep their own `gmail-send`
+  grant.
+
 - **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
-  token (`gmail.readonly`, or `gmail.modify` for a mailbox with receipt
-  filing on); every Gmail row shares one OAuth client
+  token (`gmail.readonly`, `gmail.compose` and `calendar.readonly`,
+  plus `gmail.modify` for a mailbox with receipt filing on; never
+  `gmail.send`, #490); every Gmail row shares one OAuth client
   (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
   `kind: "imap-mailbox"` reads any provider over IMAP with TLS
   (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
@@ -4307,11 +4410,10 @@ per-mailbox setting and off unless the owner turns it on.
   and a `Message-ID` to find it by later), then `UID MOVE`, or copy, mark
   deleted and `UID EXPUNGE` on a server with `UIDPLUS` only. A server with
   neither moves nothing. Nothing is ever deleted from the mailbox.
-- **Scope only when on.** `gmailProviderFor(source)` asks Google for
-  `gmail.modify` only for a mailbox where `movesMail()` holds (filing on
-  and not a dry run); every other mailbox is connected with
-  `gmail.readonly`. A mailbox switched on after it was connected has a
-  read-only grant: filing checks the stored scope first, moves nothing and
+- **Scope only when on.** `gmailProviderFor(source)` adds
+  `gmail.modify` to the default grant only for a mailbox where
+  `movesMail()` holds (filing on and not a dry run). A mailbox switched on
+  after it was connected has no `gmail.modify`: filing checks the stored scope first, moves nothing and
   says to connect the mailbox to Google again. A dry run contacts no mail
   server.
 - **The log** (`mail_moves`, `src/lib/store/mail-moves.ts`). One row per

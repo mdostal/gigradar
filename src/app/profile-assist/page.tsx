@@ -2,6 +2,7 @@ import { getGig } from "@/lib/store";
 import { KNOWN_SOURCES } from "@/lib/sources/origins";
 import { readRawConfig } from "@/lib/config/save";
 import { ProfileAssistClient } from "./profile-assist-client";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 // Single-user local app, no CDN — see src/app/page.tsx's header comment.
 // Here specifically: this route had ZERO revalidatePath() coverage of any
@@ -60,17 +61,20 @@ export default async function ProfileAssistPage({
   const browserSessionSources = [...knownBrowserSessionSources, ...customBrowserSessionSources];
 
   return (
-    <main className="mx-auto max-w-4xl p-6">
-      <h1 className="text-2xl font-bold tracking-tight text-theme-text">Profile assist</h1>
-      <p className="text-sm text-theme-text-dim">
-        LLM-assisted help filling out your profile on a job platform — a real browser window opens on your own
-        desktop, you stay in control the whole time.
-      </p>
-      <ProfileAssistClient
-        sources={gig ? browserSessionSources.filter((s) => s.id === gig.sourceId) : browserSessionSources}
-        initialSourceId={gig?.sourceId ?? sourceId}
-        gigContext={gig ? { url: gig.url, title: gig.title, key: gig.key } : gigUrl ? { url: gigUrl, title: gigTitle } : undefined}
-      />
-    </main>
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-4xl p-6">
+        <h1 className="text-2xl font-bold tracking-tight text-theme-text">Profile assist</h1>
+        <p className="text-sm text-theme-text-dim">
+          LLM-assisted help filling out your profile on a job platform — a real browser window opens on your own
+          desktop, you stay in control the whole time.
+        </p>
+        <ProfileAssistClient
+          sources={gig ? browserSessionSources.filter((s) => s.id === gig.sourceId) : browserSessionSources}
+          initialSourceId={gig?.sourceId ?? sourceId}
+          gigContext={gig ? { url: gig.url, title: gig.title, key: gig.key } : gigUrl ? { url: gigUrl, title: gigTitle } : undefined}
+        />
+      </main>
+    </>
   );
 }

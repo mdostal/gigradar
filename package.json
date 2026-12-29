@@ -23,6 +23,7 @@
     "test:e2e": "node --experimental-sqlite --import tsx ./node_modules/@playwright/test/cli.js test",
     "radar": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/runner.ts",
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
+    "mcp:google-workspace": "NODE_OPTIONS=--experimental-sqlite tsx scripts/google-workspace-mcp.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",

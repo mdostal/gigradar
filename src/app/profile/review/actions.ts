@@ -17,8 +17,11 @@ import {
 import { consolidationOwner } from "@/lib/episodes/intake";
 import { listConsolidationProposals, type ConsolidationProposal } from "@/lib/store/episodes";
 import type { Config } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export async function decideReviewAction(decision: ConsolidationDecision): Promise<ActionResult<ConsolidationDecisionResult>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(decideConsolidationProposals(decision));
   } catch (error) {
@@ -28,6 +31,7 @@ export async function decideReviewAction(decision: ConsolidationDecision): Promi
 
 /** Re-reads unconsolidated episodes into the queue; the owner is taken from the raw config (no secret is resolved). */
 export async function runConsolidationAction(): Promise<ActionResult<ConsolidationRunResult>> {
+  enterProfile(await renderedProfile());
   try {
     const raw = readRawConfig() as Partial<Config>;
     const owner = consolidationOwner({ episodes: raw.episodes, profile: raw.profile ?? ({ name: "" } as Config["profile"]) });
@@ -38,6 +42,7 @@ export async function runConsolidationAction(): Promise<ActionResult<Consolidati
 }
 
 export async function listPendingAction(): Promise<ActionResult<ConsolidationProposal[]>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(listConsolidationProposals({ status: "proposed" }));
   } catch (error) {

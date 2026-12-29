@@ -16,6 +16,8 @@ import { ConfigSchema } from "@/lib/config/schema";
 import { parseCalendarInvite } from "@/lib/inbox/interview-invite";
 import { deleteInterviewRound, getInterviewRound, listInterviewRounds } from "@/lib/store";
 import type { RoundOutcome, RoundPerson, RoundType, StoredInterviewRound } from "@/lib/store";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 const MISSING_LLM_KEY = "gigradar: no LLM key is set — add one on /config before generating a round's prep packet.";
 const MAX_INVITE_CHARS = 300_000;
@@ -38,6 +40,7 @@ function refreshed(gigKey: string): ActionResult<StoredInterviewRound[]> {
 
 /** Adds a round (no `roundId`) or changes one. */
 export async function saveRoundAction(gigKey: string, roundId: number | null, form: RoundFormInput): Promise<ActionResult<StoredInterviewRound[]>> {
+  enterProfile(await renderedProfile());
   try {
     const fields = { ...form, timeZone: form.startsAt ? form.timeZone : null };
     if (roundId === null) addRound(gigKey, fields);
@@ -50,6 +53,7 @@ export async function saveRoundAction(gigKey: string, roundId: number | null, fo
 
 /** Creates or updates the round a calendar invite (.ics text) is about. */
 export async function ingestInviteAction(gigKey: string, ics: string): Promise<ActionResult<StoredInterviewRound[]>> {
+  enterProfile(await renderedProfile());
   try {
     if (ics.length > MAX_INVITE_CHARS) throw new Error("That file is too large to be a calendar invite.");
     const raw = readRawConfig() as { applyProfile?: { email?: unknown } } | undefined;
@@ -68,6 +72,7 @@ export async function recordDebriefAction(
   roundId: number,
   debrief: { notes: string | null; outcome: RoundOutcome | null; questions: DebriefQuestion[] },
 ): Promise<ActionResult<StoredInterviewRound[]>> {
+  enterProfile(await renderedProfile());
   try {
     return refreshed(recordDebrief(roundId, debrief).round.gigKey);
   } catch (e) {
@@ -77,6 +82,7 @@ export async function recordDebriefAction(
 
 /** Generates and stores the round's own prep packet. */
 export async function generateRoundPrepAction(roundId: number): Promise<ActionResult<StoredInterviewRound[]>> {
+  enterProfile(await renderedProfile());
   const round = getInterviewRound(roundId);
   if (!round) return actionErr(new Error(`No interview round with id ${roundId}`));
   const credential = resolveLlmCredential();
@@ -94,6 +100,7 @@ export async function generateRoundPrepAction(roundId: number): Promise<ActionRe
 }
 
 export async function deleteRoundAction(roundId: number): Promise<ActionResult<StoredInterviewRound[]>> {
+  enterProfile(await renderedProfile());
   const round = getInterviewRound(roundId);
   if (!round) return actionErr(new Error(`No interview round with id ${roundId}`));
   deleteInterviewRound(roundId);
@@ -105,6 +112,7 @@ export async function emailCallBriefingAction(
   roundId: number,
   baseUrl?: string | null,
 ): Promise<ActionResult<{ deliveredTo: string; messageId: string; notesUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(await emailRoundCallBriefing(roundId, { baseUrl }));
   } catch (e) {

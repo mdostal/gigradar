@@ -51,6 +51,19 @@ else. If a mail has a plain and a formatted version that differ, the request say
 
 If the Gmail account is connected to GigRadar, it reads the thread itself. Otherwise it has to believe what the agent read.
 
+### The history before a draft
+
+Before `file_outreach` asks anybody, GigRadar builds one history of the person across every channel: every connected Gmail mailbox (sent mail and drafts too), what people memory recorded from boards, the conversation passed in, and what the agent read itself in `history.read` (LinkedIn, an IMAP mailbox). The person's other addresses and profile come from people memory.
+
+- The answer says who spoke last, on which channel and when (`history.lastSpoke`), and which channels were read.
+- A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
+- When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
+- Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.
+
+Only what the sender wrote counts: quoted (`>`) lines and their "On … wrote:" line, a forwarded, original or Outlook "From: <address> … Sent:" message below and a signature are cut; answers written between the quoted lines stay. Mail from another of the owner's connected mailboxes counts as the owner's. Mail from any other address that isn't the person's (a scheduling robot with them in copy) stays in the history but speaks for nobody. A sequence is judged by their latest message. When who spoke last is only a guess (a page wrote "yesterday"), nothing is refused: the draft goes ahead, marked incomplete. What people memory recorded shows as `memory:<source>` and never counts as a read of LinkedIn or a mailbox. A Gmail mailbox that can't be read is named by its source id and keeps every draft incomplete until its sign-in is fixed.
+
+For gig and company outreach, `scripts/funnel.ts` reads history for each contact before approval and passes it to Cardea as `contexts`. LinkedIn and phone history are expected when those details are on file. Outcome sync skips history reads. Contacts nobody should write to now are left out of the batch and listed in the review as `skipped`; when nobody is left, the owner gets a `skip` review with the reasons and nothing is sent.
+
 ## Contracts
 
 While approval is on, `send_contract_for_signature` with DocuSeal is refused before anything reaches it. Drafting, the PDF and the `manual` provider, which only

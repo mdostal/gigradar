@@ -228,7 +228,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
 | `review_scheduling_requests` | write, open-world | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
 | `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. While [outreach approval](outreach-approval.md) is on, it only asks the owner in Votum. |
-| `file_outreach` | write, open-world | Ask the owner to approve one Gmail or LinkedIn message with a passkey ([outreach approval](outreach-approval.md)). The same draft gives the same request. Sends nothing. |
+| `file_outreach` | write, open-world | Ask the owner to approve one Gmail or LinkedIn message with a passkey ([outreach approval](outreach-approval.md)). The same draft gives the same request. Reads the person's history on every channel first: no draft when the owner spoke last or no reply is needed (unless `ownerAsked`), and `status: "incomplete"` when a channel couldn't be read. Sends nothing. |
 | `check_outreach` | write, idempotent | A filed message's state, with the owner's reason when it was refused. |
 | `release_outreach` | write, open-world | Take the permission to send an approved message, once. Ends the approval if the conversation changed. |
 | `record_outreach_result` | write, idempotent | Record `sent`, `failed` or `unknown` for a released message. |
@@ -300,6 +300,19 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `get_introduction_packet` | read-only | A person's name, skills, work types and resume text for one role. Refused until the person said yes to that role and the employer agreed to terms. |
 | `record_referral_introduction` | write, idempotent | Record the introduction date. Refused on the same conditions as `get_introduction_packet`. |
 | `update_referral_outcome` | write, idempotent | Outcome, fee amount, currency, fee status and note of an introduction that was made. |
+| `list_search_profiles` | read-only | List the search profiles on this install: the owner's own (`owner`, the default) and one per other person whose search it runs, with status and what each person agreed may be sent for them. |
+| `add_search_profile` | write | Add a separate search for another person (their own profile, needs, sources, resumes, answers, store). Starts in `manual` submit mode with no auto-fire rules; requires `mayShare`, what the person agreed may be sent. Copies only the owner's public, sign-in-free sources. |
+| `pause_search_profile` | write, idempotent | Pause another person's search: scans skip it and nothing is submitted for it. Data stays. |
+| `resume_search_profile` | write, idempotent | Resume a paused search profile. |
+| `remove_search_profile` | write, idempotent, destructive | Remove a search profile and delete all of that person's data. `confirm` must repeat the id. |
+| `suggest_profile_matches` | read-only | Score one gig of the active profile against every other active profile's needs; returns only each profile's id, label, score, tier and whether it fits there better. |
+
+Every tool takes an optional `searchProfile`: the `id` of a search profile
+from `list_search_profiles`. It defaults to the owner's own profile. When
+the install runs more than one search, every result ends with a line naming
+the profile it ran for (`Search profile: <label> (<id>)`). A profile's
+answers, resumes, sessions and keys are only read while that profile is
+active, so a tool run for one person never sees another's.
 
 `get_status_summary`, `list_issues`, `open_today` and `get_source_health`
 include stuck applications between scheduler ticks. They derive the current
@@ -564,6 +577,13 @@ runs from the project directory itself, no explicit path is needed:
 
 Run `claude` inside the repo and approve the server when prompted (`/mcp`
 to check status).
+
+## Google Workspace MCP on gigradar's Gmail sign-in
+
+To run the google-workspace MCP next to gigradar on the same Google OAuth
+client and sign-in (read mail, drafts, read calendar; no send tools), register
+`npm run --silent mcp:google-workspace` as its command. See
+[`gmail-oauth-setup.md`](gmail-oauth-setup.md#one-sign-in-for-the-google-workspace-mcp).
 
 ## Config and secrets
 

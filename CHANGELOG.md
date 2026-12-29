@@ -6,6 +6,34 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **One Google sign-in for gigradar and the google-workspace MCP (PANT-3930,
+  #490).** A Gmail mailbox's grant now asks for read mail, drafts
+  (`gmail.compose`) and read calendar, plus `gmail.modify` only when receipt
+  filing is on, and never `gmail.send`. Settings > Gmail shows the granted
+  scopes per mailbox and a **Re-grant** button for older read-only grants.
+  `npm run mcp:google-workspace` starts the google-workspace MCP on the same
+  OAuth client and sign-in, limited to the same scopes. See
+  `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
+  the Google Calendar API to your Google Cloud project before re-granting.
+
+- **Search profiles (#660).** One install can run separate job searches
+  for more than one person. Each profile has its own needs, rates,
+  location, sources, resumes, answers, sign-ins, submit policy, daily cap,
+  kill switch and store; the owner's own search stays the default and
+  single-profile installs are unchanged. A new profile starts in manual
+  submit mode and records what the person agreed may be sent for them.
+  A public board is fetched once per scan and scored per profile.
+  Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
+  profile as well (the owner's keys are unchanged). Removing a profile
+  deletes its data, including its Portunus entries. A dashboard action
+  runs for the profile its page shows, even from a stale tab, and a
+  mail sign-in is stored for the profile that started it. Every MCP tool takes an optional
+  `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
+  `pause_search_profile`, `resume_search_profile`,
+  `remove_search_profile` and `suggest_profile_matches`, a header
+  switcher and a Settings section. Scheduled auto-draft, auto-submit and
+  notifications still run for the owner's profile only.
+
 - **A signed-out board is reported once (#670).** The first sign-in
   block a browser run reports on a platform asks the owner; later ones on
   the same platform return `signedOut.alreadyReported: true` without an
@@ -49,6 +77,16 @@ All notable changes to this project are documented in this file.
   recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
   `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
   `finish_guided_application` MCP tools and a voice-adapter interface.
+
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
 
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
