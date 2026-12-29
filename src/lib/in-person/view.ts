@@ -20,6 +20,8 @@ export interface InPersonSettings {
   home?: { city: string; lat: number; lng: number };
   /** How far an event may be and still come up: `inPerson.radiusMiles`, else the widest group radius. */
   radiusMiles?: number;
+  /** Where the radius came from: the tab's own setting or the owner's groups. */
+  radiusSource?: "in-person" | "groups";
 }
 
 export interface Clash {

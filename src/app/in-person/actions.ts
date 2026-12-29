@@ -65,6 +65,9 @@ function details(form: FormData) {
     paid: form.get("paid") === "on",
     groupName: text(form, "groupName") || null,
     notes: text(form, "notes") || null,
+    // The form always shows the box, so an unticked one means a plain event.
+    kind: form.get("careerFair") === "on" ? "career-fair" as const : "event" as const,
+    employers: splitList(text(form, "employers")),
   };
 }
 
@@ -74,7 +77,9 @@ export async function addEventAction(form: FormData): Promise<void> {
     const zone = zoneOf(form);
     const startsAt = instant(form, "startsAt", zone);
     if (!startsAt) throw new Error("Give the event a start date and time.");
-    const { merged } = addInPersonEvent({ title: text(form, "title"), startsAt, ...details(form) });
+    const { kind, ...rest } = details(form);
+    // Unticked on add leaves it to the title ("Spring Career Fair" is still a fair).
+    const { merged } = addInPersonEvent({ title: text(form, "title"), startsAt, ...rest, ...(kind === "career-fair" ? { kind } : {}) });
     if (merged) return "That event was already here: one row kept, empty details filled in.";
   }, "Event added.");
 }
@@ -163,11 +168,13 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
   enterProfile(await renderedProfile());
   await run(() => {
     const perMonth = text(form, "eventsPerMonth");
+    const radius = text(form, "radiusMiles");
     const inPerson = {
       ...(text(form, "area") ? { area: text(form, "area") } : {}),
       ...(splitList(text(form, "travelCities")).length ? { travelCities: splitList(text(form, "travelCities")) } : {}),
       ...(splitList(text(form, "topics")).length ? { topics: splitList(text(form, "topics")) } : {}),
       ...(perMonth ? { eventsPerMonth: Number(perMonth) } : {}),
+      ...(radius && Number(radius) > 0 ? { radiusMiles: Number(radius) } : {}),
     };
     const saved = saveConfig({ inPerson });
     if (!saved.ok) throw new Error(saved.error);

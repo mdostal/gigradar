@@ -11,7 +11,7 @@ export function readInPersonSettings(raw?: Record<string, unknown>): InPersonSet
     const place = distanceSettings(config);
     const section = config.inPerson as Record<string, unknown> | undefined;
     if (!section || typeof section !== "object") return place;
-    const own = typeof section.radiusMiles === "number" && section.radiusMiles > 0 ? { radiusMiles: section.radiusMiles } : {};
+    const own = typeof section.radiusMiles === "number" && section.radiusMiles > 0 ? { radiusMiles: section.radiusMiles, radiusSource: "in-person" as const } : {};
     return {
       ...place,
       ...own,
@@ -33,7 +33,7 @@ const record = (value: unknown): Record<string, unknown> | undefined =>
  * set (`groups[].needs.radiusMiles`): an event any of their searches would
  * accept as local comes up. `inPerson.radiusMiles` overrides the radius.
  */
-function distanceSettings(config: Record<string, unknown>): Pick<InPersonSettings, "home" | "radiusMiles"> {
+function distanceSettings(config: Record<string, unknown>): Pick<InPersonSettings, "home" | "radiusMiles" | "radiusSource"> {
   const home = record(record(config.profile)?.homeBase);
   const lat = home?.lat;
   const lng = home?.lng;
@@ -43,7 +43,7 @@ function distanceSettings(config: Record<string, unknown>): Pick<InPersonSetting
   return {
     ...(typeof lat === "number" && typeof lng === "number" && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
       ? { home: { city: typeof home?.city === "string" && home.city.trim() ? home.city : "home", lat, lng } } : {}),
-    ...(radii.length ? { radiusMiles: Math.max(...radii) } : {}),
+    ...(radii.length ? { radiusMiles: Math.max(...radii), radiusSource: "groups" as const } : {}),
   };
 }
 
