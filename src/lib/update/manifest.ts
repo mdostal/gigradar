@@ -194,6 +194,44 @@ export function planUpdate(current: string, releases: FetchedRelease[], target?:
   // it becomes a folder name and a tag.
   const newest = target === undefined ? offered.at(-1) : offered.find((version) => sameVersion(version, target));
   if (!newest) return null;
+  return buildPlan(current, releases, newest);
+}
+
+/**
+ * Plans an update to a version that arrived by other means: the desktop app
+ * learns of a new bundle from Tauri's own feed, which checks the bundle's
+ * signature but says nothing about the data. A target that is not on offer
+ * (no manifest, an unverified one, failed checks, not in the feed at all)
+ * is still planned, as breaking, so the owner is asked instead of the
+ * update going on silently. Returns null when `target` is not a newer
+ * release version.
+ */
+export function planUpdateTo(current: string, releases: FetchedRelease[], target: string): UpdatePlan | null {
+  const version = normalizeVersion(target);
+  if (!isReleaseVersion(version) || compareVersions(version, current) <= 0) return null;
+  const offered = planUpdate(current, releases, version);
+  if (offered) return offered;
+  const listed = releases.some((release) => sameVersion(release.version, version));
+  const plan = buildPlan(current, listed ? releases : [...releases, { version, manifest: null, verified: false }], version);
+  const problem = (text: string) => {
+    let step = plan.steps.find((entry) => sameVersion(entry.version, version));
+    if (!step) {
+      // Off the running version's channel (a dev build offered to a release install).
+      step = { version, kind: "breaking", notes: "", problems: [], dataReversible: false };
+      plan.steps.push(step);
+    }
+    step.problems.push(text);
+    step.kind = "breaking";
+    step.dataReversible = false;
+    plan.reasons.push(`${version} ${text}.`);
+  };
+  const parsed = ReleaseManifestSchema.safeParse(releases.find((release) => sameVersion(release.version, version))?.manifest);
+  if (parsed.success && !passedChecks(parsed.data)) problem("did not pass all of its release checks");
+  if (!plan.steps.some((entry) => sameVersion(entry.version, version) && entry.problems.length > 0)) problem("is not on offer in the release feed");
+  return { ...plan, kind: "breaking", dataReversible: false };
+}
+
+function buildPlan(current: string, releases: FetchedRelease[], newest: string): UpdatePlan {
   // A release whose version cannot be read cannot be placed in order: it may
   // lie in the range, so every update counts it as a breaking step.
   const readable = (release: FetchedRelease) => isReleaseVersion(normalizeVersion(release.version));

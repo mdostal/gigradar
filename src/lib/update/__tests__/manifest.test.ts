@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareVersions, offerableVersions, planUpdate, type FetchedRelease, type ReleaseManifest } from "../manifest.js";
+import { compareVersions, offerableVersions, planUpdate, planUpdateTo, type FetchedRelease, type ReleaseManifest } from "../manifest.js";
 
 function manifest(version: string, overrides: Partial<ReleaseManifest> = {}): ReleaseManifest {
   return {
@@ -143,5 +143,46 @@ describe("planUpdate", () => {
     const plan = planUpdate("0.2.0-dev.1", [release("0.2.0-dev.2", { kind: "breaking", notes: "Moves a table." }), release("0.2.0"), release("0.3.0-dev.1")]);
     expect(plan).toMatchObject({ target: "0.3.0-dev.1", kind: "breaking" });
     expect(plan?.steps.map((step) => step.version)).toEqual(["0.2.0-dev.2", "0.2.0", "0.3.0-dev.1"]);
+  });
+});
+
+describe("planUpdateTo", () => {
+  it("plans an offered target exactly like planUpdate", () => {
+    const releases = [release("0.2.0"), release("0.3.0")];
+    expect(planUpdateTo("0.1.0", releases, "0.3.0")).toEqual(planUpdate("0.1.0", releases, "0.3.0"));
+    expect(planUpdateTo("0.1.0", releases, "v0.2.0")).toMatchObject({ target: "0.2.0", kind: "compatible" });
+  });
+
+  it("returns null for a target that is not newer or not a release version", () => {
+    expect(planUpdateTo("0.3.0", [release("0.3.0")], "0.3.0")).toBeNull();
+    expect(planUpdateTo("0.3.0", [], "0.2.0")).toBeNull();
+    expect(planUpdateTo("0.3.0", [], "0.4.0/../x")).toBeNull();
+  });
+
+  it("counts a target missing from the feed as breaking and says why", () => {
+    const plan = planUpdateTo("0.1.0", [release("0.2.0")], "0.3.0");
+    expect(plan).toMatchObject({ target: "0.3.0", kind: "breaking", dataReversible: false, schemaVersion: null });
+    expect(plan?.reasons).toEqual(["0.3.0 has no release manifest."]);
+  });
+
+  it("counts an unverified target or one that failed its checks as breaking", () => {
+    expect(planUpdateTo("0.1.0", [release("0.2.0", {}, false)], "0.2.0")?.reasons).toEqual([
+      "0.2.0 has a release manifest whose signature could not be verified.",
+    ]);
+    const failed = planUpdateTo("0.1.0", [release("0.2.0", { checks: { test: true, typecheck: false, evalApply: true } })], "0.2.0");
+    expect(failed).toMatchObject({ kind: "breaking", reasons: ["0.2.0 did not pass all of its release checks."] });
+  });
+
+  it("still adds up skipped breaking releases", () => {
+    const plan = planUpdateTo("0.1.0", [release("0.2.0", { kind: "breaking", notes: "Drops the old store." }), release("0.3.0", {}, false)], "0.3.0");
+    expect(plan?.reasons).toEqual([
+      "0.2.0 is a breaking release: Drops the old store.",
+      "0.3.0 has a release manifest whose signature could not be verified.",
+    ]);
+  });
+
+  it("counts a dev build offered to a release install as breaking", () => {
+    const plan = planUpdateTo("0.1.0", [release("0.2.0-dev.1")], "0.2.0-dev.1");
+    expect(plan).toMatchObject({ kind: "breaking", reasons: ["0.2.0-dev.1 is not on offer in the release feed."] });
   });
 });
