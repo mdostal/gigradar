@@ -179,13 +179,15 @@ export async function checkSosiaSwitch(
   return { asked: true, state: applySosiaSwitch(answer, opts) };
 }
 
-/** A draft that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
+/** A draft or tailored resume that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
 export class SosiaOwnsCareerFactsError extends Error {
   constructor(
     readonly since: string,
     readonly reason: string,
+    /** What was not made: a draft, or a tailored resume (sosia/resume.ts). */
+    readonly what: "draft" | "tailored resume" = "draft",
   ) {
-    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no draft was made. Try again once Sosia answers.`);
+    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no ${what} was made. Try again once Sosia answers.`);
     this.name = "SosiaOwnsCareerFactsError";
   }
 }
