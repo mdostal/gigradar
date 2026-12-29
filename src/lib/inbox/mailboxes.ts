@@ -1,3 +1,4 @@
+import { hasPortunusCredentials, portunusProblem } from "../config/portunus.js";
 // Connected mailboxes (#294). A mailbox is a source row: a Gmail connection
 // (`kind: "gmail-digest"`, an OAuth grant kept per source id) or an IMAP
 // login (`kind: "imap-mailbox"`, an app password named by an env var).
@@ -76,7 +77,9 @@ export async function recordMailboxRead(
     }
     return { sourceId: source.id, mailbox, outcome: "ok" };
   } catch (e) {
-    const error = e instanceof Error ? e.message : String(e);
+    const error = hasPortunusCredentials(source)
+      ? portunusProblem(source) ?? "Portunus-backed mailbox read failed. Check the mailbox and Settings → Plugins."
+      : e instanceof Error ? e.message : String(e);
     const outcome: MailboxRunOutcome = isSignInError(e) ? "needs-sign-in" : "failed";
     const mailbox = (source.kind === "imap-mailbox" ? imapMailboxAddress(source) : undefined) ?? null;
     recordMailboxRun({ sourceId: source.id, outcome, mailbox, error, ranAt }, { db });

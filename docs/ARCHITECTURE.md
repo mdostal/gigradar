@@ -389,7 +389,7 @@ a headless setup or to review the full shape at once:
    against the real `ConfigSchema` — so the template can't silently drift
    from what `loadConfig()` actually accepts.
 
-### Secrets: the `env:` reference convention
+### Secrets: the `env:` and [`portunus:`](portunus-secrets.md) reference conventions
 
 `SourceConfig.settings` (`src/lib/types.ts`) is documented as never holding
 raw secrets — only references. `src/lib/config/load.ts` is what enforces
@@ -5978,9 +5978,9 @@ manager reports what is installed and at which version.
   while Portunus is connected inside its tested range, and
   `moveSessionAction` checks the same before it moves. Pantheon-vault
   sources are left alone.
-- **Secrets are out of scope here.** Config secrets stay `env:` refs;
-  resolving them from Portunus (which gates and audits each resolve) is
-  follow-up PANT-4036, not part of this window.
+- [Portunus config secrets](portunus-secrets.md) (PANT-4036) use
+  `portunus:name` in top-level source credential fields. Only loadConfig
+  resolves them. The window checks policy without fetching values.
 - The window shows install commands; it never runs them.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)

@@ -2,6 +2,8 @@
 // whether it is installed, at which version, whether that version is inside
 // the range GigRadar was tested with, and how to set it up. GigRadar works
 // with every plugin off; this page only adds to it.
+import { portunusHealth } from "@/lib/config/load";
+import { PORTUNUS_REF } from "@/lib/config/secret-fields";
 import Link from "next/link";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { peekRawConfig } from "@/lib/config/save";
@@ -118,6 +120,14 @@ export default async function PluginsPage() {
   const raw = readConfig();
   const overview = await checkPlugins({ readConfig: () => raw });
   const portunus = overview.plugins.find((p) => p.id === "plugin.portunus");
+  const credentials = (Array.isArray(raw.sources) ? raw.sources : []).flatMap(source => {
+    if (typeof source?.id !== "string" || !source.settings) return [];
+    return Object.entries(source.settings).flatMap(([key, ref]) => {
+      if (typeof ref !== "string" || !ref.startsWith("portunus:")) return [];
+      const health = portunusHealth(key, ref, portunus?.enabled === true);
+      return [{ field: `${source.id}.settings.${key}`, ref: PORTUNUS_REF.test(ref) ? ref : "Invalid reference", health }];
+    });
+  });
   const placements = sessionPlacements(raw);
   // Sessions move in only while Portunus is connected inside its tested range; a mismatch says why.
   const portunusReady = portunus?.enabled === true && portunus.status === "connected";
@@ -149,6 +159,21 @@ export default async function PluginsPage() {
         <p role="alert" className="rounded-xl border border-theme-err-border bg-theme-err-bg p-3 text-sm font-medium text-theme-err-fg">
           ▲ {attention} {attention === 1 ? "plugin needs" : "plugins need"} attention. The card below shows the exact command to fix it.
         </p>
+      )}
+
+      {credentials.length > 0 && (
+        <section aria-labelledby="portunus-credentials" className="rounded-xl border border-theme-surface-border bg-theme-surface p-4">
+          <h2 id="portunus-credentials" className="font-theme-heading text-lg font-semibold text-theme-text">Portunus credentials</h2>
+          <p className="text-sm text-theme-text-dim">Checks access policy only. Portunus audits each check. Values stay hidden.</p>
+          <ul className="mt-3 space-y-2 text-sm">
+            {credentials.map(({ field, ref, health }) => (
+              <li key={field} className="flex flex-wrap justify-between gap-2 break-all">
+                <code>{field} · {ref}</code>
+                <span className={health === "Access allowed" ? "text-theme-ok-fg" : "text-theme-err-fg"}>{health}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {showSessions && (

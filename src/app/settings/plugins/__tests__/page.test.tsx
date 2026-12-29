@@ -79,3 +79,15 @@ describe("Settings → Plugins page", () => {
     expect(html).toContain("Move back to local vault");
   });
 });
+
+it("lists Portunus fields and switch health without exposing unrelated values", async () => {
+  state.raw = {
+    plugins: { "plugin.portunus": { enabled: false } },
+    sources: [{ id: "demo", enabled: true, settings: { token: "portunus:demo", password: "invented-secret" } }],
+  };
+  const html = await render();
+  expect(html).toContain("demo.settings.token");
+  expect(html).toContain("portunus:demo");
+  expect(html).toContain("Portunus is off");
+  expect(html).not.toContain("invented-secret");
+});

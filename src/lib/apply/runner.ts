@@ -1,3 +1,4 @@
+import { hasPortunusCredentials, portunusProblem } from "../config/portunus.js";
 import { parseHTML } from "linkedom";
 import { fetchSourceListings } from "../sources/browser-snapshot.js";
 import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
@@ -562,6 +563,12 @@ async function runRadarPinned(
 
   // An IMAP mailbox (#294) is mail only: it has no gigs to fetch. The inbox sweep below reads it.
   for (const sc of config.sources.filter((s) => s.enabled && s.kind !== "imap-mailbox")) {
+    const problem = portunusProblem(sc);
+    if (problem) {
+      errors.push({ sourceId: sc.id, message: problem });
+      sourceRuns.push({ sourceId: sc.id, outcome: "failed", errorClass: "error" });
+      continue;
+    }
     // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
     // static registerSource() registry (its id is whatever the owner typed
     // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
@@ -634,6 +641,11 @@ async function runRadarPinned(
       );
       if (shareKey && !shared && !runOpts.snapshot) capturedFetches.set(shareKey, { gigs: structuredClone(gigs), complete });
     } catch (e) {
+      if (hasPortunusCredentials(sc)) {
+        errors.push({ sourceId: sc.id, message: "Fetch failed for a Portunus-backed source. Check Settings → Plugins." });
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
+        continue;
+      }
       if (e instanceof PartialSourceFetchError) {
         // A paginated source failed on a later page after earlier pages
         // succeeded: keep the gigs already read (as a non-full scan so
@@ -798,7 +810,7 @@ const UNSHARED_KINDS = new Set(["custom-llm", "gmail-digest", "imap-mailbox", "w
  */
 export function sharedFetchKey(sc: SourceConfig, source: Pick<Source, "auth"> | undefined): string | undefined {
   if (!source || source.auth !== "none" || (sc.kind && UNSHARED_KINDS.has(sc.kind))) return undefined;
-  if (Object.values(sc.settings ?? {}).some((v) => typeof v === "string" && v.startsWith("env:"))) return undefined;
+  if (hasPortunusCredentials(sc) || Object.values(sc.settings ?? {}).some((v) => typeof v === "string" && /^(env|portunus):/.test(v))) return undefined;
   const { enabled: _enabled, groupIds: _groupIds, ...fetchShape } = sc;
   return JSON.stringify(Object.entries(fetchShape).sort(([a], [b]) => a.localeCompare(b)));
 }

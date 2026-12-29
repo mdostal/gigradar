@@ -4,7 +4,7 @@ import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
-import { BROKER_REF_PATTERN } from "./secret-fields.js";
+import { BROKER_REF_PATTERN, PORTUNUS_REF } from "./secret-fields.js";
 import { ROLE_FAMILIES } from "../apply/role-families.js";
 import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
@@ -265,8 +265,8 @@ export const SourceConfigSchema = z.object({
 }).refine(
   // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
   (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
-    (typeof source.settings.imapPassword === "string" && /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword)),
-  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference, never the password itself.', path: ["settings", "imapPassword"] },
+    (typeof source.settings.imapPassword === "string" && (/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword) || PORTUNUS_REF.test(source.settings.imapPassword))),
+  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference or "portunus:name", never the password itself.', path: ["settings", "imapPassword"] },
 );
 
 /**

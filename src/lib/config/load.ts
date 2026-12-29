@@ -1,3 +1,8 @@
+import { spawnSync } from "node:child_process";
+import { pluginManifest } from "../plugins/manifest.js";
+import { PORTUNUS_REF, credentialSetting } from "./secret-fields.js";
+
+import { protectedSettings } from "./portunus.js";
 // Loads and validates the user's config.json, and (this story) layers in
 // secret resolution from a sibling .env file. Both live OUTSIDE the repo
 // tree — see docs/ARCHITECTURE.md and src/lib/store/path.ts: this reuses
@@ -434,7 +439,7 @@ export function loadConfig(): Config {
 
   return {
     ...result.data,
-    sources: result.data.sources.map(resolveSourceEnvReferences),
+    sources: result.data.sources.map(source => resolveSourceReferences(source, result.data.plugins?.["plugin.portunus"]?.enabled !== false)),
   };
 }
 
@@ -614,14 +619,106 @@ export function resolveEnvString(value: string, context: string): string {
  *
  * Delegates the actual "env:" prefix handling to resolveEnvString() above.
  */
-function resolveSourceEnvReferences(source: SourceConfig): SourceConfig {
+function resolveSourceReferences(source: SourceConfig, enabled: boolean): SourceConfig {
   if (!source.settings) return source;
 
-  const resolvedSettings: Record<string, unknown> = {};
+  const resolvedSettings: Record<string, unknown> = Object.create(null);
   for (const [key, value] of Object.entries(source.settings)) {
+    if (typeof value === "string" && value.startsWith("portunus:")) {
+      let credential: string | undefined;
+      const problem = source.enabled
+        ? checkCredential(key, value, enabled, bytes => { credential = bytes.toString("utf8"); })
+        : "Source disabled.";
+      protectedSettings.set(resolvedSettings, problem ?? protectedSettings.get(resolvedSettings));
+      // Explicit reads only. JSON, object spread and ordinary logging omit it.
+      Object.defineProperty(resolvedSettings, key, { get() {
+        if (!credential) throw new Error(problem ?? "Portunus credential unavailable.");
+        return credential;
+      } });
+      continue;
+    }
     resolvedSettings[key] =
       typeof value === "string" ? resolveEnvString(value, `source "${source.id}" settings.${key}`) : value;
   }
 
   return { ...source, settings: resolvedSettings };
+}
+
+// Use the interpreter beside the pipx entry point. The CLI's resolve modes
+// write plaintext to a file or argv. Use the same resolver with an inherited
+// pipe instead. Neither stdout, stderr nor exception text crosses this boundary.
+const bridge = `
+import os, sys
+from portunus import __version__
+from portunus.cli import _build
+from portunus.broker import ApprovalRequired, Identity, NotAuthorized, NotInjectable
+name, pin, mode = sys.argv[1:]
+if __version__ != pin:
+    sys.exit(40)
+try:
+    _, _, broker, resolver = _build()
+    if mode == "check":
+        broker.check_injectable(name, requester=Identity.from_env())
+    else:
+        with os.fdopen(3, "wb") as pipe:
+            resolver.resolve_call("{{secret:" + name + "}}", lambda value: pipe.write(value.encode()))
+except ApprovalRequired:
+    sys.exit(41)
+except (NotAuthorized, NotInjectable):
+    sys.exit(42)
+except KeyError:
+    sys.exit(43)
+`;
+
+function interpreter(): string | undefined {
+  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
+    if (!path.isAbsolute(dir)) continue;
+    const cli = path.join(dir, "portunus");
+    try {
+      fs.accessSync(cli, fs.constants.X_OK);
+      return path.join(path.dirname(fs.realpathSync(cli)), "python");
+    } catch { /* continue PATH search */ }
+  }
+}
+
+const unavailable = "Portunus unavailable. Check the pinned pipx installation and vault.";
+function checkCredential(key: string, ref: string, enabled: boolean, accept?: (bytes: Buffer) => void): string | undefined {
+  if (!enabled) return "Portunus is off. Enable it in Settings → Plugins.";
+  const name = PORTUNUS_REF.exec(ref)?.[1];
+  if (!name || !credentialSetting(key)) return "Invalid Portunus reference or unsupported credential field.";
+  const scoped = isDefaultProfileActive() ? name : `gigradar-profile-${activeProfileId()}.${name}`;
+  const python = interpreter();
+  const pin = pluginManifest().plugins.find(p => p.id === "plugin.portunus")?.pinned;
+  if (!python || !pin) return unavailable;
+  try {
+    const result = spawnSync(python, ["-I", "-B", "-c", bridge, scoped, pin, accept ? "load" : "check"], {
+      stdio: ["ignore", "ignore", "ignore", "pipe"], timeout: 4000, killSignal: "SIGKILL", maxBuffer: 65536,
+    });
+    const bytes = result.output?.[3];
+    try {
+      if (result.error) return unavailable;
+      switch (result.status) {
+        case 40: return "Install the pinned Portunus version for config secrets.";
+        case 41: return `Portunus approval required. Run portunus approve ${scoped}`;
+        case 42: return "Portunus denied access.";
+        case 43: return "Portunus reference unavailable.";
+        case 0:
+          if (accept) {
+            if (!bytes?.length) return unavailable;
+            accept(bytes);
+          }
+          return undefined;
+        default: return unavailable;
+      }
+    } finally {
+      bytes?.fill(0);
+    }
+  } catch {
+    return unavailable;
+  }
+}
+
+/** Metadata only. Never requests a backend value. */
+export function portunusHealth(key: string, ref: string, enabled: boolean): string {
+  return checkCredential(key, ref, enabled) ?? "Access allowed";
 }
