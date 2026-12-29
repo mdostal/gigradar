@@ -119,7 +119,13 @@ function shown(href: string): string {
   // Browsers drop these signs, so `/<tab>/site` is `//site`.
   if (!URL.canParse(href)) return href.replace(/[\t\r\n]/g, "").replace(/^[\0- ]+/, "");
   const url = new URL(href);
-  if (url.protocol === "mailto:") return `${url.pathname}${/[?&](?:to|cc|bcc)=/i.test(url.search) ? url.search : ""}`;
+  if (url.protocol === "mailto:") {
+    // Who else gets the mail comes first, so that a long subject can't push it out of what is shown (#771).
+    const fields = url.search.slice(1).split("&").filter(Boolean);
+    const recipient = (field: string) => /^(?:to|cc|bcc)=/i.test(field);
+    const ordered = [...fields.filter(recipient), ...fields.filter((field) => !recipient(field))];
+    return `${url.pathname}${fields.some(recipient) ? `?${ordered.join("&")}` : ""}`;
+  }
   return url.host ? `${url.protocol}//${url.host}${url.pathname}${url.search}${url.hash}` : url.href;
 }
 
@@ -233,10 +239,15 @@ const MAX_TAG = 50_000;
 const MAX_ELEMENTS = 100_000;
 const MAX_DEPTH = 1_000;
 const HAS_WORDS = /[\p{L}\p{N}]/u;
+const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]+$/u;
+/** The title of an icon that the text can show without a note: a name such as `LinkedIn`. */
+const PLAIN_ICON = /^[\p{L}\p{M}' &.-]{1,40}$/u;
 
 /** The parsed mail. Throws when it is too large or too deep, or when browsers would show none of its text. */
 function parseMail(html: string): { document: Tree.Document; endsIn: Set<string> } {
-  if (html.length > MAX_HTML || [...html.matchAll(/<[^<>]*/g)].some(([tag]) => tag.length > MAX_TAG)) throw new Error("The mail is too large.");
+  // A picture written into the mail (`data:`) is long, but it is no text (#771).
+  const tooLong = ([tag]: RegExpMatchArray) => tag.length > MAX_TAG && tag.replace(/data:[\w/+.-]*(?:;[\w=.-]+)*,[\w+/=%\s-]*/gi, "").length > MAX_TAG;
+  if (html.length > MAX_HTML || [...html.matchAll(/<[^<>]*/g)].some(tooLong)) throw new Error("The mail is too large.");
   let elements = 0;
   const endsIn = new Set<string>();
   const depth = new WeakMap<object, number>();
@@ -318,11 +329,31 @@ export function readHtmlMail(source: string): HtmlMail {
     return parts.includes(undefined) ? "" : collapse(parts as string[]);
   };
   const icons = new Set<string>();
+  let iconCount = 0;
+  /** The words in `<!--[if mso]>…<![endif]-->`, which only Outlook shows (#771). Its settings (`<xml>`, `<o:…>`) and styles are no text. */
+  const outlookOnly = (comment: string) => {
+    const inner = /^\[if [^\]]*\]>([\s\S]*?)<!\[endif\]$/i.exec(comment)?.[1];
+    if (!inner || !HAS_WORDS.test(inner)) return "";
+    const parts: string[] = [];
+    const walk = (node: Tree.ChildNode) => {
+      if ("value" in node) parts.push(node.value);
+      else if ("tagName" in node && !NEVER_SHOWN.has(node.tagName) && node.tagName !== "xml" && !node.tagName.includes(":")) {
+        if (!INLINE.has(node.tagName)) parts.push(" ");
+        node.childNodes.forEach(walk);
+        if (!INLINE.has(node.tagName)) parts.push(" ");
+      }
+    };
+    parseFragment(inner).childNodes.forEach(walk);
+    const found = collapse(parts);
+    return HAS_WORDS.test(found) ? found : "";
+  };
 
   const read = (node: Tree.ChildNode, parent: string, checked = false) => {
     if ("value" in node) return say(node.value);
     if ("data" in node) {
       if (node.data.startsWith("[CDATA[") && HAS_WORDS.test(node.data)) unclosed = true;
+      const outlook = outlookOnly(node.data);
+      if (outlook) { words.push(` ${outlook} `); text.push(` [Only Outlook shows: ${outlook}] `); }
       const end = node.sourceCodeLocation!.endOffset;
       return leaveOut(node.data, end < html.length || (html.endsWith(">") && !parsed.endsIn.has("eof-in-comment")));
     }
@@ -331,7 +362,7 @@ export function readHtmlMail(source: string): HtmlMail {
     if (!checked && !unclosed && READ_DIFFERENTLY.has(name)) {
       checked = true;
       const icon = iconTitle(node);
-      if (icon) { icons.add(icon); return; }
+      if (icon) { icons.add(icon); iconCount++; return; }
       if (holdsWords(node)) unclosed = true;
     }
     if (NEVER_SHOWN.has(name) || (name === "title" && parent === "head")) {
@@ -339,6 +370,10 @@ export function readHtmlMail(source: string): HtmlMail {
       return leaveOut(startTag ? html.slice(startTag.endOffset) : "", Boolean(endTag));
     }
     if (name === "link" || name === "base") files.push(attribute(node, "href") ?? "");
+    // A picture's description is shown when pictures are off. An emoji drawn as a picture is a word of the mail (#771).
+    const alt = name === "img" ? collapse([attribute(node, "alt") ?? ""]) : "";
+    if (alt && EMOJI_ONLY.test(alt)) say(alt);
+    else if (HAS_WORDS.test(alt)) text.push(` [image: ${cut(alt)}] `);
     const block = !INLINE.has(name);
     if (block) say(" ");
     const start = words.length;
@@ -361,24 +396,38 @@ export function readHtmlMail(source: string): HtmlMail {
   // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
   const all = ` ${collapse(words)} `;
   const news = icons.size > MAX_ICON_TITLES ? [...icons] : [...icons].filter((icon) => !all.includes(` ${icon} `));
-  if (news.length) { unclosed = true; say(` ${news.join(" ")}`); }
+  // A short name, such as a social media logo, is shown without a note. It is not counted as the mail's words (#771).
+  const named = iconCount <= MAX_ICON_TITLES ? news.filter((icon) => PLAIN_ICON.test(icon) && icon.split(" ").length <= 3) : [];
+  const others = news.filter((icon) => !named.includes(icon));
+  if (named.length) text.push(` [icons: ${named.join(", ")}]`);
+  if (others.length) { unclosed = true; say(` ${others.join(" ")}`); }
   return { text: collapse(text) + unplaced(files), words: collapse(words), links, unclosed };
 }
 
 // --- Two versions of one mail --------------------------------------------------
 
-/** An address in a text, with or without `https://`. */
-const WRITTEN_ADDRESS = /(?:https?|ftp|mailto):[^\s<>\])]+|(?<![\p{L}\p{N}.@-])(?:[^\s<>()[\]"'@:/]{1,64}@)?(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?![\p{L}\p{N}-])(?:[:/?#][^\s<>\])]*)?/giu;
-/** A number with its sign and its points, a word, a currency or percent sign, or a sign that turns the direction of the text. */
-const WORD = /(?<![\p{L}\p{N}])[-\u2212]?\p{N}+(?:[.,:]\p{N}+)*|[\p{L}\p{M}\p{N}]+|[\p{Sc}%\u202a-\u202e\u2066-\u2069]/gu;
+/**
+ * An address in a text, with or without `https://`. The name before an `@`
+ * only starts where a name can start, so a long run of signs is read once
+ * and not again from each of them (#771).
+ */
+const WRITTEN_ADDRESS = /(?:https?|ftp|mailto):[^\s<>\])]+|(?:(?<![^\s<>()[\]"'@:/])[^\s<>()[\]"'@:/]{1,64}@|(?<![\p{L}\p{N}.@-]))(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}(?![\p{L}\p{N}-])(?:[:/?#][^\s<>\])]*)?/giu;
+/**
+ * A number with its sign and its points (also `.50`), a word, a currency or
+ * percent sign, an emoji, signs that turn the direction of the text, or a
+ * sign of arithmetic between two numbers (#771).
+ */
+const WORD = /(?<![\p{L}\p{N}])[-\u2212+]?(?:[.,](?=\p{N}))?\p{N}+(?:[.,:]\p{N}+)*|[\p{L}\p{M}\p{N}]+|[\p{Sc}%]|[\u202a-\u202e\u2066-\u2069]+|\p{Extended_Pictographic}|(?<=\p{N}[ \t]*)[-\u2212\u2013+=\u00d7\u00f7*/](?=[ \t]*[-\u2212]?\p{N})/gu;
+const OPERATOR = /^[-\u2212\u2013+=\u00d7\u00f7*/]$/;
 
 /** All words and numbers in their order. Spaces, capitals and punctuation make no difference, except inside and between numbers. */
 function wordsOf(text: string): string {
-  const plain = text.replace(WRITTEN_ADDRESS, " ").replace(/(?![\u202a-\u202e\u2066-\u2069])\p{Cf}/gu, "").normalize("NFC").toLowerCase();
+  const plain = (/[.:]/.test(text) ? text.replace(WRITTEN_ADDRESS, " ") : text).replace(/(?![\u202a-\u202e\u2066-\u2069])\p{Cf}/gu, "").normalize("NFC").toLowerCase();
   let all = "";
   let last = "";
-  for (const [word] of plain.matchAll(WORD)) {
-    all += /\p{N}$/u.test(last) && /^[-\u2212\p{N}]/u.test(word) ? ` ${word}` : word;
+  for (const [match] of plain.matchAll(WORD)) {
+    const word = OPERATOR.test(match) ? `\u00ab${match.replace(/[\u2212\u2013]/, "-")}\u00bb` : match;
+    all += /\p{N}$/u.test(last) && /^[-\u2212+.,\p{N}]/u.test(word) ? ` ${word}` : word;
     last = word;
   }
   return all.replaceAll("\u2212", "-");
@@ -391,10 +440,23 @@ function wordsOf(text: string): string {
  * and the numbers of a list.
  */
 export function saysTheSame(shownText: string, other: string): boolean {
-  const written = shownText.match(WRITTEN_ADDRESS) ?? [];
-  const known = new Set([...written, ...addressesIn(shownText), ...written.flatMap((address) => [...addressesIn(address)])]);
-  if ((other.match(WRITTEN_ADDRESS) ?? []).some((address) => !known.has(address) && ![...addressesIn(address)].some((key) => known.has(key)))) return false;
+  // The addresses of the other version stand in the shown text too, in the same order (#771).
+  const shownAddresses = (shownText.match(WRITTEN_ADDRESS) ?? []).map((address) => new Set([address, ...addressesIn(address)]));
+  let at = 0;
+  for (const address of other.match(WRITTEN_ADDRESS) ?? []) {
+    // A label such as `site.example/long/pa…` shows the start of an address.
+    const start = /(?:\u2026|\.{3})$/.test(address) ? [...addressesIn(address.replace(/(?:\u2026|\.{3})$/, ""))] : [];
+    const keys = [address, ...addressesIn(address)];
+    const found = shownAddresses.findIndex((known, index) => index >= at &&
+      (keys.some((key) => known.has(key)) || start.some((key) => [...known].some((full) => full.length > key.length && full.startsWith(key)))));
+    if (found < 0) return false;
+    at = found;
+  }
   const words = wordsOf(other);
   const pictures = shownText.replace(/\[(?:image|cid):[^[\]]*\]/gi, " ");
-  return [shownText, pictures, pictures.replace(/\[\d{1,3}\]|^[ \t>]*\d{1,3}[.)](?=\s)/gm, " ")].some((text) => wordsOf(text) === words);
+  const numbers = pictures.replace(/\[\d{1,3}\]|^[ \t>]*\d{1,3}[.)](?=\s)/gm, " ");
+  // Outlook writes a picture as its description in brackets, such as `[LinkedIn Profile]`.
+  const described = numbers.replace(/\[[^[\]\n]{1,200}\]/g, " ");
+  // Each form is read once: a hostile mail of a million signs takes a moment for each (#771).
+  return [...new Set([shownText, pictures, numbers, described])].some((text) => wordsOf(text) === words);
 }
