@@ -1,4 +1,27 @@
 entries:
+  - id: t-050
+    state: prioritized
+    kind: bug
+    title: "Leftovers of the hold on a gig started without an outcome (plt-07 reviews 2 and 3)"
+    description: |
+      None can send twice in a normal run. H2: `page-error` then `captcha`, both without a checkpoint, lifts the hold.
+      H3: with `stuckAfterMinutes` above 30, or a late `started`, an honest run cannot settle its own gig at the moment the hold begins.
+      H4: a gig parked at a wall, answered, sent and left by a dead run is held only until the 7-day abandon; the skill should
+      report `started` again after a resume. G5: after 7 days or an abandonment the batch gives no `episodeId`, so no run is told the way out.
+      G3: items with `needs_check` count against the target and can leave a run without work (0 such rows live on 2026-12-29).
+      H5: the query over all gigs is slow at thousands of reports; index `apply_browser_reports(gig_key, status, observed_at)`.
+      H6: the skill should close an `already-applied` copy as `ignored`; a second run can take the slot of a gig another one cleared.
+    reporter: "reviewer (plt-07 r2, r3)"
+    reported_at: "2026-12-29T06:10:00Z"
+    priority: p2
+    severity: minor
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    state_history:
+      - state: inbox
+        at: "2026-12-29T06:10:00Z"
+      - state: prioritized
+        at: "2026-12-29T06:10:00Z"
   - id: t-049
     state: prioritized
     kind: bug
