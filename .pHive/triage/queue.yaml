@@ -1,4 +1,24 @@
 entries:
+  - id: t-049
+    state: prioritized
+    kind: bug
+    title: "A queue fill would add a legal role and a note about a board"
+    description: |
+      plt-06 dry run on the live store, 20 rows. "... Counsel" passes because the red words name only "General Counsel";
+      this is a word list in the owner's config. One row is a hand-made note about a board, not a job, so it needs another
+      status. Marketing and growth roles sit in a contract level by pay alone: the owner's rule is to read the description,
+      so the run judges them; check after plt-07 how often that happens. Blocks switching `queueFill` on.
+    reporter: "integrator (plt-06)"
+    reported_at: "2026-12-29T03:10:00Z"
+    priority: p1
+    severity: minor
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-06-queue-fills-by-level
+    state_history:
+      - state: inbox
+        at: "2026-12-29T03:10:00Z"
+      - state: prioritized
+        at: "2026-12-29T03:10:00Z"
   - id: t-048
     state: prioritized
     kind: bug
