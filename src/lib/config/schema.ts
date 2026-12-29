@@ -613,6 +613,13 @@ export const MarketForensicsConfigSchema = z
 
 export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
+  // #727: see types.ts's Config.inPerson doc comment.
+  inPerson: z.strictObject({
+    area: z.string().trim().min(1).max(200).optional(),
+    travelCities: z.array(z.string().trim().min(1).max(200)).max(30).optional(),
+    topics: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    eventsPerMonth: z.number().int().min(0).max(60).optional(),
+  }).optional(),
   // PANT-3110: see types.ts's Config.platformAliases doc comment.
   platformAliases: z.record(
     z.string().trim().min(1).max(100),
