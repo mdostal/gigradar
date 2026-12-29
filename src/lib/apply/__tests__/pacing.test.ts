@@ -17,6 +17,7 @@ import {
   setPriorityLevel,
   listApplyQueue,
   saveDraft,
+  setDraftStatus,
 } from "../../store/index.js";
 import type { Config, Gig } from "../../types.js";
 import { applyOverview, enqueueGigForApply } from "../apply-loop.js";
@@ -426,6 +427,190 @@ describe("freshness + fit ranking and pre-apply rescoring/eviction", () => {
     for (const evictedItem of [qRed, qOob, qLow, qStale, qDismissed]) {
       expect(getApplyItem(evictedItem.id, { db })).toMatchObject({ state: "parked", lastStatus: "skipped" });
     }
+  });
+});
+
+describe("cleanup keeps gigs that have a place", () => {
+  const now = "2026-12-10T15:00:00.000Z";
+  const old = "2026-12-01T15:00:00.000Z";
+  const KEPT = "kept: red title word, but a core title or keyword also matches";
+  const rate = { min: 240_000, max: 260_000, unit: "year" } as const;
+  const priorityLevels = [{ id: "first", label: "First" }, { id: "second", label: "Second" }];
+  const withLevels = (extra: Partial<Config> = {}) => baseConfig({ apply: { priorityLevels }, ...extra });
+
+  function add(id: string, gig: Partial<Gig> = {}, levelId: string | null = "first", createdAt = now) {
+    const url = `https://example.test/${id}`;
+    recordScan([{ sourceId: "src", isFullScan: false, gigs: [{ sourceId: "src", externalId: id, title: "Staff Engineer", company: `Example ${id}`, url, tier: "green", matchBand: "in-band", rate, ...gig }] }], { db, now });
+    setPriorityLevel(`src:${id}`, { levelId, reasons: [], source: "rule", ...(levelId === null && { cause: "no-rate" }) }, { db });
+    return enqueueApplication({ gigKey: `src:${id}`, platform: "example", url, company: `Example ${id}`, role: id }, { db, now: createdAt }).item.id;
+  }
+  const row = (id: number) => getApplyItem(id, { db })!;
+  const clean = (config = withLevels()) => rescoreAndPruneApplyQueue(config, { db, now });
+  /** Evicted as it was before the gig had a level. */
+  function evicted(id: string, gig: Partial<Gig> = {}, note = "evicted before apply: fit score 0.20 is below minFitScore 0.35", levelId: string | null = "first") {
+    const item = add(id, { matchScore: 0.2, ...gig }, levelId);
+    db.prepare("UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = ? WHERE id = ?").run(note, item);
+    return item;
+  }
+
+  it("does not evict a gig in a level for low fit or age", () => {
+    const ids = [add("lowfit", { matchScore: 0.2 }), add("stale", { matchScore: 0.55 }, "second", old)];
+    expect(clean().evicted).toEqual([]);
+    expect(ids.map((id) => row(id).state)).toEqual(["queued", "queued"]);
+  });
+
+  it("still evicts for low fit and age when the level is not configured, or there is none", () => {
+    add("lowfit", { matchScore: 0.2 }, "gone");
+    add("stale", { title: "Engineer", description: "Text.", matchScore: 0.55, rate: undefined, employmentType: "full-time" }, null, old);
+    expect(clean().evicted.map((e) => [e.gigKey, e.reason]).sort()).toEqual([
+      ["src:lowfit", expect.stringContaining("fit score")], ["src:stale", expect.stringContaining("stale in queue")],
+    ]);
+  });
+
+  it.each([[undefined], [0.7]])("does not evict a good gig for age because its pay is not posted (fit %s)", (matchScore) => {
+    const id = add("unposted", { matchScore, rate: undefined, employmentType: "full-time" }, null, old);
+    expect(clean().evicted).toEqual([]);
+    expect(row(id).state).toBe("queued");
+    const back = evicted("aged", { matchScore, rate: undefined, employmentType: "full-time" }, "evicted before apply: stale in queue for 9d (limit 7d)", null);
+    db.prepare("UPDATE apply_queue SET created_at = ? WHERE id = ?").run(old, back);
+    expect(clean()).toMatchObject({ evicted: [], revived: 1 });
+    expect(row(back).state).toBe("queued");
+  });
+
+  it.each([["TypeScript Engineer"], ["Engineer"]])("a red tier that comes from the score is low fit, not a red word: %s", (title) => {
+    const config = withLevels();
+    config.groups[0]!.tierScoring = { kind: "score-threshold", green: 0.7, yellow: 0.4 };
+    const id = add("lowscore", { title, description: "Text.", tier: "red", matchScore: 0.2 });
+    const unleveled = add("unleveled", { title, description: "Text.", tier: "red", matchScore: 0.2 }, null);
+    clean(config);
+    expect(getGig("src:lowscore", { db })?.tier).toBe("red");
+    expect(row(id)).toMatchObject({ state: "queued", lastNote: null });
+    expect(row(unleveled).state).toBe("parked");
+  });
+
+  it.each([
+    ["a keyword in the title", "Junior TypeScript Engineer", "Learn from the team.", KEPT],
+    ["a keyword in the description", "Junior Engineer", "You own distributed systems.", KEPT],
+    ["nothing", "Junior Engineer", "Learn from the team.", null],
+  ])("a red title word evicts a gig in a level only when nothing else matches: %s", (_name, title, description, note) => {
+    const id = add("red", { title, description });
+    const { evicted } = clean();
+    expect(getGig("src:red", { db })?.tier).toBe("red");
+    if (note) expect([evicted, row(id)]).toEqual([[], expect.objectContaining({ state: "queued", lastNote: note })]);
+    else {
+      expect(evicted[0]?.reason).toContain("red");
+      expect(row(id)).toMatchObject({ state: "parked", lastStatus: "skipped" });
+    }
+    const after = row(id);
+    expect(clean()).toMatchObject({ evicted: [], revived: 0 });
+    expect(row(id)).toEqual(after);
+  });
+
+  it("counts only the core titles and keywords of the gig's own groups", () => {
+    const config = withLevels();
+    config.groups.push({ ...config.groups[0]!, id: "other", roleArea: { coreTitles: ["Junior Pilot"], keywords: [], redKeywords: [] } });
+    const own = add("own", { title: "Junior Pilot", description: "Fly.", matchedGroupIds: ["main", "other"] });
+    const others = add("others", { title: "Junior Pilot", description: "Fly.", matchedGroupIds: ["main"] });
+    clean(config);
+    expect([row(own).state, row(others).state]).toEqual(["queued", "parked"]);
+  });
+
+  it.each([[[]], [["gone"]]])("judges a red title word by the source's groups when none of the matched ones exist: %j", (matchedGroupIds) => {
+    const evictedId = add("red", { title: "Junior Engineer", description: "Text.", matchedGroupIds });
+    const kept = add("kept", { title: "Junior TypeScript Engineer", description: "Text.", matchedGroupIds });
+    clean();
+    expect(row(evictedId).state).toBe("parked");
+    expect(row(kept)).toMatchObject({ state: "queued", lastNote: KEPT });
+  });
+
+  it("evicts a gig without a level for a red title word, also with a keyword", () => {
+    const id = add("red", { title: "Junior TypeScript Engineer", description: "Text." }, null);
+    clean();
+    expect(row(id).state).toBe("parked");
+  });
+
+  it("drops the note when the title is no longer red, and never hides why a row waits", () => {
+    const id = add("red", { title: "Junior TypeScript Engineer", description: "Text." });
+    const later = add("later", { title: "Junior TypeScript Engineer", description: "Text." });
+    db.prepare("UPDATE apply_queue SET state = 'deferred', not_before = '2026-12-11T00:00:00.000Z', last_note = 'daily limit' WHERE id = ?").run(later);
+    clean();
+    expect([row(id).lastNote, row(later).lastNote]).toEqual([KEPT, "daily limit"]);
+    const config = withLevels();
+    config.groups[0]!.roleArea!.redKeywords = [];
+    clean(config);
+    expect(row(id)).toMatchObject({ state: "queued", lastNote: null });
+  });
+
+  it("still evicts a gig in a level below a private floor, closed or unavailable, and does not bring it back", () => {
+    const config = withLevels();
+    Object.assign(config.groups[0]!.needs.engagementProfiles[0]!, { privateFloor: 200_000 });
+    const ids = [add("floor", { rate: { max: 90_000, unit: "year" } }), add("closed"), add("gone")];
+    setStatus("src:closed", "ignored", { db });
+    db.prepare("UPDATE gigs SET unavailable_since = ? WHERE key = 'src:gone'").run(now);
+    expect(clean(config)).toMatchObject({ evicted: [{}, {}, {}], revived: 0 });
+    expect(clean(config)).toMatchObject({ evicted: [], revived: 0 });
+    expect(ids.map((id) => row(id).state)).toEqual(["parked", "parked", "parked"]);
+  });
+
+  it("puts a row evicted for low fit back when its gig has a level, and leaves the others", () => {
+    const back = evicted("back");
+    const red = evicted("red", { tier: "red", title: "Junior TypeScript Engineer", description: "Text." }, "evicted before apply: gig re-tiered red against current criteria");
+    const unposted = evicted("unposted", { rate: undefined, matchScore: 0.8, employmentType: "full-time" }, undefined, null);
+    const left = [
+      evicted("by-hand", {}, "not a fit"),
+      evicted("no-place", { title: "Engineer", description: "Text.", tier: "yellow", rate: undefined }, undefined, null),
+      evicted("weak-unposted", { rate: undefined, employmentType: "full-time" }, undefined, null),
+      // Its stored band is out of date: no profile takes this type, so cleanup would evict it again.
+      evicted("other-type", { rate: undefined, matchScore: 0.8, employmentType: "contract" }, undefined, null),
+      evicted("applied"), evicted("closed"), evicted("check"), evicted("turned-down"),
+      evicted("submitting"), evicted("submitted"),
+    ];
+    // Sent, or being sent, with no application on record yet: coming back could apply twice.
+    for (const status of ["submitting", "submitted"]) {
+      saveDraft(`src:${status}`, { coverText: "Yes.", answers: {} }, { db, now });
+      db.prepare("UPDATE application_drafts SET status = ? WHERE gig_key = ?").run(status, `src:${status}`);
+    }
+    saveDraft("src:back", { coverText: "Yes.", answers: {} }, { db, now });
+    saveDraft("src:turned-down", { coverText: "No.", answers: {} }, { db, now });
+    setDraftStatus("src:turned-down", "rejected", { db });
+    recordApplication({ gigKey: "src:applied", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now }, { db });
+    db.prepare("UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = 'evicted before apply: x' WHERE gig_key = 'src:applied'").run();
+    setStatus("src:applied", "new", { db });
+    setStatus("src:closed", "ignored", { db });
+    db.prepare("UPDATE apply_queue SET needs_check = 1 WHERE gig_key = 'src:check'").run();
+
+    expect(clean()).toMatchObject({ evicted: [], revived: 3 });
+    for (const id of [back, unposted]) expect(row(id)).toMatchObject({ state: "queued", lastStatus: null, lastNote: "back in the queue: the gig has a position now" });
+    expect(row(back).hasDraft).toBe(true);
+    expect(row(red)).toMatchObject({ state: "queued", lastStatus: null, lastNote: KEPT });
+    expect(left.map((id) => row(id).state)).toEqual(left.map(() => "parked"));
+    expect(clean()).toMatchObject({ evicted: [], revived: 0 });
+  });
+
+  it("says in the daily summary how many rows came back", async () => {
+    evicted("back");
+    const config = withLevels({ apply: { priorityLevels, rateLimits: { example: { perDay: 0 } } } });
+    await runDailyApply({ db, timezone: "UTC", now: () => now, paced: true, slotIndex: 1, config: () => config });
+    expect(listIssues({ open: true }, { db }).map((i) => i.message)).toEqual([expect.stringContaining("Back in the queue: 1.")]);
+  });
+
+  it("puts back one row of a gig that was queued on two platforms", () => {
+    evicted("twice");
+    enqueueApplication({ gigKey: "src:twice", platform: "other", url: "https://example.test/twice", role: "twice" }, { db, now });
+    db.prepare("UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = 'evicted before apply: x'").run();
+    expect(clean().revived).toBe(1);
+    expect(listApplyQueue({ state: "queued" }, { db })).toHaveLength(1);
+  });
+
+  it("evicts and revives nothing new without levels", () => {
+    const config = baseConfig();
+    const parked = evicted("evicted");
+    add("lowfit", { matchScore: 0.2 });
+    add("red", { title: "Junior TypeScript Engineer", description: "Text." });
+    const report = clean(config);
+    expect(report.evicted.map((e) => e.gigKey).sort()).toEqual(["src:lowfit", "src:red"]);
+    expect(report.revived).toBe(0);
+    expect(row(parked)).toMatchObject({ state: "parked", lastStatus: "skipped" });
   });
 });
 

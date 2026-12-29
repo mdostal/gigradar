@@ -1,23 +1,59 @@
 import type { ClaimApplyItemInput } from "../store/apply-queue.js";
 import { getGig, type DbOption } from "../store/gigs.js";
+import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
-import { scoreQueueCandidate } from "./pacing.js";
+import { bestGroupTier, scoreQueueCandidate } from "./pacing.js";
 import { privatePayPriority } from "./pay.js";
 
 export type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources" | "profile">>;
 export type RankingOptions = DbOption & { now?: string; readOnly?: boolean };
 
-export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
+/** The place for good gigs with unknown pay. Never a level: not stored on a gig, not an id in `priorityLevels`. */
+export const PAY_NOT_POSTED = "pay-not-posted";
+
+export interface LevelPosition {
+  /** Higher goes first. 0 means no position. */
+  rank: number;
+  levelId: string | null;
+  slot: "level" | typeof PAY_NOT_POSTED | "none";
+  /** Levels in one turn group share a rank. Not set yet. */
+  turnGroup?: string;
+}
+
+/** A green gig that no level takes because its pay is not posted, or cannot be compared as posted. */
+function isPayUnknown(gig: StoredGig): boolean {
+  // The owner's pin to no level is a decision, not a gap to fill.
+  if (gig.priorityLevelSource === "manual" && gig.priorityLevel == null) return false;
+  if (gig.assessment === "title-only" || bestGroupTier(gig) !== "green") return false;
+  return (gig.rate?.min == null && gig.rate?.max == null)
+    || gig.unleveledCause === "hours-unknown" || gig.unleveledCause === "not-comparable";
+}
+
+/**
+ * Where a gig stands in the order, worked out from the config each time. One
+ * place per level, plus "pay not posted" in front of `apply.payNotPostedBefore`:
+ * by default the last level, or after the level when there is only one.
+ */
+export function levelPosition(gig: StoredGig | undefined, config: ApplyConfigSource): LevelPosition {
   const levels = config.apply?.priorityLevels ?? [];
+  const none: LevelPosition = { rank: 0, levelId: null, slot: "none" };
+  if (!gig || !levels.length) return none;
+  const named = levels.findIndex(level => level.id === config.apply?.payNotPostedBefore);
+  const before = named >= 0 ? named : Math.max(1, levels.length - 1);
+  const index = levels.findIndex(level => level.id === gig.priorityLevel);
+  if (index >= 0) return { rank: levels.length - index + (index < before ? 1 : 0), levelId: levels[index]!.id, slot: "level" };
+  return isPayUnknown(gig) ? { rank: levels.length - before + 1, levelId: null, slot: PAY_NOT_POSTED } : none;
+}
+
+export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
   const nowMs = new Date(opts.now ?? Date.now()).getTime();
   return (key, needsCheck, meta) => {
     const gig = getGig(key, opts);
-    const index = levels.findIndex(level => level.id === gig?.priorityLevel);
     return [
       needsCheck ? 1 : 0,
       gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
-      index < 0 ? 0 : levels.length - index,
+      levelPosition(gig, config).rank,
       // Doubtful pay goes first inside its level: a real but unusual rate must not lose to average pay.
       needsPayCheck(gig) ? 1 : 0,
       scoreQueueCandidate({ ...meta, needsCheck }, gig, config, nowMs),

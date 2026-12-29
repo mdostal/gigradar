@@ -6,6 +6,7 @@ import { detectCompAnomaly, needsPayCheck } from "../matching/comp-detection.js"
 import { assignPriorityLevel } from "../matching/priority-level.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import type { Config } from "../types.js";
+import { reviveEvictedApplyItems } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
 import type { StoredGig } from "./types.js";
 import { clearCompAnomaly, listGigs, rematchGroups, setPriorityLevel, type DbOption } from "./gigs.js";
@@ -60,8 +61,9 @@ export function lastMatchingRulesRun(opts: DbOption = {}): MatchingRulesRun | nu
  * version is current, and also when the run failed: a failure leaves the
  * store as it was, raises one issue and never throws. `config` must hold
  * every source, because a source decides a gig's groups and default type.
+ * Queue rows evicted before their gig had a position come back (`revived`).
  */
-export function ensureMatchingRules(config: Config, opts: DbOption & { now?: string } = {}): (MatchingRulesRun & { evaluated: number }) | null {
+export function ensureMatchingRules(config: Config, opts: DbOption & { now?: string } = {}): (MatchingRulesRun & { evaluated: number; revived: number }) | null {
   try {
     const db = opts.db ?? getDb();
     // Most calls end here, without taking the write lock.
@@ -109,14 +111,15 @@ export function ensureMatchingRules(config: Config, opts: DbOption & { now?: str
         evaluated++;
       }
       const ranAt = opts.now ?? new Date().toISOString();
+      const revived = reviveEvictedApplyItems(config, { db, now: ranAt }).length;
       db.prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual, flags_cleared, flags_remaining, matches_lost, matches_kept) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
         .run(MATCHING_RULES_VERSION, ranAt, JSON.stringify(before), JSON.stringify(after), keptManual, flagsCleared, flagsRemaining, matchesLost, matchesKept);
-      return { version: MATCHING_RULES_VERSION, ranAt, before, after, keptManual, flagsCleared, flagsRemaining, matchesLost, matchesKept, evaluated };
+      return { version: MATCHING_RULES_VERSION, ranAt, before, after, keptManual, flagsCleared, flagsRemaining, matchesLost, matchesKept, evaluated, revived };
     });
     clearIssue({ db, now: opts.now });
     if (!run) return null;
     // stderr: an MCP server's stdout carries only its protocol.
-    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} gig(s) with status new, kept ${run.keptManual} manual level(s), cleared ${run.flagsCleared} pay flag(s) and left ${run.flagsRemaining}, ${run.matchesLost} gig(s) lost a match and ${run.matchesKept} kept one without text to judge, in ${Math.round(performance.now() - started)} ms.`);
+    console.error(`gigradar: matching rules version ${run.version} read ${run.evaluated + run.keptManual} gig(s) with status new, kept ${run.keptManual} manual level(s), cleared ${run.flagsCleared} pay flag(s) and left ${run.flagsRemaining}, ${run.matchesLost} gig(s) lost a match and ${run.matchesKept} kept one without text to judge, put ${run.revived} evicted queue row(s) back, in ${Math.round(performance.now() - started)} ms.`);
     return run;
   } catch (e) {
     try {

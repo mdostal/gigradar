@@ -2,6 +2,7 @@
 // if not. Read-only. Names settings, never their values: no text here may
 // hold a threshold, floor, ceiling or target figure.
 import { LEGACY_DEFAULT_SUBMIT_MODE } from "../apply/submit-policy.js";
+import { levelPosition, PAY_NOT_POSTED } from "../apply/queue-ranking.js";
 import { listApplyQueue } from "../store/apply-queue.js";
 import { closedGigReason } from "../store/apply-reservations.js";
 import { getDb } from "../store/db.js";
@@ -17,6 +18,8 @@ export type LevelReadiness = {
   checks: ReadinessCheck[];
   /** One entry per configured level in order, then `null` for gigs in none. */
   counts: { levelId: string | null; openGigs: number; queued: number }[];
+  /** Gigs in the "pay not posted" position. It is not a level, so `counts` has them under `null` too. */
+  payNotPosted: { openGigs: number; queued: number };
   /** Why open gigs have no level, with how many; `unknown` when no cause is stored. */
   causes: Record<string, number>;
   /** The last time core placed stored gigs again after an upgrade, with open gigs per level before and after. */
@@ -117,6 +120,8 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
     .map((levelId) => ({ levelId, openGigs: 0, queued: 0 }));
   const none = counts.at(-1)!;
   const causes: Record<string, number> = {};
+  const payNotPosted = { openGigs: 0, queued: 0 };
+  const unposted = new Set<string>();
   const placed = new Map<string, LevelReadiness["counts"][number]>();
   for (const { key } of db.prepare("SELECT key FROM gigs").all() as { key: string }[]) {
     if (closedGigReason(db, key)) continue;
@@ -124,6 +129,10 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
     const count = counts.find((c) => c.levelId === (gig?.priorityLevel ?? null)) ?? none;
     count.openGigs++;
     placed.set(key, count);
+    if (levelPosition(gig, config).slot === PAY_NOT_POSTED) {
+      payNotPosted.openGigs++;
+      unposted.add(key);
+    }
     if (count === none) {
       const cause = gig?.unleveledCause ?? "unknown";
       causes[cause] = (causes[cause] ?? 0) + 1;
@@ -132,8 +141,9 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
   for (const { gigKey } of listApplyQueue({ state: ["queued", "deferred"] }, { db })) {
     const count = placed.get(gigKey);
     if (count) count.queued++;
+    if (unposted.has(gigKey)) payNotPosted.queued++;
   }
   const rules = lastMatchingRulesRun({ db });
   const checks = CHECKS.map((check) => check({ config, db, counts, rules }));
-  return { ready: checks.every((check) => check.ok), checks, counts, causes, rules };
+  return { ready: checks.every((check) => check.ok), checks, counts, payNotPosted, causes, rules };
 }

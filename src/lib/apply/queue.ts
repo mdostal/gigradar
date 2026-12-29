@@ -57,7 +57,7 @@ import {
 
 import { finishReservation, reservationPlan, sweepReservations } from "../store/apply-reservations.js";
 import { listStuckApplications } from "./stuck.js";
-import { queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
+import { PAY_NOT_POSTED, queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
 export { buildRankKey } from "./queue-ranking.js";
 
 export { DEFAULT_PLATFORM_RATE_LIMITS };
@@ -359,7 +359,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
   const selected = new Set<string>();
   const selectedRoles: StoredApplyQueueItem[] = [];
   const items = [];
-  for (const { item, levelId, rankKey, countedCheck, companyKey, remaining } of candidates) {
+  for (const { item, levelId, slot, rankKey, countedCheck, companyKey, remaining } of candidates) {
     const { gigKey, platform, role: title, company, url } = item;
     const used = taken.get(platform) ?? 0;
     const slots = employers.get(companyKey) ?? 0;
@@ -376,6 +376,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
     items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey,
+      ...(slot === PAY_NOT_POSTED && { position: PAY_NOT_POSTED as typeof PAY_NOT_POSTED }),
       ...(needsPayCheck(getGig(gigKey, snapshot)) && { pay: "check-pay" as const }) });
     plan?.take(gigKey, platform);
     selected.add(gigKey);
