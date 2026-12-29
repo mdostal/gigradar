@@ -9,6 +9,7 @@ const NO_AGENCY_PATTERNS: RegExp[] = [
   /\bno\s+(?:recruit(?:er|ment|ing)s?|(?:staffing\s+)?agenc(?:y|ies)|third[-\s]part(?:y|ies)|staffing(?:\s+firms?)?|headhunters?)\b/i,
   /\b(?:recruit(?:er|ment)s?|agenc(?:y|ies)|third[-\s]part(?:y|ies)|headhunters?)\b[^.!?\n]{0,60}\b(?:need\s+not\s+apply|will\s+not\s+be\s+(?:accepted|considered)|(?:are\s+)?not\s+accepted|unsolicited)\b/i,
   /\b(?:do\s+not|don't|please\s+don't|please\s+do\s+not)\s+(?:contact|submit|send)\b[^.!?\n]{0,40}\b(?:agenc|recruit|third[-\s]part)/i,
+  /\b(?:not\s+accept|won't\s+accept|unsolicited)\b[^.!?\n]{0,60}\b(?:agenc(?:y|ies)|recruit(?:er|ment|ing)s?|third[-\s]part(?:y|ies)|headhunters?)\b/i,
   /\bprincipals\s+only\b/i,
   /\bdirect\s+applicants\s+only\b/i,
 ];
