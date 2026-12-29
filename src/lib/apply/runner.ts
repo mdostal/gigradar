@@ -37,6 +37,7 @@ import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
+import { withWorkInProgress } from "../store/work-in-progress.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -281,11 +282,7 @@ export async function importSourceSnapshot(
  * never module-scope — same discipline `stageApplication()`'s own
  * `credential` parameter already established.
  */
-export function runRadar(...args: Parameters<typeof runRadarPinned>): ReturnType<typeof runRadarPinned> {
-  return pinProfile(() => runRadarPinned(...args));
-}
-
-async function runRadarPinned(
+async function scanSources(
   config: Config,
   storeOpts: RecordScanOptions = {},
   /**
@@ -834,6 +831,11 @@ async function runOtherProfiles(fetched: SharedFetches, credential: LlmCredentia
     }
   }
   return summaries;
+}
+
+/** Runs a scan (see scanSources above) with the profile pinned, marked as work in progress so an update waits for it to end (#667). */
+export async function runRadar(...args: Parameters<typeof scanSources>): ReturnType<typeof scanSources> {
+  return pinProfile(() => withWorkInProgress("scan", () => scanSources(...args), { db: args[1]?.db }));
 }
 
 /**

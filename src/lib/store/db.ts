@@ -20,6 +20,7 @@ import { getDefaultDbPath, profileDataDir, profileDbPath } from "./path.js";
 import { activeProfileId, DEFAULT_PROFILE_ID } from "./profile-context.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
 import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, PROFILE_SNAPSHOTS_SQL, TRACKER_RUNS_SQL } from "./schema.js";
+import { STORE_META_SQL, assertStoreReadable, recordStoreSchema } from "./schema-version.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -104,6 +105,14 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // file and flip it to WAL for the first time can otherwise collide.
   execWithBusyRetry(db, "PRAGMA journal_mode = WAL", busyTimeoutMs);
   db.exec("PRAGMA foreign_keys = ON");
+  try {
+    // The first DDL on a new file, so it gets the same cold-start retry as SCHEMA_SQL.
+    execWithBusyRetry(db, STORE_META_SQL, busyTimeoutMs);
+    assertStoreReadable(db);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
   ensureColumn(db, "inbox_followups", "closure_checked", "INTEGER NOT NULL DEFAULT 0");
@@ -192,6 +201,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureTrackerRunOutcomes(db);
   ensureProfileViews(db);
   ensureMarketForensicsTables(db, busyTimeoutMs);
+  recordStoreSchema(db);
   return db;
 }
 

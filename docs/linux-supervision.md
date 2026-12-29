@@ -107,6 +107,28 @@ not (`$STATE/xdg-data`, `~/data`), none is used. Set `GIGRADAR_SERVICE_ENV`
 to read a different file. Other settings in that file, such as `PATH` and
 ports, are ignored.
 
+## Update from the dashboard
+
+With `current` a symlink, the Updates card on `/settings` updates the
+service in place (see `docs/updates.md`). Have the administrator link and
+enable the update units once, the same way as the others:
+
+```sh
+sudo systemctl enable --now "gigradar-update@${account}.path"
+```
+
+The scheduler unit gained `RestartForceExitStatus=SIGTERM 143` so it comes
+back after the updater stops it: refresh the admin-managed copy of
+`gigradar-scheduler@.service` too, and run `systemctl daemon-reload`.
+Releases are cloned from the checkout's `origin`; set
+`GIGRADAR_RELEASE_REPO` in `service.env` when that is not the upstream.
+
+To move an existing install over, make the checkout a release and point
+`current` at it: move it to `/pantheon/state/gigradar/releases/<version>`
+and run `ln -s releases/<version> /pantheon/state/gigradar/current` while
+the units are stopped. Set `GIGRADAR_SNAPSHOT_RETENTION_DAYS` in
+`service.env` to keep snapshots longer than 14 days.
+
 ## Rebuild after a code update
 
 Disconnect MCP and stop the dashboard and scheduler before updating the checkout

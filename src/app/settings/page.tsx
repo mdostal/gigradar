@@ -17,6 +17,8 @@ import { listProfiles } from "@/lib/profiles/registry";
 import { activeProfileId } from "@/lib/store/profile-context";
 import { SearchProfilesClient, type SearchProfileRow } from "./search-profiles-client";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
+import { loadUpdateOverview } from "@/lib/update/overview";
+import { UpdateCard } from "./update-card";
 
 export const dynamic = "force-dynamic";
 
@@ -49,7 +51,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 export default async function SettingsPage() {
-  const data = await loadConfigPageData();
+  const [data, updates] = await Promise.all([loadConfigPageData(), loadUpdateOverview()]);
   const raw = readRawConfig();
   const policy = submitPolicySummary(raw);
   const killSwitch = Boolean(record(raw.autoFire).killSwitch);
@@ -128,6 +130,13 @@ export default async function SettingsPage() {
             shows the profile picked in the header; the pick resets to yours when the server restarts.
           </p>
           <SearchProfilesClient rows={searchProfileRows()} activeId={activeProfileId()} />
+        </section>
+
+        <section id="updates" aria-labelledby="updates-heading" className="scroll-mt-28">
+          <h2 id="updates-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
+            Updates
+          </h2>
+          <UpdateCard overview={updates} />
         </section>
 
         <section aria-labelledby="more-tools-heading">

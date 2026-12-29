@@ -1,0 +1,6 @@
+{
+  "kind": "breaking",
+  "notes": "Drops the legacy sources table; 0.59 cannot open the store afterwards.",
+  "dataReversible": false,
+  "minFromVersion": "0.59.0"
+}

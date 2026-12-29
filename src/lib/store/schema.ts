@@ -1331,6 +1331,17 @@ CREATE TABLE IF NOT EXISTS process_instances (
   last_seen_at TEXT NOT NULL
 ) STRICT;
 
+-- Long work that a restart must not cut off (#667): a scan or a mail sweep
+-- adds a row when it starts and removes it when it ends. A row whose program
+-- is gone, or whose expires_at has passed, no longer counts.
+CREATE TABLE IF NOT EXISTS work_in_progress (
+  id         TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('scan', 'mail-sweep')),
+  pid        INTEGER NOT NULL,
+  started_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+) STRICT;
+
 -- Unscheduled call/ping calendar placeholders & busy blockers (PANT-2612).
 -- Idempotent, tagged holds created when an external contact, recruiter, or
 -- network bot indicates an upcoming call/message without a formal calendar
