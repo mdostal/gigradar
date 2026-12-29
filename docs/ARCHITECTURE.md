@@ -3476,11 +3476,20 @@ the application's stage.
 - **Ledger reconcile (#537).** `import_applications` and
   `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
   ledger file a bulk run wrote but never stored: each row is matched to an
-  application on record by URL, then by company and role sent within
-  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
-  a near-duplicate included, is left as it is; a missing row goes through
-  `importApplications()`, so it keeps its own date and `import` as where it
-  was learned. Rows are taken in order, so a later row repeating an earlier
+  application on record by URL (any URL of the job, including the alias
+  links `aliasUrls` stored on check_submit or record_application), then by
+  company and role sent within `HISTORY_MATCH_WINDOW_DAYS`
+  (`findRecordedApplication()`). A matched row, a near-duplicate included,
+  is left as it is; a missing row goes through `importApplications()`, so
+  it keeps its own date and `import` as where it was learned. Its gig is
+  found as record_application finds one (#672, `matchLikeRecord`): the
+  stored gig a row URL names, else the one open stored gig with the same
+  employer and title (`findGigForApplication()`), so a job check_submit
+  and record_application already filed under their own key is not filed a
+  second time. A new gig goes under the configured source its board or ATS
+  host maps to (`sources`, which `import_applications` reads from the raw
+  config), and under `import` only when none does; `apply:import-log`
+  reads no config, so its new gigs stay under `import`. Rows are taken in order, so a later row repeating an earlier
   missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
   or missing inside a rolled-back savepoint and keeps nothing.
 - **New gigs are assessed (PANT-3103).** `ensureGig()`, `gigForListing()`,

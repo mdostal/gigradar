@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
+import { linkedJobIdentities } from "./job-links.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
 import { canCaptureLate, mergeApplicationSnapshot, readSnapshotJson, type ApplicationSnapshot, type SnapshotRetry } from "./application-snapshot.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
@@ -708,6 +709,19 @@ export interface ImportedApplication {
   applyPlatforms?: readonly string[] | null;
 }
 
+/** How an import finds the gig for a row that carries no `sourceId` + `externalId`. */
+export interface ImportMatchOptions {
+  /**
+   * Find it as record_application does (#564, #672): a stored gig any of the
+   * row's URLs names (its own URL, or an application's ATS or board URL),
+   * else the one open stored gig with the same employer and title. Off,
+   * only a gig whose own URL names the listing matches.
+   */
+  matchLikeRecord?: boolean;
+  /** The configured sources (`readSourceHosts()`): with `matchLikeRecord`, a new gig goes under the source its board or ATS host maps to, and under `import` only when none does. */
+  sources?: readonly SourceHosts[];
+}
+
 export interface ImportedApplicationResult {
   gigKey: string;
   /** A gig row was created for it (no stored gig matched). */
@@ -727,7 +741,7 @@ export interface ImportedApplicationResult {
  */
 export function importApplications(
   rows: readonly ImportedApplication[],
-  opts: DbOption & AssessOption & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
+  opts: DbOption & AssessOption & ImportMatchOptions & { /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
 ): ImportedApplicationResult[] {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
@@ -738,7 +752,7 @@ export function importApplications(
       // A row with one URL: an out-link or ATS link in it supplies the ATS URL, and a board listing the board URL.
       const fromUrl = resolveJobUrl(row.url);
       const urls = applicationUrls(row.atsUrl ?? fromUrl?.ats?.url, row.boardUrl ?? fromUrl?.boardUrl);
-      const { key, created: gigCreated } = gigForListing(row, byUrl, [urls.boardUrl, urls.atsUrl], { db, assess: opts.assess });
+      const { key, created: gigCreated } = gigForListing(row, byUrl, urls, { db, assess: opts.assess, matchLikeRecord: opts.matchLikeRecord, sources: opts.sources });
 
       const recorded = !db.prepare("SELECT 1 FROM applications WHERE gig_key = ?").get(key);
       const application = recordApplication({
@@ -808,17 +822,20 @@ export interface LedgerReconcileResult {
 /**
  * Compares an application ledger (rows a bulk run or another tool wrote down
  * as sent, #537) with the store: each row is matched to an application on
- * record by URL, else by company and role (`findRecordedApplication()`). A
+ * record by URL (any URL of the job, including the alias URLs check_submit
+ * linked), else by company and role (`findRecordedApplication()`). A
  * matched row is left as it is, so a near-duplicate of a recorded application
  * is never recorded twice. A missing row is recorded through
  * `importApplications()` with its own date and `import` as where it was
- * learned. Rows are taken in order, so a later row that repeats an earlier
+ * learned, on the gig record_application would pick (#672): one a URL of
+ * the row names, else the one open gig with the same employer and title,
+ * else a new one under the configured source its host maps to. Rows are taken in order, so a later row that repeats an earlier
  * missing one matches it. A dry run reports the same outcome and keeps
  * nothing. All or nothing: one bad row rejects the batch.
  */
 export function reconcileApplicationLedger(
   rows: readonly ImportedApplication[],
-  opts: DbOption & AssessOption & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
+  opts: DbOption & AssessOption & Pick<ImportMatchOptions, "sources"> & { dryRun?: boolean; windowDays?: number; /** The owner's zone, for a date-only `submittedAt`. */ timeZone?: string; platformAliases?: PlatformAliases } = {},
 ): LedgerReconcileResult {
   const db = opts.db ?? getDb();
   const dryRun = opts.dryRun === true;
@@ -830,7 +847,7 @@ export function reconcileApplicationLedger(
       { db, windowDays: opts.windowDays },
     );
     if (match) return { ...base, status: "matched", matchedBy: match.by, gigKey: match.gigKey, recorded: false };
-    const [imported] = importApplications([row], { db, assess: opts.assess, timeZone: opts.timeZone, platformAliases: opts.platformAliases });
+    const [imported] = importApplications([row], { db, assess: opts.assess, timeZone: opts.timeZone, platformAliases: opts.platformAliases, matchLikeRecord: true, sources: opts.sources });
     return { ...base, status: "missing", matchedBy: null, gigKey: dryRun ? null : imported!.gigKey, recorded: !dryRun && imported!.recorded };
   });
   const report = dryRun ? withRolledBackSavepoint(db, reconcile) : withTransaction(db, reconcile);
@@ -902,8 +919,8 @@ export interface RecordedApplicationMatch {
 
 /**
  * The recorded application a row from another history names, or undefined:
- * the same job by any of `urls` (the gig's URL, its ATS or board URL; any
- * age), else the same employer and title (`sameCompanyRole()`) sent within
+ * the same job by any of `urls` or a URL linked to one as an alias (the
+ * gig's URL, its ATS or board URL; any age), else the same employer and title (`sameCompanyRole()`) sent within
  * `windowDays` of `at`. Company and title alone match only when `at` is
  * known and exactly one application fits, so a role applied to twice is
  * never folded into the wrong one. Reads only.
@@ -914,7 +931,8 @@ export function findRecordedApplication(
 ): RecordedApplicationMatch | undefined {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at, gig_key`).all() as unknown as ApplicationRow[];
-  const wanted = jobIdentities(...(input.urls ?? []).filter((u): u is string => Boolean(u)));
+  // The alias links check_submit and record_application store (aliasUrls) name the same job.
+  const wanted = linkedJobIdentities(jobIdentities(...(input.urls ?? []).filter((u): u is string => Boolean(u))), { db });
   if (wanted.size > 0) {
     const byUrl = rows.find((row) => [...jobIdentities(row.url, row.ats_url, row.board_url)].some((id) => wanted.has(id)));
     if (byUrl) return recordedMatch(byUrl, "url");
@@ -946,22 +964,38 @@ function gigsByListing(db: NonNullable<DbOption["db"]>): Map<string, string> {
 
 /**
  * The stored gig a listing names: by `sourceId` + `externalId`, then by the
- * listing identity of `url` or any of `alsoUrls` (its ATS and board URLs),
- * and otherwise a new gig under the `import` source keyed by the URL.
+ * listing identity of `url` or of its ATS and board URLs, and otherwise a
+ * new gig under the `import` source keyed by the URL. With
+ * `matchLikeRecord` (#672), a row with no `sourceId` is matched as
+ * record_application matches (`findGigForApplication()`), and a new gig
+ * goes under the configured source its host maps to when one does.
  */
 function gigForListing(
   row: { url: string; title: string; company?: string | null; description?: string | null; sourceId?: string; externalId?: string },
   byUrl: Map<string, string>,
-  alsoUrls: (string | null)[],
-  opts: DbOption & AssessOption,
+  urls: { boardUrl: string | null; atsUrl: string | null },
+  opts: DbOption & AssessOption & ImportMatchOptions,
 ): { key: string; created: boolean } {
   const db = opts.db ?? getDb();
   const identity = listingIdentity(row.url);
   if (!identity) throw new Error(`"url" must be the real http(s) listing or application URL`);
-  let key = row.sourceId !== undefined && row.externalId !== undefined
-    ? gigKey(row.sourceId, row.externalId)
-    : [row.url, ...alsoUrls].map((u) => (u ? byUrl.get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
+  const keyed = row.sourceId !== undefined && row.externalId !== undefined;
+  let key = keyed
+    ? gigKey(row.sourceId!, row.externalId!)
+    : [row.url, urls.boardUrl, urls.atsUrl].map((u) => (u ? byUrl.get(listingIdentity(u) ?? "") : undefined)).find(Boolean);
   if (key && getGig(key, { db })) return { key, created: false };
+  if (!keyed && opts.matchLikeRecord) {
+    const recordUrls = urls.boardUrl ?? urls.atsUrl ? urls : { boardUrl: row.url, atsUrl: null };
+    const found = findGigForApplication(db, recordUrls, { title: row.title, company: row.company });
+    if (!("none" in found)) return { key: found.key, created: false };
+    if (sourceForUrls([recordUrls.boardUrl, recordUrls.atsUrl], opts.sources ?? [])) {
+      const { gig } = newGigForApplication(recordUrls, { title: row.title, company: row.company }, opts.sources ?? [], found.none);
+      const description = row.description?.trim() || undefined;
+      const made = ensureGig({ ...gig, ...(description && { description }) }, { db, assess: opts.assess });
+      byUrl.set(identity, made.key);
+      return { key: made.key, created: made.inserted };
+    }
+  }
   const sourceId = row.sourceId ?? "import";
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
   const description = row.description?.trim() || undefined;
