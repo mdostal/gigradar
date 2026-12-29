@@ -19,6 +19,15 @@ All notable changes to this project are documented in this file.
   `remove_search_profile` and `suggest_profile_matches`, a header
   switcher and a Settings section. Scheduled auto-draft, auto-submit and
   notifications still run for the owner's profile only.
+- **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
+  time: a panel on the page shows the company, role, what the company does,
+  the pay asked, the resume and numbered steps, and highlights the control
+  for the current step. Extra steps a posting asks for must be marked done
+  before the submit step; sent is recorded only from a success page or a
+  confirmation email; a form that refuses the owner's human check twice is
+  recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
+  `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
+  `finish_guided_application` MCP tools and a voice-adapter interface.
 
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
