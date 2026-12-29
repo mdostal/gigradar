@@ -21,11 +21,13 @@ const TEXT_RULES = new Set(["import", "counter-style"]);
 /** They can bring back an element that browsers hide, such as a script. */
 const REVEALING = new Set(["display", "visibility", "all"]);
 const STILL_HIDDEN = new Set(["none", "hidden", "collapse", "important"]);
-/** How often a rule is compared with a hidden element. Ordinary mails stay far below. */
-const MAX_COMPARED = 1_000_000;
+/** An element that browsers hide, with its attributes in lower case, and its classes as HTML splits them. */
+export interface HiddenElement { name: string; attributes: Map<string, string>; classes: Set<string> }
 
-/** An element that browsers hide, with its attributes in lower case. */
-export interface HiddenElement { name: string; attributes: Map<string, string> }
+export function hiddenElement(name: string, attrs: { name: string; value: string }[]): HiddenElement {
+  const attributes = new Map(attrs.map((attr) => [attr.name, attr.value.toLowerCase()]));
+  return { name, attributes, classes: new Set(attributes.get("class")?.split(/[ \t\n\f\r]+/)) };
+}
 
 interface Token { type: "name" | "at" | "hash" | "string" | "url" | "space" | "sign"; text: string }
 
@@ -52,7 +54,7 @@ function* tokensOf(css: string): Generator<Token> {
     const [all, double, single, mark, name, space] = TOKEN.exec(source)!;
     at += all.length;
     const string = double ?? single;
-    if (string !== undefined) yield { type: "string", text: unescaped(string) };
+    if (string !== undefined) yield { type: "string", text: unescaped(string).toLowerCase() };
     else if (space) yield { type: "space", text: " " };
     else if (name) {
       const text = unescaped(name).toLowerCase();
@@ -95,11 +97,11 @@ function couldMean(selector: Token[], element: HiddenElement): boolean {
       const name = inside.slice(0, equals < 0 ? undefined : equals).filter((token) => token.type === "name").at(-1)?.text ?? "";
       const value = element.attributes.get(name);
       const exact = equals > 0 && inside[equals - 1]!.type === "name";
-      fits &&= value !== undefined && (!exact || value === inside[equals + 1]?.text.toLowerCase());
-    } else if (type === "name" && before === ".") fits &&= (element.attributes.get("class") ?? "").split(/\s+/).includes(text);
+      fits &&= value !== undefined && (!exact || value === inside[equals + 1]?.text);
+    } else if (type === "name" && before === ".") fits &&= element.classes.has(text);
     else if (type === "name" && before === ":") fits &&= !/^(?:before|after|first-line|first-letter)$/.test(text);
     else if (type === "sign" && text === ":" && before === ":") fits = false; // `::after` and the like never show the element itself.
-    else if (type === "name") fits &&= text === element.name || /^(?:from|to|\d.*)$/.test(text); // `from` and `50%` are steps of an animation.
+    else if (type === "name") fits &&= text === element.name || /^(?:from$|to$|\d)/.test(text); // `from` and `50%` are steps of an animation.
   }
   return fits;
 }
@@ -107,13 +109,15 @@ function couldMean(selector: Token[], element: HiddenElement): boolean {
 /**
  * Whether these styles can show words of their own, or one of the hidden
  * elements. `sheets` are whole style sheets, `own` the `style` attributes.
+ * Each comparison takes the length of the selector from `work.compared`. When
+ * nothing is left, the answer is yes.
  */
-export function stylesShowText(sheets: string[], own: { css: string; hidden: boolean }[], hiddenElements: HiddenElement[]): boolean {
+export function stylesShowText(sheets: string[], own: { css: string; hidden: boolean }[], hiddenElements: HiddenElement[], work: { compared: number }): boolean {
   const hidden = [...new Map(hiddenElements.map((element) => [JSON.stringify([element.name, ...element.attributes]), element])).values()];
-  let room = MAX_COMPARED;
   const reveals = (selector: Token[] | boolean) => {
     if (typeof selector === "boolean") return selector;
-    return hidden.some((element) => (room -= selector.length + 1) < 0 || couldMean(selector, element));
+    const length = selector.reduce((sum, { text }) => sum + text.length, 1);
+    return hidden.some((element) => (work.compared -= length) < 0 || couldMean(selector, element));
   };
   const showsText = (css: string, top: boolean) => {
     /** The selectors of the open blocks. A block such as `@media` takes that of the one around it. */
@@ -126,7 +130,8 @@ export function stylesShowText(sheets: string[], own: { css: string; hidden: boo
       const { type, text } = token;
       if (type === "at" && TEXT_RULES.has(text)) return true;
       if (type === "sign" && /[{};]/.test(text)) {
-        if (text === "{") blocks.push(part[0]?.type === "at" ? blocks.at(-1)! : part);
+        // `@scope (script){…}` can mean a script without a selector of its own.
+        if (text === "{") blocks.push(part[0]?.type !== "at" ? part : part[0].text === "scope" || blocks.at(-1)!);
         if (text === "}" && blocks.length > 1) blocks.pop();
         part = []; property = ""; shows = false; last = undefined;
         continue;

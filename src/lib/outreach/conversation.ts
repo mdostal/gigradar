@@ -2,7 +2,7 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { addressesIn, notIn, readHtmlMail, saysTheSame, type HtmlMail, type MailLink } from "./links.js";
+import { addressesIn, notIn, readHtmlMail, saysTheSame, workForOneMail, type HtmlMail, type MailLink, type Work } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
@@ -73,8 +73,8 @@ export function partNotes({ unreadHtml, hidden }: Pick<ReturnType<typeof gmailMe
 }
 
 /** Several formatted parts as one. Each is read by itself, so a broken tag in one can't hide the next. */
-function readParts(parts: string[]): HtmlMail {
-  const mails = parts.map(readHtmlMail);
+function readParts(parts: string[], work: Work): HtmlMail {
+  const mails = parts.map((part) => readHtmlMail(part, work));
   return {
     text: mails.map(({ text }) => text).join("\n"), words: mails.map(({ words }) => words).join("\n"),
     extras: [...new Set(mails.flatMap(({ extras }) => extras))], links: mails.flatMap(({ links }) => links), unclosed: mails.some(({ unclosed }) => unclosed),
@@ -90,9 +90,10 @@ function mailText(payload: GmailMessage["payload"]): string {
   const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(payload);
   const notes = partNotes({ unreadHtml, hidden });
   const noted = (text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
+  const work = workForOneMail();
   const versions = [
-    ...(html.length === 0 ? [] : [{ version: FORMATTED, mail: readParts(html) }]),
-    ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp) }]),
+    ...(html.length === 0 ? [] : [{ version: FORMATTED, mail: readParts(html, work) }]),
+    ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp, work) }]),
   ];
   for (const { version, mail } of versions) {
     if (mail.unclosed) notes.push(`The ${version} of this mail is broken, unusual or too large, so some of its text may be missing here. Open the thread to read it.`);

@@ -27,17 +27,18 @@ const FOLLOWUP_QUERY = `{application interview maximum limit timeframe cooldown 
 export function cleanMailBody(raw: string): { body: string; assessmentDomains: string[]; networkingLinks: string[] } {
   const assessmentDomains: string[] = [];
   const networkingLinks: string[] = [];
+  // `[^<>]` ends at the next tag. With `[^>]`, many links that are never closed took minutes (#771).
   const body = raw.slice(0, 50_000)
     .replace(/<(?:blockquote|style|script)\b[^>]*>[\s\S]*?<\/(?:blockquote|style|script)>/gi, " ")
-    .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(?:rsvp|register(?: now)?|sign up|view (?:the )?event|reply|view (?:the )?post)\s*<\/a>/gi, (anchor, link: string) => {
+    .replace(/<a\b[^<>]*\bhref=["'](https:\/\/[^"']+)["'][^<>]*>\s*(?:rsvp|register(?: now)?|sign up|view (?:the )?event|reply|view (?:the )?post)\s*<\/a>/gi, (anchor, link: string) => {
       networkingLinks.push(link.replace(/&amp;/gi, "&"));
       return anchor;
     })
-    .replace(/<a\b[^>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^>]*>/gi, (anchor, host: string) => {
+    .replace(/<a\b[^<>]*\bhref=["']https?:\/\/([a-z0-9.-]+)(?=[/?:#"'])[^"']*["'][^<>]*>/gi, (anchor, host: string) => {
       assessmentDomains.push(host.toLowerCase());
       return anchor;
     })
-    .replace(/<a\b[^>]*\bhref=["'](https:\/\/[^"']+)["'][^>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
+    .replace(/<a\b[^<>]*\bhref=["'](https:\/\/[^"']+)["'][^<>]*>\s*(apply(?: here)?|view (?:job|role)|job (?:posting|link))\s*<\/a>/gi, "$2: $1")
     .replace(/<\/?(?:p|div|br|tr)\b[^>]*>/gi, "\n")
     .replace(/<[a-z][^>]*>|<\/[a-z][^>]*>/gi, " ")
     .replace(/&(?:nbsp|#160);/gi, " ")
