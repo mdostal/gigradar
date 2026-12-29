@@ -10,8 +10,16 @@
 import type { z } from "zod";
 import type { UpdateKind } from "./manifest.js";
 
+export interface StoreColumn {
+  name: string;
+  /** NOT NULL without a default: a writer that does not know the column cannot insert a row. */
+  required: boolean;
+}
+
 export interface ReleaseContract {
   storeSchema: { version: number; oldestReader: number };
+  /** Every table and its columns, as a fresh database has them. */
+  storeTables: Record<string, StoreColumn[]>;
   /** Every config key path; `[]` marks an array element, `*` a record value. */
   configKeys: string[];
   mcpTools: string[];
@@ -30,7 +38,12 @@ interface ZodDef {
   element?: z.ZodType;
   valueType?: z.ZodType;
   in?: z.ZodType;
+  out?: z.ZodType;
   options?: z.ZodType[];
+  items?: z.ZodType[];
+  rest?: z.ZodType | null;
+  catchall?: z.ZodType;
+  getter?: () => z.ZodType;
   left?: z.ZodType;
   right?: z.ZodType;
 }
@@ -53,6 +66,7 @@ export function configKeyPaths(schema: z.ZodType): string[] {
           keys.add(keyPath);
           walk(child, keyPath, next);
         }
+        if (def.catchall && defOf(def.catchall).type !== "never" && defOf(def.catchall).type !== "unknown") walk(def.catchall, `${prefix}.*`, next);
         return;
       case "array":
         if (def.element) walk(def.element, `${prefix}[]`, next);
@@ -67,8 +81,17 @@ export function configKeyPaths(schema: z.ZodType): string[] {
         if (def.left) walk(def.left, prefix, next);
         if (def.right) walk(def.right, prefix, next);
         return;
+      case "tuple":
+        for (const item of def.items ?? []) walk(item, `${prefix}[]`, next);
+        if (def.rest) walk(def.rest, `${prefix}[]`, next);
+        return;
       case "pipe":
+        // Both ends: `preprocess` keeps the real schema in `out`, a transform in `in`.
         if (def.in) walk(def.in, prefix, next);
+        if (def.out) walk(def.out, prefix, next);
+        return;
+      case "lazy":
+        if (def.getter) walk(def.getter(), prefix, next);
         return;
       default:
         // optional, nullable, default, prefault, readonly, catch, nonoptional
@@ -83,7 +106,17 @@ export function configKeyPaths(schema: z.ZodType): string[] {
 export function contractBreaks(previous: ReleaseContract, current: ReleaseContract): string[] {
   const configKeys = new Set(current.configKeys);
   const tools = new Set(current.mcpTools);
+  const tableBreaks = Object.entries(previous.storeTables).flatMap(([table, columns]) => {
+    const now = current.storeTables[table];
+    if (!now) return [`store table \`${table}\` was removed or renamed`];
+    const before = new Set(columns.map((column) => column.name));
+    return [
+      ...columns.filter((column) => !now.some((col) => col.name === column.name)).map((column) => `store column \`${table}.${column.name}\` was removed or renamed`),
+      ...now.filter((column) => column.required && !before.has(column.name)).map((column) => `store column \`${table}.${column.name}\` is new, NOT NULL and has no default`),
+    ];
+  });
   return [
+    ...tableBreaks,
     ...previous.configKeys.filter((key) => !configKeys.has(key)).map((key) => `config key \`${key}\` was removed or renamed`),
     ...previous.mcpTools.filter((tool) => !tools.has(tool)).map((tool) => `MCP tool \`${tool}\` was removed or renamed`),
     ...(current.storeSchema.oldestReader > previous.storeSchema.version

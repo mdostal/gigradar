@@ -29,11 +29,11 @@ export class StoreTooNewError extends Error {
   }
 }
 
-const META_SQL = "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)";
+export const STORE_META_SQL = "CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)";
 
 /** The schema recorded in the database, or null when nothing was recorded yet. */
 export function readStoredSchema(db: DatabaseSync): StoredSchema | null {
-  db.exec(META_SQL);
+  db.exec(STORE_META_SQL);
   const rows = db.prepare("SELECT key, value FROM store_meta WHERE key IN ('schema_version', 'oldest_reader')").all() as Array<{ key: string; value: number }>;
   const value = (key: string) => rows.find((row) => row.key === key)?.value;
   const version = value("schema_version");
@@ -61,4 +61,20 @@ export function recordStoreSchema(db: DatabaseSync): void {
   );
   upsert.run("schema_version", STORE_SCHEMA.version);
   upsert.run("oldest_reader", STORE_SCHEMA.oldestReader);
+}
+
+/** Every table and its columns, sorted, for the release contract. */
+export function readStoreTables(db: DatabaseSync): Record<string, Array<{ name: string; required: boolean }>> {
+  const tables = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
+  return Object.fromEntries(
+    tables.map(({ name }) => {
+      const columns = db.prepare(`PRAGMA table_info("${name.replaceAll('"', '""')}")`).all() as Array<{ name: string; notnull: number; dflt_value: unknown; pk: number }>;
+      return [
+        name,
+        columns
+          .map((column) => ({ name: column.name, required: column.notnull === 1 && column.dflt_value === null && column.pk === 0 }))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      ];
+    }),
+  );
 }

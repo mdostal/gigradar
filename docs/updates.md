@@ -33,7 +33,8 @@ Every release carries a manifest:
 ## Release contract (`src/lib/update/contract.ts`, `release/`)
 
 `release/contract.json` records what the last release offered: every config
-key path, every MCP tool name and the store schema. `release/pending.json`
+key path, every MCP tool name, the store schema numbers and every table with
+its columns as a fresh database has them. `release/pending.json`
 says what kind of release is being built:
 
 ```json
@@ -41,9 +42,11 @@ says what kind of release is being built:
 ```
 
 `src/mcp/__tests__/release-contract.test.ts` compares the code with the
-contract. It fails when a change removes or renames a config key or an MCP
-tool, or writes a schema the last release cannot open, while
-`pending.json` still says `compatible`. Mark the release breaking and say
+contract. It fails when a change removes or renames a config key, an MCP
+tool, a store table or column, adds a `NOT NULL` column without a default,
+or raises `STORE_SCHEMA.oldestReader` past the last release, while
+`pending.json` still says `compatible`. A table or column change also fails
+until `oldestReader` is raised, so the number cannot fall behind the tables. Mark the release breaking and say
 what stops working in `notes`; a schema the last release cannot open also
 needs `dataReversible: false`. Adding keys, tools or tables never fails it.
 
