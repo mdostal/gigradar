@@ -167,6 +167,12 @@ describe("a person's history across channels", () => {
       msg("email", "2026-11-02T10:00:00Z", false, "Sounds good.\nOn Monday I can start.\nOn Tue, Nov 1, 2026, Owner <owner@example.com> wrote:\n> Are you free?"),
     ])]);
     expect(sentence.messages.at(-1)!.text).toBe("Sounds good.\nOn Monday I can start.");
+    const own = (text: string) => buildPersonHistory([read("email", "owner@example.com", [msg("email", "2026-11-02T10:00:00Z", false, text)])]).messages[0]!.text;
+    expect(own("Yes\nOn Tue, Nov 1, 2026 at 10:00 a.m.\nOwner <owner@example.com> wrote:\n> Are you free?")).toBe("Yes");
+    expect(own("Yes\nOn Tue, Nov 1, 2026, Owner Jr.\n<owner@example.com> wrote:\n> Are you free?")).toBe("Yes");
+    expect(own("On second thought, Friday\nis better, as Owner wrote:\n> Are you free?")).toBe("On second thought, Friday\nis better, as Owner wrote:");
+    expect(own("Yes, from the 5th.\n\nFrom: Owner <owner@example.com>\nSent: Tuesday, November 1, 2026 10:00\nTo: Robin\nSubject: January\n\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
+    expect(own("Yes, from the 5th.\n________________________________\nFrom: Owner\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
   });
 
   it("counts mail from another of the owner's mailboxes as the owner's", () => {

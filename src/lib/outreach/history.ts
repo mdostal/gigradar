@@ -66,12 +66,13 @@ const sameKey = (a: ChannelKey, b: ChannelKey) =>
 const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
 /** What the message itself says: quoted earlier mail and a signature are cut, so they can't speak for the sender. */
 export function ownWords(text: string): string {
-  const head = text.split(/(?:^|\n)\s*(?:[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n)/i)[0] ?? "";
+  // Outlook quotes below a "From: … / Sent: …" block, often under a rule of underscores, without ">".
+  const head = text.split(/(?:^|\n)\s*(?:[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n|_{8,}\s*(?:\r?\n|$)|From: [^\n]{1,320}\r?\n\s*(?:Sent|Date): )/i)[0] ?? "";
   // Quoted lines and their "On … wrote:" line go, the answers between them stay.
-  // A header may wrap onto a second line; a sentence of their own above it ("On Monday I can.") is not part of it.
+  // A header may wrap onto a second line, before the address or "wrote:"; a sentence of their own never ends that way.
   const lines = head.split(/\r?\n/);
   const header = (line: string) => /^\s*On .{0,250}wrote:\s*$/i.test(line);
-  const wrapped = (first: string, second = "") => /^\s*On .{0,250}[^.!?\s]\s*$/i.test(first) && !/^\s*On /i.test(second) && /^.{0,250}wrote:\s*$/i.test(second);
+  const wrapped = (first: string, second = "") => /^\s*On \S/i.test(first) && !header(second) && /^\s*(?:[^<>]{0,120}<[^<>\s@]+@[^<>\s]+>\s*)?wrote:\s*$/i.test(second);
   const kept = lines.filter((line, i) => !/^\s*>/.test(line) && !header(line) && !wrapped(line, lines[i + 1]) && !(i > 0 && wrapped(lines[i - 1]!, line)));
   const own = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return own || text;
