@@ -90,8 +90,8 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
   const miss = (key: ChannelKey, reason: string) => {
     if (!read.some((done) => sameKey(done, key)) && !unread.some((gap) => sameKey(gap, key))) unread.push({ ...key, reason });
   };
-  for (const failed of reads) if ("error" in failed) miss(failed, failed.error);
-  for (const key of expected) miss(key, "Nobody read this channel.");
+  for (const failed of reads) if ("error" in failed) miss({ channel: failed.channel, account: failed.account }, failed.error);
+  for (const { channel, account } of expected) miss({ channel, account }, "Nobody read this channel.");
 
   const clip = (message: HistoryMessage): HistoryMessage =>
     ({ ...message, text: message.text.length > MAX_TEXT ? `${message.text.slice(0, MAX_TEXT)}\n[cut]` : message.text });
