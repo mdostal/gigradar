@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import type { auditProfiles } from "../../lib/accounts/profile-audit.js";
+import { auditProfiles } from "../../lib/accounts/profile-audit.js";
 import * as llmClient from "../../lib/config/llm-client.js";
 import * as envStore from "../../lib/config/env-store.js";
 import { saveConfig } from "../../lib/config/save.js";
@@ -120,4 +120,10 @@ it("offers model wording only from screened choices and keeps rule findings if t
   expect(failed.wordingStatus).toBe("unavailable");
   expect(failed.findings).toEqual(result.findings);
   expect(failed.suggestions).toEqual(result.suggestions.filter(({ origin }) => origin === "rule"));
+
+  // A caller that only reads the findings (board care) skips the model (#751).
+  const quiet = await auditProfiles({ wording: false });
+  expect(quiet.wordingStatus).toBe("skipped");
+  expect(quiet.findings).toEqual(result.findings);
+  expect(model).toHaveBeenCalledTimes(2);
 });
