@@ -84,8 +84,12 @@ function editLink(account: ReturnType<typeof parseAccounts>["accounts"][number])
   return parsed.success ? parsed.data : undefined;
 }
 
-/** Read-only audit of the current capture of each configured account view. */
-export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<string, unknown> } = {}) {
+/**
+ * Read-only audit of the current capture of each configured account view.
+ * `wording: false` skips asking the configured model for alternative
+ * wording, for a caller that only reads the findings (#751).
+ */
+export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<string, unknown>; wording?: boolean } = {}) {
   const raw = opts.raw ?? readRawConfig();
   const { accounts } = parseAccounts(raw);
   // Parse optional sections separately so a missing or invalid section does not disable the others.
@@ -171,7 +175,7 @@ export async function auditProfiles(opts: DbOption & { now?: Date; raw?: Record<
   }
 
   let wordingStatus: "skipped" | "available" | "unavailable" = "skipped";
-  if (candidates.length) {
+  if (candidates.length && opts.wording !== false) {
     try {
       const credential = resolveLlmCredential();
       if (credential) {

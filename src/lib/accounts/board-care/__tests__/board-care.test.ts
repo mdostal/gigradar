@@ -1,13 +1,15 @@
 // Board care end to end (#661) on an isolated store, invented accounts and
 // a fake clock. 2026-12-28 is a Monday.
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { openIsolatedDb } from "../../../store/db.js";
 import { listCareItems, readRotaAssignments, setCareItemStatus } from "../../../store/board-care.js";
 import { recordProfileSnapshots } from "../../../store/profile-snapshots.js";
+import * as profileAudit from "../../profile-audit.js";
 import { readBoardCare, recordBoardCareCheck, refreshBoardCareRota } from "../index.js";
 
 const db = openIsolatedDb();
 afterAll(() => db.close());
+afterEach(() => vi.restoreAllMocks());
 afterEach(() => db.exec("DELETE FROM board_care_rota; DELETE FROM board_care_checks; DELETE FROM board_care_items; DELETE FROM profile_snapshots"));
 
 const accounts = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"].map((id) => ({ id, platform: "example-board", editUrl: `https://board.example/${id}/edit` }));
@@ -129,6 +131,12 @@ describe("board care", () => {
     setCareItemStatus(rateCard.item.id, "applied", "2026-12-28T09:00:00Z", { db });
     await recordBoardCareCheck(raw, "zeta", { editor, newFeatures: [{ title: "Rate card" }] }, { db, now: at("2026-12-28T10:00:00Z") });
     expect(status((i) => i.item.id === rateCard.item.id)).toBe("open");
+  });
+
+  it("reads the profile audit's findings without asking the model for wording (#751)", async () => {
+    const audit = vi.spyOn(profileAudit, "auditProfiles");
+    await recordBoardCareCheck(raw, "alpha", {}, { db, now: monday });
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ wording: false }));
   });
 
   it("refuses an account that is not in the registry", async () => {
