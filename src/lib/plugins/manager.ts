@@ -1,0 +1,279 @@
+/**
+ * The plugin manager behind Settings → Plugins (PANT-3931): for every slot
+ * in `plugins.manifest.json`, is it installed, at which version, is that
+ * version inside the tested range, and does its service answer.
+ *
+ * Probes are injected so tests never spawn or fetch. The real ones are
+ * bounded (a CLI 5 s, a health URL 2 s) and never throw: a hung or broken
+ * plugin is a status, never the reason a page fails to render. A plugin the
+ * owner switched off is not probed at all, so GigRadar on its own does
+ * exactly what it did before plugins existed.
+ */
+import { spawn } from "node:child_process";
+import { peekRawConfig } from "../config/save.js";
+import { pinCommand, pluginManifest, type PluginManifestEntry } from "./manifest.js";
+import { findVersion, satisfies } from "./semver.js";
+
+export type PluginStatus = "not-installed" | "installed" | "connected" | "version-mismatch" | "error" | "disabled";
+
+export interface CliAnswer {
+  /** False when the command is missing, timed out or exited non-zero. */
+  ok: boolean;
+  output: string;
+}
+
+export interface HttpAnswer {
+  /** False when nothing answered (refused, timed out). */
+  reached: boolean;
+  status?: number;
+  body?: unknown;
+}
+
+export interface PluginProbes {
+  cli(command: string, args: string[]): Promise<CliAnswer>;
+  http(url: string): Promise<HttpAnswer>;
+}
+
+export interface PluginState {
+  id: string;
+  name: string;
+  role: string;
+  origin: "official" | "community";
+  priority?: string;
+  homepage?: string;
+  enabled: boolean;
+  status: PluginStatus;
+  /** The version found on this machine, or null when none was read. */
+  installed: string | null;
+  pinned: string | null;
+  compatible: string | null;
+  /** The address probed, without credentials. */
+  endpoint: string | null;
+  /** One plain sentence on what the status means for this plugin. */
+  detail: string;
+  /** The install command for the pinned version, when it has one. */
+  pinCommand: string | null;
+  setup: string[];
+}
+
+const CLI_TIMEOUT_MS = 5000;
+const HTTP_TIMEOUT_MS = 2000;
+
+/** `<command> <args>` with stdout and stderr captured (some tools print their version on stderr). */
+function runCli(command: string, args: string[]): Promise<CliAnswer> {
+  return new Promise((resolve) => {
+    let output = "";
+    let settled = false;
+    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const settle = (answer: CliAnswer) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(answer);
+    };
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      settle({ ok: false, output: "" });
+    }, CLI_TIMEOUT_MS);
+    const keep = (chunk: Buffer) => {
+      if (output.length < 4096) output += chunk.toString("utf8");
+    };
+    child.stdout?.on("data", keep);
+    child.stderr?.on("data", keep);
+    child.on("error", () => settle({ ok: false, output: "" }));
+    child.on("close", (code) => settle({ ok: code === 0, output }));
+  });
+}
+
+async function getHealth(url: string): Promise<HttpAnswer> {
+  try {
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
+    const text = (await response.text()).slice(0, 65_536);
+    let body: unknown = text;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      // A plain-text health answer is fine.
+    }
+    return { reached: true, status: response.status, body };
+  } catch {
+    return { reached: false };
+  }
+}
+
+export const realProbes: PluginProbes = { cli: runCli, http: getHealth };
+
+function record(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+/** The owner's switch for `id` in a raw config document. Absent means on. */
+export function pluginEnabled(id: string, raw: Record<string, unknown>): boolean {
+  return record(record(raw.plugins)[id]).enabled !== false;
+}
+
+/** Drops user:password from an address before it is shown or logged. */
+function withoutCredentials(url: string): string {
+  try {
+    const u = new URL(url);
+    u.username = "";
+    u.password = "";
+    return u.toString().replace(/\/$/, "");
+  } catch {
+    return "(not a valid address)";
+  }
+}
+
+/** Where an http plugin is probed: the owner's `plugins[id].url`, else the manifest's env var, else its default. */
+export function pluginBaseUrl(entry: PluginManifestEntry, raw: Record<string, unknown>,
+  env: Record<string, string | undefined>): string | null {
+  if (entry.probe.kind !== "http") return null;
+  const configured = record(record(raw.plugins)[entry.id]).url;
+  if (typeof configured === "string" && configured.trim()) return configured.trim();
+  const fromEnv = entry.probe.urlEnv ? env[entry.probe.urlEnv]?.trim() : undefined;
+  if (fromEnv && /^https?:\/\//.test(fromEnv)) return fromEnv;
+  return entry.probe.defaultUrl ?? null;
+}
+
+function joinUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, "")}${path}`;
+}
+
+function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
+  return {
+    id: entry.id,
+    name: entry.name,
+    role: entry.role,
+    origin: entry.origin,
+    priority: entry.priority,
+    homepage: entry.homepage,
+    enabled,
+    status: "not-installed",
+    installed: null,
+    pinned: entry.pinned ?? null,
+    compatible: entry.compatible ?? null,
+    endpoint: null,
+    detail: "",
+    pinCommand: pinCommand(entry),
+    setup: entry.setup,
+  };
+}
+
+function mismatch(state: PluginState, version: string): PluginState {
+  return {
+    ...state,
+    status: "version-mismatch",
+    detail: `Version ${version} is outside the tested range ${state.compatible}. Install ${state.pinned} with the command below.`,
+  };
+}
+
+/** One plugin's state. Never throws. */
+export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string, unknown>,
+  opts: { env?: Record<string, string | undefined>; probes?: PluginProbes } = {}): Promise<PluginState> {
+  const enabled = pluginEnabled(entry.id, raw);
+  const state = base(entry, enabled);
+  if (!enabled) return { ...state, status: "disabled", detail: "Switched off. GigRadar does not use or check it." };
+  const probes = opts.probes ?? realProbes;
+  const env = opts.env ?? process.env;
+  const probe = entry.probe;
+  try {
+    if (probe.kind === "planned") {
+      return { ...state, detail: "No adapter for this slot yet." };
+    }
+    if (probe.kind === "builtin") {
+      return { ...state, status: "installed", detail: "The adapter ships with GigRadar; nothing to install." };
+    }
+    if (probe.kind === "cli") {
+      const answer = await probes.cli(probe.command, probe.args);
+      if (!answer.ok) {
+        return { ...state, detail: `\`${probe.command}\` was not found on this machine, or did not answer.` };
+      }
+      const version = findVersion(answer.output);
+      if (!version) {
+        return { ...state, status: "error", detail: `\`${probe.command} ${probe.args.join(" ")}\` did not print a version.` };
+      }
+      const found = { ...state, installed: version };
+      if (!satisfies(version, entry.compatible!)) return mismatch(found, version);
+      return { ...found, status: "connected", detail: `Version ${version} answers and is inside the tested range.` };
+    }
+
+    // http: the service answering is "connected"; its CLI alone is "installed".
+    const url = pluginBaseUrl(entry, raw, env);
+    const endpoint = url ? withoutCredentials(url) : null;
+    const [health, cli] = await Promise.all([
+      url ? probes.http(joinUrl(url, probe.path)) : Promise.resolve<HttpAnswer>({ reached: false }),
+      probe.versionCli ? probes.cli(probe.versionCli.command, probe.versionCli.args) : Promise.resolve<CliAnswer>({ ok: false, output: "" }),
+    ]);
+    const fromHealth = health.reached ? record(health.body).version : undefined;
+    const version = (typeof fromHealth === "string" ? findVersion(fromHealth) : null)
+      ?? (cli.ok ? findVersion(cli.output) : null);
+    const found = { ...state, endpoint, installed: version };
+    if (health.reached && (health.status ?? 500) >= 400) {
+      return { ...found, status: "error", detail: `${endpoint}${probe.path} answered HTTP ${health.status}.` };
+    }
+    if (version && !satisfies(version, entry.compatible!)) return mismatch(found, version);
+    if (health.reached) {
+      return {
+        ...found,
+        status: "connected",
+        detail: version
+          ? `Answers at ${endpoint} with version ${version}, inside the tested range.`
+          : `Answers at ${endpoint}. It did not report a version, so the range is not checked.`,
+      };
+    }
+    if (cli.ok) {
+      return {
+        ...found,
+        status: "installed",
+        detail: endpoint ? `Installed, but nothing answers at ${endpoint}. Start it, or set its address.` : "Installed, but no address is set.",
+      };
+    }
+    return { ...found, detail: endpoint ? `Nothing answers at ${endpoint}.` : "Not found, and no address is set." };
+  } catch (e) {
+    return { ...state, status: "error", detail: `The check failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+export interface PluginsOverview {
+  plugins: PluginState[];
+  checkedAt: string;
+}
+
+/** Every manifest slot's state, checked in parallel. */
+export async function checkPlugins(opts: {
+  readConfig?: () => Record<string, unknown>;
+  env?: Record<string, string | undefined>;
+  probes?: PluginProbes;
+} = {}): Promise<PluginsOverview> {
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = (opts.readConfig ?? peekRawConfig)();
+  } catch {
+    // No readable config yet: every plugin counts as on, as on a fresh install.
+  }
+  const plugins = await Promise.all(pluginManifest().plugins.map((entry) => checkPlugin(entry, raw, opts)));
+  return { plugins, checkedAt: new Date().toISOString() };
+}
+
+/** The lines the dashboard writes at start for each plugin that needs attention: a version outside its range, or a failed check. */
+export function startupWarnings(overview: PluginsOverview): string[] {
+  return overview.plugins
+    .filter((p) => p.status === "version-mismatch" || p.status === "error")
+    .map((p) => p.status === "version-mismatch"
+      ? `gigradar plugins: ${p.name} ${p.installed} is outside the tested range ${p.compatible}.${p.pinCommand ? ` Pin it with: ${p.pinCommand}` : ""}`
+      : `gigradar plugins: ${p.name}: ${p.detail}`);
+}
+
+/** Runs the check once and writes each warning. Never throws. */
+export async function checkPluginsOnStartup(log: (line: string) => void = console.warn,
+  opts: Parameters<typeof checkPlugins>[0] = {}): Promise<string[]> {
+  try {
+    const warnings = startupWarnings(await checkPlugins(opts));
+    for (const line of warnings) log(line);
+    return warnings;
+  } catch (e) {
+    const line = `gigradar plugins: the startup check failed: ${e instanceof Error ? e.message : String(e)}`;
+    log(line);
+    return [line];
+  }
+}

@@ -853,6 +853,14 @@ export interface Config {
    */
   memory?: MemoryConfig;
   /**
+   * The owner's plugin switches (PANT-3931), keyed by a `plugins.manifest.json`
+   * id such as `plugin.portunus`. Omitted, or a plugin missing here, means
+   * on: nothing changes for an install before this field existed. `url` is
+   * a plain service address that overrides the manifest's env var and
+   * default; never a secret. See `src/lib/plugins/manager.ts`.
+   */
+  plugins?: Record<string, { enabled?: boolean; url?: string }>;
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.

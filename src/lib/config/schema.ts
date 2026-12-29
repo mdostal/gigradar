@@ -746,6 +746,16 @@ export const ConfigObjectSchema = z.object({
       timeoutMs: z.number().int().positive().max(60_000).optional(),
     })
     .optional(),
+  // Plugin switches (PANT-3931): see types.ts's Config.plugins.
+  plugins: z
+    .record(
+      z.string().regex(/^plugin\.[a-z0-9]+(\.[a-z0-9]+)*$/, "Use a plugins.manifest.json id such as plugin.portunus"),
+      z.strictObject({
+        enabled: z.boolean().optional(),
+        url: z.url({ protocol: /^https?$/ }).refine((u) => !new URL(u).username && !new URL(u).password, "Keep credentials out of the address").optional(),
+      }),
+    )
+    .optional(),
   // Accounts registry (PANT-1941): see types.ts's Config.accounts.
   accounts: z
     .array(AccountConfigSchema)
