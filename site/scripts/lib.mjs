@@ -81,7 +81,7 @@ export function privacyScrub(text, label) {
     // SSH-style user@host (no TLD) names a person's login and a private
     // machine. npm dist-tags (pkg@latest) and scoped packages are left alone.
     .replace(/(^|[^\w@/.:-])([A-Za-z][\w.-]*)@([A-Za-z][\w-]*)\b(?![.@\w-])/g, (m, pre, _user, host) =>
-      NPM_TAGS.has(host.toLowerCase()) ? m : `${pre}<user>@<host>`,
+      NPM_TAGS.has(host.toLowerCase()) ? m : `${pre}user@host`,
     );
   const problems = [];
   const lines = scrubbed.split("\n");

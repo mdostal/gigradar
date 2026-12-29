@@ -46,7 +46,7 @@ test("rewriteLinks rewrites links whose text is a code span", () => {
 
 test("privacyScrub masks ssh-style user@host but keeps npm tags and emails", () => {
   const { text, problems } = privacyScrub("ssh someone@boxname then `npx tool@latest`, mail a@example.com", "f.md");
-  assert.equal(text, "ssh <user>@<host> then `npx tool@latest`, mail a@example.com");
+  assert.equal(text, "ssh user@host then `npx tool@latest`, mail a@example.com");
   assert.deepEqual(problems, []);
 });
 
