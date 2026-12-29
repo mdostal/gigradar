@@ -5296,7 +5296,10 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
     always moves to the newest meeting seen and never back; meetings that
     failed or are not `READY` yet (`pending`) go to a retry queue
     (`circleback:retry` in `episode_cursors`) and are fetched by id on the
-    next run. One that fails five runs running is dropped and reported.
+    next run. Rate limits and server errors never drop a meeting from the
+    queue; one the API reports gone (404/410) five runs running, or queued
+    over 30 days, is dropped and reported. A `Retry-After` longer than a
+    minute is not waited out in the run.
     Meetings that will never be ready (a failed status, a recording of
     15 seconds or less, or still not ready after a week) count as
     `unavailable` and are not fetched again. The API key is

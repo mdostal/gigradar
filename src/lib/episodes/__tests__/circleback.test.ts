@@ -6,7 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { openIsolatedDb } from "../../store/db.js";
-import { getEpisodeCursor, listEpisodes, upsertEpisode } from "../../store/episodes.js";
+import { getEpisodeCursor, listEpisodes, setEpisodeCursor, upsertEpisode } from "../../store/episodes.js";
 import { CIRCLEBACK_RETRY_KEY, meetingReadiness, nextLink, renderMeetingMarkdown, retryAfterMs, syncCircleback, type CirclebackMeeting } from "../circleback.js";
 
 // Every name below is invented.
@@ -169,13 +169,13 @@ describe("syncCircleback", () => {
     expect(result.errors).toEqual(["meeting m9: Circleback /api/meeting/m9 returned HTTP 500"]);
     expect(result.failedIds).toEqual(["m9"]);
     expect(getEpisodeCursor("circleback", { db })).toBe("2026-12-05T10:00:00Z");
-    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([{ id: "m9", runs: 1 }]);
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toMatchObject([{ id: "m9", runs: 0 }]);
 
-    // The next run fetches it by id even though the listing no longer reaches it.
-    const later = fakeApi([[meeting("m10", "2026-12-06T10:00:00Z")], [meeting("m9", "2026-12-05T10:00:00Z")]]);
+    // The next run stops listing at page 1 (nothing new there) and fetches m9 by id from the queue.
+    const later = fakeApi([[meeting("short", "2026-12-01T10:00:00Z", { duration: 5 })], [meeting("m9", "2026-12-05T10:00:00Z")]]);
     const next = await syncCircleback({ apiKey: KEY, db, fetchFn: later.fetchFn, sleep: noSleep });
-    expect(next).toMatchObject({ inserted: 2, failedIds: [], errors: [], cursor: "2026-12-06T10:00:00Z" });
-    expect(later.calls).toContain("/api/meeting/m9");
+    expect(next).toMatchObject({ inserted: 1, failedIds: [], errors: [], cursor: "2026-12-05T10:00:00Z" });
+    expect(later.calls).toEqual(["/api/meetings?ownership=All", "/api/meeting/m9", "/api/meeting/m9/transcript"]);
     expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([]);
   });
 
@@ -247,15 +247,49 @@ describe("syncCircleback", () => {
     expect(listEpisodes({}, { db }).map((e) => e.externalId).sort()).toEqual(["m0", "m1", "m4"]);
   });
 
-  it("drops a meeting that keeps failing after five runs", async () => {
-    const failing = (async (input: string | URL) =>
-      String(input).includes("/meetings")
-        ? new Response(JSON.stringify([meeting("m9", "2026-12-05T10:00:00Z")]), { status: 200 })
-        : new Response("", { status: 404 })) as typeof fetch;
-    let result = await syncCircleback({ apiKey: KEY, db, fetchFn: failing, sleep: noSleep });
-    for (let run = 2; run <= 5; run++) result = await syncCircleback({ apiKey: KEY, db, fetchFn: failing, sleep: noSleep });
-    expect(result.errors.at(-1)).toMatch(/m9: still failing after 5 runs/);
+  it("keeps a queued meeting that is still processing, and stores it by id once READY", async () => {
+    setEpisodeCursor("circleback", "2026-12-05T00:00:00Z", { db });
+    setEpisodeCursor(CIRCLEBACK_RETRY_KEY, JSON.stringify([{ id: "q1", runs: 0, since: "2026-12-04T00:00:00Z" }]), { db });
+    const detail = { ...meeting("q1", "2026-12-04T10:00:00Z"), status: "PROCESSING" };
+    const fetchFn = (async (input: string | URL) => {
+      const { pathname } = new URL(String(input));
+      if (pathname === "/api/meetings") return new Response("[]", { status: 200 });
+      if (pathname === "/api/meeting/q1") return new Response(JSON.stringify(detail), { status: 200 });
+      return new Response("[]", { status: 200 });
+    }) as typeof fetch;
+    const first = await syncCircleback({ apiKey: KEY, db, fetchFn, sleep: noSleep, now: "2026-12-05T12:00:00Z" });
+    expect(first).toMatchObject({ pending: 1, inserted: 0, errors: [] });
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([{ id: "q1", runs: 0, since: "2026-12-04T00:00:00Z" }]);
+
+    detail.status = "READY";
+    const second = await syncCircleback({ apiKey: KEY, db, fetchFn, sleep: noSleep, now: "2026-12-06T12:00:00Z" });
+    expect(second).toMatchObject({ pending: 0, inserted: 1, errors: [] });
     expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([]);
+  });
+
+  it("never drops a meeting for server errors, but drops one not found five runs running", async () => {
+    const answering = (status: number) =>
+      (async (input: string | URL) =>
+        String(input).includes("/meetings")
+          ? new Response(JSON.stringify([meeting("m9", "2026-12-05T10:00:00Z")]), { status: 200 })
+          : new Response("", { status })) as typeof fetch;
+    for (let run = 1; run <= 6; run++) await syncCircleback({ apiKey: KEY, db, fetchFn: answering(500), sleep: noSleep, now: "2026-12-06T00:00:00Z" });
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toMatchObject([{ id: "m9", runs: 0 }]);
+
+    let result = await syncCircleback({ apiKey: KEY, db, fetchFn: answering(404), sleep: noSleep, now: "2026-12-06T00:00:00Z" });
+    for (let run = 2; run <= 5; run++) result = await syncCircleback({ apiKey: KEY, db, fetchFn: answering(404), sleep: noSleep, now: "2026-12-06T00:00:00Z" });
+    expect(result.errors.at(-1)).toMatch(/m9: dropped from the retry queue \(not found 5 runs running\)/);
+    expect(JSON.parse(getEpisodeCursor(CIRCLEBACK_RETRY_KEY, { db })!)).toEqual([]);
+  });
+
+  it("does not retry early when Retry-After is longer than it will wait, and queues the meeting", async () => {
+    const api = fakeApi([[meeting("m1", "2026-12-01T10:00:00Z")]]);
+    const fetchFn = (async (input: string | URL, init?: RequestInit) =>
+      new URL(String(input)).pathname === "/api/meeting/m1" ? new Response("", { status: 429, headers: { "retry-after": "600" } }) : api.fetchFn(input, init)) as typeof fetch;
+    const sleeps: number[] = [];
+    const result = await syncCircleback({ apiKey: KEY, db, fetchFn, pauseMs: 0, sleep: async (ms) => void sleeps.push(ms) });
+    expect(result).toMatchObject({ retries: 0, failedIds: ["m1"], cursor: "2026-12-01T10:00:00Z" });
+    expect(sleeps.some((ms) => ms >= 600_000)).toBe(false);
   });
 
   it("refuses to run without a key", async () => {
