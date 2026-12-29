@@ -13,7 +13,8 @@ import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
 import { GMAIL_SEND_SCOPE, OAUTH_PROVIDERS } from "@/lib/auth/oauth-providers/gmail";
 import { readRawConfig } from "@/lib/config/save";
-import { runInProfile } from "@/lib/store/profile-context";
+import { getProfile } from "@/lib/profiles/registry";
+import { activeProfileId, runInProfile } from "@/lib/store/profile-context";
 import type { SourceConfig } from "@/lib/types";
 
 function rawSourceConfig(sourceId: string): SourceConfig | undefined {
@@ -52,9 +53,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   }
 
   try {
-    const { sourceId, profileId, tokenSet } = await exchangeCodeForTokens(provider, code, state, (recoveredSourceId) =>
-      resolveOAuthClientCredentials(recoveredSourceId, provider),
-    );
+    // Credentials resolve in the profile that started the sign-in; one
+    // removed during consent gets nothing stored (or its folder recreated).
+    const { sourceId, profileId, tokenSet } = await exchangeCodeForTokens(provider, code, state, (recoveredSourceId) => {
+      if (!getProfile(activeProfileId())) throw new Error(`search profile "${activeProfileId()}" was removed during sign-in`);
+      return resolveOAuthClientCredentials(recoveredSourceId, provider);
+    });
 
     // Search profiles (#660): the token belongs to whoever started the
     // sign-in, even if the dashboard switched profile during consent.

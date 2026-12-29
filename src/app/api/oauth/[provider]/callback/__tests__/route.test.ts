@@ -27,8 +27,13 @@ vi.mock("@/lib/config/save", () => ({
   readRawConfig: (...args: unknown[]) => readRawConfigMock(...args),
 }));
 
+// Every search profile exists except "gone-fixture", which was removed.
+vi.mock("@/lib/profiles/registry", () => ({
+  getProfile: (id: string) => (id === "gone-fixture" ? undefined : { id }),
+}));
+
 import { NextRequest } from "next/server";
-import { activeProfileId } from "@/lib/store/profile-context";
+import { activeProfileId, runInProfile } from "@/lib/store/profile-context";
 import { GET } from "../route";
 
 let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
@@ -136,5 +141,18 @@ describe("GET /api/oauth/[provider]/callback", () => {
 
     expect(seen).toEqual(["config:kim-fixture", "store:kim-fixture"]);
     expect(activeProfileId()).toBe("owner");
+  });
+
+  it("stores nothing for a search profile removed during consent (#660)", async () => {
+    // The real exchange resolves credentials inside the starting profile.
+    exchangeCodeForTokensMock.mockImplementation(async (_p, _c, _s, resolve: (id: string) => unknown) => {
+      await runInProfile("gone-fixture", async () => resolve("gmail-primary"));
+    });
+
+    const res = await GET(makeRequest("/api/oauth/gmail/callback?code=abc&state=xyz"), { params: Promise.resolve({ provider: "gmail" }) });
+
+    expect(res.headers.get("location")).toContain("gmailError=exchange-failed");
+    expect(resolveOAuthClientCredentialsMock).not.toHaveBeenCalled();
+    expect(storeTokenSetMock).not.toHaveBeenCalled();
   });
 });

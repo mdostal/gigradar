@@ -7,8 +7,10 @@
 // It shows the profile the page on screen was rendered for, which a link
 // click can change without re-rendering this layout-level component
 // (rendered-profile-client.ts); nav.activeId is the pick when the layout
-// rendered.
-import { useState, useSyncExternalStore, useTransition } from "react";
+// rendered. When the two differ (another tab switched, then a link was
+// clicked here) the layout is refreshed, so layout widgets such as the now
+// strip show and act on the same person as the page.
+import { useEffect, useState, useSyncExternalStore, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { getRenderedProfile, subscribeRenderedProfile } from "./rendered-profile-client";
 import { selectSearchProfileAction } from "./search-profile-actions";
@@ -22,7 +24,11 @@ export function SearchProfileSwitcher({ nav }: { nav: SearchProfileNav }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const shown = useSyncExternalStore(subscribeRenderedProfile, getRenderedProfile, () => null) ?? nav.activeId;
+  const rendered = useSyncExternalStore(subscribeRenderedProfile, getRenderedProfile, () => null);
+  const shown = rendered ?? nav.activeId;
+  useEffect(() => {
+    if (rendered && rendered !== nav.activeId) router.refresh();
+  }, [rendered, nav.activeId, router]);
 
   return (
     <label className="flex shrink-0 items-center gap-1.5 text-xs text-brand-text-dim" title={error ?? "Search profile shown on every page"}>

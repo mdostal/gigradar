@@ -266,8 +266,8 @@ export function isProfilePaused(id: string): boolean {
  * tokens live under the profile's own Portunus account. `confirm` must
  * repeat the id. Portunus goes first: if it fails, nothing is deleted and
  * the owner can retry. When Portunus cannot be asked (a locked vault, a
- * non-local backend) and none of the profile's sources keep sign-ins in
- * Portunus, removal goes on: such a profile has nothing there to remove.
+ * non-local backend) and none of the profile's sources can keep sign-ins
+ * in Portunus, removal goes on: such a profile has nothing there to remove.
  */
 export function removeProfile(id: string, confirm: string): { id: string; deletedDir: string; removedVaultSessions: string[] } {
   if (id === DEFAULT_PROFILE_ID) throw new Error("the owner's own profile cannot be removed");
@@ -300,12 +300,23 @@ function removeVaultEntries(id: string): string[] {
   }
 }
 
-/** True unless the profile's config can be read and none of its sources set `sessionBackend: "portunus"`. */
+/**
+ * False only when the profile's config can be read and every source either
+ * signs in to nothing or keeps its sign-in outside Portunus by an explicit
+ * `sessionBackend`. A signed-in source without that setting may still use
+ * Portunus (some sources always do, and the keep-alive looks there), so it
+ * counts as using it.
+ */
 function profileUsesPortunus(id: string): boolean {
   try {
     const sources = runInProfile(id, () => readRawConfig().sources);
     if (!Array.isArray(sources)) return true;
-    return sources.some((s) => (s as SourceConfig | null)?.settings?.sessionBackend === "portunus");
+    return sources.some((s: SourceConfig | null) => {
+      if (!s || typeof s.id !== "string") return true;
+      const backend = s.settings?.sessionBackend;
+      if (backend === "local" || backend === "pantheon") return false;
+      return backend === "portunus" || getSource(s.id)?.auth !== "none";
+    });
   } catch {
     return true;
   }

@@ -242,27 +242,34 @@ describe("removing a profile", () => {
     fs.writeFileSync(path.join(binDir, "portunus"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
     vi.stubEnv("PATH", binDir);
   }
-  it("deletes nothing when Portunus cannot be asked and the person keeps sign-ins there, so the owner can retry", () => {
-    breakPortunus();
-    saveOwnerConfig();
-    const friend = addFriend();
-    const dir = runInProfile(friend.id, () => {
-      const raw = readRawConfig();
-      const sources = [...(raw.sources as SourceConfig[]), { id: "fixture-signed-in", enabled: true, settings: { sessionBackend: "portunus" } }];
-      const saved = saveConfig({ ...raw, sources } as Parameters<typeof saveConfig>[0]);
+  function setSources(id: string, sources: SourceConfig[]): string {
+    return runInProfile(id, () => {
+      const saved = saveConfig({ ...readRawConfig(), sources } as Parameters<typeof saveConfig>[0]);
       if (!saved.ok) throw new Error(saved.error);
       return getDefaultDataDir();
     });
+  }
+  it.each([
+    ["sets Portunus", { id: "fixture-signed-in", enabled: true, settings: { sessionBackend: "portunus" } }],
+    ["signs in without naming where", { id: "fixture-signed-in", enabled: true }],
+  ])("deletes nothing when Portunus cannot be asked and a source %s, so the owner can retry", (_, source) => {
+    breakPortunus();
+    saveOwnerConfig();
+    const friend = addFriend();
+    const dir = setSources(friend.id, [source as SourceConfig]);
 
     expect(() => removeProfile(friend.id, friend.id)).toThrow(/could not list Portunus sessions/);
     expect(fs.existsSync(dir)).toBe(true);
     expect(listProfiles().map((p) => p.id)).toContain(friend.id);
   });
-  it("removes a person who keeps no sign-ins in Portunus even when Portunus cannot be asked", () => {
+  it("removes a person whose sign-ins are all kept elsewhere even when Portunus cannot be asked", () => {
     breakPortunus();
     saveOwnerConfig();
     const friend = addFriend();
-    const dir = runInProfile(friend.id, () => getDefaultDataDir());
+    const dir = setSources(friend.id, [
+      { id: "fixture-signed-in", enabled: true, settings: { sessionBackend: "local" } },
+      { id: "fixture-vaulted", enabled: true, settings: { sessionBackend: "pantheon" } },
+    ]);
 
     expect(removeProfile(friend.id, friend.id).removedVaultSessions).toEqual([]);
     expect(fs.existsSync(dir)).toBe(false);

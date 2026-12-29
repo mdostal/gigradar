@@ -188,9 +188,12 @@ describe("every dashboard server action is bound", () => {
       const text = fs.readFileSync(file, "utf8");
       if (rel in ROUTES_NOT_BOUND) return [];
       if (rel.startsWith("api/pantheon/")) return text.includes("handlePantheonRequest(") ? [] : [rel];
-      const handlers = text.match(/export async function (GET|POST|PUT|PATCH|DELETE)\b/g) ?? [];
-      const bound = text.match(/\): Promise<\w+> \{\n  enterProfile\(await renderedProfile\(\)\);/g) ?? [];
-      return handlers.length > 0 && bound.length === handlers.length ? [] : [rel];
+      const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const handlers = sf.statements.filter(
+        (n): n is ts.FunctionDeclaration => ts.isFunctionDeclaration(n) && /^(GET|POST|PUT|PATCH|DELETE)$/.test(n.name?.text ?? ""),
+      );
+      const unboundHandlers = handlers.filter((h) => h.body?.statements[0]?.getText() !== LINE);
+      return handlers.length > 0 && unboundHandlers.length === 0 ? [] : [rel];
     });
     expect(routes.length).toBeGreaterThan(8);
     expect(wrong).toEqual([]);
