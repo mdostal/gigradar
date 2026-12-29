@@ -371,7 +371,7 @@ export interface SourceConfig {
    * the scan never asks it for gigs, the inbox sweep reads it
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
-   * `"env:VAR"` reference.
+   * `"env:VAR"` or `"portunus:name"` reference.
    *
    * `"workday"` (#563): a Workday career site, routed to
    * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:

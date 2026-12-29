@@ -26,7 +26,7 @@ the feature. See `docs/ARCHITECTURE.md` for the full contract (`Source`,
 ## Secret handling
 
 **Never log, return, or serialize a resolved secret value — anywhere.**
-`config.json` only ever stores `"env:VAR_NAME"` references, never raw
+`config.json` only ever stores references such as `"env:VAR_NAME"` or `"portunus:name"`, never raw
 values; only `loadConfig()` resolves those references to real values (for
 the pipeline runner), and its resolved output must never be echoed back,
 written to disk, or included in an error message. Every other read path

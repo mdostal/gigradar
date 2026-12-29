@@ -22,3 +22,12 @@ resolved configuration load tests the backend itself.
   With the switch off there must be no broker subprocess.
 - Verify with invented credentials, including a noisy broker, a denied
   request, a profile change, a raw save and a rendered Plugins page.
+
+Supported settings are apiKey, token, accessToken, refreshToken, authToken,
+secret, clientSecret, password, imapPassword, cookie and sessionCookie.
+Adapters must read the property directly and keep it inside the authentication
+call. Nested settings, webhook URLs and account sign-in references are outside
+this mechanism. For another search profile, register the credential under
+`gigradar-profile-<profile-id>.<name>` and use `portunus:<name>` in its config.
+Reserve that prefix for profile credentials. Policy checks are audited so
+they can advance the approval clock. GigRadar never approves requests.

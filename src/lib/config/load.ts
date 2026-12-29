@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import { pluginManifest } from "../plugins/manifest.js";
-import { activeProfileId, isDefaultProfileActive } from "../store/profile-context.js";
 import { PORTUNUS_REF, credentialSetting } from "./secret-fields.js";
 
 import { protectedSettings } from "./portunus.js";

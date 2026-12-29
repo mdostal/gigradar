@@ -566,6 +566,7 @@ async function runRadarPinned(
     const problem = portunusProblem(sc);
     if (problem) {
       errors.push({ sourceId: sc.id, message: problem });
+      sourceRuns.push({ sourceId: sc.id, outcome: "failed", errorClass: "error" });
       continue;
     }
     // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
@@ -642,6 +643,7 @@ async function runRadarPinned(
     } catch (e) {
       if (hasPortunusCredentials(sc)) {
         errors.push({ sourceId: sc.id, message: "Fetch failed for a Portunus-backed source. Check Settings → Plugins." });
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
         continue;
       }
       if (e instanceof PartialSourceFetchError) {
