@@ -175,6 +175,9 @@ describe("a person's history across channels", () => {
     expect(own("Yes, from the 5th.\n________________________________\nFrom: Owner <owner@example.com>\nSent: Tuesday, November 1, 2026 10:00\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
     expect(own("Setlist below.\nFrom: the venue\nDate: Friday the 9th works for us.\nThanks")).toBe("Setlist below.\nFrom: the venue\nDate: Friday the 9th works for us.\nThanks");
     expect(own("Name: ________\nSign here\n__________\nThanks, Robin")).toBe("Name: ________\nSign here\n__________\nThanks, Robin");
+    expect(own("On reflection, here is what I wrote:\nI mean it.")).toBe("On reflection, here is what I wrote:\nI mean it.");
+    expect(own("Yes\n-----Original Message-----\nFrom: Owner\nAre you free?")).toBe("Yes");
+    expect(own("Yes\n\n-- \nRobin\nDrummer")).toBe("Yes");
     expect(own("On Friday we play.\nRobin <robin@example.org> wrote:\n> Are you free?")).toBe("On Friday we play.\nRobin <robin@example.org> wrote:");
   });
 
