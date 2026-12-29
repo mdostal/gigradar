@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Release manifests and the release-contract guard (#667).** Groundwork
+  for updating service installs. `planUpdate()` reads each release's
+  manifest (kind, notes, oldest supported version, whether data can go
+  back, checks passed) and makes an update breaking when any release it
+  skips is breaking or unverifiable. The store now records a schema
+  version and refuses data a newer version marked unreadable for it. A test
+  fails when a change removes a config key or MCP tool, or writes a schema
+  the last release cannot open, without marking the release breaking in
+  `release/pending.json`. See `docs/updates.md`.
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out
