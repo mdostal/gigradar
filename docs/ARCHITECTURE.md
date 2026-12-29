@@ -2391,6 +2391,36 @@ cycle; if that reload fails the cycle is skipped.
   `submitPolicy.dailyCap`, `submitPolicy.eligibleLevels.auto`), or `null`
   for a fixed check (draft missing, stale or paywalled listing, already
   applied). `reasons` keeps the same strings as before.
+- **Missing information** (#657). No tier, no fit score, no draft and
+  unknown pay are not blocking reasons. Each kind has an owner setting,
+  `submitPolicy.missingInfo.{tier,fitScore,draft,pay}`: `block` or `allow`.
+  The defaults keep earlier behavior: tier `block`, fit score `allow`,
+  draft `block`, pay `allow`. Tier, fit score and pay are judged in
+  `graduated` and `auto`. `graduated` always needs a tier, because its rule
+  is picked by tier. A missing draft can be allowed only on the draft
+  route, for `channel: "agent"`, outside `on-approval`. A submit adapter
+  has nothing to send, so for it a missing draft always blocks. A refusal
+  for missing information carries `missing: <kind>`. An allowed kind adds
+  the note "allowed with missing information: ... (submitPolicy.missingInfo.X
+  = allow)" to the `autofire_decisions` row. `check_submit` returns
+  `blocking` (kill switch, caps, already applied, mode, rejected draft)
+  apart from `missingInfo`. It takes `posting` (pay, description,
+  engagement type, location) that the agent has read, saves it on the
+  stored gig, and scores the gig again before it decides.
+- **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
+  listing posts no figure is marked `payUnknown`. That marker is separate
+  from the match band (where a gig with no rate counts as in-band) and from
+  "check pay". It shows in `list_gigs`, the shortlist, the apply queue and
+  the application list. `list_gigs({pay: "unknown"})` lists them to find
+  the pay. A full-time role with unknown pay is also flagged
+  `fractionalPitch`; that is only a flag, and nothing is sent because of
+  it. The marker comes from the stored rate, so it clears as soon as pay is
+  saved (`check_submit` posting, `resolve_comp_anomaly`), and the gig is
+  scored again. Unknown pay does not lower a job in the queue ranking
+  (`scoreQueueCandidate`). The job is ranked on the rest of its fit, and
+  under a private floor it ranks with the jobs that clear it. A right-fit
+  role with no posted pay therefore ranks ahead of the same role at a known
+  low rate.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
   a slot under the cap, in one transaction) → the resume check (see
