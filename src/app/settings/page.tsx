@@ -13,6 +13,8 @@ import { ConfigClient } from "@/app/config/config-client";
 import { loadConfigPageData } from "@/app/config/config-data";
 import { MailClient } from "@/app/config/mail-client";
 import { HashDetails } from "@/app/fallback/hash-details";
+import { loadUpdateOverview } from "@/lib/update/overview";
+import { UpdateCard } from "./update-card";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 export default async function SettingsPage() {
-  const data = await loadConfigPageData();
+  const [data, updates] = await Promise.all([loadConfigPageData(), loadUpdateOverview()]);
   const raw = readRawConfig();
   const policy = submitPolicySummary(raw);
   const killSwitch = Boolean(record(raw.autoFire).killSwitch);
@@ -93,6 +95,13 @@ export default async function SettingsPage() {
             }}
           />
         </HashDetails>
+      </section>
+
+      <section id="updates" aria-labelledby="updates-heading" className="scroll-mt-28">
+        <h2 id="updates-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
+          Updates
+        </h2>
+        <UpdateCard overview={updates} />
       </section>
 
       <section aria-labelledby="more-tools-heading">

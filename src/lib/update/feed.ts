@@ -60,8 +60,8 @@ export function readFeed(document: unknown, key: crypto.KeyObject | null): Fetch
   }));
 }
 
-export async function fetchFeed(url: string, key: crypto.KeyObject | null, fetcher: typeof fetch = fetch): Promise<FetchedRelease[]> {
-  const response = await fetcher(url, { cache: "no-store", signal: AbortSignal.timeout(20_000) });
+export async function fetchFeed(url: string, key: crypto.KeyObject | null, fetcher: typeof fetch = fetch, timeoutMs = 20_000): Promise<FetchedRelease[]> {
+  const response = await fetcher(url, { cache: "no-store", signal: AbortSignal.timeout(timeoutMs) });
   if (!response.ok) throw new Error(`the release feed answered ${response.status}`);
   return readFeed(await response.json(), key);
 }
