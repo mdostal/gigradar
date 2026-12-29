@@ -11,7 +11,7 @@ import { callTool, connectedClient, makeGig, useIsolatedGigradarHome, validConfi
 useIsolatedGigradarHome();
 
 type Content = { type: string; text: string }[];
-const texts = (r: { content?: unknown }) => ((r.content ?? []) as Content).map((c) => c.text);
+const texts = (r: unknown) => (((r as { content?: unknown }).content ?? []) as Content).map((c) => c.text);
 
 const friendArgs = {
   label: "Kim Fixture",

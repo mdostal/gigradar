@@ -20,6 +20,7 @@ import { CodeFreshnessBanner } from "./code-freshness-banner";
 import { HostLinks } from "./host-links";
 import { NavigationWake } from "./navigation-wake";
 import { issuesBadgeInfo } from "./issues-badge";
+import { readSearchProfileNav } from "./search-profile-nav";
 import { readTodayStrip } from "./today-strip";
 import { UpdateNotifier } from "./update-notifier";
 
@@ -65,6 +66,8 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
+  // First: it settles which search profile every read below is for.
+  const searchProfiles = readSearchProfileNav();
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
@@ -108,6 +111,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <Suspense fallback={null}>
           <AppShell
             issuesBadge={issuesBadgeInfo(openIssues)}
+            searchProfiles={searchProfiles}
             nowStrip={nowStrip}
             pluginRegistry={pluginRegistry}
             initialEmbedJanus={initialEmbedJanus}

@@ -15,7 +15,7 @@ import { getResumeDir, saveResume } from "../../documents/resume-store.js";
 import { closeDb, getGig, listGigs, recordScan } from "../../store/index.js";
 import { getDefaultDataDir } from "../../store/path.js";
 import { activeProfileId, DEFAULT_PROFILE_ID, runInProfile } from "../../store/profile-context.js";
-import type { Gig } from "../../types.js";
+import type { Gig, SourceConfig } from "../../types.js";
 import { addProfile, isProfilePaused, listProfiles, pauseProfile, removeProfile, resumeProfile, shareableSources } from "../registry.js";
 import { suggestProfileMatches } from "../suggest.js";
 
@@ -53,7 +53,7 @@ function group(minRate: number, id = "g1") {
   };
 }
 
-const ownerSources = [
+const ownerSources: SourceConfig[] = [
   { id: "fixture-board", enabled: true },
   { id: "fixture-signed-in", enabled: true },
   { id: "fixture-keyed", enabled: true, settings: { apiKey: "env:FIXTURE_OWNER_TOKEN" } },

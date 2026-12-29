@@ -13,6 +13,9 @@ import { ConfigClient } from "@/app/config/config-client";
 import { loadConfigPageData } from "@/app/config/config-data";
 import { MailClient } from "@/app/config/mail-client";
 import { HashDetails } from "@/app/fallback/hash-details";
+import { listProfiles } from "@/lib/profiles/registry";
+import { activeProfileId } from "@/lib/store/profile-context";
+import { SearchProfilesClient, type SearchProfileRow } from "./search-profiles-client";
 
 export const dynamic = "force-dynamic";
 
@@ -22,6 +25,22 @@ const MORE_TOOLS = [
   { href: "/profile-assist", label: "Profile assist", hint: "Draft profile text for each board" },
   { href: "/evals", label: "Apply-quality evals", hint: "How well drafts and answers score" },
 ];
+
+/** Ids, labels, status and consent only: nothing from another profile's own data. */
+function searchProfileRows(): SearchProfileRow[] {
+  try {
+    return listProfiles().map((p) => ({
+      id: p.id,
+      label: p.label,
+      status: p.status,
+      isDefault: p.isDefault,
+      mayShare: p.consent?.mayShare ?? [],
+      agreedAt: p.consent?.agreedAt,
+    }));
+  } catch {
+    return [];
+  }
+}
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
@@ -93,6 +112,17 @@ export default async function SettingsPage() {
             }}
           />
         </HashDetails>
+      </section>
+
+      <section id="search-profiles" aria-labelledby="search-profiles-heading" className="scroll-mt-28">
+        <h2 id="search-profiles-heading" className="font-theme-heading text-xl font-semibold tracking-tight text-theme-text">
+          Search profiles
+        </h2>
+        <p className="max-w-[68ch] text-sm text-theme-text-dim">
+          Run a separate search for someone else, with their own needs, sources, resumes, answers and submit policy. Every page
+          shows the profile picked in the header; the pick resets to yours when the server restarts.
+        </p>
+        <SearchProfilesClient rows={searchProfileRows()} activeId={activeProfileId()} />
       </section>
 
       <section aria-labelledby="more-tools-heading">
