@@ -50,13 +50,15 @@ describe("matching a mail assessment to an application", () => {
   });
 
   it("links an unlinked mail invite in the due list and gives an unmatched one its sender and subject", () => {
-    const platform = seed("p", "Platform Engineer", "Acme Inc.");
-    seed("d", "Data Engineer", "Acme Inc.");
     const opts = { db: temp.db() };
     recordInboxMessages("owner@example.test", [
       invite("linked", "noreply@acme.io", "Your assessment for Platform Engineer", "2026-02-01T00:00Z"),
       invite("unknown", "talent@unrelated.test", "Complete your skills test", "2026-02-01T00:00Z"),
     ], opts);
+    // The sweep now links known applications immediately. Import these
+    // afterwards to exercise the due list's fallback for still-unlinked mail.
+    const platform = seed("p", "Platform Engineer", "Acme Inc.");
+    seed("d", "Data Engineer", "Acme Inc.");
     const assessments = listApplicationDue({}, Date.parse("2026-02-02"), opts).filter(({ kind }) => kind === "assessment");
     expect(assessments).toHaveLength(2);
     expect(assessments).toEqual(expect.arrayContaining([

@@ -86,3 +86,13 @@ it("does not accept a spoofed vendor suffix or a quoted employer", () => {
   ], { db });
   expect(listInboxOutcomes({ db })).toMatchObject([{ outcome: "rejection", gigKey: null }]);
 });
+
+it("advances a known application during the sweep before the due list is read", () => {
+  const db = temp.db();
+  const key = apply("Platform Engineer");
+  apply("Data Engineer");
+  recordInboxMessages(mailbox, [mail("jobs@winterkite.test", "Your assessment for Platform Engineer",
+    "Please complete the coding assessment.")], { db });
+  expect(listInboxOutcomes({ db })).toMatchObject([{ gigKey: key, outcome: "assessment" }]);
+  expect(db.prepare("SELECT gig_key FROM applications WHERE stage='assessment'").all()).toEqual([{ gig_key: key }]);
+});
