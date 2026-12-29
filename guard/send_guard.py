@@ -19,14 +19,15 @@ from contextlib import contextmanager
 from datetime import datetime
 from urllib.parse import quote, urlparse
 
-STATE = os.environ.get("SEND_GUARD_STATE", "/pantheon/state/agent-guard")
+STATE = os.environ.get("SEND_GUARD_STATE") or os.path.join(
+    os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "gigradar", "send-guard")
 ACTION_JS = re.compile(r"\.click\s*\(|dispatchEvent|requestSubmit|\.submit\s*\(|KeyboardEvent|\.call\s*\(", re.I)
 SEND_WORD = re.compile(
     r"\bsend\b|sendnow|msg-form|msg-overlay|\baoO\b|T-I-atl|\bconnect\b|\binvit|\binmail\b|schedule send|\bNachricht senden\b", re.I)
 NET_WRITE = re.compile(r"(fetch\s*\(|XMLHttpRequest|sendBeacon)[\s\S]*?(POST|PUT|\.send\s*\(|sendBeacon)", re.I)
 MAIL_API = re.compile(r"gmail\.googleapis\.com[^\s'\"]*/(messages|drafts)/send|smtp\.gmail\.com|voyager/api/[^\s'\"]*(message|invitation)", re.I)
 MCP_SEND = re.compile(r"(gmail|email|linkedin|heyreach).*send|send.*(gmail|email|mail_message|linkedin)|gigradar__approve_scheduling_reply", re.I)
-TELL = ("Blocked by the owner's send rule (2026-12-22): agents do not send in Gmail or LinkedIn. "
+TELL = ("Blocked by the owner's send rule: agents do not send in Gmail or LinkedIn. "
         "Leave the text as a draft and show it to the owner, who presses Send. Do not look for another way to send it. ")
 
 
