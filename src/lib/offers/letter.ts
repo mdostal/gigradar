@@ -19,13 +19,16 @@ export interface LetterDraft {
   notes: string[];
 }
 
-const MONEY = String.raw`\$\s?([\d,]+(?:\.\d+)?)\s*(k|K|thousand)?`;
+const MONEY = String.raw`\$\s?([\d,]+(?:\.\d+)?)\s*(k\b|thousand\b|million\b|mm?\b)?`;
+/** Text right after an amount that makes it a monthly, weekly or hourly figure, not a yearly one. */
+const PER_PERIOD = /^\s*(?:per\s+(?:month|hour|week|pay\s+period)|a\s+(?:month|week|hour)|\/\s*(?:mo|month|hr|hour|wk|week)\b|semi-?monthly|bi-?weekly|monthly|weekly|hourly)/i;
 const WORD_NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
-function money(raw: string, k?: string): number {
+function money(raw: string, unit?: string): number {
   const n = Number(raw.replace(/,/g, ""));
-  return k ? n * 1000 : n;
+  if (!unit) return n;
+  return /^(k|thousand)$/i.test(unit) ? n * 1000 : n * 1_000_000;
 }
 
 function sentences(text: string): string[] {
@@ -51,6 +54,14 @@ function isoDate(s: string): string | undefined {
   return undefined;
 }
 
+/** The offer year a payment falls in, from the words after its amount ("on your first anniversary" is year 2). */
+function paidYear(s: string): number | undefined {
+  const anniversary = s.match(/\b(first|1st|second|2nd|third|3rd)\s+anniversary/i);
+  if (anniversary) return (yearWord(anniversary[1]!) ?? 0) + 1;
+  if (/\b(?:start(?:ing)? date|joining|first (?:day|paycheck|pay ?check|payroll))\b/i.test(s) && !/\b(?:second|third|fourth) year\b/i.test(s)) return 1;
+  return yearWord(s);
+}
+
 function yearWord(s: string): number | undefined {
   const m = s.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th)\b/i) ?? s.match(/\byear\s+([1-4])\b/i);
   if (!m) return undefined;
@@ -70,7 +81,11 @@ export function readOfferLetter(text: string): LetterDraft {
 
   for (const s of all) {
     if (!offer.base) {
-      const m = s.match(new RegExp(String.raw`(?:base salary|annual salary|base pay|annualized salary)[^$]{0,80}?` + MONEY, "i"));
+      const at = s.search(/base salary|annual salary|base pay|annualized salary/i);
+      const m =
+        at < 0
+          ? undefined
+          : [...s.slice(at).matchAll(new RegExp(MONEY, "gi"))].find((x) => !PER_PERIOD.test(s.slice(at).slice(x.index + x[0].length)));
       if (m) {
         offer.base = fromLetter(money(m[1]!, m[2]!));
         note("base", offer.base.value, s);
@@ -86,16 +101,23 @@ export function readOfferLetter(text: string): LetterDraft {
     }
 
     if (/sign[- ]?on|signing bonus|hiring bonus/i.test(s)) {
-      const parts = [...s.matchAll(new RegExp(MONEY + String.raw`([^$]{0,60})`, "g"))];
+      const parts = [...s.matchAll(new RegExp(MONEY + String.raw`([^$]{0,60})`, "gi"))];
       const signOn: { year: number; amount: Figure }[] = [];
-      for (const p of parts) {
-        const year = yearWord(p[3]!);
-        if (year) signOn.push({ year, amount: fromLetter(money(p[1]!, p[2]!)) });
+      const installments = s.match(/\b(two|three|2|3)\s+(?:equal\s+)?(?:installments|instalments|payments|parts)\b/i);
+      const n = installments ? (WORD_NUMBERS[installments[1]!.toLowerCase()] ?? Number(installments[1]!)) : 1;
+      // One amount "in two installments" is a total to split, whatever date words follow it.
+      if (parts.length > 1 || n === 1) {
+        for (const p of parts) {
+          const year = paidYear(p[3]!);
+          if (year) signOn.push({ year, amount: fromLetter(money(p[1]!, p[2]!)) });
+        }
       }
-      if (signOn.length === 0 && parts.length > 0) {
+      if (signOn.length > 0) {
+        const dated = signOn.reduce((a, p) => a + p.amount.value, 0);
+        const total = Math.max(...parts.map((p) => money(p[1]!, p[2]!)));
+        if (total > dated) notes.push(`sign-on: the letter names ${total} but the payments with a year add up to ${dated}; check them: ${s}`);
+      } else if (parts.length > 0) {
         const total = money(parts[0]![1]!, parts[0]![2]!);
-        const installments = s.match(/\b(two|three|2|3)\s+(?:equal\s+)?(?:installments|instalments|payments|parts)\b/i);
-        const n = installments ? (WORD_NUMBERS[installments[1]!.toLowerCase()] ?? Number(installments[1]!)) : 1;
         for (let y = 1; y <= n; y++) {
           signOn.push({ year: y, amount: fromLetter(total / n, n > 1 ? `${n} equal yearly payments of ${total}` : undefined) });
         }
@@ -106,10 +128,11 @@ export function readOfferLetter(text: string): LetterDraft {
       }
     }
 
-    if (/guarantee/i.test(s) && /bonus/i.test(s) && !/sign[- ]?on|signing/i.test(s) && !offer.bonusGuaranteed) {
+    const notGuaranteed = /\bnot\s+(?:be\s+)?guaranteed|\bnon-?guaranteed|\bno\s+guarantee|\bnever\s+guaranteed/i.test(s);
+    if (/guarantee/i.test(s) && !notGuaranteed && /bonus/i.test(s) && !/sign[- ]?on|signing/i.test(s) && !offer.bonusGuaranteed) {
       const m = s.match(new RegExp(MONEY, "i"));
       if (m) {
-        const year = yearWord(s) ?? 1;
+        const year = paidYear(s) ?? 1;
         offer.bonusGuaranteed = [{ year, amount: fromLetter(money(m[1]!, m[2]!)) }];
         note(`bonusGuaranteed.year${year}`, money(m[1]!, m[2]!), s);
       }
@@ -117,7 +140,7 @@ export function readOfferLetter(text: string): LetterDraft {
 
     if (/target/i.test(s) && /bonus/i.test(s) && !offer.bonusTarget) {
       const pct = s.match(/(\d+(?:\.\d+)?)\s?%/);
-      const amt = s.match(new RegExp(MONEY));
+      const amt = s.match(new RegExp(MONEY, "i"));
       if (pct) {
         notes.push(`target bonus is ${pct[1]}% of base: ${s}`);
         offer.bonusTarget = { value: Number(pct[1]), source: "letter", note: "percent of base" };
@@ -130,9 +153,10 @@ export function readOfferLetter(text: string): LetterDraft {
     const rsu = s.match(/([\d,]+)\s+(?:restricted stock units|RSUs?)\b/i);
     const option = s.match(/options? to (?:purchase|buy)\s+([\d,]+)\s+shares/i) ?? s.match(/([\d,]+)\s+(?:stock\s+|share\s+)?options\b/i);
     const rsuValue = s.match(new RegExp(String.raw`RSUs?[^$]{0,40}(?:valued at|value of|worth)\s+` + MONEY, "i"));
+    // "price of $X per share", but an option's exercise/strike price is its strike, not the offer's share price.
     if (rsu || option || rsuValue) {
       const kind = option && !rsu && !rsuValue ? "option" : "rsu";
-      const priceM = s.match(new RegExp(String.raw`(?:price|valued) of\s+` + MONEY + String.raw`\s*(?:per|a|/)\s*share`, "i"));
+      const priceM = s.match(new RegExp(String.raw`(?<!exercise |strike )(?:price|valued) of\s+` + MONEY + String.raw`\s*(?:per|a|/)\s*share`, "i"));
       const strikeM = s.match(new RegExp(String.raw`(?:exercise|strike) price[^$]{0,30}` + MONEY, "i"));
       let shares: number | undefined;
       if (rsu) shares = money(rsu[1]!);

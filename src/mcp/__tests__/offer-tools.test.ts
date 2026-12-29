@@ -72,4 +72,25 @@ describe("offer comparison tools", () => {
     const left = parseJsonResult(await callTool("list_offers", { confirmedOnly: true })) as { count: number };
     expect(left.count).toBe(1);
   });
+
+  it("a correction replaces only the fields it names", async () => {
+    const saved = parseJsonResult(
+      await callTool("save_offer", {
+        offer: {
+          label: "Example Co",
+          startDate: "2027-02-01",
+          base: { value: 150_000, source: "letter" },
+          signOn: [{ year: 1, amount: { value: 5_000, source: "letter" } }],
+          sideWork: "allowed",
+        },
+      }),
+    ) as { id: string };
+    const confirmed = parseJsonResult(await callTool("confirm_offer", { id: saved.id, corrections: { label: "Example Co (renamed)" } })) as {
+      label: string;
+      offer: { signOn: unknown[]; sideWork: string };
+    };
+    expect(confirmed.label).toBe("Example Co (renamed)");
+    expect(confirmed.offer.signOn).toHaveLength(1);
+    expect(confirmed.offer.sideWork).toBe("allowed");
+  });
 });

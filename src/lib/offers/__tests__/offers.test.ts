@@ -5,6 +5,8 @@ import {
   OfferSchema,
   compareOffers,
   lookBackOffer,
+  monthsBetween,
+  OfferDraftSchema,
   offerFourYears,
   readOfferLetter,
   vestEvents,
@@ -333,5 +335,77 @@ describe("look-back at real prices", () => {
     const none = lookBackOffer(o, [], "2026-06-30");
     expect(none.missingPrices).toHaveLength(4);
     expect(none.total).toBe(0);
+  });
+});
+
+describe("review regressions", () => {
+  it("does not let an option's exercise price pass as the offer's share price", () => {
+    const d = readOfferLetter("You will be granted options to purchase 10,000 shares at an exercise price of $2.50 per share.");
+    const g = d.offer.grants![0]!;
+    expect(g.strikePrice).toEqual({ value: 2.5, source: "letter" });
+    expect(g.offerPrice).toBeUndefined();
+  });
+
+  it("reads a sign-on whose installments are dated by start date and anniversary", () => {
+    const d = readOfferLetter(
+      "You will receive a $30,000 sign-on bonus, payable in two installments: $15,000 within 30 days of your start date and $15,000 on your first anniversary.",
+    );
+    expect(d.offer.signOn?.map((p) => [p.year, p.amount.value])).toEqual([
+      [1, 15_000],
+      [2, 15_000],
+    ]);
+  });
+
+  it("does not record a target bonus that is not guaranteed as guaranteed", () => {
+    const d = readOfferLetter("Your target bonus is $20,000, which is not guaranteed.");
+    expect(d.offer.bonusGuaranteed).toBeUndefined();
+    expect(d.offer.bonusTarget).toEqual({ value: 20_000, source: "letter" });
+  });
+
+  it("reads amounts by their unit and skips a per-period base", () => {
+    expect(readOfferLetter("Your base salary will be $150,000 kept under annual review.").offer.base?.value).toBe(150_000);
+    expect(readOfferLetter("Your base pay will be $7,500 semi-monthly ($180,000 annualized).").offer.base?.value).toBe(180_000);
+    const g = readOfferLetter("You will receive RSUs valued at $1.2 million at a price of $100 per share.").offer.grants![0]!;
+    expect(g.shares.value).toBe(12_000);
+  });
+
+  it("buckets vests by date when vesting starts mid-month, and warns about those after year 4", () => {
+    const o = offer({
+      startDate: "2026-03-01",
+      grants: [
+        {
+          kind: "rsu",
+          company: "public",
+          shares: letter(4),
+          marketPrice: looked(12_000, "2026-03-01"),
+          vestStart: "2026-03-20",
+          vesting: { everyMonths: 12, cliffMonths: 0 },
+        },
+      ],
+    });
+    const r = offerFourYears(o, flat);
+    expect(grantRow(r).years).toEqual([0, 12_000, 12_000, 12_000]);
+    expect(r.warnings.some((w) => w.includes("25% of the grant vests after year 4"))).toBe(true);
+    expect(monthsBetween("2026-01-31", "2026-02-28")).toBe(1);
+  });
+
+  it("says when a public grant has neither a market nor an offer price", () => {
+    const r = offerFourYears(offer({ grants: [{ kind: "rsu", company: "public", shares: letter(10), vesting: {} }] }), flat);
+    expect(r.warnings.join(" ")).toContain("no market price and no offer price");
+  });
+
+  it("look-back says when vests after year 4 are left out of the total", () => {
+    const o = offer({
+      startDate: "2020-01-06",
+      grants: [{ kind: "rsu", company: "public", shares: letter(5), vesting: { totalMonths: 60, everyMonths: 12 } }],
+    });
+    const lb = lookBackOffer(o, [{ grant: 0, date: "2021-01-06", price: looked(10_000, "2021-01-06") }], "2025-02-01");
+    expect(lb.vests).toHaveLength(5);
+    expect(lb.total).toBe(40_000);
+    expect(lb.warnings.join(" ")).toContain("after year 4");
+  });
+
+  it("a draft or correction fills in no defaults", () => {
+    expect(OfferDraftSchema.parse({ label: "Renamed" })).toEqual({ label: "Renamed" });
   });
 });
