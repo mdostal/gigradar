@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Offer comparison (#725).** Compares two or more job offers over four
+  years with one formula, in three cases: no growth, expected growth and
+  equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).
+  Options count only above the strike. A public grant is checked against
+  the market price on the offer day. Private equity is kept apart from
+  cash as "cannot be sold today". A refresh grant counts only when it is
+  in writing. Every number is labelled letter, looked-up (with source and
+  date) or estimate. An offer is typed in or read from a letter, and the
+  owner confirms it before it counts. A look-back values an old offer at
+  the real price on each vest date. Adds the `list_offers`, `save_offer`,
+  `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
+  `get_offer_look_back` and `delete_offer` tools.
+
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out
