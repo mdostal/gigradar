@@ -43,11 +43,14 @@ import {
   type HoldEventInput,
   type StoredApplyAttempt,
   type StoredApplyQueueItem,
+  type StoredGig,
 } from "../store/index.js";
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
+import { CONFIG_SCHEMA_VERSION } from "../config/schema.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
 import { isFractionalPitchCandidate, isPayUnknown } from "../matching/pay-unknown.js";
+import { evaluateCodeFreshness } from "../status/code-freshness.js";
 import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
@@ -57,6 +60,7 @@ import {
 } from "./pacing.js";
 
 import { finishReservation, reservationPlan, sweepReservations } from "../store/apply-reservations.js";
+import { STARTED_WITHOUT_OUTCOME } from "../store/apply-started.js";
 import { listStuckApplications } from "./stuck.js";
 import { signedOutBoard } from "./signed-out.js";
 import { PAY_NOT_POSTED, queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
@@ -316,14 +320,37 @@ function openHit(platform: string, now: string, db: NonNullable<DbOption["db"]>)
   return listPlatformLimitObservations({ platform }, { db, now }).find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
 }
 
+/** Which build answers. Only the answering program is judged: an unrelated old client does not stop a run. */
+function answeringCore(db: NonNullable<DbOption["db"]>) {
+  const { current, processes } = evaluateCodeFreshness({ db, includeRemote: false });
+  const self = processes.find((proc) => proc.self);
+  // What runs, not what is on disk now.
+  const { version, commit } = self ?? current;
+  return { version, commit, configSchema: CONFIG_SCHEMA_VERSION, stale: self?.stale ?? false,
+    ...(self?.restartStep && { restartStep: self.restartStep }) };
+}
+
+/** The most skipped rows a batch names. `skippedSummary` counts them all. */
+const MAX_SKIPPED_ROWS = 50;
+
+/** `skippedSummary`: gigs in a level that wait only because the batch is full. */
+const BEHIND_LIMIT = "behind the batch limit";
+
+/** How sure the pay of a batch item is. Never a figure, nor how it compares with the owner's floors. */
+function payState(gig: StoredGig | undefined): "posted" | "check-pay" | "not-posted" {
+  if (needsPayCheck(gig)) return "check-pay";
+  return !gig || isPayUnknown(gig) ? "not-posted" : "posted";
+}
+
 export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
+  const core = answeringCore(db);
   // Keep budget, queue and stuck evidence consistent across concurrent lanes.
-  if (db.isTransaction) return previewBatch(config, input, { db, now });
+  if (db.isTransaction) return { core, ...previewBatch(config, input, { db, now }) };
   db.exec("BEGIN");
   try {
-    return previewBatch(config, input, { db, now });
+    return { core, ...previewBatch(config, input, { db, now }) };
   } finally {
     db.exec("ROLLBACK");
   }
@@ -363,8 +390,13 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
   const selected = new Set<string>();
   const selectedRoles: StoredApplyQueueItem[] = [];
   const items = [];
-  for (const { item, levelId, slot, rankKey, countedCheck, companyKey, remaining } of candidates) {
+  const behind = new Set<string>();
+  for (const { item, levelId, slot, countedCheck, companyKey, remaining } of candidates) {
     const { gigKey, platform, role: title, company, url } = item;
+    if (items.length >= (input.limit ?? 20)) {
+      if (levelId) behind.add(gigKey);
+      continue;
+    }
     const used = taken.get(platform) ?? 0;
     const slots = employers.get(companyKey) ?? 0;
     const left = byPlatform.get(platform)!.remaining;
@@ -380,26 +412,46 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
     const gig = getGig(gigKey, snapshot);
-    // "check-pay" is a posted figure to verify; "unknown" (#657) means the listing posts none.
-    const pay = needsPayCheck(gig) ? "check-pay" as const : gig && isPayUnknown(gig) ? "unknown" as const : null;
-    items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey,
+    const pay = payState(gig);
+    // The rank key stays inside: its score and floor step would reveal a private floor.
+    items.push({ gigKey, platform, title, company, url, levelId, levelLabel,
+      order: { place: items.length + 1, levelId, levelLabel: slot === PAY_NOT_POSTED ? "Pay not posted" : levelLabel, pay },
       ...(slot === PAY_NOT_POSTED && { position: PAY_NOT_POSTED as typeof PAY_NOT_POSTED }),
-      ...(pay && { pay }),
-      ...(gig && isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }) });
+      // "check-pay" is a posted figure to verify; "unknown" (#657) means the listing posts none.
+      ...(pay === "check-pay" && { pay }),
+      ...(pay === "not-posted" && { pay: "unknown" as const }),
+      ...(gig && isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }),
+      ...(item.needsCheck && { check: STARTED_WITHOUT_OUTCOME }) });
     plan?.take(gigKey, platform);
     selected.add(gigKey);
     selectedRoles.push(item);
     taken.set(platform, used + 1);
     employers.set(companyKey, slots + 1);
-    if (items.length >= (input.limit ?? 20)) break;
   }
   const reported = new Set([...selected, ...skipped.map(s => s.gigKey)]);
+  const episodes = new Map<string, string>();
   for (const stuck of listStuckApplications(now, config, { db })) {
+    episodes.set(stuck.gigKey, stuck.episodeStartedAt);
     if ((!input.platform || input.platform === stuck.platformId) && !reported.has(stuck.gigKey)) {
       skipped.push({ gigKey: stuck.gigKey, reason: stuck.reason });
+      reported.add(stuck.gigKey);
     }
   }
-  return { items, budgets, skipped, target: plan?.summary ?? null };
+  const waiting = [...behind].filter(gigKey => !reported.has(gigKey)).length;
+  const skippedSummary: Record<string, number> = {};
+  for (const { reason, group = reason } of skipped) skippedSummary[group] = (skippedSummary[group] ?? 0) + 1;
+  if (waiting) skippedSummary[BEHIND_LIMIT] = waiting;
+  // Rows of closed gigs can be many and never change, so they are the first to be left out.
+  // A gig that may have been sent needs the run to act, so it comes first.
+  const unsettled = ({ reason }: { reason: string }) => reason === STARTED_WITHOUT_OUTCOME;
+  const closed = ({ reason }: { reason: string }) => reason.startsWith("gig is ") || reason === "listing unavailable";
+  const named = [...skipped.filter(unsettled), ...skipped.filter(s => !unsettled(s) && !closed(s)), ...skipped.filter(closed)]
+    .slice(0, MAX_SKIPPED_ROWS).map(({ gigKey, reason }) => {
+      // Missing while another run may still be at work on it: nothing to resume yet.
+      const episodeId = reason === STARTED_WITHOUT_OUTCOME ? episodes.get(gigKey) : undefined;
+      return { gigKey, reason, ...(episodeId && { episodeId }) };
+    });
+  return { items, budgets, skipped: named, skippedSummary, target: plan?.summary ?? null };
 }
 
 export interface NextApplyItemInput {
