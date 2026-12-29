@@ -634,7 +634,8 @@ export function registerDraftTools(server: McpServer): void {
             min: z.number().nonnegative().optional(),
             max: z.number().nonnegative().optional(),
             unit: z.enum(["hour", "month", "year"]),
-          }).strict().refine((p) => p.min !== undefined || p.max !== undefined, "give min, max or both").optional()
+          }).strict().refine((p) => p.min !== undefined || p.max !== undefined, "give min, max or both")
+            .refine((p) => p.min === undefined || p.max === undefined || p.min <= p.max, "min must not be above max").optional()
             .describe("The pay the posting states. Leave it out when the page posts none."),
           description: z.string().trim().min(1).max(50_000).optional().describe("The job description text as the page shows it."),
           engagementType: z.enum(["contract", "fractional", "full-time"]).optional(),
