@@ -23,7 +23,7 @@ import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { getPlatform } from "@/lib/accounts/platforms";
 import { probedVaultSession } from "@/lib/store/session-health";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
-import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
+import { readSessionViaPortunus, portunusAccountFor } from "@/lib/auth/session-backend";
 import type { ActionResult } from "@/lib/actions/result";
 import type { ExtractProfileInput } from "@/lib/profile-ingestion/extract";
 import type { Config, Profile, ResumeRecord, SourceConfig, Tier } from "@/lib/types";
@@ -137,7 +137,7 @@ export async function startCaptureAction(sourceId: string): Promise<ActionResult
   let seedStorageState: Awaited<ReturnType<typeof readSessionViaPortunus>> | undefined;
   if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId)) {
     try {
-      seedStorageState = await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
+      seedStorageState = await readSessionViaPortunus("google", portunusAccountFor());
     } catch {
       // No saved Google connection yet (or Portunus unavailable) — proceed unseeded, exactly like today.
     }
@@ -988,7 +988,7 @@ export async function cancelGoogleCaptureAction(captureId: string): Promise<Acti
  */
 export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean }>> {
   try {
-    await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
+    await readSessionViaPortunus("google", portunusAccountFor());
     return actionOk({ connected: true });
   } catch {
     return actionOk({ connected: false });

@@ -13,7 +13,9 @@ All notable changes to this project are documented in this file.
   single-profile installs are unchanged. A new profile starts in manual
   submit mode and records what the person agreed may be sent for them.
   A public board is fetched once per scan and scored per profile.
-  Removing a profile deletes its data. Every MCP tool takes an optional
+  Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
+  profile as well (the owner's keys are unchanged). Removing a profile
+  deletes its data, including its Portunus entries. Every MCP tool takes an optional
   `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
   `pause_search_profile`, `resume_search_profile`,
   `remove_search_profile` and `suggest_profile_matches`, a header

@@ -6,12 +6,16 @@
 // .env, sessions, resumes, answers and gigs.db. Nothing in a profile's
 // directory is read while another profile is active (see
 // store/profile-context.ts), and removing a profile deletes the directory.
+// Sign-ins kept in Portunus are filed under the profile's own account (see
+// auth/session-backend.ts) and are removed with it; Pantheon vault entries
+// are read-only to gigradar and filed under their own project tag.
 //
 // The registry holds no personal data beyond a label and the consent
 // record; it is encrypted at rest like config.json.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { removePortunusEntriesForProfile } from "../auth/session-backend.js";
 import { forgetProfileEnv, getEnvPath, hasAnyEncryptedFile } from "../config/load.js";
 import { forgetProfileMemoryBackends } from "../memory/index.js";
 import { readRawConfig, saveConfig } from "../config/save.js";
@@ -258,15 +262,19 @@ export function isProfilePaused(id: string): boolean {
 /**
  * Removes a profile and deletes that person's data: their config, .env,
  * sessions, resumes, answers, drafts, applications and mail outcomes all
- * live in the profile's directory. `confirm` must repeat the id.
+ * live in the profile's directory, and their Portunus sign-ins and mail
+ * tokens live under the profile's own Portunus account. `confirm` must
+ * repeat the id. Portunus goes first: if it fails, nothing is deleted and
+ * the owner can retry.
  */
-export function removeProfile(id: string, confirm: string): { id: string; deletedDir: string } {
+export function removeProfile(id: string, confirm: string): { id: string; deletedDir: string; removedVaultSessions: string[] } {
   if (id === DEFAULT_PROFILE_ID) throw new Error("the owner's own profile cannot be removed");
   if (confirm !== id) throw new Error(`to remove search profile "${id}" and delete its data, confirm with its id`);
   const doc = readRegistry();
   if (!doc.profiles.some((p) => p.id === id)) throw new Error(`search profile "${id}" does not exist`);
   if (activeProfileId() === id) throw new Error(`search profile "${id}" is active in this call; switch to another profile first`);
 
+  const removedVaultSessions = removePortunusEntriesForProfile(id);
   const dir = profileDataDir(id);
   closeProfileDb(id);
   // A db kept beside GIGRADAR_DB_PATH instead of the profile directory goes too.
@@ -278,7 +286,7 @@ export function removeProfile(id: string, confirm: string): { id: string; delete
   forgetProfileEnv(id);
   forgetProfileMemoryBackends(id);
   writeRegistry({ ...doc, profiles: doc.profiles.filter((p) => p.id !== id) });
-  return { id, deletedDir: dir };
+  return { id, deletedDir: dir, removedVaultSessions };
 }
 
 /** The .env path of a profile, for the owner to put that person's own keys in. */

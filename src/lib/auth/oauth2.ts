@@ -25,7 +25,7 @@ import path from "node:path";
 import { decrypt, encrypt, getOrCreateKey } from "../security/vault.js";
 import { hasAnyEncryptedFile } from "../config/load.js";
 import { getDefaultDataDir } from "../store/path.js";
-import { readSecretViaPortunus, writeSecretViaPortunus, type SessionBackendId } from "./session-backend.js";
+import { portunusAccountFor, readSecretViaPortunus, writeSecretViaPortunus, type SessionBackendId } from "./session-backend.js";
 
 const MODULE_PREFIX = "gigradar oauth2";
 
@@ -222,7 +222,7 @@ export async function storeTokenSet(
 ): Promise<void> {
   if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
-    await writeSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, tokenSet, PORTUNUS_OAUTH_TTL_SECONDS);
+    await writeSecretViaPortunus(portunusSite(provider, sourceId), portunusAccountFor(), tokenSet, PORTUNUS_OAUTH_TTL_SECONDS);
     return;
   }
   writeTokenLocally(provider, sourceId, tokenSet);
@@ -232,7 +232,7 @@ export async function storeTokenSet(
 export async function loadTokenSet(provider: OAuthProvider, sourceId: string, backend: SessionBackendId): Promise<OAuthTokenSet> {
   if (backend === "pantheon") throw new Error("The Pantheon session backend supports browser sessions only.");
   if (backend === "portunus") {
-    return readSecretViaPortunus(portunusSite(provider, sourceId), PORTUNUS_OAUTH_ACCOUNT, isOAuthTokenSetShape, "OAuth token set");
+    return readSecretViaPortunus(portunusSite(provider, sourceId), portunusAccountFor(), isOAuthTokenSetShape, "OAuth token set");
   }
   return readTokenLocally(provider, sourceId);
 }
@@ -249,7 +249,7 @@ export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, 
     try {
       await writeSecretViaPortunus(
         portunusSite(provider, sourceId),
-        PORTUNUS_OAUTH_ACCOUNT,
+        portunusAccountFor(),
         { accessToken: "", refreshToken: "", expiresAt: 0, scope: "" } satisfies OAuthTokenSet,
         1,
       );
@@ -265,7 +265,7 @@ export async function deleteTokenSet(provider: OAuthProvider, sourceId: string, 
   }
 }
 
-const PORTUNUS_OAUTH_ACCOUNT = "gigradar";
+// Tokens share the sessions' per-profile Portunus account (#660): "gigradar" for the owner.
 const PORTUNUS_OAUTH_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days, matches PORTUNUS_SESSION_TTL_SECONDS's own reasoning
 
 function portunusSite(provider: OAuthProvider, sourceId: string): string {

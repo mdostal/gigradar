@@ -159,9 +159,15 @@ install works exactly as before, from the same paths.
 (id, label, status, created time and the consent record; encrypted at rest
 like `config.json`) and one directory `<data dir>/profiles/<id>/` holding
 that person's own `config.json` (profile, needs, rates, location, sources,
-submit policy, daily cap, kill switch), `.env`, sessions, resumes, answers
-and `gigs.db` (gigs, drafts, applications, mail outcomes, statuses,
+submit policy, daily cap, kill switch), `.env`, local sessions, resumes,
+answers and `gigs.db` (gigs, drafts, applications, mail outcomes, statuses,
 dedupe and caps). The vault key and the LLM credential are install-wide.
+Sign-ins and mail tokens kept in a vault are keyed by profile too
+(`src/lib/auth/session-backend.ts`): Portunus entries use the account
+`gigradar` for the owner and `gigradar-profile-<id>` for everyone else, and
+Pantheon browser sessions use the tag `project=gigradar` for the owner and
+`project=gigradar-profile-<id>` for everyone else. The owner's keys are the
+ones a single-profile install already has.
 
 **Which profile a call runs for.** `activeProfileId()` reads, in order: a
 `runInProfile()` scope (AsyncLocalStorage), `GIGRADAR_PROFILE`, the
@@ -181,8 +187,12 @@ returns only another profile's id, label, score and tier.
 (what may be sent for the person) and starts the profile in `manual`
 submit mode with no auto-fire rules; the owner can change that per profile
 like any submit policy. A paused profile is skipped by scans and refused by
-`evaluateAutoFire()`. `removeProfile(id, confirm)` deletes the profile's
-directory, so that person's data goes with it.
+`evaluateAutoFire()`. `removeProfile(id, confirm)` first removes every
+Portunus entry under the profile's account (if Portunus cannot be asked,
+nothing is deleted and the owner can retry), then deletes the profile's
+directory, so that person's data goes with it. Pantheon vault entries are
+read-only to gigradar; the operator removes a person's
+`project=gigradar-profile-<id>` entries in the vault.
 
 **Scans.** `runRadar()` for the owner then runs once per active other
 profile, each under `runInProfile()` with that profile's own config. A

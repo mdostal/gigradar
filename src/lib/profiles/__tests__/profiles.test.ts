@@ -18,6 +18,9 @@ import { activeProfileId, DEFAULT_PROFILE_ID, pinProfile, runInProfile, setProce
 import type { Gig, SourceConfig } from "../../types.js";
 import { addProfile, isProfilePaused, listProfiles, pauseProfile, removeProfile, resumeProfile, shareableSources } from "../registry.js";
 import { suggestProfileMatches } from "../suggest.js";
+import { installFakePortunus, fakePortunusEnv } from "../../auth/__tests__/helpers/fake-portunus.js";
+import { storeTokenSet, type OAuthProvider } from "../../auth/oauth2.js";
+import { openSessionBackend } from "../../auth/session-store.js";
 
 let tmpData: string;
 let originalXdg: string | undefined;
@@ -26,6 +29,8 @@ beforeEach(() => {
   tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-profiles-test-"));
   originalXdg = process.env.XDG_DATA_HOME;
   process.env.XDG_DATA_HOME = tmpData;
+  // Removal asks Portunus for the profile's entries; never reach the host's own vault.
+  vi.stubEnv("PATH", path.join(tmpData, "no-host-binaries"));
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -37,6 +42,7 @@ afterEach(() => {
   delete process.env.FIXTURE_FRIEND_TOKEN;
   fs.rmSync(tmpData, { recursive: true, force: true });
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 function group(minRate: number, id = "g1") {
@@ -210,10 +216,38 @@ describe("removing a profile", () => {
 
     expect(() => removeProfile(friend.id, "wrong")).toThrow(/confirm/);
     expect(() => runInProfile(friend.id, () => removeProfile(friend.id, friend.id))).toThrow(/active/);
-    expect(removeProfile(friend.id, friend.id)).toEqual({ id: friend.id, deletedDir: dir });
+    expect(removeProfile(friend.id, friend.id)).toEqual({ id: friend.id, deletedDir: dir, removedVaultSessions: [] });
     expect(fs.existsSync(dir)).toBe(false);
     expect(listProfiles().map((p) => p.id)).toEqual([DEFAULT_PROFILE_ID]);
     expect(() => removeProfile(DEFAULT_PROFILE_ID, DEFAULT_PROFILE_ID)).toThrow(/cannot be removed/);
+  });
+  it("deletes the person's Portunus sign-ins and mail tokens, and keeps the owner's", async () => {
+    const fake = installFakePortunus(tmpData);
+    for (const [k, v] of Object.entries(fakePortunusEnv(fake))) vi.stubEnv(k, v);
+    saveOwnerConfig();
+    const friend = addFriend();
+    const state = { cookies: [], origins: [] };
+    await openSessionBackend("fixture-signed-in", "portunus").write(state);
+    await runInProfile(friend.id, () => openSessionBackend("fixture-signed-in", "portunus").write(state));
+    await runInProfile(friend.id, () =>
+      storeTokenSet({ id: "fixtureprov" } as OAuthProvider, "fixture-mail", { accessToken: "friend-fixture", refreshToken: "r", expiresAt: 0, scope: "" }, "portunus"));
+
+    const result = removeProfile(friend.id, friend.id);
+    expect(result.removedVaultSessions.sort()).toEqual(["fixture-signed-in", "oauth-fixtureprov-fixture-mail"]);
+    expect(fake.entries()).toEqual(["fixture-signed-in gigradar"]);
+  });
+  it("deletes nothing when Portunus cannot be asked, so the owner can retry", () => {
+    const binDir = path.join(tmpData, "broken-bin");
+    fs.mkdirSync(binDir);
+    fs.writeFileSync(path.join(binDir, "portunus"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
+    vi.stubEnv("PATH", binDir);
+    saveOwnerConfig();
+    const friend = addFriend();
+    const dir = runInProfile(friend.id, () => getDefaultDataDir());
+
+    expect(() => removeProfile(friend.id, friend.id)).toThrow(/could not list Portunus sessions/);
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(listProfiles().map((p) => p.id)).toContain(friend.id);
   });
   it("forgets the removed person's keys and never recreates their folder", () => {
     saveOwnerConfig();

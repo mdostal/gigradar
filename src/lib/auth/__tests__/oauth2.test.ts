@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const writeSecretViaPortunusMock = vi.fn();
 const readSecretViaPortunusMock = vi.fn();
 vi.mock("../session-backend.js", () => ({
+  portunusAccountFor: () => "gigradar",
   writeSecretViaPortunus: (...args: unknown[]) => writeSecretViaPortunusMock(...args),
   readSecretViaPortunus: (...args: unknown[]) => readSecretViaPortunusMock(...args),
 }));
