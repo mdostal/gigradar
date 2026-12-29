@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 3;
+export const CONFIG_SCHEMA_VERSION = 4;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -80,6 +80,7 @@ export const NeedsSchema = z.object({
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
   locations: z.array(z.string().min(1)).optional(),
+  radiusMiles: z.number().positive().optional(),
 });
 
 /**

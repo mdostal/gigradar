@@ -97,7 +97,7 @@ export default async function SettingsPage() {
             sourcesWithOpenIssues={data.sourcesWithOpenIssues}
             trackerSourceIds={data.trackerSourceIds}
             accountOffers={data.accountOffers}
-            sections={["connections", "llm"]}
+            sections={["focus", "connections", "llm"]}
           />
         </section>
 
