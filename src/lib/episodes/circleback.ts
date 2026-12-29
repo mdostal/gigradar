@@ -329,10 +329,11 @@ export async function syncCircleback(opts: CirclebackSyncOptions): Promise<Circl
       const id = String(meeting.id);
       const stamp = meeting.updatedAt ?? meeting.createdAt ?? "";
       const known = findEpisode(CIRCLEBACK_SOURCE, id, dbOpts);
-      if (known && cursor && stamp && stamp <= cursor) continue;
+      const readiness = meetingReadiness(meeting, nowMs());
+      // Older than the cursor: stored already, or counted on an earlier run (a pending one sits in the retry queue).
+      if (cursor && stamp && stamp <= cursor && (known || readiness !== "ready")) continue;
       fresh++;
       seen(stamp);
-      const readiness = meetingReadiness(meeting, nowMs());
       if (readiness === "pending") pendingIds.add(id);
       if (readiness !== "ready") {
         result[readiness]++;

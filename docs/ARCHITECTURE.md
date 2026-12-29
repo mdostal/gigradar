@@ -5288,9 +5288,18 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
   the payload approval writes and the provenance it rests on).
 - **Intake adapters.**
   - *Circleback* (`circleback.ts`): lists meetings updated since the
-    cursor, fetches each meeting and its transcript, upserts the episode
-    and advances the cursor. Idempotent: a re-run, or a `full` repair run,
-    adds no duplicate episodes. The API key is
+    cursor, fetches each meeting and its transcript (two at a time),
+    upserts the episode and advances the cursor. Idempotent: a re-run, or a
+    `full` repair run, adds no duplicate episodes. HTTP 429/503 is waited
+    out (`Retry-After`, else exponential backoff) and retried, and meetings
+    still rate limited get one more pass at the end of the run. The cursor
+    always moves to the newest meeting seen and never back; meetings that
+    failed or are not `READY` yet (`pending`) go to a retry queue
+    (`circleback:retry` in `episode_cursors`) and are fetched by id on the
+    next run. One that fails five runs running is dropped and reported.
+    Meetings that will never be ready (a failed status, a recording of
+    15 seconds or less, or still not ready after a week) count as
+    `unavailable` and are not fetched again. The API key is
     `episodes.circleback.apiKey`, an `env:VAR` reference resolved only in
     `runEpisodeIntake()`; it is sent in the request header and never
     logged, returned or written.
