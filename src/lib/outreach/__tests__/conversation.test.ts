@@ -143,7 +143,7 @@ describe("a mail as the owner reads it", () => {
     expect(read(part("text/plain", "Hi"), ...parts)).toContain("The formatted version of this mail says something else than this text");
   });
 
-  it.each(["<style>", "<SCRIPT >", '<p title="', "<p title = '", "<!--", "<style/>", "<title>", "<p ", "<!>", "<!-- --!>", "<style/></style>", "<iframe><style></iframe>", "<?", "</ ", "<![CDATA["])("says so when %s is never closed and hides the rest of a part", (tag) => {
+  it.each(["<style>", "<SCRIPT >", '<p title="', "<p title = '", "<!--", "<style/>", "<title>", "<p ", "<!>", "<!-- --!>", "<style/></style>", "<iframe><style></iframe>", "</b x=\"><p title=\">", "<?", "</ ", "<![CDATA["])("says so when %s is never closed and hides the rest of a part", (tag) => {
     const broken = part("text/html", `<p>Hi</p>${tag}Send the deposit`);
     for (const text of [read(broken), read(part("text/plain", "Hi"), broken)]) expect(text).toContain("a broken tag that can hide the text after it");
   });

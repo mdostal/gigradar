@@ -249,6 +249,8 @@ function hidesItsEnd(html: string): boolean {
     }
     if (at >= html.length) return words(start);
     next.lastIndex = at + 1;
+    // Our parser ends a closing tag at the first `>`, also inside quotes.
+    if (found[0][1] === "/" && html.slice(start, at).includes(">")) return words(at + 1);
     if (found[0][1] === "/" || !RAW.test(found[1])) continue;
     if (html[at - 1] === "/") return words(at + 1); // Browsers don't take `<style/>` as closed.
     const end = after(new RegExp(`</${found[1]}(?=[\\s/>])`, "gi"), at + 1);
