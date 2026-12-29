@@ -1,3 +1,4 @@
+import { publicJobSearch } from "./public-job-search.js";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { cdpUrlFrom } from "../trackers/extract.js";
 import type { Gig, Profile, SourceConfig } from "../types.js";
@@ -12,6 +13,8 @@ export async function fetchSourceListings(
   profile: Profile,
   credential?: LlmCredential,
 ): Promise<Gig[]> {
+  const publicJobs = await publicJobSearch(config);
+  if (publicJobs !== undefined) return publicJobs;
   const extractor = source.pageExtractor;
   const cdpUrl = cdpUrlFrom(config);
   const preferred = config.settings?.browserPreferred ?? source.browserPreferred;

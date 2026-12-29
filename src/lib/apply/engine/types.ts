@@ -50,6 +50,20 @@ export interface FormQuestion {
   selector: string;
   /** What the page holds for this question at snapshot time, when the HTML shows it. */
   currentValue?: string;
+  /**
+   * For a file question: the name of the file the page shows as attached ("" when
+   * it shows none). Set only by a driver that can read it; the engine then checks
+   * that an upload replaced it with the chosen file.
+   */
+  shownFile?: string;
+  /**
+   * File questions whose upload goes through the form's own widget (survey
+   * tools, PANT-3128): the state the widget shows. After an upload the engine
+   * waits for "uploaded"; "empty" or "uploading" past the wait is a
+   * needs-human result, "failed" a failed one. Unset: the input is plain and
+   * the form's own errors cover a missing file.
+   */
+  uploadState?: "empty" | "uploading" | "uploaded" | "failed";
 }
 
 export type FormState = "form" | "confirmation" | "human-verification" | "closed" | "already-applied" | "rate-limited";
@@ -77,6 +91,14 @@ export interface FormSnapshot {
    * platform id; `detail` the offer's wording, never page values.
    */
   profileReuse?: { portal: string; detail?: string };
+  /**
+   * A dialog the page holds the form behind (an upload stays pending until it
+   * is accepted) that the driver has recognised as the platform's standard
+   * notice: its text is the known wording. The engine clicks `selector` and
+   * records the acknowledgement as a consent with `text`. A dialog the driver
+   * does not recognise is a human-verification state, never this.
+   */
+  acknowledgement?: { selector: string; text: string };
 }
 
 interface FillActionBase {
@@ -149,7 +171,14 @@ export interface FormActuator {
   /** False means a typeahead rendered no matching option and its query was cleared. */
   perform(action: FillAction): Promise<void | false>;
   close(): Promise<void>;
+  /** The page close() leaves open. Unset when close() closes it. */
+  readonly leavesOpen?: OpenPage;
 }
+
+/** A page left open after a run: one of this process's own browser, or a T3 tab, which outlives the process. */
+export type OpenPage =
+  | { kind: "page"; /** Calls `listener` when the page closes. */ onClosed?(listener: () => void): void }
+  | { kind: "tab"; tabId: string | undefined };
 
 export type ApplyResultStatus =
   | "submitted"

@@ -137,3 +137,11 @@ export function resolveHideOutOfBandDefault(rawConfig: Record<string, unknown>, 
   const hide = (matchQuality as Record<string, unknown>).hideOutOfBandByDefault;
   return typeof hide === "boolean" ? hide : DEFAULT_HIDE_OUT_OF_BAND_BY_DEFAULT;
 }
+
+/** Allowlist display fields. Never spread a rule (it may contain a private floor). */
+export function displayLevels(raw: Record<string, unknown>) {
+  const levels = (raw.apply as { priorityLevels?: unknown } | undefined)?.priorityLevels;
+  if (!Array.isArray(levels)) return [];
+  return levels.filter(l => typeof l?.id === "string" && typeof l.label === "string")
+    .map(({ id, label }: { id: string; label: string }, index) => ({ id, label, index }));
+}

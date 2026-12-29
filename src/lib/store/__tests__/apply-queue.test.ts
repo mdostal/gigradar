@@ -11,6 +11,7 @@ import {
   getApplyItem,
   getPlatformHold,
   listApplyQueue,
+  peekOrderedApplyItems,
   recoverStaleApplyItems,
   requeueAnswered,
   requeueApplyItem,
@@ -19,6 +20,8 @@ import {
 import { defaultCoverLetterSettings } from "../../apply/cover-letter.js";
 import { listCoverLetterSettings, saveCoverLetterSettings } from "../cover-letters.js";
 import { withTransaction } from "../db.js";
+import { recordScan, setStatus } from "../gigs.js";
+import type { GigStatus } from "../types.js";
 import { dismissNeedsAnswer, raiseNeedsAnswer, resolveNeedsAnswer } from "../needs-answer.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
@@ -135,6 +138,64 @@ describe("claimNextApplyItem", () => {
     enqueue("1");
     const item = withTransaction(t.db(), () => claim(1));
     expect(item?.state).toBe("running");
+  });
+});
+
+describe("rows whose gig is closed", () => {
+  function scan(...ids: string[]) {
+    const gigs = ids.map((id) => ({
+      sourceId: "src", externalId: id, title: `Staff Engineer ${id}`, company: `Example ${id}`,
+      url: `https://boards.greenhouse.io/example/jobs/${id}`,
+    }));
+    recordScan([{ sourceId: "src", gigs }], { db: t.db(), now: at(0) });
+    for (const id of ids) enqueue(id, { company: `Example ${id}` });
+  }
+  const markUnavailable = (id: string) =>
+    t.db().prepare("UPDATE gigs SET unavailable_since = ? WHERE key = ?").run(at(1), `src:${id}`);
+  const peek = () => peekOrderedApplyItems({ platform: PLATFORM, now: at(10) }, { db: t.db() });
+
+  it.each<GigStatus>(["applied", "interview", "archived", "ignored"])("skips a gig that is %s, with the reason", (status) => {
+    scan("closed", "open");
+    setStatus("src:closed", status, { db: t.db() });
+
+    const { items, skipped } = peek();
+    expect(items.map((i) => i.item.gigKey)).toEqual(["src:open"]);
+    expect(skipped).toEqual([{ gigKey: "src:closed", reason: `gig is ${status}` }]);
+    expect(claim(10)?.gigKey).toBe("src:open");
+    expect(claim(10)).toBeNull();
+    // Skipping changes nothing: the row is still waiting if the gig is set back to new.
+    expect(listApplyQueue({ gigKey: "src:closed" }, { db: t.db() })[0]).toMatchObject({ state: "queued", attempts: 0 });
+    setStatus("src:closed", "new", { db: t.db() });
+    expect(claim(10)?.gigKey).toBe("src:closed");
+  });
+
+  it("skips a gig whose listing is unavailable", () => {
+    scan("gone");
+    markUnavailable("gone");
+    expect(peek()).toEqual({ items: [], skipped: [{ gigKey: "src:gone", reason: "listing unavailable" }] });
+    expect(claim(10)).toBeNull();
+  });
+
+  it("gives the closed gig as the reason even while the platform is on hold", () => {
+    scan("closed");
+    setStatus("src:closed", "archived", { db: t.db() });
+    deferPlatform(PLATFORM, at(60), { db: t.db(), now: at(1) });
+    expect(peek().skipped).toEqual([{ gigKey: "src:closed", reason: "gig is archived" }]);
+  });
+
+  it("still hands out a row that needs a check, whatever became of its gig", () => {
+    scan("archived", "gone");
+    t.db().prepare("UPDATE apply_queue SET needs_check = 1").run();
+    setStatus("src:archived", "archived", { db: t.db() });
+    markUnavailable("gone");
+    expect(peek().skipped).toEqual([]);
+    expect([claim(10), claim(10)].map((i) => [i?.gigKey, i?.needsCheck])).toEqual([["src:archived", true], ["src:gone", true]]);
+  });
+
+  it("still hands out a row whose gig is not in the store", () => {
+    enqueue("unknown");
+    expect(peek().skipped).toEqual([]);
+    expect(claim(10)?.gigKey).toBe("src:unknown");
   });
 });
 

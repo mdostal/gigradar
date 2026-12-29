@@ -31,6 +31,11 @@ export interface SchedulingRequest {
   meetingType: string;
   state: "pending" | "drafted" | "answered" | "sending" | "sent" | "check-send";
   draft: string | null;
+  /** Backlog triage label (triage.ts), null until triaged. */
+  triage?: "answered" | "stale" | "owes-reply" | null;
+  triageReason?: string | null;
+  /** Suggested reply for an owes-reply request. Never sent by gigradar. */
+  triageDraft?: string | null;
 }
 
 export function isSchedulingRequest(text: string): boolean {
@@ -57,7 +62,8 @@ export function recordSchedulingRequest(input: RequestInput, { db = getDb() }: D
 
 const SELECT = `SELECT id, channel, account, thread_id AS threadId, message_id AS messageId,
   gig_key AS gigKey, source_id AS sourceId, sender, received_at AS receivedAt,
-  meeting_type AS meetingType, state, draft FROM scheduling_requests`;
+  meeting_type AS meetingType, state, draft, triage, triage_reason AS triageReason,
+  triage_draft AS triageDraft FROM scheduling_requests`;
 
 export function listSchedulingRequests({ db = getDb() }: DbOption = {}, includeClosed = false): SchedulingRequest[] {
   return db.prepare(`${SELECT} WHERE (? OR state IN ('pending', 'drafted', 'sending', 'check-send')) ORDER BY received_at DESC, id DESC`)
@@ -117,6 +123,11 @@ export function prepareSchedulingRequests(config: Config, opts: DbOption = {}, n
       continue;
     }
     if (request.state === "check-send") continue;
+    // Triaged stale (closed application, pulled listing, too old): no draft, so nothing can auto-send it.
+    if (request.triage === "stale") {
+      db.prepare("UPDATE scheduling_requests SET state = 'pending', draft = NULL WHERE id = ? AND state = 'drafted'").run(request.id);
+      continue;
+    }
     if (request.channel === "mail" && !checkedMail.has(request.id)) {
       db.prepare("UPDATE scheduling_requests SET state = 'pending', draft = NULL WHERE id = ? AND state = 'drafted'").run(request.id);
       continue;

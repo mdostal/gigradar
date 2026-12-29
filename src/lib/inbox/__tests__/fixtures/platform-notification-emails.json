@@ -1,0 +1,89 @@
+{
+  "_comment": "Recorded-shape notification emails for the unified inbox dedupe (PANT-3193). Every platform, person, address and id here is invented.",
+  "threads": [
+    {
+      "key": "1", "platformId": "exampleboard", "externalThreadId": "conv-48213",
+      "deepLink": "https://app.exampleboard.test/messages/conv-48213", "subject": "Fractional CFO engagement",
+      "sender": "Jordan Sample", "messageTimes": ["2026-11-03T14:00:00Z"]
+    },
+    {
+      "key": "2", "platformId": "exampleboard", "externalThreadId": "conv-77120",
+      "deepLink": "https://app.exampleboard.test/messages/conv-77120", "subject": "Interim COO, logistics",
+      "sender": "Riley Placeholder", "messageTimes": ["2026-11-03T15:30:00Z"]
+    },
+    {
+      "key": "3", "platformId": "projectnet", "externalThreadId": "invite:p-9001",
+      "deepLink": "https://www.projectnet.test/projects/p-9001", "subject": "Pricing strategy review (Acme Example)",
+      "sender": "Acme Example", "messageTimes": ["2026-11-04T09:00:00Z"]
+    }
+  ],
+  "platformDomains": { "exampleboard": ["exampleboard.test"], "projectnet": ["projectnet.test"] },
+  "emails": [
+    {
+      "name": "deep link to the conversation", "expect": { "threadKey": "1", "match": "deep-link" },
+      "email": {
+        "id": "m-1", "sender": "Example Board <notifications@mail.exampleboard.test>",
+        "subject": "You have a new message", "receivedAt": "2026-11-03T14:02:00Z",
+        "links": ["https://app.exampleboard.test/messages/conv-48213?utm_source=email"]
+      }
+    },
+    {
+      "name": "thread id behind a click-tracking redirect", "expect": { "threadKey": "2", "match": "deep-link" },
+      "email": {
+        "id": "m-2", "sender": "Example Board <notifications@mail.exampleboard.test>",
+        "subject": "New reply", "receivedAt": "2026-11-03T15:31:00Z",
+        "links": ["https://click.mailer.test/ls/click?upn=abc&u=https%3A%2F%2Fapp.exampleboard.test%2Finbox%3Fthread%3Dconv-77120"]
+      }
+    },
+    {
+      "name": "invite notification by project page", "expect": { "threadKey": "3", "match": "deep-link" },
+      "email": {
+        "id": "m-3", "sender": "ProjectNet <no-reply@projectnet.test>",
+        "subject": "You're invited to a project", "receivedAt": "2026-11-04T09:01:00Z",
+        "links": ["https://projectnet.test/projects/p-9001"]
+      }
+    },
+    {
+      "name": "no link, names the person, within the window", "expect": { "threadKey": "1", "match": "subject-sender" },
+      "email": {
+        "id": "m-4", "sender": "Example Board <notifications@mail.exampleboard.test>",
+        "subject": "Jordan Sample sent you a message", "receivedAt": "2026-11-03T20:00:00Z", "links": []
+      }
+    },
+    {
+      "name": "no link, names the subject", "expect": { "threadKey": "2", "match": "subject-sender" },
+      "email": {
+        "id": "m-5", "sender": "notifications@mail.exampleboard.test",
+        "subject": "Re: Interim COO, logistics", "receivedAt": "2026-11-04T10:00:00Z", "links": []
+      }
+    },
+    {
+      "name": "names the person but arrives a week later", "expect": null,
+      "email": {
+        "id": "m-6", "sender": "Example Board <notifications@mail.exampleboard.test>",
+        "subject": "Jordan Sample sent you a message", "receivedAt": "2026-11-10T14:00:00Z", "links": []
+      }
+    },
+    {
+      "name": "names the person but from another domain", "expect": null,
+      "email": {
+        "id": "m-7", "sender": "Jordan Sample <jordan@otherco.test>",
+        "subject": "Jordan Sample: following up", "receivedAt": "2026-11-03T14:10:00Z", "links": []
+      }
+    },
+    {
+      "name": "platform digest matching two threads by window only", "expect": null,
+      "email": {
+        "id": "m-8", "sender": "Example Board <notifications@mail.exampleboard.test>",
+        "subject": "You have 2 unread messages", "receivedAt": "2026-11-03T16:00:00Z", "links": ["https://app.exampleboard.test/messages"]
+      }
+    },
+    {
+      "name": "link on another host naming the id", "expect": null,
+      "email": {
+        "id": "m-9", "sender": "Someone <x@lookalike.test>",
+        "subject": "hello", "receivedAt": "2026-11-03T14:05:00Z", "links": ["https://lookalike.test/messages/conv-48213"]
+      }
+    }
+  ]
+}

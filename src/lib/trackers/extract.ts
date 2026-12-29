@@ -29,6 +29,8 @@ export const TrackerRowSchema = z.object({
   title: text(500).default(""),
   stageLabel: text(200).default(""),
   updatedText: text(200).optional(),
+  role: text(300).optional(),
+  statusReason: text(500).optional(),
   deadlineText: text(5000).optional(),
   assessmentDomains: z.array(text(253)).max(100).optional(),
   rate: text(200).optional(),
@@ -39,6 +41,8 @@ export const TrackerRowSchema = z.object({
   appliedAt: z.iso.datetime({ offset: true }).optional(),
   signals: z.array(text(200)).max(20).optional(),
   list: text(100).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  pageCount: z.number().int().positive().optional(),
   thread: z.object({ lastInboundAt: z.iso.datetime({ offset: true }), replied: z.boolean(), inboundText: text(5000).optional(), sender: text(250).optional() }).optional(),
 });
 

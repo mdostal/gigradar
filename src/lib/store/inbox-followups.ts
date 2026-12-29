@@ -1,3 +1,4 @@
+import { recruiterScreen } from "../forensics/recruiter.js";
 import { capEmployer, detectApplicationCapEmail } from "../inbox/cap-detect.js";
 import { freezeCompany } from "./company-policies.js";
 import { raiseIssue } from "../notify/issues.js";
@@ -11,14 +12,16 @@ import { recordNetworkingMail } from "../inbox/networking.js";
 import { recordDebriefMail } from "../episodes/mail.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
-import { classifyMailOutcome, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
+import { classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
-import { classifyInboxMessage, currentMessageText, type InboxMessage } from "../inbox/classify.js";
+import { classifyInboxMessage, currentMessageBody, currentMessageText, type InboxMessage } from "../inbox/classify.js";
 import { classifyReceipt } from "../inbox/receipts.js";
 import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
 import { ingestInvite } from "../apply/interview-rounds.js";
+import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
 import { getDb, withTransaction } from "./db.js";
+import { projectMailOutcomes } from "./unified-inbox.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
 import { toScamAlertSummary, verifyCounterpartySync } from "../forensics/counterparty-vet.js";
 import type { ScamAlertSummary } from "../types.js";
@@ -66,6 +69,7 @@ export function linkedInboxMessageIds(mailbox: string, opts: DbOption = {}): Set
 
 export function recordInboxMessages(mailbox: string, messages: InboxMessage[], opts: DbOption = {}, sourceId?: string): void {
   if (messages.length === 0) return;
+  const screen = recruiterScreen(opts);
   const db = opts.db ?? getDb();
   recordNetworkingMail(mailbox, messages, (threadId) => mailThreadUrl(mailbox, threadId), { db });
   // Interview debriefs become episodes for the consolidation queue (PANT-2180).
@@ -91,6 +95,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         OR (excluded.mail_outcome = 'closed' AND inbox_followups.mail_outcome <> 'closed'
           AND excluded.gig_key IS NOT NULL AND inbox_followups.gig_key = excluded.gig_key)
         OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NOT NULL)
+        OR (inbox_followups.gig_key IS NULL AND excluded.gig_key IS NULL
+          AND inbox_followups.mail_outcome IN ('interview', 'assessment') AND excluded.mail_outcome NOT IN ('interview', 'assessment'))
     `);
     const saveReceipt = db.prepare("UPDATE inbox_followups SET receipt = ? WHERE mailbox = ? AND message_id = ?");
     const saveScamAlert = db.prepare("UPDATE inbox_followups SET scam_alert_json = ? WHERE mailbox = ? AND message_id = ?");
@@ -130,7 +136,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       const terminal = classifiedOutcome === "rejection" || classifiedOutcome === "closed";
       const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt);
       const assessmentContext = { relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
-      const request = terminal ? undefined : extractAssessment(text, assessmentContext);
+      // A newsletter that talks about assessments is not one for the owner (#556).
+      const request = terminal || isBulkMail(message) ? undefined : extractAssessment(text, assessmentContext);
       const outcome = classifiedOutcome === "other" && request ? "assessment" : classifiedOutcome;
       const at = new Date(message.receivedAt).toISOString();
       let gig: Gig | undefined;
@@ -150,7 +157,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           }
         }
       }
-      if (sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
+      const label = screen(message.sender, currentMessageBody(message), gig?.company, gig?.key);
+      if (label !== "likely-scam" && sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
         recordSchedulingRequest({
           channel: "mail", account: mailbox, threadId: message.threadId, messageId: message.id,
           gigKey: gig?.key, sourceId, sender: message.sender, receivedAt: message.receivedAt, text,
@@ -176,6 +184,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         needsSubject ? message.subject.slice(0, 250) : null,
         message.receivedAt, classification.kind, classification.action, gig?.key ?? null, outcome,
         outcome === "other" && deadlines.length === 0 && !request ? null : domain ?? null);
+      db.prepare("UPDATE inbox_followups SET recruiter_label=? WHERE mailbox=? AND message_id=?").run(label, mailbox, message.id);
       const notice = saved.changes && detectApplicationCapEmail(message);
       if (notice) {
         const company = gig?.company || matchGig(message, gigs)?.company || capEmployer(message);
@@ -188,7 +197,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         }
       }
       if (sourceId !== undefined) {
-        const lead = outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
+        const lead = label !== "likely-scam" && outcome === "other" ? extractInboxLead(message, sourceId) : undefined;
         saveSweepFields.run(classification.kind === "waiting-on-me" ? message.sender.slice(0, 250) : null,
           lead ? JSON.stringify(lead) : null, lead ? "pending" : null, mailbox, message.id);
       }
@@ -277,6 +286,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           // The confirmation came to this mailbox, so that is the address it was sent from.
           sentFrom: mailbox,
         }, { db, allowInFlight: true, preserveGigStatus: true, learnedFrom: "mail", evidence: `mail:${message.id}` });
+      } else if (outcome === "confirmation") {
+        // PANT-3180: the employer's receipt is evidence the application went
+        // out, so a row still parked as filled-but-unsent is closed with it.
+        closeApplyItemsForRecordedSubmission(gig.key, {
+          submittedAt: typeof current?.submitted_at === "string" ? current.submitted_at : at,
+          evidence: `mail:${message.id}`,
+        }, { db });
       }
       const scanExpiry = (current?.stage === "expired" && current.stage_source === "scan") ||
         (typeof current?.outcome_note === "string" && current.outcome_note.startsWith("Listing disappeared from "));
@@ -321,13 +337,20 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       }
     }
   });
+  // The unified inbox reads what the sweep decided above and changes none of it (PANT-3193).
+  // A failure there must not fail the sweep; the next sweep projects again.
+  try {
+    projectMailOutcomes({ mailbox, messages }, { db });
+  } catch (e) {
+    console.warn(`unified inbox: mail projection failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
 }
 
 export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: DbOption = {}) {
   const db = opts.db ?? getDb();
   const byKey = new Map(gigs.map((gig) => [gig.key, gig]));
   const rows = db.prepare(`
-    SELECT f.mailbox, f.message_id, f.thread_id, f.subject, f.received_at, f.action, f.gig_key, f.sender
+    SELECT f.mailbox, f.message_id, f.thread_id, f.subject, f.received_at, f.action, f.gig_key, f.sender, f.recruiter_label AS recruiterLabel
     FROM inbox_followups f
     WHERE f.kind = 'waiting-on-me' AND NOT EXISTS (
       SELECT 1 FROM inbox_followups later
@@ -337,7 +360,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
       AND (later.received_at, later.message_id) > (f.received_at, f.message_id)
     )
     ORDER BY f.received_at DESC, f.message_id DESC
-  `).all() as { mailbox: string; message_id: string; thread_id: string; subject: string | null; received_at: number; action: string; gig_key: string | null; sender: string | null }[];
+  `).all() as { mailbox: string; message_id: string; thread_id: string; subject: string | null; received_at: number; action: string; recruiterLabel: string | null; gig_key: string | null; sender: string | null }[];
 
   return rows.flatMap((row) => {
     const gig = row.gig_key ? byKey.get(row.gig_key) : undefined;
@@ -347,6 +370,7 @@ export function listInboxFollowups(gigs: Gig[], includeUnlinked = true, opts: Db
       sender: row.sender,
       receivedAt: new Date(row.received_at).toISOString(),
       action: row.action,
+      recruiterLabel: row.recruiterLabel,
       gigKey: gig?.key ?? null,
       title: gig?.title ?? null,
       company: gig?.company ?? null,
@@ -432,4 +456,17 @@ export function finishInboxLead(
     UPDATE inbox_followups SET lead_state = ?
     WHERE mailbox = ? AND message_id = ? AND lead_state = 'pending'
   `).run(state, lead.mailbox, lead.messageId).changes > 0;
+}
+
+/** Historical replies include threads since answered. Exclude message content and mailbox identifiers. */
+export function listDayMailEvents(start: string, end: string, opts: DbOption = {}) {
+  const db = opts.db ?? getDb();
+  return db.prepare(`SELECT gig_key AS gigKey, received_at AS receivedAt,
+      CASE WHEN mail_outcome IN ('interview','closed','rejection') THEN mail_outcome ELSE 'reply' END AS outcome
+    FROM inbox_followups WHERE received_at >= ? AND received_at < ? AND gig_key IS NOT NULL
+      AND (mail_outcome IN ('interview','closed','rejection','assessment','offer')
+        OR (kind='waiting-on-me' AND coalesce(mail_outcome,'') <> 'confirmation'))
+    ORDER BY received_at, gig_key`).all(Date.parse(start), Date.parse(end)) as {
+      gigKey: string; receivedAt: number; outcome: "interview" | "closed" | "rejection" | "reply";
+    }[];
 }

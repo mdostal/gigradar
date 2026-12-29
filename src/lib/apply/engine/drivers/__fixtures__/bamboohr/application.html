@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AI Platform Engineer - Example Observatory</title></head>
+<body>
+  <main class="fab-Page">
+    <h1>AI Platform Engineer</h1>
+    <form id="applicationForm" class="ApplicationForm" method="post" enctype="multipart/form-data" novalidate>
+      <div class="fab-FormField">
+        <label for="firstName">First Name<span class="fab-Label__required">*</span></label>
+        <input id="firstName" name="firstName" type="text" required>
+      </div>
+      <div class="fab-FormField">
+        <label for="email">Email<span class="fab-Label__required">*</span></label>
+        <input id="email" name="email" type="email" required>
+      </div>
+      <div class="fab-FormField fab-SelectField">
+        <label id="authorization-label" for="authorization-toggle">Are you legally authorized to work in the United States?<span class="fab-Label__required">*</span></label>
+        <button type="button" id="authorization-toggle" class="fab-SelectToggle" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="authorization-menu" aria-labelledby="authorization-label" aria-required="true"><span class="fab-SelectToggle__content">–Select–</span></button>
+        <input type="hidden" name="customQuestions[12]" value="">
+        <ul id="authorization-menu" class="fab-MenuList" role="listbox" hidden>
+          <li role="option" class="fab-MenuOption" data-value="1">No</li>
+          <li role="option" class="fab-MenuOption" data-value="2">Yes</li>
+        </ul>
+      </div>
+      <div class="fab-FormField fab-SelectField">
+        <label id="locations-label" for="locations-toggle">Which offices would you consider?</label>
+        <button type="button" id="locations-toggle" class="fab-SelectToggle" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="locations-menu" aria-labelledby="locations-label" aria-multiselectable="true"><span class="fab-SelectToggle__content">–Select–</span></button>
+        <input type="hidden" name="customQuestions[13]" value="">
+        <ul id="locations-menu" class="fab-MenuList" role="listbox" aria-multiselectable="true" hidden>
+          <li role="option" class="fab-MenuOption" aria-selected="false">North Campus</li>
+          <li role="option" class="fab-MenuOption" aria-selected="false">South Campus</li>
+        </ul>
+      </div>
+      <div class="fab-FormField">
+        <label for="resumeFileId">Resume<span class="fab-Label__required">*</span></label>
+        <input id="resumeFileId" name="resumeFileId" type="file" required>
+      </div>
+      <div class="g-recaptcha" data-sitekey="example-site-key" data-size="invisible"></div>
+      <iframe title="reCAPTCHA" src="https://www.google.com/recaptcha/api2/anchor?k=example-site-key&amp;size=invisible"></iframe>
+      <button type="submit" id="submitApplication" class="fab-Button">Submit Application</button>
+    </form>
+  </main>
+</body>
+</html>

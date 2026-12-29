@@ -197,6 +197,48 @@ describe("status writes", () => {
     expect(getGig("wellfound:9")?.status).toBe("applied");
   });
 
+  it("update_gig_status refuses 'ignored' with no or a blank reason and leaves the gig unchanged", async () => {
+    seedGigs();
+    for (const args of [{}, { reason: "" }, { reason: "   " }]) {
+      const message = expectToolError(await callTool("update_gig_status", { key: "braintrust:1", status: "ignored", ...args }));
+      expect(message).toContain("A reason is required to ignore a gig: pass reason (for example 'Not a fit: hands-on coding role').");
+    }
+    expect(getGig("braintrust:1")).toMatchObject({ status: "new", outcomeNote: null });
+  });
+
+  it("bulk_update_gig_status refuses 'ignored' with no reason before updating any gig", async () => {
+    seedGigs();
+    const message = expectToolError(await callTool("bulk_update_gig_status", { keys: ["braintrust:1", "wellfound:9"], status: "ignored" }));
+    expect(message).toContain("A reason is required to ignore a gig");
+    expect(getGig("braintrust:1")?.status).toBe("new");
+    expect(getGig("wellfound:9")?.status).toBe("new");
+  });
+
+  it("other statuses still need no reason", async () => {
+    seedGigs();
+    for (const status of ["applied", "interview", "archived", "new"]) {
+      parseJsonResult(await callTool("update_gig_status", { key: "braintrust:1", status }));
+      expect(getGig("braintrust:1")?.status).toBe(status);
+    }
+    parseJsonResult(await callTool("bulk_update_gig_status", { keys: ["wellfound:9"], status: "archived" }));
+    expect(getGig("wellfound:9")?.status).toBe("archived");
+  });
+
+  it("update_gig_status and bulk_update_gig_status keep the reason as the outcome note", async () => {
+    seedGigs();
+    const one = parseJsonResult(
+      await callTool("update_gig_status", { key: "braintrust:1", status: "ignored", reason: "  Rate too low  " }),
+    ) as { status: string; outcomeNote: string | null };
+    expect(one).toMatchObject({ status: "ignored", outcomeNote: "Rate too low" });
+
+    parseJsonResult(await callTool("bulk_update_gig_status", { keys: ["wellfound:9"], status: "ignored", reason: "Onsite only" }));
+    expect(getGig("wellfound:9")?.outcomeNote).toBe("Onsite only");
+
+    // No reason leaves an existing note alone.
+    parseJsonResult(await callTool("update_gig_status", { key: "braintrust:1", status: "new" }));
+    expect(getGig("braintrust:1")?.outcomeNote).toBe("Rate too low");
+  });
+
   it("confirm_rank_bucket stores a manual confirmed bucket, and refuses a label the group doesn't have", async () => {
     saveConfig(validConfigDoc());
     seedGigs();
@@ -291,7 +333,7 @@ describe("list_inbox_mail", () => {
       outcomes: { outcome: string; gigKey: string | null }[]; outcomesTotal: number;
       leads: { state: string; gig: { title: string } }[]; leadsTotal: number;
     };
-    expect(view.outcomes).toEqual([expect.objectContaining({ outcome: "rejection", messageId: "rejection", gigKey: null })]);
+    expect(view.outcomes).toEqual([expect.objectContaining({ outcome: "rejection", messageId: "rejection", gigKey: null, match: "unmatched" })]);
     expect(view.outcomesTotal).toBe(1);
     expect(view.leads).toEqual([expect.objectContaining({ state: "pending", gig: expect.objectContaining({ title: "Staff Engineer" }) })]);
     expect(JSON.stringify(result)).not.toContain("owner@example.test");
@@ -299,6 +341,62 @@ describe("list_inbox_mail", () => {
 
     const unmatched = parseJsonResult(await callTool("list_inbox_mail", { unmatchedOnly: true })) as { outcomes: unknown[] };
     expect(unmatched.outcomes).toHaveLength(1);
+  });
+
+  it("links each outcome to its gig, labels a receipt a receipt and keeps newsletters out of interview and assessment (#556)", async () => {
+    seedGigs();
+    recordScan([{
+      sourceId: "example-board",
+      gigs: [
+        { ...makeGig({ sourceId: "example-board", externalId: "4000001", title: "Staff Platform Engineer", company: "Example Robotics", url: "https://job-boards.greenhouse.io/examplerobotics/jobs/4000001" }), tier: "green" },
+        { ...makeGig({ sourceId: "example-board", externalId: "northwind", title: "Head of Data", company: "Northwind", url: "https://jobs.lever.co/northwind/1111" }), tier: "green" },
+        { ...makeGig({ sourceId: "example-board", externalId: "contoso", title: "Growth Advisor", company: "Contoso", url: "https://contoso.example/careers/growth" }), tier: "green" },
+      ],
+    }]);
+    // Every message here is invented.
+    const at = (day: number) => Date.parse(`2026-11-${String(day).padStart(2, "0")}T00:00:00Z`);
+    recordInboxMessages("owner@example.test", [
+      {
+        id: "rejection", threadId: "t-rejection", receivedAt: at(2),
+        sender: "Example Robotics <no-reply@us.greenhouse-mail.io>", subject: "Update from Example Robotics",
+        body: "Thank you for your interest. Unfortunately we will not be moving forward with your application.\nRole: https://job-boards.greenhouse.io/examplerobotics/jobs/4000001",
+      },
+      {
+        id: "receipt", threadId: "t-receipt", receivedAt: at(3),
+        sender: "Acme Careers <careers@acme.example>", subject: "Thank you for applying for Fractional CTO at Acme",
+        body: "We received your application. If your background is a match, we'd like to schedule an interview with you.",
+      },
+      {
+        id: "interview", threadId: "t-interview", receivedAt: at(4),
+        sender: "Northwind <no-reply@hire.lever.co>", subject: "Interview invitation: Head of Data at Northwind",
+        body: "We'd like to schedule an interview with you. Please book a time that suits you.",
+      },
+      {
+        id: "assessment", threadId: "t-assessment", receivedAt: at(5),
+        sender: "Contoso Talent <talent@contoso.example>", subject: "Your Growth Advisor application at Contoso",
+        body: "Thanks for your interest in the role. Please complete the coding test within 5 days.",
+      },
+      {
+        id: "newsletter-list", threadId: "t-newsletter-list", receivedAt: at(6), mailingList: true,
+        sender: "Hiring Weekly <hello@hiringweekly.example>", subject: "Interview invitation season: Head of Data at Northwind",
+        body: "We'd like to invite you to interview practice. Please complete the coding test within 5 days to warm up.",
+      },
+      {
+        id: "newsletter-service", threadId: "t-newsletter-service", receivedAt: at(7),
+        sender: "Career Notes <careernotes@substack.com>", subject: "Could you share your availability for an interview?",
+        body: "Please book an interview with yourself this week, and complete the coding test within 5 days.",
+      },
+    ], {}, "gmail-digest");
+
+    const view = parseJsonResult(await callTool("list_inbox_mail", {})) as {
+      outcomes: { messageId: string; outcome: string; gigKey: string | null; match: string }[];
+    };
+    expect(view.outcomes.map(({ messageId, outcome, gigKey, match }) => ({ messageId, outcome, gigKey, match }))).toEqual([
+      { messageId: "assessment", outcome: "assessment", gigKey: "example-board:contoso", match: "matched" },
+      { messageId: "interview", outcome: "interview", gigKey: "example-board:northwind", match: "matched" },
+      { messageId: "receipt", outcome: "receipt", gigKey: "braintrust:1", match: "matched" },
+      { messageId: "rejection", outcome: "rejection", gigKey: "example-board:4000001", match: "matched" },
+    ]);
   });
 });
 
@@ -320,6 +418,7 @@ it("reports corrected decisions and advanced platform pulls in both MCP reports"
   const metrics = parseJsonResult(await callTool("get_metrics", { range: "all" }));
   expect(metrics).toMatchObject({ stagesReached: { rejected: 1 } });
   const weekly = parseJsonResult(await callTool("get_weekly_review", { week: "2026-11-02" }));
+  expect(weekly).toHaveProperty("summary.schedule.state");
   for (const report of [metrics, weekly]) {
     expect(report).toMatchObject({
       outcomeCounts: { rejected: 1, client_pulled: 1, scope_removed: 1, archived_inactive: 1, filled: 1, withdrawn: 0 },
@@ -330,4 +429,32 @@ it("reports corrected decisions and advanced platform pulls in both MCP reports"
       ]),
     });
   }
+});
+
+it("pins owner levels through rescans and apply saves, recomputing only active rule rows", async () => {
+  const first = { id: "first", label: "First", unbanded: "include" };
+  const second = { id: "second", label: "Second", unbanded: "include" };
+  expect(saveConfig(validConfigDoc({ apply: { priorityLevels: [first, second] } })).ok).toBe(true);
+  seedGigs();
+  const key = "braintrust:1";
+  const manual = { key, levelId: "first", reason: "  Owner choice 7  " };
+  for (const edit of [{ levelId: "unknown" }, { reason: "" }, { reason: " " }, { reason: "x".repeat(201) }]) {
+    expectToolError(await callTool("set_priority_level", { ...manual, ...edit }));
+  }
+  expect(getGig(key)?.priorityLevelSource).toBeUndefined();
+  parseJsonResult(await callTool("set_priority_level", manual));
+  parseJsonResult(await callTool("set_priority_level", { ...manual, key: "braintrust:2", levelId: null }));
+  recordScan([{ sourceId: "braintrust", gigs: listGigs({ sourceId: "braintrust" }).map((gig) => ({
+    ...gig, priorityAssignment: { levelId: "second", reasons: ["from scan"] },
+  })) }]);
+  expect(getGig(key)).toMatchObject({ priorityLevel: "first", priorityLevelSource: "manual" });
+  parseJsonResult(await callTool("update_gig_status", { key: "wellfound:9", status: "archived" }));
+  const result = parseJsonResult(await callTool("save_config_section", { apply: { priorityLevels: [second, first] } }));
+  expect(result).toMatchObject({ levelsRecomputed: 1 });
+  expect(getGig("wellfound:9")?.priorityLevelSource).toBeUndefined();
+  expect(getGig("braintrust:2")).toMatchObject({ priorityLevel: null, priorityLevelSource: "manual" });
+  expect(getGig("braintrust:3")).toMatchObject({ priorityLevel: "second", priorityLevelSource: "rule" });
+  const pinned = { key, priorityLevel: "first", priorityReasons: [manual.reason] };
+  expect(parseJsonResult(await callTool("get_gig", { key }))).toMatchObject({ ...pinned, priorityLevelSource: "manual" });
+  expect(parseJsonResult(await callTool("list_gigs"))).toMatchObject({ gigs: expect.arrayContaining([expect.objectContaining(pinned)]) });
 });

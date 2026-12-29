@@ -77,7 +77,10 @@ export function listAssessmentRequests(opts: DbOption & AssessmentPolicyContext)
       g.description, g.rate_min AS rateMin, g.rate_max AS rateMax, g.rate_unit AS rateUnit,
       a.mail_source_id AS mailSourceId, a.mail_account AS mailAccount, a.thread_id AS threadId, a.message_id AS messageId, a.sender, a.received_at AS receivedAt,
       a.decision, a.decided_at AS decidedAt, a.reply_state AS replyState, a.reply_draft AS replyDraft,
-      ${HUMAN_CONTACT} AS humanContact
+      ${HUMAN_CONTACT} AS humanContact,
+      -- PANT-3179: the invite's subject, so a row with no gig still says what it is.
+      CASE WHEN a.source = 'mail' AND json_valid(a.evidence) THEN (SELECT f.subject FROM inbox_followups f
+        WHERE f.mailbox = json_extract(a.evidence, '$[0]') AND f.message_id = json_extract(a.evidence, '$[1]')) END AS subject
     FROM assessment_requests a
     LEFT JOIN gigs g ON g.key = a.gig_key
     LEFT JOIN applications app ON app.gig_key = a.gig_key
@@ -89,6 +92,7 @@ export function listAssessmentRequests(opts: DbOption & AssessmentPolicyContext)
     mailSourceId: string | null; mailAccount: string | null; threadId: string | null; messageId: string | null; sender: string | null; receivedAt: number | null;
     decision: AssessmentDecision | null; decidedAt: string | null;
     replyState: "sending" | "sent" | "check-send" | "answered" | null; replyDraft: string | null; humanContact: number | null;
+    subject: string | null;
   }[];
   return rows.map(({ details, description, rateMin, rateMax, rateUnit, humanContact, ...row }) => {
     const parsed = JSON.parse(details) as AssessmentDetails;

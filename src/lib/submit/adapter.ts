@@ -65,6 +65,7 @@ export async function submitReviewedApplication(
   draft: DraftContent,
   profile: ApplyProfileConfig,
   attachment: ResumeAttachment | null,
+  beforeSubmit?: () => void,
 ): Promise<SubmitResult> {
   const review = await adapter.prepare(gig, draft, profile, attachment);
   try {
@@ -74,6 +75,7 @@ export async function submitReviewedApplication(
     if (found !== expected) {
       throw new ResumeMismatchError(`expected ${expected ? `"${expected}"` : "no resume"} on the review page, found ${found ? `"${found}"` : "no readable resume"}`);
     }
+    beforeSubmit?.();
     return await review.submit();
   } finally {
     try {

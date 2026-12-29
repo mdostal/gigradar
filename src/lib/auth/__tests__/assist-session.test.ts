@@ -55,6 +55,8 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 const readSessionViaPortunusMock = vi.fn();
 vi.mock("../session-backend.js", () => ({
   PORTUNUS_SESSION_ACCOUNT: "gigradar",
+  portunusAccountFor: () => "gigradar",
+  pantheonProjectTagFor: () => "gigradar",
   readSessionViaPortunus: (...args: unknown[]) => readSessionViaPortunusMock(...args),
 }));
 
@@ -418,9 +420,11 @@ describe("config-driven fallback for custom sources (settings.allowedOrigins/set
 
   it("still throws the actionable error when cfg.settings has neither an allowlist nor a registry entry", async () => {
     const storageStatePath = writeStorageStateFixture();
-    const cfg = { id: CUSTOM_SOURCE_ID, enabled: true, kind: "custom-llm" as const, settings: {} };
+    // An invented id: "catalant" now resolves through the platform catalogue (PANT-3192).
+    const uncatalogued = "example-uncatalogued-board";
+    const cfg = { id: uncatalogued, enabled: true, kind: "custom-llm" as const, settings: {} };
 
-    await expect(startAssistSession(CUSTOM_SOURCE_ID, "manual", storageStatePath, "local", cfg)).rejects.toThrow(
+    await expect(startAssistSession(uncatalogued, "manual", storageStatePath, "local", cfg)).rejects.toThrow(
       /no origin allowlist registered.*settings\.allowedOrigins/,
     );
     expect(spawnRealChromeMock).not.toHaveBeenCalled();

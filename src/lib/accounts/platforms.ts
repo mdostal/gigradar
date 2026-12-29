@@ -1,3 +1,6 @@
+import { talenthopOrigin, talenthopPages } from "../sources/talenthop-pages.js";
+import { PLATFORM_ORIGINS, SSO_IDP_ORIGINS, type SsoIdpId } from "../sources/origins.js";
+import type { AccountSignInMethod } from "../types.js";
 import { PROFILE_LAYOUT_CHECKED_AT, PROFILE_SELECTORS, profileExtractorScript } from "./profile-extractors.js";
 
 // Accounts registry (PANT-1941, #349): what gigradar knows about each
@@ -37,19 +40,25 @@ export interface PlatformMcpOAuthConfig {
   clientSecretSetting: string;
 }
 
-export interface PlatformMcpConfig {
+export const PUBLIC_SEARCH_ENDPOINTS = {
+  dice: "https://candidate.mcp.dice.com/mcp",
+  himalayas: "https://mcp.himalayas.app/mcp",
+} as const;
+
+/** OAuth treats unlisted tools as writes. Public mode denies them entirely. */
+export type PlatformMcpConfig = {
   /** Official MCP server endpoint URL (HTTPS). */
   endpoint: string;
-  /** OAuth 2.0 configuration for connecting the board's MCP server once. */
-  oauth: PlatformMcpOAuthConfig;
-  /**
-   * Tool names known to be read-only on this board's MCP server.
-   * Any tool not in this list — including new or unknown tools — is classed as write.
-   */
-  readOnlyTools: readonly string[];
-}
+} & (
+  | { mode?: "oauth"; oauth: PlatformMcpOAuthConfig; readOnlyTools: readonly string[] }
+  | { mode: "public"; oauth?: never; readOnlyTools: readonly ["search_jobs"] }
+);
 
 export interface PlatformDescriptor {
+  /** Optional visible account control for a read-only session probe. */
+  signedInSelector?: string;
+  /** Existing scan adapters refresh the session after dwelling on their projects page. */
+  refreshAdapter?: "gofractional" | "ateam" | "wellfound";
   /** Stable id; an account's `platform` field names it. */
   id: string;
   label: string;
@@ -76,19 +85,49 @@ export interface PlatformDescriptor {
   signInUrl?: string;
   /** Official MCP server published by the board, when one exists. */
   mcp?: PlatformMcpConfig;
+  /**
+   * Other names an application channel may use for this platform (PANT-3110),
+   * lower case: `linkedin-feed`, `a.team`. `resolveBoardId()` reads them.
+   */
+  aliases?: readonly string[];
+  /** Hosts that belong to this platform besides `home`'s, without `www.`. */
+  hosts?: readonly string[];
+  /** PANT-3192: 1 or 2 for the fractional and executive portals in the catalogue. */
+  tier?: 1 | 2;
+  /** The platform's inbox or messages, where it has one. */
+  inboxPages?: readonly PlatformPage[];
+  /** Signed-in inbox layout verification is independent of address verification. */
+  inboxVerification?: CatalogueVerification;
+  /** Where open projects, missions or roles are listed, where it has them. */
+  openProjectPages?: readonly PlatformPage[];
+  /** Where your own applications are listed, where it has them. */
+  applicationPages?: readonly PlatformPage[];
+  /** ISO date (YYYY-MM-DD) `signInUrl` was seen live. Without it the sign-in address is unverified. */
+  signInCheckedAt?: string;
+  /**
+   * How an account signs in here, as metadata only: which buttons the
+   * sign-in page offers. Never a credential; the owner's own method is on
+   * their account entry (`AccountConfig.signIn`).
+   */
+  signInMethods?: readonly AccountSignInMethod[];
+  /** Identity providers it signs in with, keys of `SSO_IDP_ORIGINS` (src/lib/sources/origins.ts). */
+  ssoIdps?: readonly SsoIdpId[];
 }
 
 const page = (label: string, url: string, confirmed: boolean, checkedAt?: string): PlatformPage =>
   checkedAt ? { label, url, confirmed, checkedAt } : { label, url, confirmed };
 
-/** The boards gigradar ships a source or tracker for, plus LinkedIn. */
+/** The boards gigradar ships a source or tracker for, LinkedIn, and the fractional and executive portals (PANT-3192). */
 export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "linkedin",
+    inboxVerification: { status: "unverified" },
+    signedInSelector: ".global-nav__me",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.linkedin),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.linkedin,
     label: "LinkedIn",
     home: "https://www.linkedin.com/",
+    aliases: ["linkedin-feed", "linkedin-easy-apply", "linkedin easy apply"],
     sourceIds: ["linkedin", "linkedin-feed"],
     trackerIds: ["linkedin"],
     publicProfilePattern: "https://www.linkedin.com/in/{handle}",
@@ -107,13 +146,25 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     ],
     changelogPages: [page("LinkedIn member blog", "https://www.linkedin.com/blog/member", true)],
     signInUrl: "https://www.linkedin.com/login",
+    // PANT-3192. The sign-in page answered 200 with a password form and
+    // "Sign in with Apple" on 2026-12-20.
+    tier: 1,
+    signInCheckedAt: "2026-12-20",
+    signInMethods: ["password", "apple"],
+    inboxPages: [page("Messaging", "https://www.linkedin.com/messaging/", false)],
+    openProjectPages: [page("Jobs", "https://www.linkedin.com/jobs/", false)],
+    applicationPages: [page("Jobs tracker", "https://www.linkedin.com/jobs-tracker/", true)],
   },
   {
     id: "wellfound",
+    inboxVerification: { status: "unverified" },
+    refreshAdapter: "wellfound",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.wellfound),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.wellfound,
     label: "Wellfound",
     home: "https://wellfound.com/",
+    aliases: ["angellist", "angel.co"],
+    hosts: ["angel.co"],
     sourceIds: ["wellfound"],
     trackerIds: ["wellfound"],
     profilePages: [
@@ -128,25 +179,49 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
     changelogPages: [page("Wellfound blog", "https://wellfound.com/blog/", true)],
     signInUrl: "https://wellfound.com/login",
+    // PANT-3192. The sign-in page offered "Continue with Google" next to an
+    // email and password form on 2026-12-20.
+    tier: 1,
+    signInCheckedAt: "2026-12-20",
+    signInMethods: ["password", "google"],
+    ssoIdps: ["google"],
+    inboxPages: [page("Messages", "https://wellfound.com/jobs/messages", false)],
+    openProjectPages: [page("Jobs", "https://wellfound.com/jobs", false)],
+    applicationPages: [page("Applications", "https://wellfound.com/jobs/applications", true)],
   },
   {
     id: "gofractional",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://app.gofractional.com/messages", false)],
+    refreshAdapter: "gofractional",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.gofractional),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.gofractional,
     label: "GoFractional",
     home: "https://www.gofractional.com/",
+    aliases: ["go fractional"],
     sourceIds: ["gofractional"],
     trackerIds: ["gofractional"],
     // Checked live 2026-12-14: /talent/profile redirects to a marketing page; editor lives on app.gofractional.com/profile.
     profilePages: [
       page("Edit profile", "https://app.gofractional.com/profile", true, "2026-12-14"),
       page("Experience", "https://app.gofractional.com/profile/experience", false, "2026-12-14"),
-      page("Preferences", "https://app.gofractional.com/profile/preferences", false, "2026-12-14"),
+      // Signed-in observations reported in #640 on 2026-12-21. Keep unconfirmed pending a live recheck.
+      page("Work settings", "https://app.gofractional.com/settings/work", false, "2026-12-21"),
+      page("Pro card", "https://app.gofractional.com/pro", false, "2026-12-21"),
     ],
-    programPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
-    notificationPages: [],
+    programPages: [
+      page("Work (applications and engagements)", "https://app.gofractional.com/work", true),
+      page("Community", "https://app.gofractional.com/community", false),
+      page("Partnerships", "https://app.gofractional.com/partnerships", false),
+    ],
+    notificationPages: [page("Notification settings", "https://app.gofractional.com/settings/notifications", false)],
     changelogPages: [page("Go Fractional blog", "https://www.gofractional.com/blog", true)],
     signInUrl: "https://www.gofractional.com/login",
+    // PANT-3192. The sign-in page sits behind a bot wall (HTTP 403 on
+    // 2026-12-20), so its sign-in buttons were not seen.
+    tier: 1,
+    openProjectPages: [page("Jobs", "https://www.gofractional.com/jobs", true)],
+    applicationPages: [page("Work (applications and engagements)", "https://app.gofractional.com/work", true)],
     mcp: {
       endpoint: "https://www.gofractional.com/mcp",
       oauth: {
@@ -167,10 +242,13 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "ateam",
+    refreshAdapter: "ateam",
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.ateam),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.ateam,
     label: "A.Team",
     home: "https://platform.a.team/",
+    aliases: ["a.team", "a-team"],
+    hosts: ["a.team"],
     sourceIds: ["ateam"],
     trackerIds: ["ateam"],
     publicProfilePattern: "https://platform.a.team/{handle}",
@@ -185,13 +263,23 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     ],
     notificationPages: [],
     signInUrl: "https://platform.a.team/mission-control/all",
+    // PANT-3192. A signed-out visit lands on "Sign In" with "Continue with
+    // Google" and "Continue with Github" (ateam.ts, live-verified 2026-08-30).
+    tier: 1,
+    signInCheckedAt: "2026-08-30",
+    signInMethods: ["google", "github"],
+    ssoIdps: ["google"],
+    openProjectPages: [page("Mission Control", "https://platform.a.team/mission-control/all", true, "2026-08-30")],
+    applicationPages: [page("Applied missions", "https://platform.a.team/mission-control/applied", true)],
   },
   {
     id: "braintrust",
+    inboxVerification: { status: "unverified" },
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.braintrust),
     profileLayoutCheckedAt: PROFILE_LAYOUT_CHECKED_AT.braintrust,
     label: "Braintrust",
     home: "https://app.usebraintrust.com/",
+    hosts: ["usebraintrust.com"],
     sourceIds: ["braintrust"],
     trackerIds: ["braintrust"],
     // Checked live 2026-12-14.
@@ -202,11 +290,22 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     ],
     programPages: [page("Applications", "https://app.usebraintrust.com/my-work/applications", true)],
     notificationPages: [],
+    // PANT-3192. The sign-in page offered "Sign in with LinkedIn" and /jobs
+    // rendered "Jobs" on 2026-12-20.
+    tier: 1,
+    signInUrl: "https://app.usebraintrust.com/login",
+    signInCheckedAt: "2026-12-20",
+    signInMethods: ["linkedin"],
+    ssoIdps: ["linkedin"],
+    inboxPages: [page("Messages", "https://app.usebraintrust.com/messages", false)],
+    openProjectPages: [page("Jobs", "https://app.usebraintrust.com/jobs", true, "2026-12-20")],
+    applicationPages: [page("Applications", "https://app.usebraintrust.com/my-work/applications", true)],
   },
   {
     id: "fractionaljobs",
     label: "FractionalJobs",
     home: "https://www.fractionaljobs.io/",
+    aliases: ["fractional jobs", "fractionaljobs.io"],
     sourceIds: ["fractionaljobs"],
     trackerIds: ["fractionaljobs"],
     profilePages: [],
@@ -234,14 +333,17 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
   },
   {
-    // PANT-1960: every Ladders address here is unconfirmed (no Ladders
-    // account was available when the source was built).
     id: "ladders",
     label: "Ladders",
     home: "https://www.theladders.com/",
+    aliases: ["theladders", "the ladders"],
+    hosts: ["theladders.com"],
     sourceIds: ["ladders"],
     trackerIds: [],
-    profilePages: [page("Profile", "https://www.theladders.com/member/profile", false)],
+    profilePages: [
+      page("Account settings", "https://www.theladders.com/account-info", true),
+      page("Uploaded resumes", "https://www.theladders.com/my-resume", true),
+    ],
     programPages: [page("Matches", "https://www.theladders.com/jobs/matches", false)],
     notificationPages: [],
     signInUrl: "https://www.theladders.com/login",
@@ -252,13 +354,14 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   {
     id: "talenthop",
     label: "TalentHop",
-    home: "https://talenthop.com/",
+    home: talenthopOrigin + "/",
     sourceIds: ["talenthop"],
-    trackerIds: [],
-    profilePages: [page("Resume and preferences", "https://talenthop.com/profile/preferences", false)],
-    programPages: [page("Matches", "https://talenthop.com/matches", false)],
-    notificationPages: [],
-    signInUrl: "https://talenthop.com/login",
+    trackerIds: ["talenthop"],
+    profilePages: [page("Job alerts", talenthopPages.alerts, true), page("Resumes", talenthopPages.resumes, true)],
+    programPages: [page("Matches", talenthopPages.dashboard, true), page("Job tracker", talenthopPages.tracker, true)],
+    applicationPages: [page("Job tracker", talenthopPages.tracker, true)],
+    notificationPages: [page("Job alerts", talenthopPages.alerts, true)],
+    signInUrl: talenthopOrigin + "/login",
   },
   {
     id: "jobgether",
@@ -276,9 +379,9 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     label: "Axial Search",
     home: "https://axialsearch.com/jobs",
     sourceIds: ["axialsearch"],
-    trackerIds: [],
-    profilePages: [],
-    programPages: [],
+    trackerIds: ["axialsearch"],
+    profilePages: [page("Candidate portal", "https://axialsearch.com/profile", false), page("Settings", "https://axialsearch.com/profile/settings", false)],
+    programPages: [page("Applications", "https://axialsearch.com/profile", false)],
     notificationPages: [],
   },
   {
@@ -286,6 +389,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     profileExtractorScript: profileExtractorScript(PROFILE_SELECTORS.builtin),
     label: "BuiltIn",
     home: "https://builtin.com/",
+    aliases: ["built in", "built-in", "builtin-signed-in"],
     // PANT-1963: the signed-in source, its applied tracker and every address
     // added for them are unconfirmed (no Built In account was available).
     sourceIds: ["builtin", "builtin-signed-in"],
@@ -312,6 +416,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "ziprecruiter",
     label: "ZipRecruiter",
     home: "https://www.ziprecruiter.com/",
+    aliases: ["zip recruiter"],
     sourceIds: ["ziprecruiter"],
     trackerIds: ["ziprecruiter"],
     profilePages: [page("Profile", "https://www.ziprecruiter.com/candidate/profile", false)],
@@ -321,6 +426,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "dice",
+    mcp: { mode: "public", endpoint: PUBLIC_SEARCH_ENDPOINTS.dice, readOnlyTools: ["search_jobs"] },
     label: "Dice",
     home: "https://www.dice.com/",
     sourceIds: ["dice"],
@@ -356,11 +462,17 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "himalayas",
+    mcp: { mode: "public", endpoint: PUBLIC_SEARCH_ENDPOINTS.himalayas, readOnlyTools: ["search_jobs"] },
     label: "Himalayas",
     home: "https://himalayas.app/",
     sourceIds: ["himalayas"],
     trackerIds: [],
-    profilePages: [],
+    profilePages: [
+      { label: "Overview", url: "https://himalayas.app/profile/overview", confirmed: false },
+      { label: "Experience", url: "https://himalayas.app/profile/experience", confirmed: false },
+      { label: "Preferences", url: "https://himalayas.app/profile/preferences", confirmed: false },
+      { label: "Privacy", url: "https://himalayas.app/settings/privacy", confirmed: false },
+    ],
     programPages: [],
     notificationPages: [],
   },
@@ -368,6 +480,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "weworkremotely",
     label: "We Work Remotely",
     home: "https://weworkremotely.com/",
+    aliases: ["wwr", "we work remotely"],
     sourceIds: ["weworkremotely"],
     trackerIds: [],
     profilePages: [],
@@ -411,6 +524,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     id: "hiringcafe",
     label: "Hiring Cafe",
     home: "https://hiring.cafe/",
+    aliases: ["hiring.cafe", "hiring cafe"],
     sourceIds: ["hiringcafe"],
     trackerIds: [],
     profilePages: [page("Profile", "https://hiring.cafe/profile", false)],
@@ -424,6 +538,7 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     label: "MyGreenhouse",
     // Sends a signed-out visitor to /users/sign_in (checked live 2026-12-05).
     home: "https://my.greenhouse.io/",
+    aliases: ["my greenhouse"],
     sourceIds: [],
     trackerIds: ["mygreenhouse"],
     profilePages: [],
@@ -435,18 +550,271 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
   },
   {
     id: "workday",
-    label: "Workday (one account per employer)",
+    label: "Workday (one entry, a tenant per employer)",
     home: "https://www.workday.com/",
     sourceIds: [],
     trackerIds: ["workday"],
     profilePages: [],
     // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
     // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
-    // The tenants are on the account (`tenants`), not here.
+    // The tenants are on the one Workday account entry (`tenants`), not here.
+    programPages: [],
+    notificationPages: [],
+  },
+  // PANT-3192: the fractional and executive portals with no hand-written
+  // adapter. Addresses seen live on 2026-12-20 carry that date; the rest
+  // are unverified hints. The origin allowlists are PLATFORM_ORIGINS in
+  // src/lib/sources/origins.ts. The custom-llm presets (source-presets.ts)
+  // read btg, catalant, shiny and contra under the same ids.
+  {
+    id: "btg",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://talent.businesstalentgroup.com/messages", false)],
+    applicationPages: [page("Applications", "https://talent.businesstalentgroup.com/projects/applications", false)],
+    label: "Business Talent Group (BTG)",
+    home: "https://www.businesstalentgroup.com/",
+    sourceIds: ["btg"],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    // The talent portal, a single-page app titled "BTG Talent" (seen 2026-12-20).
+    openProjectPages: [page("Open matches", "https://talent.businesstalentgroup.com/projects", false)],
+    signInUrl: "https://talent.businesstalentgroup.com/",
+    signInCheckedAt: "2026-12-20",
+  },
+  {
+    id: "catalant",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("My Inbox", "https://app.gocatalant.com/inbox", false), page("Messages", "https://app.gocatalant.com/messages", false)],
+    label: "Catalant",
+    home: "https://gocatalant.com/",
+    sourceIds: ["catalant"],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    openProjectPages: [page("Opportunities", "https://app.gocatalant.com/opportunities", false)],
+    // The sign-in page offered "Continue with Google" on 2026-12-20.
+    signInUrl: "https://app.gocatalant.com/c/_/auth/login/",
+    signInCheckedAt: "2026-12-20",
+    signInMethods: ["password", "google"],
+    ssoIdps: ["google"],
+  },
+  {
+    // Assumed to be getoperators.co (a fractional-executive bench, seen
+    // 2026-12-20); unverified until the owner confirms the platform.
+    id: "operators",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://getoperators.co/messages", false)],
+    label: "Operators",
+    home: "https://getoperators.co/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [page("Join the bench", "https://getoperators.co/join", false)],
+    notificationPages: [],
+  },
+  {
+    id: "shiny",
+    label: "Shiny",
+    home: "https://useshiny.com/",
+    sourceIds: ["shiny"],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    openProjectPages: [page("Opportunities", "https://app.useshiny.com/", false)],
+    signInUrl: "https://app.useshiny.com/sign-in/",
+    signInCheckedAt: "2026-12-20",
+  },
+  {
+    id: "micro1",
+    inboxVerification: { status: "unverified" },
+    inboxPages: [page("Messages", "https://www.micro1.ai/messages", false)],
+    label: "micro1",
+    home: "https://www.micro1.ai/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    // "High-paying Remote AI Training Jobs | micro1" (seen 2026-12-20).
+    openProjectPages: [page("Jobs", "https://www.micro1.ai/jobs", true, "2026-12-20")],
+  },
+  {
+    id: "contra",
+    inboxVerification: { status: "unverified" },
+    label: "Contra",
+    home: "https://contra.com/",
+    sourceIds: ["contra"],
+    trackerIds: [],
+    tier: 1,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    inboxPages: [page("Inbox", "https://contra.com/inbox", false)],
+    openProjectPages: [page("Opportunities", "https://contra.com/opportunities", false)],
+    // /log-in answered 200 where /login is a 404 (2026-12-20).
+    signInUrl: "https://contra.com/log-in",
+    signInCheckedAt: "2026-12-20",
+  },
+  {
+    id: "solace",
+    label: "Solace",
+    home: "https://hiresolace.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    // "Apply As A Fractional Executive" (seen 2026-12-20).
+    programPages: [page("Apply as a fractional executive", "https://hiresolace.com/apply-as-a-fractional-executive-1", true, "2026-12-20")],
+    notificationPages: [],
+  },
+  {
+    id: "bluwave",
+    label: "BluWave",
+    home: "https://bluwave.net/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "chameleon",
+    label: "Chameleon Collective",
+    home: "https://www.chameleoncollective.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "cerius",
+    label: "Cerius Executives",
+    home: "https://ceriusexecutives.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    // The portal's own host is not known: EY's GigNow pages answered with an
+    // error page and gignow.ey.com did not resolve on 2026-12-20.
+    id: "ey-gignow",
+    label: "EY GigNow",
+    home: "https://www.ey.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "toptal",
+    label: "Toptal",
+    home: "https://www.toptal.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+    // Behind Cloudflare (HTTP 403) on 2026-12-20; not seen.
+    signInUrl: "https://www.toptal.com/users/login",
+  },
+  {
+    id: "dialectica",
+    label: "Dialectica",
+    home: "https://www.dialectica.io/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    // begun.co did not answer on 2026-12-20 and begun.io is parked.
+    id: "begun",
+    label: "Begun",
+    home: "https://begun.co/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
+    programPages: [],
+    notificationPages: [],
+  },
+  {
+    id: "interimexecs",
+    label: "InterimExecs",
+    home: "https://www.interimexecs.com/",
+    sourceIds: [],
+    trackerIds: [],
+    tier: 2,
+    profilePages: [],
     programPages: [],
     notificationPages: [],
   },
 ];
+
+/** Verified means seen live, with the date it was seen; anything else is unverified. */
+export type CatalogueVerification = { status: "verified"; checkedAt: string } | { status: "unverified" };
+
+export function pageVerification(p: PlatformPage): CatalogueVerification {
+  return p.confirmed && p.checkedAt ? { status: "verified", checkedAt: p.checkedAt } : { status: "unverified" };
+}
+
+/** An address or origin in the catalogue that was not seen live. */
+export interface UnverifiedCatalogueEntry {
+  platform: string;
+  kind: "address" | "origin" | "sso-origin";
+  /** The page label, "sign-in", or the IdP id for an sso-origin. */
+  label: string;
+  value: string;
+}
+
+const ADDRESS_GROUPS = ["profilePages", "inboxPages", "openProjectPages", "applicationPages", "programPages", "notificationPages"] as const;
+
+/**
+ * Every unverified address and origin of one platform: its pages, its
+ * sign-in address, its origin allowlist, and the origins of the IdPs it
+ * names. Unverified entries are allowed; `list_accounts` reports them.
+ */
+export function unverifiedEntries(p: PlatformDescriptor): UnverifiedCatalogueEntry[] {
+  const out: UnverifiedCatalogueEntry[] = [];
+  const seenUrls = new Set<string>();
+  for (const group of ADDRESS_GROUPS) {
+    for (const pg of p[group] ?? []) {
+      if (seenUrls.has(pg.url)) continue;
+      seenUrls.add(pg.url);
+      if (pageVerification(pg).status === "unverified") out.push({ platform: p.id, kind: "address", label: pg.label, value: pg.url });
+    }
+  }
+  if (p.signInUrl && !p.signInCheckedAt) out.push({ platform: p.id, kind: "address", label: "sign-in", value: p.signInUrl });
+  for (const o of PLATFORM_ORIGINS[p.id] ?? []) {
+    if (!o.verifiedAt) out.push({ platform: p.id, kind: "origin", label: "allowlist", value: o.origin });
+  }
+  for (const idp of p.ssoIdps ?? []) {
+    for (const o of SSO_IDP_ORIGINS[idp] ?? []) {
+      if (!o.verifiedAt) out.push({ platform: p.id, kind: "sso-origin", label: idp, value: o.origin });
+    }
+  }
+  return out;
+}
 
 const registry = new Map<string, PlatformDescriptor>(BUILTIN_PLATFORMS.map((p) => [p.id, p]));
 
@@ -483,6 +851,52 @@ export function platformForSource(sourceId: string): PlatformDescriptor {
 export function platformForTracker(trackerId: string, trackerSourceId?: string): PlatformDescriptor {
   for (const p of registry.values()) if (p.trackerIds.includes(trackerId)) return p;
   return platformForSource(trackerSourceId ?? trackerId);
+}
+
+/** Owner aliases from `Config.platformAliases`, keyed by platform id. */
+export type PlatformAliases = Record<string, { aliases?: readonly string[]; hosts?: readonly string[] }>;
+
+/** `value` as a bare lower-case host when it looks like one (`Jobs.Lever.co`, a URL), else undefined. */
+function hostOf(value: string): string | undefined {
+  let text = value;
+  if (text.includes("://")) {
+    try {
+      text = new URL(text).hostname;
+    } catch {
+      return undefined;
+    }
+  }
+  const host = text.replace(/^www\./, "").replace(/\/.*$/, "");
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) ? host : undefined;
+}
+
+const onHost = (host: string | undefined, hosts: readonly string[]) =>
+  host !== undefined && hosts.some((h) => host === h || host.endsWith(`.${h}`));
+
+/**
+ * The platform id a channel token or host names (PANT-3110): a registered
+ * id, then a registered platform's aliases, source ids and hosts (its
+ * `home` host included), then the owner's `configAliases`, whose keys are
+ * ids too. Case-insensitive. Undefined when nothing claims it. Config
+ * aliases are passed in, never written into the registry.
+ */
+export function resolveBoardId(nameOrHost: string, configAliases?: PlatformAliases): string | undefined {
+  const name = nameOrHost.trim().toLowerCase();
+  if (!name) return undefined;
+  if (registry.has(name)) return name;
+  const host = hostOf(name);
+  for (const p of registry.values()) {
+    if (p.aliases?.some((a) => a.toLowerCase() === name) || p.sourceIds.includes(name)) return p.id;
+  }
+  for (const p of registry.values()) {
+    const hosts = [...(p.hosts ?? []), ...(p.home ? [hostOf(p.home.toLowerCase())!] : [])].filter(Boolean);
+    if (onHost(host, hosts.map((h) => h.toLowerCase()))) return p.id;
+  }
+  for (const [id, extra] of Object.entries(configAliases ?? {})) {
+    if (id.toLowerCase() === name || extra.aliases?.some((a) => a.toLowerCase() === name)) return id;
+    if (onHost(host, (extra.hosts ?? []).map((h) => h.toLowerCase()))) return id;
+  }
+  return undefined;
 }
 
 /** Test seam: drop every user-layer registration. */

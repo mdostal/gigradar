@@ -1,4 +1,5 @@
 import type { ResumeChoice } from "./apply/resume-choice.js";
+import type { RoleFamily } from "./apply/role-families.js";
 import type { DraftGrounding } from "./content/review.js";
 import type { ContentConfig } from "./content/schema.js";
 import type { ACCOUNT_SIGN_IN_METHODS } from "./accounts/sign-in.js";
@@ -15,7 +16,7 @@ export interface Profile {
   /** Where you can work from (timezone the sources are matched against). */
   timezone: string; // IANA, e.g. "America/Chicago"
   /** Home location, optional — used only if a source scores distance. */
-  homeBase?: { city: string; lat: number; lng: number };
+  homeBase?: { zip?: string; city: string; lat: number; lng: number };
 }
 
 /**
@@ -81,6 +82,19 @@ export interface Needs {
   engagementProfiles: EngagementProfile[];
   freshStageOnly: boolean;    // reject stale / already-proposed listings
   remoteOnly: boolean;
+  /**
+   * Regions you can work from or for, as the boards write them ("USA",
+   * "United States", "Canada"). Matched case-insensitively against a gig's
+   * `location` as whole words. A gig whose stated location names none of
+   * them fails the gate; a gig with no stated location, or one that only
+   * says "Remote" / "Anywhere" / "Worldwide" / "3 Locations", passes. A US
+   * name ("USA", "United States", "US") also covers the other US spellings,
+   * the states by name ("Tallahassee, Florida") and "City, ST" state codes
+   * ("Santa Clara, CA"); every other region matches only as written, so
+   * list the countries or cities your boards use. Unset or empty turns the
+   * rule off.
+   */
+  locations?: string[];
 }
 
 /** GREEN/YELLOW/RED role-area classification — see matching/tiering.ts. */
@@ -192,6 +206,8 @@ export interface ResumeRule {
   pattern?: string;
   /** Whole words/phrases, case-insensitive, looked for in the title and the description. */
   keywords?: string[];
+  /** PANT-3062: a built-in role family (apply/role-families.ts) the gig title belongs to, e.g. "teaching". */
+  roleFamily?: RoleFamily;
   /** The `ResumeRecord.id` to use when this rule matches. */
   resumeId: string;
   /** Optional note shown in the reason ("AI roles get the agentic resume"). */
@@ -212,6 +228,27 @@ export interface SchedulingPolicy {
   mode?: "manual" | "on-approval" | "auto";
   autoSenders?: string[];
   autoStages?: string[];
+  /** Stops builds that don't know outreach approval. Kept by saveConfig(), never set by hand. */
+  outreachApproval?: true;
+}
+
+/**
+ * Outreach goes out only after the owner approved that exact text with a
+ * passkey, through Votum (PANT-3743, docs/outreach-approval.md). Omitted or
+ * `enabled: false` => nothing changes. Paths, never a token value.
+ */
+export interface OutreachApprovalConfig {
+  enabled: boolean;
+  /** The approver, spelled exactly as in Votum's policy. */
+  person: string;
+  /** The person's seat in that policy. Default "owner". */
+  seat?: string;
+  /** Votum's Unix socket. */
+  socket: string;
+  /** A file (mode 0600) with a Votum token of the scope `opener`. */
+  openerFile: string;
+  /** Contracts go to DocuSeal without the owner's approval. Omitted => they are refused while approval is on. */
+  contractsWithoutApproval?: boolean;
 }
 
 /** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */
@@ -253,6 +290,7 @@ export interface AssessmentPolicy {
 }
 
 export interface ApplyProfileConfig {
+  genericClosers?: string[];
   bookingUrl?: string;
   meetingBookingUrls?: Record<string, string>;
   proposedMeetingTimes?: string[];
@@ -304,6 +342,8 @@ export interface ResumeTailoringConfig {
 
 /** A source the user has enabled (a job platform / board / feed). */
 export interface SourceConfig {
+  /** Fallback for priority evaluation only. */
+  assumeEngagementType?: EngagementType;
   id: string;                 // matches a registered Source.id, OR any user-chosen id when kind is set
   enabled: boolean;
   /**
@@ -324,8 +364,13 @@ export interface SourceConfig {
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
    * `"env:VAR"` reference.
+   *
+   * `"workday"` (#563): a Workday career site, routed to
+   * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:
+   * `host` (`<tenant>.wdN.myworkdayjobs.com`, or `wdN.myworkdaysite.com`
+   * with `tenant`), `site`, and optionally `searchText` and `appliedFacets`.
    */
-  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox";
+  kind?: "custom-llm" | "gmail-digest" | "imap-mailbox" | "workday";
   /** Opaque per-source settings (session cookie ref, query, etc.). Never store raw secrets here in OSS — reference an env/keychain entry. */
   settings?: Record<string, unknown>;
   /**
@@ -527,6 +572,19 @@ export interface MarketForensicsConfig {
 
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
+  /**
+   * The In person tab (#727): the owner's area and the cities they travel
+   * to (matched as words against an event's place), the topics they go
+   * for, and how many events a month they aim for. All optional.
+   */
+  inPerson?: { area?: string; travelCities?: string[]; topics?: string[]; eventsPerMonth?: number };
+  /**
+   * More names and hosts for platforms, keyed by platform id (PANT-3110):
+   * how this owner's application channels spell a board the registry does
+   * not know by that name. Used when tagging an application's discovery
+   * board and apply platforms; an id the registry lacks is a board too.
+   */
+  platformAliases?: Record<string, { aliases?: string[]; hosts?: string[] }>;
   marketForensics?: MarketForensicsConfig;
   content?: ContentConfig;
   /** Optional application compensation and availability preferences in USD. */
@@ -547,6 +605,27 @@ export interface Config {
     day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
     time: string;
     cdpUrl?: string;
+  };
+  /**
+   * #661 board care: a staggered weekly check of every account in the
+   * registry, on unless `enabled: false`. Each account gets one of `days`
+   * (Monday to Friday by default), spread evenly with at most `dailyMax`
+   * (3) a day; `sites` lets the owner move, pause or skip a site on a date.
+   * `fixPolicy.confirmedFacts: "apply"` lets an agent apply plain facts the
+   * owner confirmed (`facts`, the home base city, the stored resumes)
+   * without asking; everything else waits for approval. `freeOnly` keeps
+   * paid upgrades out of the suggested actions. `retiredResumes` lists
+   * resume titles that must not stay on a board.
+   */
+  boardCare?: {
+    enabled?: boolean;
+    days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+    dailyMax?: number;
+    sites?: Record<string, { day?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; paused?: boolean; skip?: string[] }>;
+    fixPolicy?: { confirmedFacts?: "apply" | "approve" };
+    freeOnly?: boolean;
+    facts?: { location?: string; availability?: string };
+    retiredResumes?: string[];
   };
   /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
@@ -587,7 +666,19 @@ export interface Config {
     /** Days without movement. Zero disables the corresponding rule. */
     nudgeAfterDays?: number;
     ghostAfterDays?: number;
+    /**
+     * Close (stage `expired`) an application whose posting closed. Omitted
+     * => false: once applied, a closed posting does not change the stage.
+     * When true, each closure closes it once; a writer that moves it back
+     * afterwards is not overridden.
+     */
     closeWhenPostingCloses?: boolean;
+    /**
+     * Days after which an assessment invite with no deadline leaves the due
+     * list as expired (PANT-3179); one with a deadline expires when it
+     * passes. Omitted => 14. Zero keeps undated invites.
+     */
+    assessmentExpireAfterDays?: number;
   };
   /**
    * The daily brief (PANT-1910): per line of work (config group), the best
@@ -607,8 +698,8 @@ export interface Config {
     carryOverDays?: number;
   };
   /**
-   * Opt-in: when true, marking a gig "applied" (dashboard's status change,
-   * updateGigStatusAction) best-effort auto-generates and persists its
+   * Opt-in: when true, marking a gig "applied" (the dashboard's former
+   * status-change action, removed in PANT-3100; nothing triggers it now) best-effort auto-generates and persists its
    * interview prep packet (generatePrepPacket()/saveInterviewPrep(), same
    * call the dashboard's own "Generate prep packet" button makes) if one
    * doesn't already exist — never regenerates an existing one, never blocks
@@ -626,6 +717,13 @@ export interface Config {
    * codebase does; dashboard-redesign story, product-review-followups epic.
    */
   autoPrepOnApply?: boolean;
+  /**
+   * Extra reason chips for the MCP Apps' Ignore strip, shown after the
+   * core generic presets (src/mcp/apps/views.ts). Each 1-80 characters, at
+   * most 20. Ignoring a gig through the status tools needs a reason; these
+   * are the owner's own common ones, so they live in config, not core.
+   */
+  ignoreReasons?: string[];
   /**
    * Opt-in, per-`(sourceId, tier)` real submission automation
    * (graduated-auto-fire-trust epic) — see `src/lib/apply/autofire.ts`'s
@@ -648,6 +746,13 @@ export interface Config {
   };
   outbound?: { asciiOnlyDomains?: string[] };
   /**
+   * so-07 (Sosia's twin-of-its-own epic): ask Sosia about every requirement
+   * a staged draft matched and log where it differs from GigRadar's own
+   * answer (`src/lib/sosia/compare.ts`). The draft never changes. Absent or
+   * `enabled: false` changes nothing.
+   */
+  sosia?: SosiaConfig;
+  /**
    * The history import's mail rules (#442, `src/lib/history/`). Both lists
    * add to the built-in ones; see `HistoryImportConfig`.
    */
@@ -661,6 +766,7 @@ export interface Config {
    */
   submitPolicy?: SubmitPolicyConfig;
   schedulingPolicy?: SchedulingPolicy;
+  outreachApproval?: OutreachApprovalConfig;
   calendarWritePolicy?: {
     mode?: "propose" | "dry-run" | "auto";
     calendarId?: string;
@@ -686,7 +792,16 @@ export interface Config {
    * Advisory by default (`mode: "warn"`): never blocks applying unless the user
    * explicitly opts in (`mode: "block-confirmed"` or per-domain/entity block).
    */
+  scamScreen?: import("./config/scam-screen.js").ScamScreen;
   scamAlerts?: ScamAlertsConfig;
+  hiringPosts?: import("./config/hiring-posts.js").HiringPosts;
+  /**
+   * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
+   * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
+   * resolves it at send time and POSTs `{title, kind}` for every new error
+   * issue, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. Omitted => inert.
+   */
+  notify?: { webhookUrl?: string };
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no
@@ -807,12 +922,14 @@ export interface AccountConfig {
   trackerIds?: string[];
   /**
    * Sign-in method, as a reference only. `credentialRef` is an
-   * "env:VAR_NAME" reference and is never resolved by the registry.
+   * "env:VAR_NAME" or a secrets-broker "pantheon:<tag selector>" reference
+   * and is never resolved by the registry.
    */
   signIn?: { method: AccountSignInMethod; note?: string; credentialRef?: string };
   /**
    * For an ATS whose candidate accounts are per employer (Workday): the
-   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com").
+   * tenant hosts this account is on ("acme.wd5.myworkdayjobs.com"). The
+   * owner keeps one Workday entry and lists every tenant here.
    */
   tenants?: string[];
   notes?: string;
@@ -913,18 +1030,92 @@ export interface SubmitPolicyConfig {
   requireInBand?: boolean;
   /** Evaluate and log every decision, but send nothing. For testing a policy before turning it on. */
   dryRun?: boolean;
+  /**
+   * Priority levels (`apply.priorityLevels` ids) whose gigs pass the fit check
+   * of a mode, whatever their tier and band (PANT-3141). Only `graduated` and
+   * `auto` check fit. With no levels configured this does nothing.
+   */
+  eligibleLevels?: { graduated?: string[]; auto?: string[] };
+  /**
+   * What a decision does when information about the gig is missing rather
+   * than wrong (#657): `block` refuses, `allow` lets the decision pass with a
+   * note in its reasons. Omitted keys keep the behavior from before the
+   * setting: `tier` and `draft` block, `fitScore` and `pay` allow. A missing
+   * draft is allowed only for channel `agent` (an agent that fills the form
+   * itself, or the apply loop, which fills it from answer memory); a send
+   * through a SubmitAdapter always needs its draft.
+   */
+  missingInfo?: Partial<Record<MissingInfoKind, MissingInfoSetting>>;
+}
+
+/** Information a submit decision can lack (#657): no tier, no fit score, no draft, no posted pay. */
+export type MissingInfoKind = "tier" | "fitScore" | "draft" | "pay";
+
+export type MissingInfoSetting = "block" | "allow";
+
+/** One piece of missing information a decision found, and what the owner's setting made of it. */
+export interface MissingInfo {
+  kind: MissingInfoKind;
+  setting: MissingInfoSetting;
+  /** The config key that controls it; null when no setting can change it (a SubmitAdapter send with no draft). */
+  configKey: string | null;
+  reason: string;
 }
 
 /** A cap on applications to one platform. */
 export interface PlatformRateLimit {
-  /** Most applications submitted on the platform in any rolling 24 hours. 0 switches the platform off. */
+  /** Hard daily limit on the platform. 0 switches the platform off. */
   perDay: number;
+  /** Safety buffer kept in reserve out of `perDay` (e.g. perDay 35, reserveBuffer 3 => 32 effective/day). Omitted => 0. */
+  reserveBuffer?: number;
+  /** How the platform's daily allowance resets. Default "rolling-24h" ("utc-day" for LinkedIn Easy Apply). */
+  resetWindow?: "rolling-24h" | "utc-day";
+}
+
+/** Multi-run daily pacing settings (`Config.apply.pacing`). Every field is optional with 4x/day paced defaults. */
+export interface ApplyPacingConfig {
+  dailyTarget?: number;
+  levelCeilings?: Record<string, number>;
+  /** How many daily slices to spread each platform's effective daily budget across (1-12). Default 4. */
+  runsPerDay?: number;
+  /** Spread each platform's daily budget across runs instead of draining the whole day in one batch. Default true. */
+  spreadAcrossRuns?: boolean;
+  /** Carry unused budget from earlier slots in the same day forward into later slots (never exceeding effective daily cap). Default true. */
+  carryoverUnused?: boolean;
+  /** Run paced apply immediately after each scheduled crawl/scan + rescore cycle. Default true when pacing is enabled. */
+  runAfterScan?: boolean;
+  /** Local wall-clock times (HH:mm in profile.timezone) defining the daily slots, e.g. ["08:00", "11:00", "14:00", "17:00"]. */
+  slotTimes?: string[];
+}
+
+/** Continuous rescoring, freshness boost, and low-fit/stale eviction settings (`Config.apply.ranking`). */
+export interface ApplyRankingConfig {
+  /** Re-evaluate queued items' tier, rate band, fit score, and staleness before applying. Default true. */
+  rescoreBeforeApply?: boolean;
+  /** Newly-seen or posted roles within this many hours receive a freshness boost. Default 12. */
+  freshnessBoostHours?: number;
+  /** Relative weight for match fit score / tier in composite queue priority. Default 0.45. */
+  fitWeight?: number;
+  /** Relative weight for posted pay in composite queue priority. Default 0.30. */
+  payWeight?: number;
+  /** Relative weight for freshness in composite queue priority. Default 0.25. */
+  freshnessWeight?: number;
+  /** Annual posted pay that earns the full pay component; pay above it scores the same. Default 400000. */
+  payAnchorAnnual?: number;
+  /** Queue items older than this many days lose priority each day so fresher roles leapfrog them. Default 3. */
+  staleDecayAfterDays?: number;
+  /** Stale non-draft, non-top-fit queue items older than this many days are evicted from repeat apply. Default 7. */
+  evictAfterDays?: number;
+  /** Minimum fit score (0-1) for scored non-draft gigs before they are evicted from the apply queue. Default 0.35. */
+  minFitScore?: number;
+  /** Evict queued non-draft gigs whose tier is red or whose match band is out-of-band. Default true. */
+  evictRedAndOutOfBand?: boolean;
 }
 
 /**
  * Apply-queue settings (`Config.apply`). Separate from `submitPolicy`:
- * that decides whether an application is sent at all, this paces the ones
- * that are.
+ * that decides whether an application is sent at all, this paces and ranks
+ * the ones that are.
  */
 export interface CompanyApplyCap {
   maxApplications: number;
@@ -947,7 +1138,7 @@ export interface CompanySlotBudgetConfig {
   reserveBestFitSlots?: number;
   /** A role at or above this fit (0-1) may use a reserved slot straight away. Default 0.85. */
   immediateReleaseFitScore?: number;
-  /** A budget of open applications for employers with no cap. Omitted => uncapped employers are not budgeted. */
+  /** Concurrent open applications per employer, independent of the rolling cap. */
   defaultMaxOpenPerCompany?: number;
   /** Lock the next best waitlisted sibling when a locked role closes or is ignored. Default true. */
   autoPromoteWaitlisted?: boolean;
@@ -1025,7 +1216,61 @@ export interface ScamAlertSummary {
   checkedAt: string;
 }
 
+export interface PriorityLevel {
+  id: string;
+  label: string;
+  engagement?: { types: EngagementType[]; unknownType: "exclude" | "include" };
+  rate?: { atLeast: number; unit: "hour" | "year"; compareAt?: "min" | "upper-mid" | "max" };
+  unbanded?: "include" | "exclude";
+  titleKeywords?: string[];
+  descriptionKeywords?: string[];
+  groupIds?: string[];
+  /** Kebab-case name shared by levels that are to take turns. Accepted, but nothing reads it yet. */
+  turnGroup?: string;
+}
+
+/** What enters the apply queue by itself after a scan. See src/lib/apply/queue-fill.ts. */
+export interface QueueFillConfig {
+  /** Fill after each scan. The `fill_apply_queue` tool works either way. */
+  enabled: boolean;
+  /** Priority level ids to take gigs from. Defaults to all levels. */
+  levels?: string[];
+  /** Most rows one fill adds. Defaults to twice `pacing.dailyTarget`, or 20 without one. */
+  perRun?: number;
+  /** Also take good gigs whose pay is not posted. Defaults to true. */
+  includePayNotPosted?: boolean;
+}
+
+/** Posted pay above a limit is marked "check pay". Never a reason to hold or skip a gig. */
+export interface PayCheckConfig {
+  /** Default 2500. */
+  hourlyAbove?: number;
+  /** Default 150000. */
+  monthlyAbove?: number;
+  /** Default 5000000. */
+  annualAbove?: number;
+}
+
 export interface ApplyConfig {
+  payCheck?: PayCheckConfig;
+  /** First matching level wins. */
+  priorityLevels?: PriorityLevel[];
+  /** Defaults to drain-last. */
+  unleveled?: "drain-last" | "hold";
+  /**
+   * The level id that good gigs with unknown pay go just before. Defaults to
+   * the last level; with one level they go after it.
+   */
+  payNotPostedBefore?: string;
+  /** Omitted: nothing is queued by itself. */
+  queueFill?: QueueFillConfig;
+  /** Minutes without an outcome before an application needs attention. Defaults to 20. */
+  stuckAfterMinutes?: number;
+  stuckLeaseMinutes?: number;
+  stuckAutoAbandonDays?: number;
+  stuckAbandonReasons?: string[];
+  defaultCompanyCap?: CompanyApplyCap;
+  stuckSlotHoldHours?: number;
   companyCaps?: Record<string, CompanyApplyCap>;
   useBuiltInCompanyCaps?: boolean;
   /** Best-fit role locking at capped employers (#434). */
@@ -1034,9 +1279,9 @@ export interface ApplyConfig {
   dailyDrainTime?: string;
   /**
    * Daily caps keyed by platform id (see `platformForUrl()`), e.g.
-   * `{ "linkedin-easy-apply": { "perDay": 40 } }`. An entry here replaces
-   * the built-in default for that platform; a platform with neither is
-   * uncapped.
+   * `{ "linkedin-easy-apply": { "perDay": 35, "reserveBuffer": 3, "resetWindow": "utc-day" } }`.
+   * An entry here replaces the built-in default for that platform; a platform
+   * with neither is uncapped.
    */
   rateLimits?: Record<string, PlatformRateLimit>;
   /** How many times a queue item is tried before a `failed` result parks it. Omitted => 3. */
@@ -1047,6 +1292,10 @@ export interface ApplyConfig {
    * way the stored resume choice is sent when a tailored one is not ready.
    */
   tailorResumePerApplication?: boolean;
+  /** Multi-run pacing across the day (4x/day defaults). */
+  pacing?: ApplyPacingConfig;
+  /** Pre-apply rescoring, freshness boost, staleness decay, and low-fit eviction. */
+  ranking?: ApplyRankingConfig;
 }
 
 /**
@@ -1067,13 +1316,34 @@ export interface AutoFireDecision {
   mode?: SubmitMode;
   /** True when every check passed but `submitPolicy.dryRun` held the submission back. */
   dryRun?: boolean;
+  /** One entry per refusal, in `reasons` order: the rule that refused and the config key that controls it (not persisted). */
+  refusals?: SubmitRefusal[];
+  /** The missing information the decision found, blocked or allowed (#657; not persisted: an allowed one is named in `reasons`). */
+  missingInfo?: MissingInfo[];
+}
+
+/** The rules a submit decision can refuse on (PANT-3141). */
+export type SubmitRule =
+  | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
+
+/** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
+export interface SubmitRefusal {
+  rule: SubmitRule;
+  configKey: string | null;
+  reason: string;
+  /** Set when the refusal is for missing information, not a blocking reason (#657). */
+  missing?: MissingInfoKind;
 }
 
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };
 
 export interface CompAnomaly {
   status: "unit-corrected" | "confirmed-extreme" | "flagged-unverified" | "owner-confirmed";
-  triggers: ("hourly-over-1000" | "annual-under-20000" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  /** "hourly-over-1000" is only read: flags stored before `apply.payCheck` carry it. */
+  triggers: ("hourly-over-1000" | "hourly-over-limit" | "annual-under-20000" | "annual-over-limit" | "monthly-out-of-range" | "text-unit-mismatch")[];
+  /** What the board posted; stays beside a corrected rate. */
   originalRate: Rate;
   correctedRate?: Rate;
   confidence?: "high" | "medium" | "low";
@@ -1081,6 +1351,8 @@ export interface CompAnomaly {
   reason: string;
   checkedAt: string;
   source: "heuristic" | "llm" | "manual";
+  /** Set when the pay was read on the employer's own posting, which beats a board's copy. */
+  readFrom?: "employer";
 }
 
 /** A normalized gig, whatever source it came from. */
@@ -1096,6 +1368,13 @@ export interface Gig {
   compAnomaly?: CompAnomaly;
   weeklyHours?: number;
   remote?: boolean;
+  /**
+   * Where the board says the work is, as the board wrote it ("Remote (USA
+   * only)", "UK (London)", "Berlin, Germany"), when it shows one. Unset means
+   * the board did not say; never a guess. The gate reads it for
+   * `Needs.locations` (matching/gate.ts).
+   */
+  location?: string;
   contractToHire?: boolean;
   /**
    * A source's EXPLICIT engagement-type signal, when it has one (e.g.
@@ -1147,6 +1426,14 @@ export interface Gig {
    */
   closed?: boolean;
   /**
+   * Set when this scan asked for the posting's own page and it did not say
+   * closed (that is `closed: true`): "open" when the page was recognized and
+   * takes applications, "unclear" when it failed to load or was not
+   * recognized. Unset when no page was read. Only "open" reopens a stored gig
+   * whose page had said closed; a place in a list does not (#700).
+   */
+  pageRead?: "open" | "unclear";
+  /**
    * True when the board that listed this gig required payment to see it or
    * to apply (a subscription, a trial, a "premium" upsell; PANT-1965).
    * gigradar never pays: the gig is kept so the owner sees it and so the
@@ -1154,6 +1441,14 @@ export interface Gig {
    * an employer ATS link (`applyUrl`) is known to apply at instead.
    */
   paywalled?: boolean;
+  /**
+   * True when the board's own listing page (`url`) sits behind a bot or
+   * verification check (Himalayas; PANT-3142). Nothing reads that page
+   * headless: research reads the employer's `applyUrl` instead when one is
+   * known, and otherwise the page is left to the visible-browser path (the
+   * owner's own browser, the co-pilot).
+   */
+  visibleBrowserOnly?: boolean;
   description?: string;
   raw?: unknown;              // original payload for debugging
   /**
@@ -1245,8 +1540,39 @@ export interface Gig {
    * treat both identically (no bucket UI/filter state), never a guess.
    */
   rankBucket?: RankBucketAssignment;
+  /** Computed after group verification, consumed by the store on upsert. */
+  priorityAssignment?: import("./matching/priority-level.js").PriorityAssignment;
   /** Every in-scope group's OWN `RankBucketAssignment` (`Record<groupId, RankBucketAssignment>`) — mirrors `matchedGroupBands`'s own per-group shape exactly. */
   matchedRankBuckets?: Record<string, RankBucketAssignment>;
+  /**
+   * a-imports-assessed (PANT-3103): what `assessGig()` had to judge.
+   * "title-only" when the gig had no description, so its tier, band and
+   * score come from the title alone; explain_gate shows that as a reason.
+   * Unset on a gig nothing assessed.
+   */
+  assessment?: GigAssessmentKind;
+}
+
+/** What a gig's assessment was based on: its description, or its title alone. */
+export type GigAssessmentKind = "full" | "title-only";
+
+/** The reason explain_gate gives for a title-only assessment. */
+export const TITLE_ONLY_ASSESSMENT_REASON =
+  "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
+
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove -- <skill>` and prints JSON. */
+export interface SosiaConfig {
+  enabled: boolean;
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. Required when enabled. */
+  command?: string[];
+  /** Per question; default 5000. */
+  timeoutMs?: number;
+  /**
+   * Names of further environment variables the command gets. By default it
+   * gets only PATH, HOME, locale and temp settings and `SOSIA_*`, never the
+   * rest of GigRadar's environment.
+   */
+  env?: string[];
 }
 
 /**
@@ -1310,6 +1636,12 @@ export interface DraftContent {
     crossKnowledge: Array<{ from: string; to: string; rationale: string }>;
     unknown: string[];
   };
+  /**
+   * so-07: what asking Sosia found, stamped only when `Config.sosia` is
+   * enabled. The draft is GigRadar's own either way; `note` says when Sosia
+   * could not be asked. The differences themselves are in `sosia_differences`.
+   */
+  sosia?: { asked: number; differences: number; note?: string };
 }
 
 /**
@@ -1354,4 +1686,73 @@ export interface MatchResult {
    * `tier` above.
    */
   matchedProfiles: string[];
+}
+
+// ---------------------------------------------------------------------------
+// Unified inbox (PANT-3193, #601): email and every portal's messages, project
+// invites and application status changes in one normalized shape and one
+// store (src/lib/store/unified-inbox.ts). Nothing here carries a cookie, a
+// token or a storageState value; the store keeps only these fields.
+
+/** Where a thread came from: the owner's mail, or a platform id (`PlatformDescriptor.id`). */
+export type UnifiedInboxSource = "email" | (string & {});
+
+export type UnifiedInboxCategory =
+  | "direct-message"
+  | "project-invite"
+  | "interview-scheduling"
+  | "status-update"
+  | "board-listing"
+  | "fyi";
+
+export type UnifiedInboxUrgency = "high" | "normal" | "low";
+
+/** The owner's triage state. `snoozed` returns to `needs-action` once `snoozedUntil` passes. */
+export type UnifiedInboxTriage = "needs-action" | "waiting" | "snoozed" | "done";
+
+export interface UnifiedInboxMessage {
+  /** The platform's (or the mailbox's) own id for the message; repeated sweeps are idempotent on it. */
+  externalMessageId: string;
+  sender: string;
+  /** ISO datetime the message was sent or received. */
+  sentAt: string;
+  direction: "inbound" | "outbound";
+  /** Short text as the page or the mail shows it; never a full body. */
+  excerpt?: string;
+  deepLink?: string;
+}
+
+export interface UnifiedInboxThread {
+  source: UnifiedInboxSource;
+  /** `AccountConfig.id` for a platform, the mailbox address for email. */
+  accountId: string;
+  externalThreadId: string;
+  /** Who the thread is with (the latest inbound sender, as the page shows it). */
+  sender: string;
+  subject?: string;
+  category: UnifiedInboxCategory;
+  urgency: UnifiedInboxUrgency;
+  unread: boolean;
+  /** Where the thread opens on the platform (or in the mail client). */
+  deepLink: string;
+  messages: UnifiedInboxMessage[];
+  gigKey?: string;
+  applicationId?: string;
+  personId?: string;
+}
+
+/** A project or job invite a platform shows outside its message threads. Stored as a `project-invite` thread. */
+export interface PlatformInvite {
+  externalInviteId: string;
+  title: string;
+  company?: string;
+  sender?: string;
+  /** ISO datetime the invite arrived. */
+  receivedAt: string;
+  /** ISO datetime to respond by, when the platform says. */
+  respondBy?: string;
+  deepLink: string;
+  unread?: boolean;
+  urgency?: UnifiedInboxUrgency;
+  gigKey?: string;
 }

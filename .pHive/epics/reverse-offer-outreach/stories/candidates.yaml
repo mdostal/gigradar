@@ -1,0 +1,17 @@
+id: candidates
+epic: reverse-offer-outreach
+title: Review one opportunity per company in open_outreach
+status: pending
+depends_on: [flag]
+description: |
+  As an owner I can filter companies by status, inspect linked applications
+  and size evidence, correct missing size or dismiss a company with a reason.
+  Reconcile recorded applications independently of submission success.
+acceptance_criteria:
+  - Migrate existing companies without inferring size. Separate Size needed from Flagged in counts and actions.
+  - Recheck corrected evidence. Only qualifying companies can progress to drafting.
+  - Concurrent records for one company produce one open row with both roles. Replaying history preserves closure.
+  - Enforce company caps and cooldown before reopening for a new application.
+verification:
+  - Run migration twice on a populated store and replay a late record after an interrupted reconciliation.
+  - Render empty, filtered and ambiguous cases. Confirm hostile listing text stays inert and refresh writes nothing.

@@ -60,9 +60,13 @@ it("imports saved HTML and browser items, then reports dated program, navigation
     ],
   });
   expect(parseJsonResult(await callTool("list_platform_captures", { accountId: otherAccount.id }))).toEqual({ captures: [], programStates: [] });
-  expect(parseJsonResult(await callTool("list_accounts"))).toMatchObject({
+  expect(parseJsonResult(await callTool("list_accounts", { detail: true }))).toMatchObject({
     accounts: [account, otherAccount],
     programStates: [{ accountId, programs: [expect.any(Object), expect.any(Object)] }, { accountId: otherAccount.id, programs: [] }],
+  });
+  expect(parseJsonResult(await callTool("list_accounts", { id: accountId }))).toMatchObject({
+    account,
+    programs: [expect.any(Object), expect.any(Object)],
   });
 });
 

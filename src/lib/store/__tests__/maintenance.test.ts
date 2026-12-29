@@ -60,7 +60,7 @@ describe("runStaleGigMaintenance: re-tier", () => {
     // Simulate the real bug: this gig was inserted (and tiered) BEFORE the
     // owner's redKeywords included "coo" -- stamp it green directly via a
     // raw scan the same way an old, since-corrected config once would have.
-    recordScan([{ sourceId: "src-a", gigs: [{ ...makeGig({ sourceId: "src-a", externalId: "1" }), tier: "green" }] }], { db, now: T0 });
+    recordScan([{ sourceId: "src-a", gigs: [{ ...makeGig({ sourceId: "src-a", externalId: "1", description: "Runs daily operations." }), tier: "green" }] }], { db, now: T0 });
     expect(getGig("src-a:1", { db })?.tier).toBe("green");
 
     const now = new Date(T0).getTime() + (RETIER_AFTER_DAYS + 1) * 24 * 60 * 60 * 1000;
@@ -69,6 +69,24 @@ describe("runStaleGigMaintenance: re-tier", () => {
     expect(result.retiered).toBe(1);
     expect(result.archived).toBe(0);
     expect(getGig("src-a:1", { db })?.tier).toBe("red");
+  });
+
+  it.each([
+    ["never lowers a tier", "Fractional COO", "green", "green", 0],
+    ["never lowers a tier for blank text", "Fractional COO", "green", "green", 0, "  "],
+    ["raises a tier", "Fractional CTO", "yellow", "green", 1],
+    ["gives a first tier", "Fractional COO", undefined, "red", 1],
+  ] as const)("without a description it %s, and still works out the band", (_name, title, stored, expected, retiered, description?: string) => {
+    recordScan([{ sourceId: "src-a", gigs: [{
+      ...makeGig({ sourceId: "src-a", externalId: "1", title, description }), tier: stored, matchBand: "out-of-band",
+      rate: { min: 500, max: 500, unit: "hour" },
+    }] }], { db, now: T0 });
+
+    const now = new Date(T0).getTime() + (RETIER_AFTER_DAYS + 1) * 24 * 60 * 60 * 1000;
+    const result = runStaleGigMaintenance(makeConfig(), { db, now });
+
+    expect(result).toEqual({ retiered, rebanded: 1, archived: 0 });
+    expect(getGig("src-a:1", { db })).toMatchObject({ tier: expected, matchBand: "in-band" });
   });
 
   it("does NOT touch a gig re-seen more recently than RETIER_AFTER_DAYS", () => {

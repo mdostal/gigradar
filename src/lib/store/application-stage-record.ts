@@ -28,7 +28,7 @@ export interface RecordedStage {
  * changes nothing.
  */
 export function recordApplicationStage(gigKey: string, stage: RecordableStage, at: string | undefined,
-  note: string | undefined, opts: DbOption = {}): RecordedStage {
+  note: string | undefined, opts: DbOption & { scam?: { reason: string; exposed: string[] } } = {}): RecordedStage {
   const db = opts.db ?? getDb();
   const when = new Date(at ?? Date.now()).toISOString();
   const meta = { source: "manual" as const, at: when, evidence: note?.trim() || null };
@@ -38,8 +38,11 @@ export function recordApplicationStage(gigKey: string, stage: RecordableStage, a
       const assessmentsDeclined = recordAssessmentDecision(gigKey, "declined", when, { db });
       return { gigKey, stage, changed: changed || assessmentsDeclined > 0, assessmentsDeclined };
     }
+    if (opts.scam && stage !== "withdrawn") throw new Error("Scam evidence requires a withdrawal");
+    if (opts.scam) meta.evidence = JSON.stringify({ reason: "scam", details: opts.scam.reason, exposed: opts.scam.exposed });
     const change = setApplicationStage(gigKey, stage, meta, { db });
     const assessmentsDeclined = stage === "withdrawn" ? recordAssessmentDecision(gigKey, "declined", when, { db }) : 0;
-    return { gigKey, stage, changed: change.changed, from: change.from, assessmentsDeclined };
+    const recorded = opts.scam && recordApplicationEvent(gigKey, "withdrawn as scam", meta, { db });
+    return { gigKey, stage, changed: change.changed || Boolean(recorded), from: change.from, assessmentsDeclined };
   });
 }

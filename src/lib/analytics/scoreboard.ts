@@ -4,10 +4,11 @@
 // - Separate estimatedCohorts overlay (from application_cohorts)
 // - Channel mix shift detector (recent 7d vs baseline prior 7-30d + apply_queue)
 // - Response-lag adjusted attribution (>= maturityDays mature vs < maturityDays in-flight)
-// - Resume / tailoring, role-track, and channel conversion attribution
+// - Resume / tailoring, role-track, channel and approach conversion attribution
 // - Ghost / repost / pulled-listing exposure and deterministic diagnostic flags
 import type { DatabaseSync } from "node:sqlite";
 import { platformForUrl } from "../apply/queue.js";
+import { APPROACHES, isApproach, type Approach } from "./approach.js";
 import { listApplicationCohorts, type ApplicationCohort } from "../store/application-cohorts.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
@@ -32,7 +33,11 @@ export const ROLE_TRACKS = [
 ] as const;
 export type RoleTrack = (typeof ROLE_TRACKS)[number];
 
-export type ScoreboardGroupBy = "all" | "platform" | "resume" | "role_track" | "channel";
+export type ScoreboardGroupBy = "all" | "platform" | "resume" | "role_track" | "channel" | "approach";
+
+/** Approach buckets in order; "unset" holds rows not yet recorded or backfilled (see approach.ts). */
+export const APPROACH_BUCKETS = [...APPROACHES, "unset"] as const;
+export type ApproachBucket = (typeof APPROACH_BUCKETS)[number];
 
 export interface AnalyticsScoreboardOptions extends DbOption {
   /** Rolling daily time-series window in days (default 30, clamped 7..365). */
@@ -93,7 +98,7 @@ export interface AttributionBucket {
 export interface DiagnosticRecommendation {
   id: string;
   severity: "info" | "warn" | "critical";
-  category: "attribution" | "channel_mix" | "role_track" | "tailoring" | "market_quality";
+  category: "attribution" | "channel_mix" | "role_track" | "tailoring" | "market_quality" | "approach";
   message: string;
   evidence: Record<string, number | string | null>;
 }
@@ -126,6 +131,11 @@ export interface AnalyticsScoreboard {
       coverageRate: number;
     };
     tailoredCount: number;
+    approachCoverage: {
+      setCount: number;
+      recordedCount: number;
+      unsetCount: number;
+    };
     repostExposure: {
       repostedCount: number;
       pulledCount: number;
@@ -158,6 +168,8 @@ export interface AnalyticsScoreboard {
     byResume?: AttributionBucket[];
     byTailoring?: AttributionBucket[];
     byRoleTrack?: AttributionBucket[];
+    /** Outcomes by how the application was approached (PANT-3577). */
+    byApproach?: AttributionBucket[];
   };
   diagnostics: DiagnosticRecommendation[];
 }
@@ -335,10 +347,14 @@ interface RawAppRow {
   url: string | null;
   unavailable_since: string | null;
   reappeared_at: string | null;
+  approach: string | null;
+  approach_provenance: string | null;
 }
 
 interface EnrichedApp {
   gigKey: string;
+  approach: ApproachBucket;
+  approachRecorded: boolean;
   platformFamily: PlatformFamily;
   roleTrack: RoleTrack;
   resumeKey: string;
@@ -518,7 +534,9 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
         g.company,
         g.url,
         g.unavailable_since,
-        g.reappeared_at
+        g.reappeared_at,
+        a.approach,
+        a.approach_provenance
       FROM applications a
       LEFT JOIN gigs g ON g.key = a.gig_key
       ORDER BY a.submitted_at ASC`,
@@ -572,6 +590,8 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
 
     return {
       gigKey: row.gig_key,
+      approach: isApproach(row.approach) ? (row.approach as Approach) : "unset",
+      approachRecorded: row.approach_provenance === "recorded",
       platformFamily: classifyPlatformFamily({
         channel: row.channel,
         sourceId: row.source_id,
@@ -692,6 +712,7 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
     ["Tailored", "Base / Unattributed"],
   );
   const byRoleTrackAll = summarizeBuckets(enriched, (a) => a.roleTrack, ROLE_TRACKS);
+  const byApproachAll = summarizeBuckets(enriched, (a) => a.approach, APPROACH_BUCKETS);
 
   // Mark winning vs over-invested zero-yield role tracks
   const tracksWithPositive = byRoleTrackAll.filter((b) => b.positiveStage > 0);
@@ -717,6 +738,9 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
   if (groupBy === "all" || groupBy === "role_track") {
     attribution.byRoleTrack = byRoleTrackAll;
   }
+  if (groupBy === "all" || groupBy === "approach") {
+    attribution.byApproach = byApproachAll;
+  }
 
   // KPIs
   const verifiedApplications = enriched.length;
@@ -732,6 +756,8 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
   const unattributedCount = verifiedApplications - attributedCount;
   const coverageRate = verifiedApplications > 0 ? round4(attributedCount / verifiedApplications) : 0;
   const tailoredCount = enriched.filter((a) => a.isTailored).length;
+  const approachUnsetCount = enriched.filter((a) => a.approach === "unset").length;
+  const approachRecordedCount = enriched.filter((a) => a.approachRecorded).length;
   const repostedCount = enriched.filter((a) => a.isReposted).length;
   const pulledOrRepostedCount = enriched.filter((a) => a.rolePulled || a.isReposted).length;
   const pulledOrRepostedRate = verifiedApplications > 0 ? round4(pulledOrRepostedCount / verifiedApplications) : 0;
@@ -806,6 +832,34 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
     });
   }
 
+  if (verifiedApplications > 0 && approachUnsetCount / verifiedApplications >= 0.5) {
+    diagnostics.push({
+      id: "missing_approach",
+      severity: "warn",
+      category: "approach",
+      message: `${approachUnsetCount}/${verifiedApplications} applications have no approach — run backfill_application_approach.`,
+      evidence: { approachUnsetCount, verifiedApplications },
+    });
+  }
+  const directBucket = byApproachAll.find((b) => b.key === "direct_outreach");
+  const plainBucket = byApproachAll.find((b) => b.key === "platform_apply");
+  if (directBucket && plainBucket && directBucket.n >= 5 && plainBucket.n >= 5) {
+    diagnostics.push({
+      id: "approach_conversion_gap",
+      severity: "info",
+      category: "approach",
+      message: `Direct outreach reaches a positive stage at ${pct(directBucket.positiveRate)} (${directBucket.positiveStage}/${directBucket.n}) vs plain platform apply at ${pct(plainBucket.positiveRate)} (${plainBucket.positiveStage}/${plainBucket.n}).`,
+      evidence: {
+        directN: directBucket.n,
+        directPositive: directBucket.positiveStage,
+        directPositiveRate: directBucket.positiveRate,
+        platformApplyN: plainBucket.n,
+        platformApplyPositive: plainBucket.positiveStage,
+        platformApplyPositiveRate: plainBucket.positiveRate,
+      },
+    });
+  }
+
   if (verifiedApplications > 0 && pulledOrRepostedRate >= 0.15) {
     diagnostics.push({
       id: "high_repost_or_pulled_exposure",
@@ -850,6 +904,11 @@ export function getAnalyticsScoreboard(options: AnalyticsScoreboardOptions = {})
         coverageRate,
       },
       tailoredCount,
+      approachCoverage: {
+        setCount: verifiedApplications - approachUnsetCount,
+        recordedCount: approachRecordedCount,
+        unsetCount: approachUnsetCount,
+      },
       repostExposure: {
         repostedCount,
         pulledCount: rolePulledCount,

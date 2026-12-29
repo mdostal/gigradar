@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import type { PluginId, PluginRegistrySnapshot } from "@/lib/plugins/registry";
 import type { IssuesBadgeInfo } from "./issues-badge";
 import { NavHeader } from "./nav-header";
+import type { SearchProfileNav } from "./search-profile-switcher";
 import { NowStrip, type NowStripData } from "./now-strip";
 import { AssistantsDock } from "./assistants-dock";
 import { KeyboardShortcuts } from "./keyboard-shortcuts";
@@ -13,12 +14,14 @@ import { KeyboardShortcuts } from "./keyboard-shortcuts";
 export function AppShell({
   children,
   issuesBadge,
+  searchProfiles = null,
   nowStrip,
   pluginRegistry,
   initialEmbedJanus = false,
 }: {
   children: ReactNode;
   issuesBadge: IssuesBadgeInfo | null;
+  searchProfiles?: SearchProfileNav | null;
   nowStrip: NowStripData;
   pluginRegistry: PluginRegistrySnapshot;
   initialEmbedJanus?: boolean;
@@ -41,7 +44,7 @@ export function AppShell({
 
   return (
     <div className="flex min-h-screen flex-col">
-      {!embedJanus && <NavHeader issuesBadge={issuesBadge} />}
+      {!embedJanus && <NavHeader issuesBadge={issuesBadge} searchProfiles={searchProfiles} />}
       {!chromeMinimal && (
         <NowStrip data={nowStrip} dockOpen={dockOpen} onToggleDock={handleToggleDock} />
       )}

@@ -7,12 +7,14 @@
 // epic... a warning, then the error symbol for different levels of issues").
 import crypto from "node:crypto";
 import { sendDesktopNotification } from "./desktop.js";
-import { getDb } from "../store/index.js";
-import type { DbOption } from "../store/index.js";
+import { sendIssueWebhook } from "./webhook.js";
+import { getDb } from "../store/db.js";
+import type { DbOption } from "../store/gigs.js";
 
 export type IssueSeverity = "warning" | "error";
 
 export interface RaiseIssueInput {
+  dedupeKey?: string;
   severity: IssueSeverity;
   /** e.g. "runRadar:gofractional", "autofire-submit:braintrust:123" -- combined with `title` as the dedupe key (see raiseIssue()'s own doc comment). */
   source: string;
@@ -22,6 +24,7 @@ export interface RaiseIssueInput {
 }
 
 export interface StoredIssue {
+  dedupeKey?: string;
   id: string;
   severity: IssueSeverity;
   source: string;
@@ -33,6 +36,7 @@ export interface StoredIssue {
 }
 
 interface IssueRow {
+  dedupe_key: string | null;
   id: string;
   severity: string;
   source: string;
@@ -46,6 +50,7 @@ interface IssueRow {
 function toStoredIssue(row: IssueRow): StoredIssue {
   return {
     id: row.id,
+    ...(row.dedupe_key === null ? {} : { dedupeKey: row.dedupe_key }),
     severity: row.severity as IssueSeverity,
     source: row.source,
     title: row.title,
@@ -67,22 +72,35 @@ function toStoredIssue(row: IssueRow): StoredIssue {
  * The desktop notification is best-effort (sendDesktopNotification() never
  * throws) and only fires for a genuinely new (post-dedupe) issue -- same
  * "no per-item spam" discipline runNotifyOnGreenMatch() already
- * established for green-tier matches.
+ * established for green-tier matches. An `error` issue also POSTs
+ * `{title, kind}` to the optional `notify.webhookUrl` (webhook.ts), even
+ * when desktop notifications are disabled; it never throws and is bounded
+ * by a 5-second timeout.
  */
 export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}): Promise<string> {
+  const result = persistIssue(input, opts);
+  await result.notification;
+  return result.id;
+}
+
+// Synchronous callers (browser reporting) need the insertion result before
+// returning. Desktop delivery is best effort and runs only for the winner.
+export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}) {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
-
-  const existing = db
-    .prepare(`SELECT id FROM issues WHERE source = :source AND title = :title AND resolved_at IS NULL`)
-    .get({ source: input.source, title: input.title }) as { id: string } | undefined;
-  if (existing) return existing.id;
+  const existing = () => (input.dedupeKey === undefined
+    ? db.prepare("SELECT id FROM issues WHERE source = ? AND title = ? AND resolved_at IS NULL").get(input.source, input.title)
+    : db.prepare("SELECT id FROM issues WHERE dedupe_key = ? AND resolved_at IS NULL").get(input.dedupeKey)
+  ) as { id: string } | undefined;
+  const open = existing();
+  if (open) return { id: open.id, inserted: false };
 
   const id = crypto.randomUUID();
-  db.prepare(
-    `INSERT INTO issues (id, severity, source, title, message, context, raised_at, resolved_at)
-     VALUES (:id, :severity, :source, :title, :message, :context, :raised_at, NULL)`,
+  const result = db.prepare(
+    `INSERT INTO issues (dedupe_key, id, severity, source, title, message, context, raised_at, resolved_at)
+     VALUES (:key, :id, :severity, :source, :title, :message, :context, :raised_at, NULL) ON CONFLICT DO NOTHING`,
   ).run({
+    key: input.dedupeKey ?? null,
     id,
     severity: input.severity,
     source: input.source,
@@ -92,9 +110,16 @@ export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?
     raised_at: now,
   });
 
-  await sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  if (!result.changes) return { id: existing()!.id, inserted: false };
+  const desktop = sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  // PANT-3099: error issues also go to the optional webhook, whatever
+  // GIGRADAR_DISABLE_NOTIFICATIONS says. Body is the title and kind only.
+  const webhook = input.severity === "error"
+    ? sendIssueWebhook({ title: input.title, kind: typeof input.context?.kind === "string" ? input.context.kind : null }).catch(() => undefined)
+    : Promise.resolve();
+  const notification = Promise.all([desktop, webhook]).then(() => undefined);
 
-  return id;
+  return { id, inserted: true, notification };
 }
 
 /** Marks an issue resolved. Throws if no issue exists with that id -- same "throw on missing row" convention as setDraftStatus()/setStatus(). */
@@ -107,11 +132,14 @@ export function resolveIssue(id: string, opts: DbOption & { now?: string } = {})
   }
 }
 
-/** Lists issues, newest-raised-first. `filter.open === true` -> only unresolved; `false` -> only resolved; omitted -> both. */
+/** Lists issues, open stuck first, then newest-raised-first. `filter.open === true` -> only unresolved; `false` -> only resolved; omitted -> both. */
 export function listIssues(filter: { open?: boolean } = {}, opts: DbOption = {}): StoredIssue[] {
   const db = opts.db ?? getDb();
   const where = filter.open === true ? "WHERE resolved_at IS NULL" : filter.open === false ? "WHERE resolved_at IS NOT NULL" : "";
-  const rows = db.prepare(`SELECT * FROM issues ${where} ORDER BY raised_at DESC`).all() as unknown as IssueRow[];
+  const rows = db.prepare(`SELECT * FROM issues ${where} ORDER BY
+    CASE WHEN resolved_at IS NULL AND json_valid(context)
+      THEN CASE WHEN json_extract(context, '$.kind') = 'stuck-application' THEN 0 ELSE 1 END
+      ELSE 1 END, raised_at DESC`).all() as unknown as IssueRow[];
   return rows.map(toStoredIssue);
 }
 

@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 
 import { importProfileSnapshot, ImportProfileInputSchema } from "./import-profile.js";
 
-const usage = "Usage: npm run profiles:import -- --account <id> (--snapshot <file|-> | --html <file|-> | --fetch-website) [--view public|preview|client] [--url <url>] [--taken-at <ISO>]";
+const usage = "Usage: npm run profiles:import -- --account <id> (--snapshot <file|-> | --html <file|-> | --fetch-website) [--view public|preview|client|editor|pro] [--url <url>] [--taken-at <ISO>]";
 
 export async function runProfileImportCli(argv: string[]) {
   const { values } = parseArgs({

@@ -35,6 +35,7 @@ import { createHash } from "node:crypto";
 import type { ApplyProfileConfig, Config, DraftContent, DraftFormat, Gig, Profile } from "../types.js";
 import { createAiSdkModel, generateHarnessObject, toHarnessContentBlocks } from "../config/llm-client.js";
 import type { LlmCredential } from "../config/env-store.js";
+import { closeCoverText } from "./cover-letter.js";
 import { applicationPayUnit, postedAsk, type DraftPayTerms } from "./pay.js";
 import { getSource } from "../sources/source.js";
 import { loadResume, pickResume } from "../documents/resume-store.js";
@@ -103,6 +104,23 @@ export function buildApplicantDataBlock(profile: Profile, applyProfile: ApplyPro
   if (applyProfile.links && applyProfile.links.length > 0) lines.push(`Other links: ${applyProfile.links.join(", ")}`);
   return lines.join("\n");
 }
+
+// PANT-3062: below this many characters of description a listing says too
+// little to tailor to (the same default as tailored resumes' minDescriptionChars).
+const THIN_LISTING_CHARS = 200;
+
+/** True when the listing's description is missing or too short to say what the role asks for. */
+export function isThinListing(gig: Pick<Gig, "description">): boolean {
+  return (gig.description ?? "").trim().length < THIN_LISTING_CHARS;
+}
+
+// A thin listing gives the model nothing to match, and it fills the gap by
+// reciting the resume; this keeps the letter about the role instead.
+const THIN_LISTING_INSTRUCTION =
+  " The listing says little about the role. Keep the application short and about this role and company as " +
+  "the title and company name describe them: pick the one or two pieces of the applicant's history that fit that " +
+  "kind of role best. Do not walk through the resume employer by employer or list skills, and do not guess at " +
+  "requirements the listing does not state.";
 
 /**
  * Builds the UNTRUSTED gig-listing content block — scraped, third-party
@@ -351,6 +369,7 @@ export async function generateDraft(
             "one relevant piece of the applicant's history, and what they would do first (as a proposal). " +
             "Use bracketed blanks for missing details. Do not include contact details, pay, or private information."
           : FORMAT_INSTRUCTIONS[format]) +
+        " For any nonempty coverText, end with exactly one question proposing a concrete next step and its purpose specific to this role or engagement. No generic closer, other requests or sign-off." +
         " Do not invent, embellish, or assume experience, skills, employers, dates, or figures that are " +
         "not explicitly present in the applicant data/resume below or the confirmed answers and evidence excerpts furnished. " +
         "If something isn't stated, do not claim it. " +
@@ -363,7 +382,8 @@ export async function generateDraft(
         (coverOnly
           ? ""
           : " Never output placeholders or fill-in blanks such as [Company Name], {{name}}, <insert ...> or TBD; " +
-            "leave a question unanswered rather than answer it with a placeholder."),
+            "leave a question unanswered rather than answer it with a placeholder.") +
+        (isThinListing(gig) ? THIN_LISTING_INSTRUCTION : ""),
     },
     {
       type: "text",
@@ -427,6 +447,9 @@ export async function generateDraft(
     throw e;
   }
 
+  if (result.coverText.trim() || format !== "form-fields" || coverOnly) {
+    result = { ...result, coverText: closeCoverText(result.coverText, format === "proposal", applyProfile.genericClosers) };
+  }
   const draft = checkApplication({ ...result, format, resumeId: resumeFile ? selectedResume?.id : undefined, ...provenance }, gig, outbound);
   if (!context) return draft;
   const sentences = reviewSentences(draft);

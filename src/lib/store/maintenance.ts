@@ -40,7 +40,7 @@ import { listApplyQueue, refreshQueuePay } from "./apply-queue.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { detectCompAnomaly, flagCompAnomaly } from "../matching/comp-detection.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
-import { tier as classifyTier } from "../matching/tiering.js";
+import { recheckedTier, tier as classifyTier } from "../matching/tiering.js";
 import type { Config, Gig, GroupConfig, MatchBand } from "../types.js";
 import { type DbOption, listGigs, setCompAnomaly, setMatchBand, setOutcome, setStatus, setTier } from "./gigs.js";
 
@@ -98,7 +98,8 @@ export function runStaleGigMaintenance(config: Config, opts: DbOption & { now?: 
     const primaryGroup = scopedGroups[0];
 
     if (!primaryGroup || primaryGroup.tierScoring === undefined || primaryGroup.tierScoring.kind === "keyword") {
-      const { tier: recomputed } = classifyTier(gig, primaryGroup?.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] });
+      const recomputed = recheckedTier(gig.description, gig.tier,
+        classifyTier(gig, primaryGroup?.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
       if (recomputed !== gig.tier) {
         setTier(gig.key, recomputed, opts);
         retiered++;
@@ -128,7 +129,7 @@ export function backfillCompAnomalies(config: Config, opts: DbOption = {}) {
   // Legacy queue entries stored the raw maximum in mixed units.
   const queued = new Set(listApplyQueue({ state: ["queued", "deferred", "parked", "running"] }, opts).map(item => item.gigKey));
   for (const gig of listGigs({ status: "new" }, opts)) {
-    const triggers = gig.compAnomaly ? [] : detectCompAnomaly(gig);
+    const triggers = gig.compAnomaly ? [] : detectCompAnomaly(gig, config.apply?.payCheck);
     if (!triggers.length || !gig.rate) {
       if (queued.has(gig.key)) refreshQueuePay(opts.db ?? getDb(), gig.key, effectiveAnnualPostedPay(gig));
       continue;

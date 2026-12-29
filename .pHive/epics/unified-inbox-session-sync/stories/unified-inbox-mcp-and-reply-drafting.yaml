@@ -1,0 +1,19 @@
+id: unified-inbox-mcp-and-reply-drafting
+epic: unified-inbox-session-sync
+title: "MCP tools for the unified inbox, with reply drafts the owner approves before anything is sent"
+status: planned
+epic_story_number: 8
+complexity: medium
+methodology: classic
+depends_on: [platform-inbox-contract-and-store]
+github_issue: "#605"
+multica: PANT-3197
+
+why: |
+  An agent should answer 'what is in all my inboxes' in one call and prepare replies without ever sending on its own.
+
+acceptance_criteria:
+  - "`list_unified_inbox` (compact page, filters by source/category/status, urgency-ranked), `get_inbox_thread`, `triage_inbox_item` (status, snooze, link to gig/application/person), `draft_inbox_reply`; `sync_platform_sessions` is delivered by story 1 and listed here"
+  - "An invite can be linked into the shortlist/pipeline from `triage_inbox_item`"
+  - "A draft is stored and shown for approval; sending is a separate owner action. Where a platform has no safe send path, the action opens the exact thread in the visible browser with the draft ready to paste. Nothing is sent without explicit approval unless an owner policy for that channel allows it"
+  - "Tool results never contain session or credential values; tests cover the default compact shape"

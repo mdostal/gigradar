@@ -193,7 +193,7 @@ A single declarative registry (`src/lib/plugins/registry.ts` in `PANT-2597`) pow
 
 - **Activation:** Query param `?embed=janus` or request header `X-Pantheon-Embed: janus`.
 - **Chrome Removal:** Hides top-level GigRadar navigation bar and outer page padding; retains the compact **Now Strip** (optional `?chrome=minimal`) and surface content so Janus Shell does not double-wrap navigation.
-- **Security Headers:** Sets `Content-Security-Policy: frame-ancestors 'self' http://shell.pantheon.localhost:8740` when embedded.
+- **Security Headers:** Sets `Content-Security-Policy: frame-ancestors 'self' http://shell.pantheon.localhost:8740 t3code://app` when embedded.
 - **Disabled-Profile Guard:** Exposes `pantheon-web-plugin.json` and respects `/api/plugin-status/gigradar` (`PANT-1216`) so disabled profiles render a clean unavailable state instead of leaking data or 500ing.
 
 ---

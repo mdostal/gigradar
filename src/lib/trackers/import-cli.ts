@@ -13,6 +13,7 @@
 // keys and titles from the owner's own store; nothing here is a secret.
 import fs from "node:fs";
 import { pathToFileURL } from "node:url";
+import { ownerTimeZone } from "../config/owner-zone.js";
 import { importTrackerRows, importTrackerThreads } from "./import.js";
 import type { TrackerSyncResult } from "./reconcile.js";
 import { registerAllTrackers } from "./register-all.js";
@@ -123,7 +124,7 @@ export function runTrackerImport(args: TrackerImportArgs, io: TrackerImportIo = 
     io.print(`${result.trackerId}: ${result.threadsSynced} message threads synced.`);
     return result;
   }
-  const result = importTrackerRows(args.tracker, { ...input, list: args.pageList, reportedRows: args.reportedRows });
+  const result = importTrackerRows(args.tracker, { ...input, list: args.pageList, reportedRows: args.reportedRows }, { timeZone: ownerTimeZone() });
   printResult(result, io);
   return result;
 }

@@ -1,4 +1,4 @@
-// The ONE shared SQLite connection for this process. Every other file in
+// The ONE shared SQLite connection per search profile for this process. Every other file in
 // src/lib/store calls getDb() — nothing here or outside this module should
 // ever do `new DatabaseSync(...)` at a random call site.
 //
@@ -15,9 +15,11 @@ import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import { getDefaultDbPath } from "./path.js";
+import { braintrustCompany } from "../sources/braintrust-company.js";
+import { getDefaultDbPath, profileDataDir, profileDbPath } from "./path.js";
+import { activeProfileId, DEFAULT_PROFILE_ID } from "./profile-context.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
-import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, TRACKER_RUNS_SQL } from "./schema.js";
+import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, PROFILE_SNAPSHOTS_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
 // `node:sqlite` is loaded via createRequire (not a static `import`) so a
 // missing --experimental-sqlite flag surfaces as our own explainable error
@@ -33,8 +35,9 @@ const nodeRequire = createRequire(import.meta.url);
  */
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
-let shared: DatabaseSyncType | undefined;
-let sharedPath: string | undefined;
+// One connection per search profile (#660), keyed by profile id. The
+// default profile's is the process-wide connection this module always had.
+const connections = new Map<string, { db: DatabaseSyncType; path: string }>();
 
 function loadDatabaseSyncCtor(): typeof DatabaseSyncType {
   try {
@@ -114,6 +117,10 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "receipt", "INTEGER");
   // PANT-2895: optional non-blocking scam alert summary JSON attached to inbound mail.
   ensureColumn(db, "inbox_followups", "scam_alert_json", "TEXT");
+  ensureColumn(db, "inbox_followups", "recruiter_label", "TEXT");
+  ensureColumn(db, "board_message_threads", "recruiter_label", "TEXT");
+  ensureColumn(db, "outreach_messages", "about", "TEXT");
+  db.exec("CREATE TABLE IF NOT EXISTS scam_templates (fingerprint TEXT PRIMARY KEY)");
   ensureColumn(db, "autofire_decisions", "allowed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "autofire_decisions", "daily_cap", "INTEGER");
   ensureColumn(db, "scan_cycles", "trigger", "TEXT");
@@ -138,6 +145,8 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "comp_anomaly", "TEXT");
   ensureColumn(db, "gigs", "matched_rank_buckets", "TEXT");
   ensureColumn(db, "gigs", "rank_bucket", "TEXT");
+  ensureColumn(db, "gigs", "priority_level", "TEXT");
+  ensureColumn(db, "gigs", "priority_reasons", "TEXT");
   // new-domain-group-live-verification story: same additive, nullable-
   // column pattern as matched_group_bands above -- see types.ts's
   // Gig.matchedGroupProfileIds doc comment for the real bug this closes
@@ -148,25 +157,88 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "closes_at", "TEXT");
   // PANT-1960: a posting's off-site apply URL, matched against other boards' listing ids.
   ensureColumn(db, "gigs", "apply_url", "TEXT");
+  // PANT-3060: where the board says the work is, as written; read by the gate's Needs.locations rule.
+  ensureColumn(db, "gigs", "location", "TEXT");
   // PANT-1965: the board required payment to see or apply; the gig is kept but never applied through the board.
   ensureColumn(db, "gigs", "paywalled", "INTEGER");
+  // PANT-3142: the board's listing page sits behind a verification check; it is never read headless.
+  ensureColumn(db, "gigs", "visible_browser_only", "INTEGER");
+  // #657: pay and engagement type an agent read on the live page; a later scan whose listing shows neither keeps them.
+  ensureColumn(db, "gigs", "posting_details", "TEXT");
   // PANT-1961: the match score an aggregator board showed for this gig (0-100), shown beside gigradar's own score; never gates.
   ensureColumn(db, "gigs", "board_match_score", "REAL");
   // PANT-1961: which board gave board_match_score; a merged board listing scores another source's gig.
   ensureColumn(db, "gigs", "board_match_source", "TEXT");
+  // PANT-3103: "title-only" when assessGig() judged a gig with no description; explain_gate shows why.
+  ensureColumn(db, "gigs", "assessment", "TEXT");
+  // #700: how a scan closed the gig, and when its own page was last asked for. No backfill: for NULL the scan's note tells (closingKind() in gigs.ts).
+  ensureColumn(db, "gigs", "closed_as", "TEXT");
+  ensureColumn(db, "gigs", "page_read_at", "TEXT");
+  // How many heuristic pay flags a matching rules run cleared and kept.
+  ensureColumn(db, "matching_rules_runs", "flags_cleared", "INTEGER");
+  ensureColumn(db, "matching_rules_runs", "flags_remaining", "INTEGER");
+  // How many gigs lost a match in the run, and how many kept one because no description is stored.
+  ensureColumn(db, "matching_rules_runs", "matches_lost", "INTEGER");
+  ensureColumn(db, "matching_rules_runs", "matches_kept", "INTEGER");
   ensureDraftsSubmittingStatus(db);
   ensureApplicantAnswersTopicShape(db);
   ensureColumn(db, "applicant_answers", "saved_by", "TEXT CHECK (saved_by IN ('owner', 'agent'))");
+  ensureColumn(db, "issues", "dedupe_key", "TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_issues_open_key ON issues(dedupe_key) WHERE resolved_at IS NULL AND dedupe_key IS NOT NULL");
   ensureApplyQueueColumns(db);
+  backfillBraintrustCompanies(db);
   ensureApplicationLedger(db);
   ensureTrackerRunOutcomes(db);
+  ensureProfileViews(db);
   ensureMarketForensicsTables(db, busyTimeoutMs);
   return db;
+}
+
+// #566: recover archived listings even if they never appear in another scan.
+function backfillBraintrustCompanies(db: DatabaseSyncType): void {
+  const pending = () => db.prepare("PRAGMA user_version").get()?.user_version === 0;
+  if (!pending()) return;
+  withTransaction(db, () => {
+    if (!pending()) return; // Another opener may have committed while we waited.
+    const rows = db.prepare(`
+      SELECT key, company, raw FROM gigs
+      WHERE source_id = 'braintrust' AND raw IS NOT NULL
+    `).all() as { key: string; company: string | null; raw: string }[];
+    const fill = db.prepare("UPDATE gigs SET company = ? WHERE key = ?");
+    for (const row of rows) {
+      if (row.company?.trim()) continue;
+      let job: unknown;
+      try {
+        job = JSON.parse(row.raw);
+      } catch {
+        continue; // A corrupt payload must not prevent the store opening.
+      }
+      const company = braintrustCompany(job);
+      if (company) fill.run(company, row.key);
+    }
+    db.exec("PRAGMA user_version = 1");
+  });
 }
 
 /** Ensures Market Forensics tables and indexes exist idempotently on pre-existing DBs. */
 function ensureMarketForensicsTables(db: DatabaseSyncType, busyTimeoutMs: number): void {
   execWithBusyRetry(db, MARKET_FORENSICS_SCHEMA_SQL, busyTimeoutMs);
+}
+
+function ensureProfileViews(db: DatabaseSyncType): void {
+  const expanded = () => String(db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'profile_snapshots'").get()?.sql).includes("'pro'");
+  if (expanded()) return;
+  withTransaction(db, () => {
+    if (expanded()) return;
+    db.exec(`
+      ALTER TABLE profile_snapshots RENAME TO profile_snapshots_old;
+      DROP INDEX IF EXISTS idx_profile_snapshots_account;
+      ${PROFILE_SNAPSHOTS_SQL}
+      INSERT INTO profile_snapshots (id, account_id, platform, view, taken_at, snapshot)
+        SELECT id, account_id, platform, view, taken_at, snapshot FROM profile_snapshots_old;
+      DROP TABLE profile_snapshots_old;
+    `);
+  });
 }
 
 /** Expand the CHECK constraint on databases that predate partial or parse-failed runs (the newest outcome). */
@@ -208,6 +280,17 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
   ensureColumn(db, "applications", "ats_url", "TEXT");
   ensureColumn(db, "applications", "board_url", "TEXT");
   ensureColumn(db, "applications", "tailored_resume_id", "INTEGER");
+  ensureColumn(db, "applications", "discovery_board", "TEXT");
+  ensureColumn(db, "applications", "apply_platforms", "TEXT");
+  ensureColumn(db, "applications", "tags_provenance", "TEXT CHECK (tags_provenance IN ('recorded', 'backfill-channel', 'backfill-url', 'backfill-source', 'unknown'))");
+  ensureColumn(db, "applications", "submitted_precision", "TEXT NOT NULL DEFAULT 'instant' CHECK (submitted_precision IN ('instant','day'))");
+  ensureColumn(db, "applications", "approach", "TEXT CHECK (approach IN ('direct_outreach', 'platform_apply', 'referral', 'inbound'))");
+  ensureColumn(db, "applications", "approach_provenance", "TEXT CHECK (approach_provenance IN ('recorded', 'backfill-channel-map', 'backfill-interactions', 'backfill-channel', 'backfill-default'))");
+  ensureColumn(db, "applications", "snapshot_json", "TEXT");
+  ensureColumn(db, "scheduling_requests", "triage", "TEXT CHECK (triage IN ('answered', 'stale', 'owes-reply'))");
+  ensureColumn(db, "scheduling_requests", "triage_reason", "TEXT");
+  ensureColumn(db, "scheduling_requests", "triaged_at", "TEXT");
+  ensureColumn(db, "scheduling_requests", "triage_draft", "TEXT");
   withTransaction(db, () => {
     backfillStageHistory(db);
     repairUndatedMailRejections(db);
@@ -228,10 +311,16 @@ function ensureApplicationLedger(db: DatabaseSyncType): void {
  * it is still verified before it is filled again.
  */
 function ensureApplyQueueColumns(db: DatabaseSyncType): void {
+  ensureColumn(db, "stuck_work", "checkpoint_json", "TEXT");
   ensureColumn(db, "apply_queue", "claimed_at", "TEXT");
   ensureColumn(db, "apply_queue", "claim_seq", "INTEGER");
   ensureColumn(db, "apply_queue", "duplicate_of", "INTEGER REFERENCES apply_queue(id)");
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
+  // PANT-3096: browser reports keep what was reported (started/blocked evidence for the stuck detector).
+  for (const column of ["gig_key", "status", "reason", "detail", "tab_url"]) ensureColumn(db, "apply_browser_reports", column, "TEXT");
+  // #670: the signed-out stretch reads reports by platform and status, and a stuck gig's block by gig.
+  db.exec("CREATE INDEX IF NOT EXISTS idx_browser_reports_platform_status ON apply_browser_reports(platform, status, observed_at)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_browser_reports_gig ON apply_browser_reports(gig_key, observed_at)");
   const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "needs_check")) {
     // The column and its backfill land together or not at all: a crash
@@ -268,6 +357,10 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "assessment_requests", "reply_draft", "TEXT");
   ensureColumn(db, "assessment_requests", "reply_attempted_at", "TEXT");
   ensureColumn(db, "assessment_requests", "delivery_ref", "TEXT");
+  ensureColumn(db, "source_runs", "attested_by", "TEXT");
+  ensureColumn(db, "source_runs", "tab_url", "TEXT");
+  ensureColumn(db, "source_runs", "listings_seen", "INTEGER");
+  ensureColumn(db, "source_runs", "last_listing_url", "TEXT");
 }
 
 /**
@@ -345,7 +438,7 @@ function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
  * property). Reading it as "closed" there made every getDb() call open a
  * new connection, and a second connection opened inside withTransaction()
  * waits on the first one's write lock until "database is locked". Only
- * closeDb() closes the shared connection, and it clears `shared` when it
+ * closeDb() closes a connection, and it drops it from the map when it
  * does, so a missing property means open.
  */
 function isOpen(db: DatabaseSyncType): boolean {
@@ -359,26 +452,46 @@ export interface GetDbOptions {
 }
 
 /**
- * Returns the process-wide shared connection, opening it on first call.
+ * Returns the active search profile's shared connection, opening it on first call.
  * Safe to call from anywhere in src/lib/store; callers elsewhere should go
  * through the query/upsert functions in ./gigs.ts instead of calling this
  * directly, so nothing outside this module ever writes raw SQL.
  */
 export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
-  const dbPath = opts.path ?? process.env.GIGRADAR_DB_PATH ?? getDefaultDbPath();
+  const profileId = activeProfileId();
+  const dbPath = opts.path ?? profileDbPathFor(profileId);
 
-  if (shared && isOpen(shared)) {
-    if (sharedPath === dbPath) return shared;
+  const held = connections.get(profileId);
+  if (held && isOpen(held.db)) {
+    if (held.path === dbPath) return held.db;
     throw new Error(
-      `gigradar store: getDb() already holds a connection open at "${sharedPath}"; ` +
+      `gigradar store: getDb() already holds a connection open at "${held.path}"; ` +
         `refusing to silently switch to "${dbPath}" in the same process. ` +
         "Call closeDb() first if you really mean to swap databases (tests do this between cases).",
     );
   }
 
-  shared = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
-  sharedPath = dbPath;
-  return shared;
+  // A profile's directory is made by addProfile(); a missing one was removed (#660), so do not bring it back.
+  if (profileId !== DEFAULT_PROFILE_ID && dbPath !== ":memory:" && !fs.existsSync(profileDataDir(profileId))) {
+    throw new Error(`search profile "${profileId}" does not exist`);
+  }
+  const db = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
+  connections.set(profileId, { db, path: dbPath });
+  return db;
+}
+
+/**
+ * The default profile reads GIGRADAR_DB_PATH as before. Another profile's
+ * store sits beside it: an in-memory store stays in memory (tests), and a
+ * file path gets a `profiles/<id>/gigs.db` next to it, so one profile's
+ * rows never land in another's file.
+ */
+function profileDbPathFor(profileId: string): string {
+  const override = process.env.GIGRADAR_DB_PATH;
+  if (profileId === DEFAULT_PROFILE_ID) return override ?? getDefaultDbPath();
+  if (override === ":memory:") return ":memory:";
+  if (override) return path.join(path.dirname(override), "profiles", profileId, "gigs.db");
+  return profileDbPath(profileId);
 }
 
 /**
@@ -390,11 +503,16 @@ export function openIsolatedDb(dbPath = ":memory:", busyTimeoutMs = DEFAULT_BUSY
   return openConnection(dbPath, busyTimeoutMs);
 }
 
-/** Closes the shared connection if open. For tests and graceful shutdown. */
+/** Closes every profile's connection. For tests and graceful shutdown. */
 export function closeDb(): void {
-  if (shared && isOpen(shared)) shared.close();
-  shared = undefined;
-  sharedPath = undefined;
+  for (const id of [...connections.keys()]) closeProfileDb(id);
+}
+
+/** Closes one profile's connection, e.g. before its data directory is deleted. */
+export function closeProfileDb(profileId: string): void {
+  const held = connections.get(profileId);
+  if (held && isOpen(held.db)) held.db.close();
+  connections.delete(profileId);
 }
 
 const inTransaction = new WeakSet<DatabaseSyncType>();
@@ -424,5 +542,25 @@ export function withTransaction<T>(db: DatabaseSyncType, fn: () => T): T {
     throw e;
   } finally {
     inTransaction.delete(db);
+  }
+}
+
+/**
+ * Runs `fn` inside a SAVEPOINT and always rolls back to it, keeping only
+ * the return value: a "what would happen" read through store functions
+ * that write (check_submit judging a gig it must not keep, PANT-3102).
+ * Opens a transaction when none is; store calls inside `fn` join it.
+ */
+export function withRolledBackSavepoint<T>(db: DatabaseSyncType, fn: () => T): T {
+  const outer = inTransaction.has(db);
+  db.exec("SAVEPOINT rolled_back_savepoint");
+  inTransaction.add(db);
+  try {
+    return fn();
+  } finally {
+    // Outside a transaction, releasing the rolled-back savepoint ends the one it opened.
+    db.exec("ROLLBACK TO rolled_back_savepoint");
+    db.exec("RELEASE rolled_back_savepoint");
+    if (!outer) inTransaction.delete(db);
   }
 }

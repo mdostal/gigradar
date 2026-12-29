@@ -133,6 +133,11 @@ interface RawConfigRead {
   rawBytes: string | null;
 }
 
+/** Read without creating a vault key or migrating plaintext on disk. */
+export function peekRawConfig(): Record<string, unknown> {
+  return readRawConfigDocument(getConfigPath(), true).document;
+}
+
 /**
  * Reads config.json fresh from disk, independent of and never routed
  * through load.ts's resolving reader (or the private helper it uses to
@@ -159,8 +164,8 @@ interface RawConfigRead {
  * (see save.test.ts). Only the standalone, externally-facing readRawConfig()
  * wrapper below (never followed by a write of its own) migrate-writes.
  */
-function readRawConfigDocument(configPath: string): RawConfigRead {
-  getOrCreateKey(() => hasAnyEncryptedConfigFile(configPath));
+function readRawConfigDocument(configPath: string, readOnly = false): RawConfigRead {
+  if (!readOnly) getOrCreateKey(() => hasAnyEncryptedConfigFile(configPath));
 
   let raw: string;
   try {
@@ -252,6 +257,10 @@ function formatValidationError(configPath: string, error: import("zod").ZodError
   return `gigradar config: edited document for "${configPath}" failed validation:\n${details}`;
 }
 
+function asSection(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
 /**
  * The read-merge-validate half of saveConfig(), shared with
  * previewConfig(): shallow-merges `edits` onto the freshly read raw
@@ -263,6 +272,7 @@ function mergeAndValidate(
   configPath: string,
   edits: ConfigEdits,
   autoFirePatch?: Record<string, unknown>,
+  outreachApprovalOff = false,
 ): ActionResult<Config> {
   if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
     return actionErr(new Error("gigradar config: edits must be a JSON object."));
@@ -309,6 +319,15 @@ function mergeAndValidate(
   const transitionError = killSwitchTransitionError(currentRaw.autoFire, merged.autoFire);
   if (transitionError) return actionErr(new Error(`gigradar config: ${transitionError}`));
 
+  // Older builds must refuse this config while outreach approval is on (PANT-3743).
+  // Whoever writes the policy keeps the key; only switching approval off removes it.
+  const keepsApproval = !outreachApprovalOff && (asSection(merged.outreachApproval)?.enabled === true || asSection(currentRaw.schedulingPolicy)?.outreachApproval === true);
+  const schedulingPolicy = asSection(merged.schedulingPolicy ?? {});
+  if (schedulingPolicy && (keepsApproval || "outreachApproval" in schedulingPolicy)) {
+    const { outreachApproval: _, ...policy } = schedulingPolicy;
+    merged.schedulingPolicy = keepsApproval ? { ...policy, outreachApproval: true } : policy;
+  }
+
   const result = ConfigSchema.safeParse(merged);
   if (!result.success) {
     return actionErr(new Error(formatValidationError(configPath, result.error)));
@@ -334,6 +353,8 @@ export function previewConfig(edits: ConfigEdits): ActionResult<Config> {
  * (dashboard, MCP, scheduler) never overwrite each other's edit.
  * `options.autoFirePatch` patches only the named `autoFire` fields onto the
  * current document's section instead of replacing it.
+ * `options.outreachApprovalOff` is only for the owner's command that switches
+ * outreach approval off (src/lib/outreach/switch.ts).
  *
  * On success: the file is atomically replaced with the validated,
  * encrypted document (mode 0600), and the returned `ActionResult` carries
@@ -350,7 +371,7 @@ export function previewConfig(edits: ConfigEdits): ActionResult<Config> {
  */
 export function saveConfig(
   edits: ConfigEdits,
-  options: { autoFirePatch?: Record<string, unknown> } = {},
+  options: { autoFirePatch?: Record<string, unknown>; outreachApprovalOff?: boolean } = {},
 ): ActionResult<Config> {
   if (typeof edits !== "object" || edits === null || Array.isArray(edits)) {
     return actionErr(new Error("gigradar config: edits must be a JSON object."));
@@ -358,7 +379,7 @@ export function saveConfig(
   const configPath = getConfigPath();
   try {
     return withConfigWriteLock(configPath, () => {
-      const merged = mergeAndValidate(configPath, edits, options.autoFirePatch);
+      const merged = mergeAndValidate(configPath, edits, options.autoFirePatch, options.outreachApprovalOff);
       if (!merged.ok) return merged;
       const validated = merged.data;
       try {

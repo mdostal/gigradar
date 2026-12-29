@@ -1,6 +1,8 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { PartialSourceFetchError, registerSource } from "./source.js";
+import { listGigs } from "../store/index.js";
+import type { StoredGig } from "../store/index.js";
 
 /**
  * Axial Search (axialsearch.com) — a public, no-login executive-search
@@ -33,29 +35,27 @@ import { PartialSourceFetchError, registerSource } from "./source.js";
  * dependency exists in this repo), same accepted brittleness/throw-on-
  * unrecognized-shape convention as every other hand-written adapter here.
  *
- * The list card exposes NO company name at all (live-confirmed against
- * every real card fetched) — Axial is a specialist search firm posting on
- * behalf of confidential/anonymous end clients, so `company` is left
- * genuinely unset rather than guessed or backfilled with "Axial Search"
- * itself (which is the recruiting firm, not the real employer — confirmed
- * by reading a real detail page's own JobPosting JSON-LD, whose
- * `hiringOrganization.name` is likewise just "Axial Search" for every
- * listing). Similarly, the list card carries no remote/on-site indicator
- * (only a country-level location, e.g. "United States", "Canada") — left
- * unset rather than guessed.
+ * The list card exposes NO company name (live-confirmed against every
+ * real card fetched, again 2026-12-19) — Axial is a specialist search firm
+ * posting on behalf of confidential end clients. A detail page's JobPosting
+ * JSON-LD carries `hiringOrganization.name`, which on every listing checked
+ * so far is just "Axial Search" itself (the recruiting firm, not the
+ * employer). So the employer is read from that block when it names someone
+ * other than Axial (`fetchDetailCompany()`, a bounded lazy detail fetch for
+ * already-stored listings, same shape as fractionus.ts's), and otherwise
+ * the gig says so explicitly with `UNDISCLOSED_CLIENT` rather than an empty
+ * company (#533): per-employer caps, dedupe and the platform chart all key
+ * on `company`, and every application to such a listing does go to Axial.
+ * The list card also carries no remote/on-site indicator (only a
+ * country-level location, e.g. "United States", "Canada") — left unset
+ * rather than guessed.
  *
  * The card's own salary text distinguishes fractional from full-time
  * roles unambiguously and for free: "$140 – $590 per hour" (fractional,
  * hourly) vs "$210k – $380k" (full-time, annual, thousands) — no
- * detail-page fetch needed for `employmentType`/`rate`. This adapter
- * deliberately does NOT do a bounded lazy detail-page fetch (unlike
- * fractionus.ts/fractionaljobs.ts) — there is no closed/filled signal on
- * this board's list card OR detail page to justify one yet; if that need
- * ever surfaces (e.g. a real stale-listing bug report), a detail-page
- * enrichment pass can be added the same way those two adapters' own
- * follow-up stories did, reusing the real `application/ld+json`
- * `JobPosting` block already confirmed present on the detail page (far
- * more reliable than a second round of markup regexes).
+ * detail-page fetch needed for `employmentType`/`rate`. The only detail
+ * fetch is the company one above; there is no closed/filled signal on this
+ * board's list card OR detail page to read.
  */
 
 const SITE = "https://axialsearch.com";
@@ -63,6 +63,13 @@ const JOBS_PATH = "/jobs";
 
 /** Defensive cap on how many pages this adapter will ever walk in one fetch() call — see file-level comment. Real board size at build time was 56 listings across 6 pages; this leaves ample headroom for real growth while still bounding a broken-pagination loop. */
 const MAX_PAGES = 30;
+
+/** The company of a listing whose employer Axial does not name — see file-level comment. */
+export const UNDISCLOSED_CLIENT = "Undisclosed client (via Axial Search)";
+
+/** At most this many detail pages are read per scan, this many at a time — same bounds as fractionus.ts. */
+const MAX_DETAIL_FETCHES_PER_SCAN = 15;
+const DETAIL_FETCH_CONCURRENCY = 3;
 
 interface AxialSearchItem {
   /** The `/jobs/<slug>` path's slug, also this Gig's stable externalId. */
@@ -75,6 +82,83 @@ interface AxialSearchItem {
   salaryText?: string;
   /** e.g. "Today" | "7 days ago" | "30+ days ago". */
   postedText?: string;
+}
+
+const LD_JSON_RE = /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g;
+
+/** Axial's own name as the hiring organization: the recruiter, not the employer. */
+const isAxialItself = (name: string) => /^axial\s*search$/i.test(name.trim());
+
+/**
+ * The employer a detail page's JobPosting JSON-LD names, when it names one
+ * other than Axial Search itself. `undefined` when it doesn't (the usual case
+ * today) or when the page carries no readable JobPosting block.
+ */
+export function parseDetailCompany(html: string): string | undefined {
+  for (const m of html.matchAll(LD_JSON_RE)) {
+    let data: unknown;
+    try {
+      data = JSON.parse(m[1]!);
+    } catch {
+      continue;
+    }
+    for (const node of Array.isArray(data) ? data : [data]) {
+      if (!node || typeof node !== "object" || (node as { "@type"?: unknown })["@type"] !== "JobPosting") continue;
+      const org = (node as { hiringOrganization?: unknown }).hiringOrganization;
+      const name = typeof org === "string" ? org : org && typeof org === "object" ? (org as { name?: unknown }).name : undefined;
+      if (typeof name !== "string") continue;
+      const company = decodeEntities(name).trim();
+      if (company.length > 0 && !isAxialItself(company)) return company;
+    }
+  }
+  return undefined;
+}
+
+/** Best-effort single detail-page read: any failure degrades to `undefined`, never blocks the list scan. Same as fractionus.ts's fetchDetail(). */
+async function fetchDetailCompany(url: string): Promise<{ read: boolean; company?: string }> {
+  try {
+    const res = await fetch(url, { headers: { accept: "text/html" } });
+    if (!res.ok) return { read: false };
+    return { read: true, company: parseDetailCompany(await res.text()) };
+  } catch {
+    return { read: false };
+  }
+}
+
+/**
+ * Listings whose detail page was read and named no employer, so the budget is
+ * not spent on the same pages every scan. Kept for the life of the process
+ * (there is no stored per-gig "detail read" marker); a restart re-checks each
+ * once.
+ */
+const knownUndisclosed = new Set<string>();
+
+const hasRealCompany = (g: StoredGig | undefined): boolean => !!g?.company && g.company !== UNDISCLOSED_CLIENT;
+
+/**
+ * Detail pages are read only for listings already stored by an earlier scan
+ * whose employer is still unknown and that the owner has not moved past; a
+ * brand-new listing is read on its next scan. Bounded per scan.
+ */
+async function readDetailCompanies(items: AxialSearchItem[], stored: ReadonlyMap<string, StoredGig>): Promise<Map<string, string>> {
+  const candidates = items
+    .filter((item) => {
+      const g = stored.get(item.externalId);
+      if (!g || g.status === "archived" || g.status === "ignored") return false;
+      return !hasRealCompany(g) && !knownUndisclosed.has(item.externalId);
+    })
+    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
+  const found = new Map<string, string>();
+  for (let i = 0; i < candidates.length; i += DETAIL_FETCH_CONCURRENCY) {
+    const batch = candidates.slice(i, i + DETAIL_FETCH_CONCURRENCY);
+    const results = await Promise.all(batch.map((item) => fetchDetailCompany(item.url)));
+    batch.forEach((item, idx) => {
+      const r = results[idx]!;
+      if (r.company) found.set(item.externalId, r.company);
+      else if (r.read) knownUndisclosed.add(item.externalId);
+    });
+  }
+  return found;
 }
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -219,12 +303,12 @@ async function fetchJobsPage(page: number): Promise<string> {
   return html;
 }
 
-function toGig(item: AxialSearchItem, now: Date): Gig {
+function toGig(item: AxialSearchItem, now: Date, company: string): Gig {
   return {
     sourceId: "axialsearch",
     externalId: item.externalId,
     title: item.title,
-    // No company field anywhere on this board — see file-level comment.
+    company,
     url: item.url,
     rate: toRate(item.salaryText),
     employmentType: toEmploymentType(item.salaryText),
@@ -236,12 +320,28 @@ function toGig(item: AxialSearchItem, now: Date): Gig {
   };
 }
 
-function dedupeToGigs(items: AxialSearchItem[], now: Date): Gig[] {
+function dedupeItems(items: AxialSearchItem[]): AxialSearchItem[] {
   // Dedup by externalId across pages (defensive, mirrors this project's
   // other adapters even though live pagination showed zero overlap).
   const byId = new Map<string, AxialSearchItem>();
   for (const item of items) byId.set(item.externalId, item);
-  return [...byId.values()].map((item) => toGig(item, now));
+  return [...byId.values()];
+}
+
+/**
+ * Company precedence: this scan's detail read, then a real employer stored by
+ * an earlier scan (`upsertOne()` overwrites every column, so it is carried
+ * forward here), then `UNDISCLOSED_CLIENT`.
+ */
+async function toGigs(items: AxialSearchItem[], now: Date): Promise<Gig[]> {
+  const unique = dedupeItems(items);
+  const stored = new Map(listGigs({ sourceId: "axialsearch" }).map((g) => [g.externalId, g]));
+  const detail = await readDetailCompanies(unique, stored);
+  return unique.map((item) => {
+    const g = stored.get(item.externalId);
+    const company = detail.get(item.externalId) ?? (hasRealCompany(g) ? g!.company! : UNDISCLOSED_CLIENT);
+    return toGig(item, now, company);
+  });
 }
 
 export const axialSearchSource: Source = {
@@ -263,7 +363,7 @@ export const axialSearchSource: Source = {
       } catch (err) {
         if (allItems.length > 0) {
           const message = err instanceof Error ? err.message : String(err);
-          throw new PartialSourceFetchError(message, dedupeToGigs(allItems, now), { cause: err });
+          throw new PartialSourceFetchError(message, await toGigs(allItems, now), { cause: err });
         }
         throw err;
       }
@@ -278,14 +378,14 @@ export const axialSearchSource: Source = {
       if (items.length === 0) {
         const message = `axialsearch: found ${cards.length} job card(s) on page ${page} but could not parse any of them`;
         if (allItems.length > 0) {
-          throw new PartialSourceFetchError(message, dedupeToGigs(allItems, now));
+          throw new PartialSourceFetchError(message, await toGigs(allItems, now));
         }
         throw new Error(message);
       }
       allItems.push(...items);
     }
 
-    return dedupeToGigs(allItems, now);
+    return toGigs(allItems, now);
   },
 };
 

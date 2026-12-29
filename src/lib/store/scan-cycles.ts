@@ -41,12 +41,12 @@ function toStoredScanCycle(row: ScanCycleRow): StoredScanCycle {
  * mirrors autofire_decisions' own recordAutoFireDecision() convention
  * (drafts.ts): every cycle gets its own row, never an update-in-place, so
  * this table doubles as a real history of cycle health over time, not just
- * "the latest."
+ * "the latest." Returns the new row's id, for source_runs.cycle_id.
  */
-export function recordScanCycle(input: RecordScanCycleInput, opts: DbOption & { now?: string } = {}): void {
+export function recordScanCycle(input: RecordScanCycleInput, opts: DbOption & { now?: string } = {}): number {
   const db = opts.db ?? getDb();
   const completedAt = input.completedAt ?? opts.now ?? new Date().toISOString();
-  db.prepare(
+  const result = db.prepare(
     `INSERT INTO scan_cycles (completed_at, sources_total, incomplete_source_ids, trigger)
      VALUES (:completed_at, :sources_total, :incomplete_source_ids, :trigger)`,
   ).run({
@@ -55,6 +55,7 @@ export function recordScanCycle(input: RecordScanCycleInput, opts: DbOption & { 
     sources_total: input.sourcesTotal,
     incomplete_source_ids: JSON.stringify(input.incompleteSourceIds),
   });
+  return Number(result.lastInsertRowid);
 }
 
 /**

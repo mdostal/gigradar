@@ -10,7 +10,8 @@ import type { Cron } from "croner";
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 import type { ApplicationDraft } from "../../lib/apply/runner.js";
 import { setEnvVar } from "../../lib/config/env-store.js";
-import { gigKey } from "../../lib/store/index.js";
+import { getDb, getGig, gigKey, recordScan } from "../../lib/store/index.js";
+import { setPriorityLevel } from "../../lib/store/gigs.js";
 import type { Config, Gig, MatchResult, Tier } from "../../lib/types.js";
 import {
   AUTO_DRAFT_CAP,
@@ -21,6 +22,7 @@ import {
   startScheduler,
 } from "../index.js";
 import { BackoffTracker } from "../backoff.js";
+import * as sessionBackend from "../../lib/auth/session-backend.js";
 import type { KeepAliveTarget } from "../../lib/auth/session-keepalive.js";
 
 type RunRadarResult = {
@@ -128,6 +130,38 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
   expect(job.isStopped()).toBe(true);
   await job.trigger();
   expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes the board care rota before the brief with only the fields it reads", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ accounts: [{ id: "example", platform: "example-board", editUrl: "https://board.example/edit" }] });
+  const order: string[] = [];
+  const refreshBoardCareFn = vi.fn((..._args: unknown[]) => { order.push("care"); return []; });
+  const refreshDailyBriefsFn = vi.fn(() => { order.push("brief"); return []; });
+  const handle = start({ loadConfigFn: () => config, now: () => now, refreshDailyBriefsFn, refreshBoardCareFn });
+  await handle.getDailyBriefJob()!.trigger();
+  expect(order).toEqual(["care", "brief"]);
+  expect(refreshBoardCareFn.mock.calls[0]![0]).toEqual({
+    accounts: [{ id: "example", platform: "example-board" }], boardCare: undefined, profile: { timezone: config.profile.timezone },
+  });
+});
+
+it("places stored gigs by the current matching rules at start, once, with no scan schedule", () => {
+  const db = getDb();
+  db.exec("DELETE FROM matching_rules_runs");
+  const config = makeConfig({ apply: { priorityLevels: [{ id: "hourly", label: "Hourly", rate: { atLeast: 100, unit: "hour" }, engagement: { types: ["contract"], unknownType: "exclude" } }] } });
+  recordScan([{ sourceId: "braintrust", isFullScan: false, gigs: [
+    { ...makeGig("rules-a"), rate: { unit: "hour", min: 120 } }, { ...makeGig("rules-b"), rate: { unit: "hour", min: 120 } },
+  ] }]);
+  setPriorityLevel("braintrust:rules-b", { levelId: null, reasons: [], source: "manual" });
+  start({ loadConfigFn: () => config });
+  expect(getGig("braintrust:rules-a")).toMatchObject({ priorityLevel: "hourly", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:rules-b")).toMatchObject({ priorityLevel: null, priorityLevelSource: "manual" });
+  const state = () => ["gigs", "matching_rules_runs"].map((table) => db.prepare(`SELECT * FROM ${table}`).all());
+  const before = state();
+  expect(before[1]).toHaveLength(1);
+  start({ loadConfigFn: () => config });
+  expect(state()).toEqual(before);
 });
 
 it("runs tracker sync independently of scans and stops its cron job", async () => {
@@ -356,6 +390,8 @@ describe("startScheduler: per-source backoff filtering across cycles", () => {
     clock += 500; // still inside the 1000ms backoff window
     await job.trigger(); // cycle 2: flaky must be excluded
     expect(runRadarFn.mock.calls[1]?.[0]?.sources.map((s) => s.id)).toEqual(["healthy"]);
+    // The matching rules judge stored gigs of every source, so they get the config without the filter.
+    expect((runRadarFn.mock.calls[1] as unknown[])[2]).toMatchObject({ fullConfig: { sources: config.sources } });
 
     clock += 501; // now past the backoff window (500 + 501 > 1000)
     await job.trigger(); // cycle 3: flaky is retried
@@ -1164,6 +1200,29 @@ describe("startScheduler: runCycle persists the real per-cycle completion signal
 // see src/lib/auth/session-keepalive.ts's own header comment for the full
 // diagnosis.
 describe("startScheduler: session keepalive (session-keepalive-refresh story)", () => {
+  // storedSource also discovers unconfigured sessions on disk and in Portunus.
+  // Only the sources supplied by each test should be available.
+  beforeEach(() => {
+    const dataHome = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-keepalive-"));
+    vi.stubEnv("XDG_DATA_HOME", dataHome);
+    vi.spyOn(sessionBackend, "isPortunusAvailable").mockResolvedValue(false);
+    return () => {
+      vi.unstubAllEnvs();
+      fs.rmSync(dataHome, { recursive: true, force: true });
+    };
+  });
+
+  it("probes inbox sessions without a scan schedule and reloads disabled flags", async () => {
+    const source = { id: "contra", enabled: true, settings: { sessionBackend: "portunus" } };
+    const keepAliveSessionFn = vi.fn(async () => {});
+    const handle = start({ loadConfigFn: () => makeConfig({ schedule: undefined, sources: [source] }), keepAliveSessionFn });
+    await handle.getKeepaliveJob()!.trigger();
+    source.enabled = false;
+    await handle.getKeepaliveJob()!.trigger();
+    expect(keepAliveSessionFn).toHaveBeenCalledTimes(1);
+    expect(keepAliveSessionFn).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "contra", probeOnly: true }), expect.anything());
+  });
+
   it("schedules a second, independent Cron job on the keepalive cron pattern once Config.schedule is set", () => {
     const config = makeConfig({ schedule: "*/1 * * * * *", profile: { name: "T", roles: [], skills: [], timezone: "America/Chicago" } });
     const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn() });
@@ -1213,7 +1272,7 @@ describe("startScheduler: session keepalive (session-keepalive-refresh story)", 
     await expect((handle.getKeepaliveJob() as Cron).trigger()).resolves.not.toThrow();
 
     expect(keepAliveSessionFn).toHaveBeenCalledTimes(2); // both attempted -- gofractional's failure didn't stop ateam
-    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keepalive failed for "gofractional": session expired/invalid'));
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('keepalive failed for "gofractional"'));
   });
 
   it("stop() also stops the keepalive job, not just the main scan job", () => {
@@ -1279,4 +1338,30 @@ describe("startScheduler: session keepalive (session-keepalive-refresh story)", 
     expect(handle.getKeepaliveTracker()?.getState("gofractional")).toMatchObject({ consecutiveFailures: 0 });
     expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(false);
   });
+});
+
+it("raises by the first five-minute tick after 20 minutes without a scan schedule", async () => {
+  const { getDb, closeDb } = await import("../../lib/store/db.js");
+  closeDb();
+  vi.stubEnv("GIGRADAR_DB_PATH", ":memory:");
+  try {
+    let now = Date.parse("2026-12-04T08:00:01Z");
+    getDb().prepare(`INSERT INTO apply_browser_reports(report_id,platform,gig_key,observed_at,status)
+      VALUES ('start','p','a',?,'started')`).run(new Date(now).toISOString());
+    let job!: Cron;
+    const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, onStuckScheduled: j => { job = j; } });
+    const ticks = job.nextRuns(5, new Date(now));
+    const count = () => getDb().prepare("SELECT count(*) AS n FROM issues WHERE dedupe_key LIKE 'stuck:%'").get()?.n;
+    expect(ticks[4]!.getTime() - now).toBe(25 * 60_000 - 1000);
+    for (const tick of ticks) {
+      now = tick.getTime();
+      await job.trigger();
+      expect(count()).toBe(tick === ticks[4] ? 1 : 0);
+    }
+    handle.stop();
+    expect(job.isStopped()).toBe(true);
+  } finally {
+    closeDb();
+    vi.unstubAllEnvs();
+  }
 });

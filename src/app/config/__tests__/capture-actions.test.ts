@@ -12,6 +12,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { closeDb } from "@/lib/store/db";
+import { recordSessionHealth } from "@/lib/store/session-health";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Same reasoning as actions.test.ts: revalidatePath() asserts a real
@@ -94,6 +96,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  closeDb();
   if (originalXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
   else process.env.XDG_DATA_HOME = originalXdgDataHome;
   if (originalXdgConfigHome === undefined) delete process.env.XDG_CONFIG_HOME;
@@ -137,6 +140,17 @@ const validConfigBase = {
     remoteOnly: true,
   },
 };
+
+it("guides a vault-only session back to its own platform without creating a scan source", async () => {
+  writeConfig({ ...validConfigBase, sources: [] });
+  recordSessionHealth("contra", "portunus", "expired");
+  startCaptureMock.mockResolvedValue({ captureId: "capture-contra" });
+  finishCaptureMock.mockResolvedValue({ backend: "portunus" });
+  await startCaptureAction("contra");
+  expect(startCaptureMock).toHaveBeenCalledWith("contra", "https://contra.com/log-in", ["contra.com"]);
+  await finishCaptureAction("capture-contra", "contra");
+  expect(finishCaptureMock).toHaveBeenCalledWith("capture-contra", "portunus");
+});
 
 describe("startCaptureAction", () => {
   it("calls startCapture(sourceId, loginUrl) using SOURCE_LOGIN_URLS and returns {ok:true, data:{captureId}}", async () => {

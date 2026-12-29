@@ -110,7 +110,7 @@ export function EngagementsClient({
             data-shortcut-filter
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded border border-theme-surface-border bg-theme-surface px-2.5 py-1.5 text-xs text-theme-text"
+            className="rounded border border-theme-surface-border bg-theme-surface px-2.5 py-1.5 text-xs text-theme-text max-sm:min-h-11 max-sm:text-base"
           >
             <option value="all">All statuses</option>
             <option value="active">Active</option>

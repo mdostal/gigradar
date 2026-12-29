@@ -1,6 +1,6 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
-import { registerSource } from "./source.js";
+import { PartialSourceFetchError, registerSource } from "./source.js";
 
 /**
  * FractionalFinders (fractionalfinders.com) — a public, no-login
@@ -38,10 +38,20 @@ import { registerSource } from "./source.js";
  * weekly-hours figure anywhere (confirmed live), matching the legacy
  * tool's own observation that this board doesn't reliably publish either.
  * See this story's design_decisions.
+ *
+ * Pagination: the board shows 8 cards per page and links the next one with
+ * Webflow's `<a href="?<list-id>_page=N" aria-label="Next Page">` (live
+ * check 2026-12-19: 7 pages, the last one without a Next link, page 8 empty).
+ * `fetch()` follows that link until it is gone, a page has no cards, or a
+ * page repeats one already read. A failure after page 1 throws
+ * PartialSourceFetchError carrying the gigs already read, so the runner
+ * keeps them and marks the run incomplete.
  */
 
 const SITE = "https://www.fractionalfinders.com";
 const JOBS_URL = `${SITE}/jobs`;
+/** Safety cap on followed pages (the live board had 7), so a looping Next link can never run forever. */
+const MAX_PAGES = 50;
 
 interface FractionalFindersItem {
   /** The `/jobs/<slug>` path's slug, also this Gig's stable externalId. */
@@ -176,24 +186,29 @@ function toGig(item: FractionalFindersItem): Gig {
   };
 }
 
-async function fetchJobsHtml(): Promise<string> {
+/** The absolute url of the page's Webflow "Next Page" link, or undefined on the last page. */
+function nextPageUrl(html: string, pageUrl: string): string | undefined {
+  const href = /<a href="([^"]*)" aria-label="Next Page"/.exec(html)?.[1];
+  if (!href) return undefined;
+  return new URL(decodeEntities(href), pageUrl).toString();
+}
+
+async function fetchJobsHtml(url: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(JOBS_URL, { headers: { accept: "text/html" } });
+    res = await fetch(url, { headers: { accept: "text/html" } });
   } catch (e) {
-    throw new Error(
-      `fractionalfinders: network error fetching ${JOBS_URL}: ${e instanceof Error ? e.message : String(e)}`,
-    );
+    throw new Error(`fractionalfinders: network error fetching ${url}: ${e instanceof Error ? e.message : String(e)}`);
   }
   if (!res.ok) {
-    throw new Error(`fractionalfinders: fetch failed for ${JOBS_URL}: HTTP ${res.status} ${res.statusText}`);
+    throw new Error(`fractionalfinders: fetch failed for ${url}: HTTP ${res.status} ${res.statusText}`);
   }
   const html = await res.text();
   // Sanity check this is really FractionalFinders' own jobs-list container
   // and not, say, an error/interstitial page — mirrors builtin.ts's
   // #jobs-list shape check, just for this site's own wrapper class.
   if (!html.includes('class="job-list-wrapper"')) {
-    throw new Error(`fractionalfinders: unexpected response shape from ${JOBS_URL} (no .job-list-wrapper container)`);
+    throw new Error(`fractionalfinders: unexpected response shape from ${url} (no .job-list-wrapper container)`);
   }
   return html;
 }
@@ -218,28 +233,56 @@ export const fractionalFindersSource: Source = {
   // most-observed real shape) rather than guessed, per this story's own
   // "leave it if it can't be determined" allowance.
   async fetch(_cfg: SourceConfig): Promise<Gig[]> {
-    const html = await fetchJobsHtml();
-    const cards = splitJobCards(html);
-    const items = cards.map(parseCard).filter((x): x is FractionalFindersItem => x !== null);
-
-    // The page had job-items markers but every single one failed to yield a
-    // valid item — that's a real parsing break (markup drift), not a
-    // legitimately quiet board. Throw instead of silently returning [] —
-    // matches builtin.ts's real two-tier throw/return-[] split exactly. A
-    // page that loads fine with .job-list-wrapper present but few or zero
-    // cards at all (this board only had 16 live listings during planning —
-    // see file-level comment) is NOT this branch: it falls through to the
-    // return below, correctly as [].
-    if (cards.length > 0 && items.length === 0) {
-      throw new Error(`fractionalfinders: found ${cards.length} job card(s) but could not parse any of them`);
-    }
-
-    // Dedup by externalId within this single page (defensive, mirrors
+    // Dedup by externalId across pages (defensive, mirrors
     // builtin.ts/braintrust.ts).
     const byId = new Map<string, FractionalFindersItem>();
-    for (const item of items) byId.set(item.externalId, item);
+    const gigs = () => [...byId.values()].map(toGig);
+    const visited = new Set<string>();
+    let url: string | undefined = JOBS_URL;
+    let page = 0;
 
-    return [...byId.values()].map(toGig);
+    while (url !== undefined && !visited.has(url)) {
+      if (page === MAX_PAGES) {
+        throw new PartialSourceFetchError(`fractionalfinders: read ${page} pages and stopped at the ${MAX_PAGES}-page cap`, gigs());
+      }
+      visited.add(url);
+      page++;
+      try {
+        const html = await fetchJobsHtml(url);
+        const cards = splitJobCards(html);
+        // A page with no cards is the end of the list. On page 1 that is a
+        // genuinely quiet board (this one only had 16 live listings during
+        // planning — see file-level comment): a valid state, returns [].
+        if (cards.length === 0) break;
+
+        const items = cards.map(parseCard).filter((x): x is FractionalFindersItem => x !== null);
+        // The page had job-items markers but every single one failed to
+        // yield a valid item — that's a real parsing break (markup drift),
+        // not a legitimately quiet board. Throw instead of silently
+        // returning [] — matches builtin.ts's real two-tier throw/return-[]
+        // split.
+        if (items.length === 0) {
+          throw new Error(`fractionalfinders: found ${cards.length} job card(s) on page ${page} but could not parse any of them`);
+        }
+
+        // A page whose every listing was already read is a repeat (e.g. the
+        // site serving page 1 again for an out-of-range page): stop.
+        const fresh = items.filter((item) => !byId.has(item.externalId));
+        if (fresh.length === 0) break;
+        for (const item of fresh) byId.set(item.externalId, item);
+
+        url = nextPageUrl(html, url);
+      } catch (e) {
+        if (page === 1) throw e;
+        throw new PartialSourceFetchError(
+          `fractionalfinders: read ${page - 1} page(s), then page ${page} failed: ${e instanceof Error ? e.message : String(e)}`,
+          gigs(),
+          { cause: e },
+        );
+      }
+    }
+
+    return gigs();
   },
 };
 

@@ -1,3 +1,4 @@
+import { scamMarks } from "../forensics/screen.js";
 // The daily brief (PANT-1910): per line of work, the best new opportunities
 // of the day, the actions due from the owner, and what happened since
 // yesterday. The dashboard's Today page and the MCP `get_daily_brief` tool
@@ -14,6 +15,8 @@ import { lineResolver, listDailyActions, type DailyAction } from "./actions.js";
 import { listDailyActivity, type DailyActivity } from "./activity.js";
 import { rankDailyPicks, type DailyPick } from "./brief.js";
 import { companySlotMarks } from "../apply/company-slots.js";
+import { readBoardCare } from "../accounts/board-care/index.js";
+import type { BoardCareBrief } from "../accounts/board-care/brief.js";
 import { localDay, localDayStartMs, previousDay, readDailyConfig, refreshSlot, type WorkLine } from "./settings.js";
 
 export type { DailyAction, DailyActionKind } from "./actions.js";
@@ -36,6 +39,7 @@ export interface DailyPickView extends DailyPick {
 }
 
 export interface DailyBriefView {
+  doNotContact?: string[];
   line: WorkLine;
   localDay: string;
   timezone: string;
@@ -49,6 +53,21 @@ export interface DailyBriefView {
   actions: DailyAction[];
   /** Sent, replies and rejections since the start of yesterday. */
   activity: DailyActivity;
+  /** #661: board care across every account (the same on every line); absent when it is off or no account is registered. */
+  boardCare?: BoardCareBrief;
+}
+
+/** Board care never breaks the brief: a broken registry or store leaves the section out. */
+function boardCareSection(config: unknown, opts: DailyBriefOptions): BoardCareBrief | undefined {
+  if (typeof config !== "object" || config === null) return undefined;
+  try {
+    const view = readBoardCare(config as Record<string, unknown>, opts);
+    // With no account in the registry there is nothing to care for.
+    return view && view.rota.assignments.length + view.rota.paused.length > 0 ? view.brief : undefined;
+  } catch (e) {
+    console.warn("gigradar daily brief: board care section skipped:", e instanceof Error ? e.message : e);
+    return undefined;
+  }
 }
 
 function clock(config: unknown, now: Date) {
@@ -80,11 +99,14 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
   const byKey = new Map(gigs.map((g) => [g.key, g]));
   const stored = getDailyBrief<DailyPick[]>(c.day, groupId, db);
   const picks = stored?.content ?? buildPicks(gigs, groupId, c, now, db);
+  const doNotContact = [...new Set(scamMarks(db).map(m => [m.person, m.company].filter(Boolean).join(" at ")).filter(Boolean))];
   const linesOf = lineResolver(gigs, c.lines);
 
   const raw = config as Pick<import("../types.js").Config, "schedulingPolicy" | "autoFire"> | null | undefined;
+  const care = boardCareSection(config, { now, db: opts.db });
   return {
     line,
+    ...(doNotContact.length ? { doNotContact } : {}),
     localDay: c.day,
     timezone: c.timezone,
     builtAt: stored?.builtAt ?? now.toISOString(),
@@ -96,6 +118,7 @@ export function readDailyBrief(config: unknown, groupId: string, opts: DailyBrie
     }),
     actions: listDailyActions({ groupId, lines: c.lines, dueRules: c.dueRules, assessmentPolicy: c.assessmentPolicy, timezone: c.timezone, now, gigs, schedulingApproval: raw?.schedulingPolicy?.mode !== "manual" && !raw?.autoFire?.killSwitch }, db),
     activity: listDailyActivity({ sinceMs: c.newSinceMs, gigs, inLine: (key) => linesOf(key).includes(groupId) }, db),
+    ...(care ? { boardCare: care } : {}),
   };
 }
 

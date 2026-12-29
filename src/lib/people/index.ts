@@ -1,3 +1,5 @@
+import { incidents } from "../store/incident-log.js";
+import { canonicalCompanyKey } from "../apply/dedupe.js";
 // People and company memory (#301), the layer above src/lib/store/people.ts:
 // remembering a person with dated facts and interactions, finding people,
 // loading the history for an application before something is written to
@@ -278,6 +280,7 @@ export interface PersonFact {
 export interface PersonView {
   person: StoredPerson;
   facts: PersonFact[];
+  scamIncidents: { occurredAt: string; verdict: string }[];
   /** Dated interactions, newest first (facts are listed separately). */
   interactions: StoredInteraction[];
   /** What happened to applications at this person's company. */
@@ -308,6 +311,13 @@ function viewOf(person: StoredPerson, view: ViewOptions, opts: DbOption): Person
       company: person.company ? { ...person.company, name: clean(person.company.name) } : null,
       handles: [],
     },
+    scamIncidents: incidents(opts).filter(row =>
+      row.personId === person.id ||
+      (row.companyId && row.companyId === person.company?.id) ||
+      (row.gigKey && person.applications.some(link => link.gigKey === row.gigKey)) ||
+      (person.company && canonicalCompanyKey(row.claimedOrg) &&
+        canonicalCompanyKey(row.claimedOrg) === canonicalCompanyKey(person.company.name))
+    ).map(({ occurredAt, verdict }) => ({ occurredAt, verdict: clean(verdict) })),
     facts: all.filter((i) => i.kind === "fact").map((i) => ({ id: i.id, text: clean(i.summary), source: clean(i.source), date: i.occurredAt })),
     interactions: all.filter((i) => i.kind !== "fact").map((i) => ({ ...i, summary: clean(i.summary), source: clean(i.source), externalRef: view.includeContactDetails ? i.externalRef : null })),
     company: person.company ? redactCompanyRollup(companyRollup(person.company.id, opts), view.includeContactDetails) : null,

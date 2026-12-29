@@ -229,13 +229,13 @@ function draftFor(approach: WarmOutreachApproach, lead: WarmLead, application: {
   const place = application?.company ?? "your company";
   switch (approach) {
     case "referral-ask":
-      return `Hi ${first},\n\n${personal}\n\nI'm ${applied ? "applying for" : "looking at"} ${role} and would value your take on the team. If you think I'd be a good fit, would you be open to referring me? I'm happy to send a short blurb and my resume to make it easy, and no pressure at all if the timing isn't right.\n\nThanks,`;
+      return `Hi ${first},\n\n${personal}\n\nI'm ${applied ? "applying for" : "looking at"} ${role}. I can send a short blurb and my resume. If you think I'd be a good fit, would you be open to referring me to the hiring team?`;
     case "recruiter-ping":
-      return `Hi ${first},\n\n${personal}\n\nI ${applied ? "applied for" : "came across"} ${role} and would love to learn more about what the team needs and share how my background fits. Would you have 15 minutes in the next week or two?\n\nThanks,`;
+      return `Hi ${first},\n\n${personal}\n\nI ${applied ? "applied for" : "came across"} ${role}. Could we talk for 15 minutes to identify the team's first priority for this role?`;
     case "soft-reconnect":
-      return `Hi ${first},\n\n${personal}\n\nIt's been a while, and I'd love to catch up. What are you working on these days? I'm exploring my next engagement and ${place} came up, so I'd also value your read on it if you have one.`;
+      return `Hi ${first},\n\n${personal}\n\nIt's been a while. I'm exploring my next engagement and ${place} came up. Could we catch up to hear what you're working on these days?`;
     case "second-degree-connect":
-      return `Hi ${first}, ${via ? `we both know ${via}. ` : ""}${personal} I'm exploring ${role} and would be glad to connect.`;
+      return `Hi ${first}, ${via ? `we both know ${via}. ` : ""}${personal} I'm exploring ${role}. Could we connect to stay in touch about opportunities like this?`;
   }
 }
 

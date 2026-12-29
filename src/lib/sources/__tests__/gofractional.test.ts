@@ -113,7 +113,7 @@ describe("gofractionalSource", () => {
     }
   });
 
-  it("maps 'On-site' -> remote:false and leaves 'Hybrid' unset (ambiguous, never guessed)", async () => {
+  it("maps 'On-site' and 'Hybrid' -> remote:false (a hybrid role needs attendance at its place)", async () => {
     const page = createFakePage();
     stubWithBrowserSession(page);
 
@@ -123,7 +123,7 @@ describe("gofractionalSource", () => {
     expect(onSite?.remote).toBe(false);
 
     const hybrid = gigs.find((g) => g.company === "NCC Group");
-    expect(hybrid?.remote).toBeUndefined();
+    expect(hybrid?.remote).toBe(false);
   });
 
   it("takes the upper bound of an 'N-M hrs/week' range, and a bare 'N hrs/week' figure as-is", async () => {
@@ -139,7 +139,7 @@ describe("gofractionalSource", () => {
     expect(singleFigureJob?.weeklyHours).toBe(40); // "40 hrs/week"
   });
 
-  it("never fabricates a rate — GoFractional's list card exposes no $ figure, so every Gig.rate stays unset", async () => {
+  it("never fabricates a rate — cards captured without a $ figure leave every Gig.rate unset", async () => {
     const page = createFakePage();
     stubWithBrowserSession(page);
 
@@ -253,5 +253,44 @@ describe("gofractionalSource", () => {
   it("is registered with auth: browser-session", () => {
     expect(gofractionalSource.id).toBe("gofractional");
     expect(gofractionalSource.auth).toBe("browser-session");
+  });
+});
+
+describe("gofractional page extractor on the live page (trimmed fixture, 2026-12-18)", () => {
+  const html = fs.readFileSync(path.join(fixturesDir, "gofractional-jobs-live.html"), "utf8");
+  const extractor = gofractionalSource.pageExtractor!;
+  const gigs = extractor.normalize(extractor.parse(html));
+  const byTitle = (prefix: string) => gigs.find((g) => g.title.startsWith(prefix));
+
+  it("reads every card, with the company from div.text-primary-light", () => {
+    expect(gigs).toHaveLength(5);
+    expect(byTitle("Interim Head of Compliance Advisory")?.company).toBe("Monzo");
+    expect(byTitle("Fractional Sales Leader")?.company).toBe("IT Staffing Services Company");
+    for (const g of gigs) expect(g.company).toBeTruthy();
+  });
+
+  it("reads the hourly band, including GoFractional's estimated one, and leaves it unset when absent", () => {
+    const estimated = byTitle("Fractional Sales Leader");
+    expect(estimated?.rate).toEqual({ min: 100, max: 150, unit: "hour" });
+    expect(estimated?.description).toMatch(/GoFractional's estimate/);
+    expect(byTitle("Interim Head of Compliance Advisory")?.rate).toEqual({ min: 70, max: 75, unit: "hour" });
+    expect(byTitle("Creative Strategist")?.rate).toBeUndefined();
+  });
+
+  it("sets the location and maps the work-type badge, Hybrid and On-site included", () => {
+    const monzo = byTitle("Interim Head of Compliance Advisory");
+    expect(monzo?.location).toBe("England, United Kingdom");
+    expect(monzo?.remote).toBe(true); // badge says Remote; the location gate judges the place
+    const denver = byTitle("Fractional Business Development Manager");
+    expect(denver?.location).toBe("Denver, Colorado, United States");
+    expect(denver?.remote).toBe(false); // Hybrid, though the flight data's own `remote` flag says true
+    const au = byTitle("Interim Talent Acquisition Partner");
+    expect(au?.location).toMatch(/Australia$/);
+    expect(au?.remote).toBe(false);
+  });
+
+  it("takes the description from the flight data's summary for each slug", () => {
+    for (const g of gigs) expect(g.description?.length ?? 0).toBeGreaterThan(40);
+    expect(byTitle("Interim Head of Compliance Advisory")?.description).toMatch(/^Monzo is hiring an interim Head of Compliance Advisory/);
   });
 });

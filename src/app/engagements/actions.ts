@@ -9,6 +9,8 @@ import {
   type ObligationStatus,
 } from "@/lib/store/engagements";
 import { draftMonthlyInvoiceForEngagement } from "@/lib/contracts/invoice-sync";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export async function logEngagementTimeAction(input: {
   engagementId: string;
@@ -18,6 +20,7 @@ export async function logEngagementTimeAction(input: {
   billableMode: BillableMode;
   summary: string;
 }): Promise<{ ok: boolean; error?: string }> {
+  enterProfile(await renderedProfile());
   try {
     if (!input.engagementId) return { ok: false, error: "Engagement ID is required." };
     if (!Number.isFinite(input.hours) || input.hours <= 0) {
@@ -43,6 +46,7 @@ export async function toggleObligationStatusAction(
   obligationId: string,
   status: ObligationStatus,
 ): Promise<{ ok: boolean; error?: string }> {
+  enterProfile(await renderedProfile());
   try {
     updateContractObligation(obligationId, { status });
     revalidatePath("/engagements");
@@ -56,6 +60,7 @@ export async function draftMonthlyInvoiceAction(
   engagementId: string,
   periodYm: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  enterProfile(await renderedProfile());
   try {
     draftMonthlyInvoiceForEngagement(engagementId, { periodYm, force: true });
     revalidatePath("/engagements");

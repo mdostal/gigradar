@@ -1,3 +1,4 @@
+import { blockedReply } from "../forensics/screen.js";
 // Sending the drafted reply to a declined assessment invite (PANT-1966).
 // Gated exactly like a scheduling reply: the reply approval policy
 // (`Config.schedulingPolicy`) and the kill switch decide, the owner approves
@@ -11,10 +12,14 @@ import { assessmentRequestId, listAssessmentRequests, type AssessmentRequestRow 
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
+import { replyHold, shouldResume, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
+import { approvalOn, approvalStill } from "../outreach/marker.js";
+import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
 import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread, type GmailReplyTarget } from "../scheduling/gmail.js";
 
-export type AssessmentSendIntent = { mode: "on-approval"; approvedDraft: string } | { mode: "auto" };
-export type AssessmentSendResult = "sent" | "unavailable" | "draft-changed" | "policy" | "answered" | "check-send";
+/** `resume` goes on with a reply that was put up for approval before, also when the conversation changed since. */
+export type AssessmentSendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
+export type AssessmentSendResult = "sent" | "unavailable" | "draft-changed" | "policy" | "answered" | "check-send" | "not-released" | "held" | "dropped" | OutreachState;
 
 export interface AssessmentReplyOptions extends DbOption {
   getConfig?: () => Config;
@@ -52,7 +57,12 @@ const WHERE = "source = ? AND request_key = ?";
  * send otherwise: "unavailable" (no draft, no Gmail thread, already handled),
  * "draft-changed" (the approved text is no longer the draft), "policy",
  * "answered" (the owner already replied in the thread) or "check-send" (the
- * provider call failed after the claim; never resent automatically).
+ * provider call failed after the claim; never resent automatically). While
+ * outreach approval is on (PANT-3743) it returns the state of the owner's
+ * request until that is approved, and "not-released" when Votum refused.
+ * "held" and "dropped": it was put up for approval before that was switched
+ * off, and the owner has not let it go, or never will. Throws when it can't
+ * tell whether approval is on.
  */
 export async function sendAssessmentReply(requestId: string, intent: AssessmentSendIntent,
   opts: AssessmentReplyOptions = {}): Promise<AssessmentSendResult> {
@@ -66,21 +76,42 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   const sourceId = request.mailSourceId;
   const source = config().sources.find((s) => s.id === sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
-  const allowed = () => {
+  const needsOwner = approvalOn(config(), { db });
+  const hold = () => replyHold(needsOwner, "assessment", requestId, { db });
+  const allowed = (claimed = false) => {
+    if (blockedReply({ db }, request.sender ?? "", request.gigKey, to)) return false;
     const latest = config();
+    if (!approvalStill(needsOwner, latest, { db }) || hold()) return false;
     const current = findRequest(requestId, latest, { db });
-    return Boolean(current && current.draft === to.draft && !current.replyState && policyAllows(latest, intent, current, sourceId));
+    return Boolean(current && current.draft === to.draft && current.replyState === (claimed ? "sending" : null) && policyAllows(latest, intent, current, sourceId));
   };
+  const held = hold();
+  if (held) return held;
   if (!allowed()) return "policy";
+  if (needsOwner && intent.mode === "auto" && wasRefused("assessment", requestId, to.draft!, { db })) return "refused";
 
-  const signal = AbortSignal.timeout(25_000);
-  const thread = await (opts.readThread ?? readGmailSchedulingThread)(source, to, signal);
-  if (thread.replied) {
+  const signal = AbortSignal.timeout(needsOwner ? 90_000 : 25_000);
+  const readThread = () => (opts.readThread ?? readGmailSchedulingThread)(source, to, signal, ...(needsOwner ? [true] as const : []));
+  const markAnswered = () => {
     db.prepare(`UPDATE assessment_requests SET reply_state = 'answered' WHERE ${WHERE} AND reply_state IS NULL`)
       .run(request.source, request.key);
-    return "answered";
+    return "answered" as const;
+  };
+  let thread = await readThread();
+  if (thread.replied) return markAnswered();
+  let approval: OutreachRow | undefined;
+  if (needsOwner) {
+    approval = await replyApproval(config(), {
+      source: "assessment", ref: requestId, mode: intent.mode,
+      why: `${mailboxAddress(to.sender) ?? "Somebody"} sent an assessment that your rules decline. This is the reply GigRadar drafted.`,
+    }, to, thread, { db, again: intent.mode === "on-approval" && !intent.resume });
+    if (approval.state !== "approved") return approval.state;
   }
   const deliver = await (opts.prepareDelivery ?? prepareGmailDelivery)(source, to, thread.original, signal, config().outbound?.asciiOnlyDomains);
+  if (approval) {
+    thread = await readThread();
+    if (thread.replied) return markAnswered();
+  }
   const attemptedAt = new Date().toISOString();
   const claimed = withTransaction(db, () => {
     if (!allowed()) return false;
@@ -89,13 +120,20 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   });
   if (!claimed) return "unavailable";
 
-  let deliveryRef: string;
+  let outcome: ReplyOutcome;
   try {
-    deliveryRef = await deliver();
+    outcome = approval
+      ? await sendReleased(config, approval, to, thread, deliver, () => allowed(true), { db })
+      : { result: "sent", reference: await deliver() };
   } catch {
-    db.prepare(`UPDATE assessment_requests SET reply_state = 'check-send' WHERE ${WHERE}`).run(request.source, request.key);
-    return "check-send";
+    outcome = { result: "check-send" };
   }
+  if (outcome.result !== "sent") {
+    db.prepare(`UPDATE assessment_requests SET reply_state = ? WHERE ${WHERE}`)
+      .run(outcome.result === "check-send" ? "check-send" : null, request.source, request.key);
+    return outcome.result;
+  }
+  const deliveryRef = outcome.reference;
   const reply = request.verdict.reply;
   withTransaction(db, () => {
     db.prepare(`UPDATE assessment_requests SET reply_state = 'sent', delivery_ref = ?,
@@ -124,12 +162,23 @@ export async function runAssessmentReplies(config: Config, opts: AssessmentReply
   const db = opts.db ?? getDb();
   db.prepare("UPDATE assessment_requests SET reply_state = 'check-send' WHERE reply_state = 'sending' AND reply_attempted_at < ?")
     .run(new Date(now - 120_000).toISOString());
-  if (config.schedulingPolicy?.mode !== "auto" || config.autoFire?.killSwitch) return;
+  if (config.autoFire?.killSwitch) return;
+  let needsOwner: boolean;
+  try {
+    needsOwner = approvalOn(config, { db });
+  } catch (e) {
+    console.warn(`assessment replies: ${e instanceof Error ? e.message : e}`);
+    return;
+  }
+  const auto = config.schedulingPolicy?.mode === "auto";
   const { timezone } = readDailyConfig(config);
   for (const request of listAssessmentRequests({ db, policy: config.assessmentPolicy, timezone })) {
     if (request.verdict.verdict !== "decline" || request.replyState || request.decision === "declined" || !target(request)) continue;
+    const id = assessmentRequestId(request.source, request.key);
+    const resume = needsOwner && request.draft && shouldResume("assessment", id, { db });
+    if (!resume && !auto) continue;
     try {
-      await sendAssessmentReply(assessmentRequestId(request.source, request.key), { mode: "auto" }, { getConfig: () => config, ...opts, db });
+      await sendAssessmentReply(id, resume ? { mode: "on-approval", approvedDraft: request.draft!, resume: true } : { mode: "auto" }, { getConfig: () => config, ...opts, db });
     } catch {
       // A read or consent failure leaves the draft on Today for the owner.
     }

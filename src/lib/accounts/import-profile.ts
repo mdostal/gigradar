@@ -17,6 +17,7 @@ import {
   type ProfileSnapshot,
   type ProfileView,
 } from "./profile-snapshot.js";
+import { readHimalayas, overview } from "./himalayas.js";
 import { parseAccounts } from "./registry.js";
 
 export class ProfileLayoutChangedError extends Error {
@@ -132,7 +133,11 @@ export async function importProfileSnapshot(
 
   let snapshots: ProfileSnapshot[];
 
-  if (args.pages && !mcpCapture) {
+  if (account.platform === "himalayas" && (args.pages || html)) {
+    const himalayas = readHimalayas(args.pages ?? [{ url, html: html! }]);
+    snapshots = [{ accountId: account.id, platform: account.platform, takenAt, view: "preview",
+      url: overview, fields: { himalayas } }];
+  } else if (args.pages && !mcpCapture) {
     const mergedByView = new Map<ProfileView, { url?: string; fields: ProfileFields }>();
     let anyRendered = false;
     for (const page of args.pages) {
@@ -173,7 +178,8 @@ export async function importProfileSnapshot(
         if (rendered) throw new ProfileLayoutChangedError(account.platform, url);
         throw new Error("No profile fields were found. Check that the saved page shows the profile.");
       }
-      const resolvedView = view ?? args.view ?? "public";
+      const resolvedView = html && capture.views.length === 1 && account.platform === "gofractional" && args.view === "client"
+        ? "client" : view ?? args.view ?? "public";
       const existing = existingByView.get(resolvedView);
       const fields = existing ? mergeProfileFields(existing.fields, cleaned) : cleaned;
       return { accountId: account.id, platform: account.platform, takenAt, view: resolvedView, url, fields };

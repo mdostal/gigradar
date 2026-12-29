@@ -212,6 +212,8 @@ export function findEpisode(source: string, externalId: string, opts: DbOption =
 }
 
 export interface EpisodeFilter {
+  since?: string;
+  through?: string;
   source?: string;
   /** Only episodes consolidation has not read since they last changed. */
   pending?: boolean;
@@ -225,6 +227,14 @@ export function listEpisodes(filter: EpisodeFilter = {}, opts: DbOption = {}): E
   if (filter.source) {
     where.push("source = ?");
     params.push(filter.source);
+  }
+  if (filter.since) {
+    where.push("julianday(occurred_at) >= julianday(?)");
+    params.push(filter.since);
+  }
+  if (filter.through) {
+    where.push("julianday(occurred_at) <= julianday(?)");
+    params.push(filter.through);
   }
   if (filter.pending) where.push("consolidated_at IS NULL");
   const sql = `SELECT * FROM episodes ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY occurred_at, id${filter.limit ? " LIMIT ?" : ""}`;

@@ -1,0 +1,20 @@
+id: explain-adjacent-fit
+epic: adjacent-role-fit
+title: Show current description evidence beside the original gig decision
+status: planned
+complexity: medium
+methodology: classic
+depends_on: [preview-adjacent-fit]
+description: |
+  As an owner I want to inspect evidence even for a stored gig rejected on title.
+  Reuse the preview helper on the gig detail read path for each group in scope.
+  Keep the original reasons visible alongside each group's current fit note.
+acceptance_criteria:
+  - A rejected listing with included duties shows the match and the rejection together. A mixed hit warns without changing the saved tier.
+  - Two groups with conflicting rules show independent notes. Removing the setting clears the note on refresh without writes or a rescan.
+  - Render only reason labels and configured phrases as plain text. Test hostile markup and instructions without external calls.
+  - With rules on and off, assert identical gate results, matched groups, tiers, scores, priority levels, overrides, queue order and submit verdicts.
+  - Cover failed floors, red titles, no levels, unplaced gigs and a more permissive lower-tier policy. No refused draft or browser check becomes allowed.
+verification: |
+  Add gig detail rendering and paired policy regression tests with isolated stores
+  and no live submits. Run npm test, npm run typecheck and npm run eval:apply.

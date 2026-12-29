@@ -49,7 +49,7 @@ export function registerPeopleTools(server: McpServer): void {
         facts: z
           .array(z.object({ text: z.string().min(1), source: z.string().min(1).describe('Where the fact came from, e.g. "owner", "call on 2026-01-05".'), date: isoDate.optional() }))
           .optional()
-          .describe("Things known about the person, each with its source and date."),
+          .describe("Things known about the person, each with its source and date. An explicit fact with text scam blocks this person and their company from applications and replies."),
         interactions: z
           .array(
             z.object({

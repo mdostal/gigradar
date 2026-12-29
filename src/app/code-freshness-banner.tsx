@@ -19,7 +19,7 @@ export function CodeFreshnessBanner() {
       </summary>
       <ul className="mt-1.5 list-disc space-y-1 pb-1 pl-5 text-xs">
         {report.warnings.map((w, idx) => (
-          <li key={`${w.kind}-${w.role ?? idx}`}>
+          <li key={`${w.kind}-${w.pid ?? idx}`}>
             <span>{w.message}</span>
             {w.restartStep ? <span className="ml-1 font-medium">{w.restartStep}</span> : null}
           </li>

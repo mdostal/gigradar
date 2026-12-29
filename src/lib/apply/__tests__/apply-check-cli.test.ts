@@ -69,11 +69,21 @@ describe("apply:import-log", () => {
 
   it("an imported legacy row takes part in the check, by ATS URL and by the board out-link", () => {
     const io = { readFile: () => LOG, print: () => {} };
-    const { results } = runImportLog(parseImportLogArgs(["log.tsv"]), io, { db });
-    expect(results.map((r) => r.recorded)).toEqual([true, true]);
-    expect(run(["https://job-boards.greenhouse.io/northwind/jobs/4012345"]).check.priorApplications.map((p) => p.gigKey)).toEqual([results[0]!.gigKey]);
+    const { report } = runImportLog(parseImportLogArgs(["log.tsv"]), io, { db });
+    expect(report.rows.map((r) => r.recorded)).toEqual([true, true]);
+    expect(run(["https://job-boards.greenhouse.io/northwind/jobs/4012345"]).check.priorApplications.map((p) => p.gigKey)).toEqual([report.rows[0]!.gigKey]);
     expect(run(["https://jobs.lever.co/southwind/0f0e0d0c-0b0a-4908-8706-050403020100/apply"]).exitCode).toBe(ALREADY_APPLIED_EXIT);
     // Importing again changes nothing.
-    expect(runImportLog(parseImportLogArgs(["log.tsv"]), io, { db }).results.map((r) => r.recorded)).toEqual([false, false]);
+    expect(runImportLog(parseImportLogArgs(["log.tsv"]), io, { db }).report.rows.map((r) => [r.status, r.recorded])).toEqual([["matched", false], ["matched", false]]);
+  });
+
+  it("a dry run lists the missing rows by line and records nothing", () => {
+    const printed: string[] = [];
+    const { report } = runImportLog(parseImportLogArgs(["log.tsv", "--dry-run"]), { readFile: () => LOG, print: (l) => printed.push(l) }, { db });
+    expect(report).toMatchObject({ dryRun: true, matched: 0, missing: 2, recorded: 0 });
+    expect(printed[0]).toBe("2 rows: 0 already on record, 2 missing; nothing imported (dry run).");
+    expect(printed[1]).toContain("line 2: 2026-10-01  Northwind Robotics, Staff Platform Engineer");
+    expect(printed[2]).toContain("line 3: 2026-10-03  Southwind Labs, Platform Lead");
+    expect(run(["https://jobs.lever.co/southwind/0f0e0d0c-0b0a-4908-8706-050403020100/apply"]).exitCode).not.toBe(ALREADY_APPLIED_EXIT);
   });
 });

@@ -120,7 +120,7 @@ export function NowStrip({
       <div className="mx-auto flex min-h-[40px] max-w-6xl items-center justify-between gap-2 px-4 py-1.5 text-xs">
         <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] max-sm:pr-6 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent)] sm:flex-wrap [&>*]:shrink-0">
           <span
-            className="hidden items-center rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-theme-mono font-medium text-theme-text sm:inline-flex"
+            className="hidden items-center rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 font-theme-mono font-medium text-theme-text sm:inline-flex"
             aria-label="Current local time"
           >
             {clock}
@@ -130,7 +130,7 @@ export function NowStrip({
             <button
               type="button"
               onClick={() => onToggleDock("cardea")}
-              className="inline-flex items-center gap-1.5 rounded border border-theme-info-border bg-theme-info-bg px-2 py-0.5 font-medium text-theme-info-fg hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded border border-theme-info-border bg-theme-info-bg min-h-7 px-2 py-0.5 font-medium text-theme-info-fg hover:opacity-90"
             >
               <span>Next call: {data.nextCallLabel}</span>
             </button>
@@ -138,7 +138,7 @@ export function NowStrip({
             <button
               type="button"
               onClick={() => onToggleDock("cardea")}
-              className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 text-theme-text-dim hover:text-theme-text"
+              className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text-dim hover:text-theme-text"
             >
               Cardea Dossier
             </button>
@@ -147,7 +147,7 @@ export function NowStrip({
           <Link
             href="/engagements?filter=alerts"
             className={[
-              "inline-flex items-center gap-1 rounded border px-2 py-0.5 font-medium",
+              "inline-flex items-center gap-1 rounded border min-h-7 px-2 py-0.5 font-medium",
               data.retainerAlertCount > 0
                 ? "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg"
                 : "border-theme-ok-border bg-theme-ok-bg text-theme-ok-fg",
@@ -160,10 +160,10 @@ export function NowStrip({
 
           <Link
             href="/apply"
-            aria-label={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, ${data.submitMode} mode`}
-            className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 text-theme-text"
-            title={`Submit policy: ${data.submitMode}`}
+            className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text"
+            title={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, submit policy ${data.submitMode}`}
           >
+            <span className="sr-only">Apply queue:</span>
             <span className="font-theme-mono font-medium">
               {data.appliedToday}/{data.dailyCap}
             </span>
@@ -175,7 +175,7 @@ export function NowStrip({
               type="button"
               onClick={() => setHoldsExpanded((prev) => !prev)}
               aria-expanded={holdsExpanded}
-              className="inline-flex items-center gap-1.5 rounded border border-theme-warn-border bg-theme-warn-bg px-2 py-0.5 font-medium text-theme-warn-fg hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded border border-theme-warn-border bg-theme-warn-bg min-h-7 px-2 py-0.5 font-medium text-theme-warn-fg hover:opacity-90"
             >
               <span>
                 {placeholders.length} hold{placeholders.length === 1 ? "" : "s"}: {placeholders[0]!.contactName} (
@@ -190,7 +190,7 @@ export function NowStrip({
               disabled={dismissing === "busy"}
               onClick={dismissStaleHolds}
               title="Proposed holds whose time has passed, or that came from a newsletter or no-reply sender"
-              className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 text-theme-text-dim hover:text-theme-text disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text-dim hover:text-theme-text disabled:opacity-50"
             >
               {dismissing === "failed"
                 ? "Could not dismiss holds. Try again"
@@ -201,7 +201,7 @@ export function NowStrip({
           {data.openIssuesCount > 0 && (
             <Link
               href="/#needs-you"
-              className="inline-flex items-center gap-1 rounded border border-theme-err-border bg-theme-err-bg px-2 py-0.5 font-medium text-theme-err-fg max-sm:order-first"
+              className="inline-flex items-center gap-1 rounded border border-theme-err-border bg-theme-err-bg min-h-7 px-2 py-0.5 font-medium text-theme-err-fg max-sm:order-first"
             >
               {data.openIssuesCount} needs you
             </Link>
@@ -213,7 +213,7 @@ export function NowStrip({
           onClick={() => onToggleDock()}
           aria-expanded={dockOpen}
           aria-controls="gigradar-assistants-dock"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent"
         >
           <span
             className="inline-block h-2 w-2 rounded-full bg-theme-status-connected"
@@ -250,7 +250,7 @@ export function NowStrip({
                     type="button"
                     disabled={busyId === ph.id || ph.status === "confirmed"}
                     onClick={() => handlePlaceholderAction(ph.id, "confirm")}
-                    className="rounded border border-theme-ok-border bg-theme-ok-bg px-2 py-0.5 font-medium text-theme-ok-fg disabled:opacity-50"
+                    className="rounded border border-theme-ok-border bg-theme-ok-bg min-h-7 px-2 py-0.5 font-medium text-theme-ok-fg disabled:opacity-50"
                   >
                     Confirm
                   </button>
@@ -258,7 +258,7 @@ export function NowStrip({
                     type="button"
                     disabled={busyId === ph.id}
                     onClick={() => handlePlaceholderAction(ph.id, "clear")}
-                    className="rounded border border-theme-surface-border bg-theme-surface-raised px-2 py-0.5 font-medium text-theme-text hover:border-theme-err-border disabled:opacity-50"
+                    className="rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 font-medium text-theme-text hover:border-theme-err-border disabled:opacity-50"
                   >
                     Clear
                   </button>
@@ -266,7 +266,7 @@ export function NowStrip({
                     type="button"
                     disabled={busyId === ph.id || ph.status === "handed_to_cardea"}
                     onClick={() => handlePlaceholderAction(ph.id, "hand_to_cardea")}
-                    className="rounded border border-theme-info-border bg-theme-info-bg px-2 py-0.5 font-medium text-theme-info-fg disabled:opacity-50"
+                    className="rounded border border-theme-info-border bg-theme-info-bg min-h-7 px-2 py-0.5 font-medium text-theme-info-fg disabled:opacity-50"
                   >
                     Hand to Cardea
                   </button>

@@ -10,6 +10,12 @@
 // no actionable message. Every Server Action in this app instead catches its
 // own errors and returns this typed shape, so a client component can always
 // branch on `result.ok` and show a real message.
+//
+// The other half of the convention: an explicit `revalidatePath()` after
+// every successful mutation. It is load-bearing, not decorative: without
+// it, Next's App Router can serve a page from its Full Route Cache after a
+// production build (`next build && next start`), so a change can silently
+// fail to show after a reload even though the write itself succeeded.
 export type ActionResult<T> = { ok: true; data: T } | { ok: false; error: string };
 
 /** Build a success result. */

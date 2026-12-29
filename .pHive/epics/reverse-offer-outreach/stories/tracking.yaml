@@ -1,0 +1,17 @@
+id: tracking
+epic: reverse-offer-outreach
+title: Track approved outreach and replies through a registered plugin
+status: pending
+depends_on: [pitch]
+description: |
+  As an owner I can open an approved pitch in a visible T3 tab through
+  my plugin and record sequence evidence, a reply and closure. Follow
+  the claim and event contract in design section 4.
+acceptance_criteria:
+  - Core has no specific service imports, endpoints or default adapter. Missing plugin leaves review available and handoff disabled.
+  - Recheck current approval, eligibility, kill switch, dry run and limits before opening. Log decisions without message content.
+  - Concurrent clicks claim once. Timeout stays pending. Only matching validated sequence evidence marks Sent.
+  - Show dated evidence and status. Duplicate or reordered events cannot double count sends or reopen a closed conversation.
+verification:
+  - Swap two fake plugins without modifying core. Check that neither receives config or unrelated candidates.
+  - Simulate a kill switch change after advisory check, a lost response, invalid URL, wrong company, early reply and replay after closure.

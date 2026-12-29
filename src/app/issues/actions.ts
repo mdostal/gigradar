@@ -28,6 +28,8 @@ import {
 } from "@/lib/notify/issues";
 import { registerAllSources } from "@/lib/sources/register-all";
 import type { ActionResult } from "@/lib/actions/result";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 /**
  * Marks an issue resolved. Revalidates BOTH `/issues` (the list itself)
@@ -40,6 +42,7 @@ import type { ActionResult } from "@/lib/actions/result";
 export async function resolveIssueAction(
   id: string,
 ): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     resolveIssue(id);
   } catch (e) {
@@ -100,6 +103,7 @@ export async function openCopilotSessionAction(
   sourceId: string,
   blockedUrl: string,
 ): Promise<ActionResult<{ sessionId: string }>> {
+  enterProfile(await renderedProfile());
   const sessionStatePathSetting = rawSessionStatePathFor(sourceId);
   if (!sessionStatePathSetting) {
     return actionErr(
@@ -134,6 +138,7 @@ export async function checkCopilotReadinessAction(
   sessionId: string,
   sourceId: string,
 ): Promise<ActionResult<CaptureReadiness>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) {
     return actionErr(
@@ -165,6 +170,7 @@ export async function finishCopilotSessionAction(
   sessionId: string,
   issueId: string,
 ): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   await closeCopilotSession(sessionId);
 
   try {
@@ -211,6 +217,7 @@ function applyVerificationTarget(issueId: string): {
 export async function openApplyCopilotAction(
   issueId: string,
 ): Promise<ActionResult<{ sessionId: string; sessionKey: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const { queueId, blockedUrl } = applyVerificationTarget(issueId);
     const { sessionId, sourceId } = await openApplyCopilotSession(
@@ -236,6 +243,7 @@ export async function finishApplyCopilotAction(
   issueId: string,
   how: "requeue" | "sent" = "requeue",
 ): Promise<ActionResult<{ resumed: boolean; note: string }>> {
+  enterProfile(await renderedProfile());
   await closeCopilotSession(sessionId);
   let outcome: { resumed: boolean; note: string };
   try {
@@ -311,6 +319,7 @@ export interface RetrySourceResult {
 export async function retrySourceAction(
   sourceId: string,
 ): Promise<ActionResult<RetrySourceResult>> {
+  enterProfile(await renderedProfile());
   await registerAllSources();
   const config = loadConfig();
   const source = config.sources.find((s) => s.id === sourceId);
@@ -329,7 +338,7 @@ export async function retrySourceAction(
     const result = await runRadar(
       singleSourceConfig,
       {},
-      { credential: resolveLlmCredential() },
+      { credential: resolveLlmCredential(), fullConfig: config },
     );
     const failure = result.errors.find((e) => e.sourceId === sourceId);
     if (failure) {

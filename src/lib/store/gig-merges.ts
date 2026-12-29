@@ -30,6 +30,7 @@ const TABLES = [
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",
   "apply_queue", "apply_attempts", "needs_answer_gigs", "consent_log",
   "person_applications", "company_applications", "interactions", "gig_aliases", "mail_moves", "scheduling_requests",
+  "unified_inbox_threads",
 ] as const;
 
 const SNAPSHOT_TABLES = [...TABLES, "apply_cover_letter_settings", "apply_browser_reports"] as const;
@@ -119,8 +120,16 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
     if (secondary && (!primary || String(secondary.stage_updated_at ?? "") > String(primary.stage_updated_at ?? ""))) {
       if (primary) db.prepare("UPDATE applications SET stage = ?, stage_updated_at = ? WHERE gig_key = ?")
         .run(secondary.stage!, secondary.stage_updated_at ?? null, keepKey);
-      db.prepare("UPDATE gigs SET status = ?, outcome_source = ?, outcome_reason = ?, outcome_note = ? WHERE key = ?")
-        .run(duplicate.status!, duplicate.outcome_source ?? null, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, keepKey);
+      db.prepare("UPDATE gigs SET status = ?, outcome_source = ?, outcome_reason = ?, outcome_note = ?, closed_as = ? WHERE key = ?")
+        .run(duplicate.status!, duplicate.outcome_source ?? null, duplicate.outcome_reason ?? null, duplicate.outcome_note ?? null, duplicate.closed_as ?? null, keepKey);
+    }
+
+    // The duplicate's row is dropped below: what was true at its send stays with the active application (#689),
+    // and the resume of that send comes along, so the row and its snapshot name the same one.
+    if (primary && secondary?.snapshot_json && !primary.snapshot_json) {
+      const sent = secondary.resume_used === null ? primary : secondary;
+      db.prepare("UPDATE applications SET snapshot_json = ?, resume_used = ?, tailored_resume_id = ? WHERE gig_key = ?")
+        .run(secondary.snapshot_json, sent.resume_used!, sent.tailored_resume_id!, keepKey);
     }
 
     for (const { discarded, kept } of collisions) {

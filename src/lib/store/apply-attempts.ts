@@ -289,7 +289,7 @@ export function countAttemptsSince(
  * A gig that appears in more than one of these is counted once, at its
  * earliest time.
  */
-export function platformSubmissionTimes(platform: string, sinceIso: string, opts: DbOption = {}): string[] {
+export function platformSubmissionTimes(platform: string, sinceIso: string, opts: DbOption & { through?: string } = {}): string[] {
   const db = opts.db ?? getDb();
   const since = iso(sinceIso);
   const rows = db
@@ -303,9 +303,9 @@ export function platformSubmissionTimes(platform: string, sinceIso: string, opts
              AND (q.needs_check = 1 OR (q.state = 'done' AND q.last_status IN ('submitted', 'duplicate')))
          UNION ALL
          SELECT gig_key, submitted_at AS t FROM applications WHERE channel = ? AND submitted_at > ?
-       ) GROUP BY gig_key ORDER BY t, gig_key`,
+       ) WHERE (? IS NULL OR t <= ?) GROUP BY gig_key ORDER BY t, gig_key`,
     )
-    .all(platform, since, platform, since, platform, since) as unknown as { t: string }[];
+    .all(platform, since, platform, since, platform, since, opts.through ?? null, opts.through ?? null) as unknown as { t: string }[];
   return rows.map((r) => r.t);
 }
 
@@ -339,10 +339,16 @@ export interface ApplyTallyRow {
  * once (once per day with `byDay`, under the platform it was first sent
  * on); every other status counts attempts.
  */
-export function applyTally(filter: { sinceIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
+export function applyTally(filter: { sinceIso?: string; untilIso?: string; byDay?: boolean } = {}, opts: DbOption = {}): ApplyTallyRow[] {
   const db = opts.db ?? getDb();
   const since = filter.sinceIso === undefined ? [] : [iso(filter.sinceIso)];
-  const after = since.length ? "WHERE t > ?" : "";
+  // Bounded windows include local midnight. Keep the legacy exclusive cursor.
+  const clauses = since.length ? [filter.untilIso ? "t >= ?" : "t > ?"] : [];
+  if (filter.untilIso !== undefined) {
+    clauses.push("t < ?");
+    since.push(iso(filter.untilIso));
+  }
+  const after = clauses.length ? "WHERE " + clauses.join(" AND ") : "";
   const group = filter.byDay ? "day, platform, status" : "platform, status";
   const rows = db
     .prepare(

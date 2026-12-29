@@ -9,7 +9,7 @@
       "GIGRADAR_DISABLE_NOTIFICATIONS": "1"
     }
   },
-  "apps": ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements"],
+  "apps": ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"],
   "engagementTools": [
     "list_engagements",
     "get_engagement",
@@ -41,5 +41,5 @@
     "complete_career_interview"
   ],
   "browserApplyTools": ["t3_apply_start", "t3_apply_step"],
-  "skills": [".claude/skills/gigradar", ".claude/skills/gigradar-apply", ".claude/skills/gigradar-setup"]
+  "skills": [".claude/skills/gigradar", ".claude/skills/gigradar-apply", ".claude/skills/gigradar-hiring-posts", ".claude/skills/gigradar-setup"]
 }

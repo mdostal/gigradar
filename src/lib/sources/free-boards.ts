@@ -2,6 +2,7 @@ import { z } from "zod";
 import { parseHTML } from "linkedom";
 import { atsListingId, jobBoardListing, type FreeBoard } from "../store/listing-identity.js";
 import type { Gig, SourceConfig } from "../types.js";
+import { platformForUrl } from "../apply/queue.js";
 import { ATS_HOSTS, isPaymentPath, jobBoardReader, type JobBoardSpec } from "./job-boards.js";
 import { laddersRemote, parseLaddersPay } from "./ladders-parse.js";
 import type { Source } from "./source.js";
@@ -203,7 +204,24 @@ export const remotiveSource = feedSource({
 
 // ---------------------------------------------------------------------------
 // Himalayas: the public JSON API. `applicationLink` is Himalayas' own page
-// unless the employer's ATS is linked directly.
+// unless the employer's application page is linked directly. Himalayas'
+// apply button needs a sign-in and its pages sit behind a verification
+// check (PANT-3142), so a listing is never read headless: the gig carries
+// the employer's link as `applyUrl` when the feed or the description names
+// one, says when it does not, and is marked `visibleBrowserOnly`.
+
+/** The ATSes a Himalayas listing is recognised as applying through (`raw.applyPlatform`). */
+export const HIMALAYAS_ATS_PLATFORMS: readonly string[] = ["greenhouse", "lever", "workable", "ashby", "rippling", "breezy", "smartrecruiters"];
+
+/** What a Himalayas gig says when neither the feed nor the description names the employer's application page. */
+export const NO_DIRECT_APPLY_LINK = "No direct employer application link found; open the Himalayas listing in a visible browser to find it.";
+
+/** An http(s), credential-free link off Himalayas' own host: the employer's application page. */
+function employerLink(value: string | null | undefined): string | undefined {
+  const url = value ? URL.parse(value.trim()) : null;
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:") || url.username || url.password) return undefined;
+  return hostIs(url.hostname.toLowerCase(), "himalayas.app") ? undefined : url.href;
+}
 
 const himalayasJob = z.object({
   title: z.string().min(1).max(500),
@@ -269,9 +287,16 @@ export function parseHimalayasFeed(body: string): Gig[] {
     const description = textOf(job.data.description);
     if (description) gig.description = description;
     if (PAYWALL_PATTERN.test(description)) gig.paywalled = true;
-    const direct = job.data.applicationLink ? URL.parse(job.data.applicationLink) : null;
-    const directAts = direct && ATS_HOSTS.some((domain) => hostIs(direct.hostname.toLowerCase(), domain)) && !direct.username && !direct.password ? direct.href : undefined;
-    gigs.push(withAts(gig, directAts ?? firstAtsLink(job.data.description)));
+    gig.visibleBrowserOnly = true;
+    const applyUrl = employerLink(job.data.applicationLink) ?? firstAtsLink(job.data.description);
+    const raw = gig.raw as Record<string, unknown>;
+    if (applyUrl) {
+      const platform = platformForUrl(applyUrl);
+      if (HIMALAYAS_ATS_PLATFORMS.includes(platform)) raw.applyPlatform = platform;
+    } else {
+      raw.applyLink = NO_DIRECT_APPLY_LINK;
+    }
+    gigs.push(withAts(gig, applyUrl));
   }
   return gigs;
 }

@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Config, EngagementProfile, Gig, RoleAreaConfig } from "../../types.js";
 import { registerSource } from "../../sources/source.js";
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
-import { closeDb, getDb, getGig, listGigs } from "../../store/index.js";
-import { runRadar } from "../runner.js";
+import { closeDb, getDb, getGig, listGigs, recordScan } from "../../store/index.js";
+import { listSourceRuns } from "../../store/source-runs.js";
+import { listIssues } from "../../notify/issues.js";
+import { fillApplyQueue, lastQueueFill } from "../queue-fill.js";
+import { importSourceSnapshot, runRadar } from "../runner.js";
 
 // Exercises the REAL runner path (runRadar -> gate -> recordScan/store), not
 // just the store's own prior unit tests (see src/lib/store/__tests__). The
@@ -579,5 +582,172 @@ describe("runRadar: rate-band-match-quality", () => {
     nextGigs = [makeGig("1", "Fractional CTO")];
     await runRadar(makeBandConfig(), { db });
     expect(getGig("braintrust:1", { db })?.matchBand).toBe("in-band");
+  });
+});
+
+describe("kind workday (#563)", () => {
+  const workday = { id: "harbor-adjunct", enabled: true, kind: "workday" as const, settings: { host: "harborstate.wd5.myworkdayjobs.com", site: "Careers" } };
+  const listPage = fs.readFileSync(path.join(__dirname, "..", "..", "sources", "__tests__", "fixtures", "workday-list-page.html"), "utf8");
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reports a refused job list as needing a browser, with the list page and the import call, never as an empty board", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 403 }));
+    const config = { ...makeConfig(), sources: [workday] };
+
+    const result = await runRadar(config, { db });
+
+    expect(result.results).toEqual([]);
+    expect(result.errors).toEqual([expect.objectContaining({
+      sourceId: "harbor-adjunct", needsVerification: true, outcome: "needs-sign-in",
+      blockedUrl: "https://harborstate.wd5.myworkdayjobs.com/Careers",
+      pageUrls: ["https://harborstate.wd5.myworkdayjobs.com/Careers"],
+      importCall: 'import_source_snapshot({ sourceId: "harbor-adjunct", listings })',
+    })]);
+    expect(listSourceRuns({ sourceId: "harbor-adjunct" }, { db })).toEqual([expect.objectContaining({ outcome: "headless-blocked", errorClass: "verification-challenge" })]);
+  });
+
+  it("reports settings that name no board as that source's error and scans the rest", async () => {
+    nextGigs = [makeGig("1")];
+    const config = { ...makeConfig(), sources: [{ ...workday, settings: { site: "Careers" } }, { id: "braintrust", enabled: true }] };
+
+    const result = await runRadar(config, { db });
+
+    expect(result.errors).toEqual([{ sourceId: "harbor-adjunct", message: expect.stringContaining("settings.host") }]);
+    expect(getGig("braintrust:1", { db })).toBeDefined();
+  });
+
+  it("judges stored gigs of every source by the full config when a snapshot of one source starts the matching rules", async () => {
+    const config = makeConfig();
+    config.sources = [{ ...workday, enabled: false }, { id: "other", enabled: false, assumeEngagementType: "fractional" }];
+    config.apply = { priorityLevels: [{ id: "part", label: "Part", unbanded: "include", engagement: { types: ["fractional"], unknownType: "exclude" } }] };
+    recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+    await importSourceSnapshot(config, "harbor-adjunct", { html: listPage }, { db });
+    expect(getGig("other:stored", { db })).toMatchObject({ priorityLevel: "part" });
+  });
+
+  it("imports the rows a signed-in browser read from the list page", async () => {
+    const config = { ...makeConfig(), sources: [{ ...workday, enabled: false }] };
+
+    const imported = await importSourceSnapshot(config, "harbor-adjunct", { html: listPage }, { db });
+
+    expect(imported.found).toBe(2);
+    expect(getGig("harbor-adjunct:JR1042", { db })).toMatchObject({ title: "Adjunct Instructor, Computer Science" });
+  });
+});
+
+it("persists rule decisions after a scan, including digit-free reasons and title-only rows", async () => {
+  const config = makeConfig();
+  config.apply = { priorityLevels: [
+    { id: "first", label: "First 123", titleKeywords: ["Backend"], unbanded: "include" },
+    { id: "second", label: "Second", unbanded: "include" },
+  ] };
+  nextGigs = [
+    { ...makeGig("a"), description: "Build services" },
+    { ...makeGig("b", "Pilot"), description: "Fly aircraft" },
+    makeGig("c"),
+  ];
+  expect((await runRadar(config, { db })).passed).toHaveLength(3);
+  expect(getGig("braintrust:a", { db })).toMatchObject({ priorityLevel: "first", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:b", { db })).toMatchObject({ priorityLevel: "second", priorityLevelSource: "rule" });
+  expect(getGig("braintrust:c", { db })).toMatchObject({
+    priorityLevel: null, priorityLevelSource: "rule", unleveledCause: "title-only",
+    priorityReasons: ["title-only import: not enough to place"],
+  });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM gigs WHERE priority_reasons GLOB '*[0-9]*' AND json_extract(priority_reasons,'$.source')='rule'").get()).toEqual({ n: 0 });
+});
+
+it("adds priority columns on reopen without losing existing gigs", async () => {
+  nextGigs = [makeGig("old")];
+  await runRadar(makeConfig(), { db });
+  db.exec("ALTER TABLE gigs DROP COLUMN priority_level; ALTER TABLE gigs DROP COLUMN priority_reasons");
+  closeDb();
+  db = getDb({ path: dbPath });
+  expect(db.prepare("SELECT priority_level, priority_reasons FROM gigs WHERE key='braintrust:old'").get())
+    .toEqual({ priority_level: null, priority_reasons: null });
+  db.exec("UPDATE gigs SET priority_level='bad', priority_reasons='{'");
+  expect(getGig("braintrust:old", { db })?.priorityLevel).toBeNull();
+  expect(db.prepare("SELECT severity FROM issues WHERE source='priority:braintrust:old'").get()).toEqual({ severity: "warning" });
+});
+
+it("places stored gigs by the current matching rules at the start of a scan, judging every source by the full config", async () => {
+  const config = makeConfig();
+  config.sources = [...config.sources, { id: "other", enabled: false, assumeEngagementType: "fractional" }];
+  config.apply = { priorityLevels: [{ id: "part", label: "Part", unbanded: "include", engagement: { types: ["fractional"], unknownType: "exclude" } }] };
+  recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+  nextGigs = [];
+  const narrowed = { ...config, sources: config.sources.filter((source) => source.id === "braintrust") };
+
+  await runRadar(narrowed, { db }, { fullConfig: config });
+
+  expect(getGig("other:stored", { db })).toMatchObject({ priorityLevel: "part", priorityLevelSource: "rule" });
+});
+
+it("scans even when the matching rules cannot run", async () => {
+  recordScan([{ sourceId: "other", isFullScan: false, gigs: [{ ...makeGig("stored"), sourceId: "other" }] }], { db });
+  db.exec("CREATE TRIGGER broken BEFORE INSERT ON matching_rules_runs BEGIN SELECT RAISE(ABORT, 'broken'); END");
+  nextGigs = [makeGig("fresh")];
+  expect((await runRadar(makeConfig(), { db })).results).toHaveLength(1);
+  expect(getGig("braintrust:fresh", { db })).toBeDefined();
+});
+
+describe("the queue fill after a scan", () => {
+  const filling = (queueFill: NonNullable<Config["apply"]>["queueFill"] = { enabled: true }): Config => ({
+    ...makeConfig(), apply: { priorityLevels: [{ id: "all", label: "All", unbanded: "include" }], queueFill },
+  });
+  const rows = () => db.prepare("SELECT gig_key, state FROM apply_queue ORDER BY gig_key").all();
+  const fresh = () => { nextGigs = [{ ...makeGig("fresh"), description: "Build services" }]; };
+  const openIssues = () => listIssues({ open: true }, { db });
+
+  it("queues what the scan found, judging gigs of every source by the full config", async () => {
+    fresh();
+    const config = filling();
+    const full: Config = { ...config, sources: [...config.sources, { id: "flaky", enabled: false, groupIds: ["g2"] }],
+      groups: [...config.groups, { ...config.groups[0]!, id: "g2", roleArea: { coreTitles: [], keywords: [], redKeywords: ["backend"] } }] };
+    recordScan([{ sourceId: "flaky", isFullScan: false, gigs: [{ ...makeGig("red", "Backend Clerk", "flaky"), description: "Type." }] }], { db });
+    db.prepare("UPDATE gigs SET priority_level = 'all', priority_reasons = '{\"source\":\"manual\",\"reasons\":[]}' WHERE source_id = 'flaky'").run();
+    await runRadar(config, { db }, { fullConfig: full });
+    expect(rows()).toEqual([{ gig_key: "braintrust:fresh", state: "queued" }]);
+    expect(lastQueueFill({ db })).toMatchObject({ added: { all: 1 }, leftOut: { "red-title": 1 } });
+  });
+
+  it.each([[undefined], [{ enabled: false }]])("does nothing when it is %j", async (queueFill) => {
+    fresh();
+    const config = filling();
+    config.apply!.queueFill = queueFill;
+    await runRadar(config, { db });
+    expect([rows(), lastQueueFill({ db }), openIssues()]).toEqual([[], null, []]);
+  });
+
+  it("does not run when no source was recorded", async () => {
+    recordScan([{ sourceId: "braintrust", isFullScan: false, gigs: [makeGig("stored")] }], { db });
+    flakyShouldThrow = true;
+    await runRadar({ ...filling(), sources: [{ id: "flaky", enabled: true }] }, { db });
+    expect(lastQueueFill({ db })).toBeNull();
+  });
+
+  it("keeps the scan whole when it fails, raises one issue, and closes it once a fill works", async () => {
+    fresh();
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON apply_queue BEGIN SELECT RAISE(ABORT, 'secret detail'); END");
+    for (let i = 0; i < 2; i++) expect(await runRadar(filling(), { db })).toMatchObject({ results: [{}], errors: [], newlyInsertedKeys: i ? [] : ["braintrust:fresh"] });
+    expect(openIssues()).toMatchObject([{ source: "queue-fill", severity: "warning" }]);
+    expect(JSON.stringify(openIssues())).not.toContain("secret detail");
+    expect([rows(), lastQueueFill({ db })]).toEqual([[], null]);
+    db.exec("DROP TRIGGER broken");
+    await runRadar(filling(), { db });
+    expect([rows().length, openIssues()]).toEqual([1, []]);
+  });
+
+  it("turnGroup on two levels does not change the order", async () => {
+    const levels = [{ id: "one", label: "One", titleKeywords: ["Backend"], unbanded: "include" as const }, { id: "two", label: "Two", unbanded: "include" as const }];
+    nextGigs = [{ ...makeGig("b", "Pilot"), description: "Fly." }, { ...makeGig("a"), description: "Build." }];
+    const config = filling();
+    const withLevels = (turnGroup?: string): Config => ({ ...config, apply: { ...config.apply, priorityLevels: levels.map((level) => ({ ...level, ...(turnGroup && { turnGroup }) })) } });
+    await runRadar({ ...withLevels(), apply: { ...withLevels().apply, queueFill: undefined } }, { db });
+    const order = (c: Config) => { fillApplyQueue(c, { db }); return db.prepare("SELECT gig_key FROM apply_queue ORDER BY id").all(); };
+    const plain = order(withLevels());
+    expect(plain).toEqual([{ gig_key: "braintrust:a" }, { gig_key: "braintrust:b" }]);
+    db.exec("DELETE FROM apply_queue");
+    expect(order(withLevels("pair"))).toEqual(plain);
   });
 });

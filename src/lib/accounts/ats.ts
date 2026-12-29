@@ -1,13 +1,14 @@
 // ATS candidate accounts (PANT-1962, #365). An applicant tracking system
 // keeps one candidate account per person (MyGreenhouse) or one per employer
 // tenant (Workday). The accounts list records which of these the owner has;
+// Workday is one entry whose `tenants` lists every employer tenant (#557);
 // this module says which portal a job or application address belongs to and
 // whether an account for it is on file. Plain data, no fs, no network.
 import type { AccountConfig } from "../types.js";
 
 /** Platform id of the MyGreenhouse candidate account (one account covers every Greenhouse employer). */
 export const MYGREENHOUSE_PLATFORM = "mygreenhouse";
-/** Platform id of Workday candidate accounts (one account per employer tenant). */
+/** Platform id of Workday candidate accounts: one registry entry, its `tenants` listing each employer tenant. */
 export const WORKDAY_PLATFORM = "workday";
 
 export interface AtsPortal {

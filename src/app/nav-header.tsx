@@ -9,12 +9,16 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { IssuesBadgeInfo } from "./issues-badge";
+import { SearchProfileSwitcher, type SearchProfileNav } from "./search-profile-switcher";
 
 /** Exported so it's directly assertable in tests without rendering. */
 export const NAV_LINKS = [
   { href: "/", label: "Today" },
+  { href: "/inbox", label: "Inbox" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/engagements", label: "Engagements" },
+  { href: "/in-person", label: "In person" },
+  { href: "/avenues", label: "Other Avenues" },
   { href: "/profile", label: "Profile" },
   { href: "/settings", label: "Settings" },
 ] as const;
@@ -29,8 +33,17 @@ const BADGE_COLOR_CLASS: Record<IssuesBadgeInfo["color"], string> = {
  * and passed down as a plain prop. It sits on the "/" link, where the
  * "Needs you" section lists the issues. `null` (zero open issues) renders
  * no badge at all.
+ *
+ * `searchProfiles` (#660) is set only when the install runs more than one
+ * search; the switcher then names the profile every page shows.
  */
-export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInfo | null }) {
+export function NavHeader({
+  issuesBadge = null,
+  searchProfiles = null,
+}: {
+  issuesBadge?: IssuesBadgeInfo | null;
+  searchProfiles?: SearchProfileNav | null;
+}) {
   const pathname = usePathname();
   return (
     <header className="sticky top-0 z-20 h-12 border-b border-brand-border bg-brand-bg/95 backdrop-blur supports-[backdrop-filter]:bg-brand-bg/90">
@@ -48,7 +61,7 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
                 href={link.href}
                 aria-current={active ? "page" : undefined}
                 className={[
-                  "flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm",
+                  "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm",
                   active
                     ? "bg-brand-accent/15 text-theme-text ring-1 ring-inset ring-brand-accent/40"
                     : "text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
@@ -67,6 +80,7 @@ export function NavHeader({ issuesBadge = null }: { issuesBadge?: IssuesBadgeInf
             );
           })}
         </div>
+        {searchProfiles && <SearchProfileSwitcher nav={searchProfiles} />}
         <button
           type="button"
           onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "?" }))}

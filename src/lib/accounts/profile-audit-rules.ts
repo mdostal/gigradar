@@ -2,7 +2,7 @@ import { profileNameKey, type ProfileTree, type ProfileNode } from "../profile-i
 import type { Config } from "../types.js";
 import type { ProfileFields, ProfileSnapshot } from "./profile-snapshot.js";
 
-type Field = "headline" | "location" | "summary" | "availability" | "rate" | "titles" | "employment";
+type Field = "jobTypes" | "headline" | "location" | "summary" | "availability" | "rate" | "titles" | "employment";
 type Value = string | number | null | readonly unknown[] | object;
 type SnapshotSource = Omit<ProfileSnapshot, "fields">;
 export type Reference = {
@@ -10,10 +10,12 @@ export type Reference = {
   source: SnapshotSource | { config: string } | { citations: string[] } | { checkedAt: string };
 };
 export interface ProfileFinding {
-  kind: "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
+  kind: "exposure" | "missing" | "mismatch" | "stale" | "cross-view" | "cross-platform";
   field: Field;
   observed: Reference;
   expected?: Reference;
+  editUrl?: string;
+  guidance?: string;
 }
 
 export type AuditConfig = Partial<Pick<Config, "profile" | "applicationTerms" | "groups" | "sources">>;
@@ -170,7 +172,7 @@ export function checkProfile(snapshot: ProfileSnapshot, config: AuditConfig, tre
   return findings;
 }
 
-const comparableFields: Field[] = ["headline", "location", "summary", "availability", "rate", "titles", "employment"];
+const comparableFields: Field[] = ["jobTypes", "headline", "location", "summary", "availability", "rate", "titles", "employment"];
 
 function comparable(field: Field, value: ProfileFields[Field]): string {
   if (typeof value === "string") {
@@ -188,10 +190,20 @@ export function compareProfiles(snapshots: readonly ProfileSnapshot[]): ProfileF
   return snapshots.flatMap((left, index) => snapshots.slice(index + 1).flatMap((right) => {
     const kind = left.platform !== right.platform ? "cross-platform" : left.accountId === right.accountId ? "cross-view" : undefined;
     if (!kind) return [];
-    return comparableFields.flatMap((field) => {
+    return comparableFields.flatMap<ProfileFinding>((field) => {
       const before = left.fields[field];
       const after = right.fields[field];
       if (before == null || after == null || comparable(field, before) === comparable(field, after)) return [];
+      if (kind === "cross-view" && left.platform === "gofractional" &&
+          (field === "headline" || field === "summary") && (left.view === "editor" || right.view === "editor")) {
+        const [editor, card] = left.view === "editor" ? [left, right] : [right, left];
+        return [{
+          kind: "stale" as const, field, observed: snapshotRef(card, card.fields[field]!),
+          expected: snapshotRef(editor, editor.fields[field]!),
+          editUrl: "https://app.gofractional.com/profile",
+          guidance: "Check the profile editor against this card. No separate card edit is known.",
+        }];
+      }
       return [{ kind, field, observed: snapshotRef(left, before), expected: snapshotRef(right, after) }];
     });
   }));

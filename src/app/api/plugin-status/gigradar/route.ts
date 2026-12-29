@@ -20,7 +20,7 @@ export async function GET() {
     );
   }
 
-  const registry = getPluginRegistrySnapshot();
+  const registry = await getPluginRegistrySnapshot();
   return NextResponse.json({
     plugin: "gigradar",
     enabled: true,

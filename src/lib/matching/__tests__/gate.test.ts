@@ -427,3 +427,44 @@ describe("explainGate", () => {
     }
   });
 });
+
+describe("an inferred engagement type adds profiles", () => {
+  const YEARLY_ANY: EngagementProfile = { ...FULL_TIME_700K_PROFILE, id: "yearly-any", label: "Yearly, any type", types: ["full-time", "contract", "fractional"], minRate: 180_000, highRate: 300_000 };
+  const YEARLY_PART: EngagementProfile = { ...YEARLY_ANY, id: "yearly-part", label: "Yearly part-time", types: ["fractional"] };
+  const run = (gig: Partial<Gig>, profiles: EngagementProfile[]) => {
+    const input = makeGig({ title: "Platform Lead", ...gig });
+    return { ...gate(input, makeNeeds(profiles), EMPTY_PROFILE), rules: explainGate(input, makeNeeds(profiles), EMPTY_PROFILE).rules };
+  };
+
+  it("still rejects an hourly gig below the hourly floor when a yearly profile also accepts contracts", () => {
+    for (const profiles of [[FRACTIONAL_CONTRACT_PROFILE, YEARLY_ANY], [YEARLY_ANY, FRACTIONAL_CONTRACT_PROFILE], [YEARLY_ANY]]) {
+      expect(run({ rate: { min: 60, unit: "hour" } }, profiles)).toMatchObject({ pass: false, matchedProfiles: [] });
+      expect(run({ title: "Fractional Lead", rate: { min: 60, unit: "hour" } }, profiles)).toMatchObject({ pass: false, matchedProfiles: [] });
+    }
+  });
+
+  it("tries a fractional title with yearly pay against yearly fractional profiles too, and says why", () => {
+    const result = run({ title: "Fractional Lead", rate: { min: 200_000, unit: "year" } }, [YEARLY_PART, FULL_TIME_700K_PROFILE]);
+    expect(result).toMatchObject({ pass: true, matchedProfiles: ["yearly-part"] });
+    const reason = result.rules.find((r) => r.id === "engagement-type")!.reason;
+    expect(reason).toContain("full-time is accepted by: Full-time (700k+)");
+    expect(reason).toContain("type inferred from title as fractional, also checked against: Yearly part-time");
+    // Same words with a stated type: nothing is guessed.
+    expect(run({ title: "Fractional Lead", employmentType: "full-time", rate: { min: 200_000, unit: "year" } }, [YEARLY_PART, FULL_TIME_700K_PROFILE]).pass).toBe(false);
+  });
+
+  it("tries an added profile when no pay is posted", () => {
+    const result = run({ title: "Fractional Lead" }, [YEARLY_PART]);
+    expect(result).toMatchObject({ pass: true, matchedProfiles: ["yearly-part"] });
+    expect(result.rules.find((r) => r.id === "engagement-type")!.reason).toBe("type inferred from title as fractional, checked against: Yearly part-time");
+    expect(run({ rate: { unit: "hour" } }, [YEARLY_ANY])).toMatchObject({ pass: true, matchedProfiles: ["yearly-any"] });
+  });
+
+  it("keeps today's profile first, so its score does not change", () => {
+    const gig = { title: "Fractional Lead", rate: { min: 750_000, unit: "year" as const } };
+    const today = run(gig, [FULL_TIME_700K_PROFILE]);
+    const now = run(gig, [YEARLY_PART, FULL_TIME_700K_PROFILE]);
+    expect(now.matchedProfiles).toEqual(["full-time-700k", "yearly-part"]);
+    expect(now.score).toBe(today.score);
+  });
+});

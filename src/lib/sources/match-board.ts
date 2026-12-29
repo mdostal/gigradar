@@ -6,7 +6,7 @@ import { resolveJobUrl } from "../apply/job-url.js";
 import { cdpUrlFrom } from "../trackers/extract.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { laddersRemote, parseLaddersPay } from "./ladders-parse.js";
-import { pageExtractor } from "./page-extractor.js";
+import { checkedBoardExtractor } from "./page-extractor.js";
 import type { Source } from "./source.js";
 
 /**
@@ -320,7 +320,7 @@ function extractBoardPreferences(doc: Document): BoardPreferencesRaw[] {
   return [{ settings, resumeText: resumeText || null, resumeFile: fileMatch ? fileMatch[0].trim() : null }];
 }
 
-export const matchBoardPreferencesExtractor = pageExtractor(extractBoardPreferences);
+export const matchBoardPreferencesExtractor = checkedBoardExtractor(extractBoardPreferences);
 
 const preferencesSchema = z.object({
   settings: z.array(z.object({ field: z.string().max(500), value: z.string().max(2000) })).max(2000),
@@ -395,8 +395,12 @@ export async function readMatchBoardPages<T>(
     async (page) => {
       const results: T[] = [];
       for (const [index, url] of [first, ...rest].entries()) {
-        if (index > 0) await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15_000 });
-        if (!sameBoardHost(spec, page.url())) throw new Error(`${spec.id}: unexpected redirect away from ${url}`);
+        if (index > 0) {
+          const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 15_000 });
+          if (response && !response.ok()) throw new Error(`${spec.id}: page unavailable (HTTP ${response.status()})`);
+        }
+        await page.waitForLoadState("networkidle", { timeout: 10_000 }).catch(() => {});
+        if (!(await isSignedIn(spec, page))) throw new Error(`${spec.id}: page unavailable or signed out`);
         results.push(await page.evaluate<T>(script));
       }
       return results;
@@ -415,7 +419,7 @@ export interface MatchBoard {
 
 /** Builds the Source for one match board. The caller registers it. */
 export function defineMatchBoard(spec: MatchBoardSpec): MatchBoard {
-  const extractor = pageExtractor(extractMatchCards, { origin: spec.origin, listingPath: spec.listingPath });
+  const extractor = checkedBoardExtractor(extractMatchCards, { origin: spec.origin, listingPath: spec.listingPath });
   const normalize = (listings: unknown) => normalizeMatchCards(spec, listings);
   const source: Source = {
     id: spec.id,

@@ -475,3 +475,88 @@ export function findDuplicateApplication(input: FindDuplicateInput, opts: FindDu
   }
   return null;
 }
+
+// Looser matching for the advisory "have I applied to this already?" check
+// (#475), never for the apply queue. findDuplicateApplication() parks a
+// queued application on a match, so it keeps the "when unsure, do NOT
+// merge" bias above. checkPriorApplication() only warns before an agent
+// sends a form, and there the costly mistake is the opposite one: applying
+// twice to a role because a board reworded its title ("Senior Platform
+// Engineer" vs "Senior Software Engineer, Platform") or named the employer
+// a little differently ("Acme" vs "Acme Technologies Inc").
+
+/** Generic trailing words on a company name, dropped only by the loose comparison ("Acme Technologies" is "Acme"). */
+const GENERIC_COMPANY_WORDS = new Set([
+  "technologies", "technology", "tech", "labs", "lab", "group", "holdings", "software", "systems", "solutions", "inc", "io", "ai", "hq", "global", "international",
+]);
+
+/** Seniority and level words: two titles that state different ones are different roles. */
+const SENIORITY_WORDS = new Set([
+  "intern", "junior", "associate", "mid", "senior", "staff", "principal", "distinguished", "lead", "head", "director", "manager", "vp", "chief", "i", "ii", "iii", "iv", "1", "2", "3", "4",
+]);
+
+/** Spellings folded into one word for the loose title comparison. */
+const LOOSE_TITLE_ALIASES: Record<string, string> = {
+  eng: "engineer", engr: "engineer", engineering: "engineer", mgr: "manager", dev: "developer", development: "developer",
+  ops: "operations", sw: "software", svp: "vp", evp: "vp", mktg: "marketing", "vice-president": "vp",
+};
+
+/** Words that do not change which role a title names ("Software Engineer, Platform" is "Platform Engineer"). */
+const GENERIC_TITLE_WORDS = new Set(["software", "technical", "tech"]);
+
+/** Words that carry no meaning in a title. */
+const TITLE_STOP_WORDS = new Set(["of", "the", "and", "for", "a", "an", "to", "with", "at", "in", "on"]);
+
+function looseCompany(company: string | null | undefined): string {
+  let tokens = parseCompany(company ?? "").name.split(" ").filter(Boolean);
+  while (tokens.length > 1 && GENERIC_COMPANY_WORDS.has(tokens[tokens.length - 1]!)) tokens = tokens.slice(0, -1);
+  // "acme-corp" and "acmecorp" (a URL slug) are "Acme Corp".
+  return tokens.join("");
+}
+
+function looseTitleWords(title: string): string[] {
+  const text = title.replace(/\bvice president\b/g, "vp");
+  return [...new Set(text.split(" ").filter(Boolean).map((w) => {
+    const word = LOOSE_TITLE_ALIASES[w] ?? w;
+    // A plural is the same word ("Solutions Engineer", "Solution Engineer").
+    return word.length > 4 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
+  }).filter((w) => !TITLE_STOP_WORDS.has(w)))];
+}
+
+/**
+ * Whether two postings are probably the same role at the same company:
+ * looser than sameCompanyRole(), for an advisory check only (#475).
+ *
+ * Company: equal once legal suffixes, generic trailing words
+ * ("Technologies", "Labs", "Group"...) and spaces are dropped ("Acme
+ * Technologies Inc", "Acme", "acme-corp" as a URL slug vs "Acme Corp").
+ *
+ * Role: the work-arrangement qualifiers must agree as in sameCompanyRole();
+ * the seniority and level words ("Senior", "Staff", "II", "Manager") must
+ * be the same set; and the remaining words, in any order, with common
+ * abbreviations and plurals folded and the level and generic words
+ * ("Software") left out, overlap by at least 3/4 (Jaccard). So
+ * "Senior Software Engineer, Platform" matches "Senior Platform Engineer"
+ * and "Platform Engineer (Senior)", while "Product Manager" does not match
+ * "Product Marketing Manager" (nor "Senior Product Manager" "Senior Product
+ * Marketing Manager"), nor "Senior Engineer" match "Staff Engineer".
+ */
+export function similarCompanyRole(a: CompanyRole, b: CompanyRole): boolean {
+  const companyA = looseCompany(a.company);
+  if (!companyA || companyA !== looseCompany(b.company)) return false;
+  const roleA = parseRole(a.role ?? "");
+  const roleB = parseRole(b.role ?? "");
+  if (!roleA.title || !roleB.title) return false;
+  if (!agree(roleA.placeOfWork, roleB.placeOfWork) || !agree(roleA.engagement, roleB.engagement) || !agree(roleA.regions, roleB.regions)) return false;
+  const wordsA = looseTitleWords(roleA.title);
+  const wordsB = looseTitleWords(roleB.title);
+  const levelA = wordsA.filter((w) => SENIORITY_WORDS.has(w)).sort().join(" ");
+  const levelB = wordsB.filter((w) => SENIORITY_WORDS.has(w)).sort().join(" ");
+  if (levelA !== levelB) return false;
+  // The level is compared above: only the rest counts in the overlap, so one level word cannot carry a different role.
+  const restA = wordsA.filter((w) => !SENIORITY_WORDS.has(w) && !GENERIC_TITLE_WORDS.has(w));
+  const restB = new Set(wordsB.filter((w) => !SENIORITY_WORDS.has(w) && !GENERIC_TITLE_WORDS.has(w)));
+  const shared = restA.filter((w) => restB.has(w)).length;
+  const union = new Set([...restA, ...restB]).size;
+  return union > 0 && shared / union >= 0.75;
+}

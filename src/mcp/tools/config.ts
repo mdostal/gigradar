@@ -22,14 +22,17 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
+import { HiringPostsSchema } from "../../lib/config/hiring-posts.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
+import { recomputePriorityLevels } from "../../lib/store/gigs.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
-import { AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema } from "../../lib/config/schema.js";
+import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, InPersonConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
-import { LEGACY_DEFAULT_SUBMIT_MODE } from "../../lib/apply/submit-policy.js";
+import type { Config } from "../../lib/types.js";
+import { LEGACY_DEFAULT_SUBMIT_MODE, resolveSubmitDailyCap } from "../../lib/apply/submit-policy.js";
 import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
@@ -50,6 +53,7 @@ const PRIVATE_KEY_PATTERN = /floor$/i;
  * REDACTED.
  */
 export function redactSecrets(value: unknown, keyName = "", parentPath = ""): unknown {
+  if (keyName === "atLeast" && parentPath.split(".").includes("priorityLevels")) return REDACTED;
   if (PRIVATE_KEY_PATTERN.test(keyName) && value !== null && value !== undefined) return REDACTED;
   if (Array.isArray(value)) return value.map((v) => redactSecrets(v, keyName, parentPath));
   if (typeof value === "object" && value !== null) {
@@ -93,9 +97,14 @@ export const ConfigSectionEditsSchema = z
     profile: ProfileSchema.optional(),
     groups: z.array(McpGroupConfigSchema).min(1).optional(),
     schedule: z.string().optional(),
+    apply: ApplyConfigSchema.extend({
+      priorityLevels: priorityLevelsSchema(z.union([PrivateFloorSchema, z.literal(REDACTED)])).optional(),
+    }).optional(),
     autoDraftOnScan: z.boolean().optional(),
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),
+    hiringPosts: HiringPostsSchema.optional(),
+    inPerson: InPersonConfigSchema.optional(),
   })
   .strict()
   .refine((edits) => Object.keys(edits).length > 0, { message: "pass at least one section to save" });
@@ -117,6 +126,18 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
     throw new Error(`${tool}: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
   const { groups, ...sections } = parsed.data;
+  const levels = sections.apply?.priorityLevels;
+  if (levels?.some((level) => level.rate?.atLeast === REDACTED)) {
+    const stored = ApplyConfigSchema.safeParse(readRawConfig().apply).data?.priorityLevels;
+    for (const [index, level] of levels.entries()) {
+      if (level.rate?.atLeast !== REDACTED) continue;
+      const saved = stored?.find((entry) => entry.id === level.id)?.rate;
+      if (!saved || saved.unit !== level.rate.unit) {
+        throw new Error(`${tool}: apply.priorityLevels.${index}.rate.atLeast requires a threshold for this level and unit`);
+      }
+      level.rate.atLeast = saved.atLeast;
+    }
+  }
   const currentGroups = groups ? z.array(GroupConfigSchema).safeParse(readRawConfig().groups).data : undefined;
   const restoredGroups = groups?.map((group) => ({
     ...group,
@@ -141,12 +162,27 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
   return { update: { ...seed, ...sections, ...(restoredGroups ? { groups: restoredGroups } : {}) }, saved: Object.keys(parsed.data) };
 }
 
-export function saveConfigSection(edits: ConfigSectionEdits): { saved: string[]; schedule: string | null; scheduleDescription: string | null } {
+function targetWarnings(config: Config) {
+  const target = config.apply?.pacing?.dailyTarget;
+  if (!target) return {};
+  const policy = config.submitPolicy;
+  const modes = new Set<string>();
+  if (target > resolveSubmitDailyCap(policy)) modes.add(policy?.default ?? LEGACY_DEFAULT_SUBMIT_MODE);
+  for (const override of policy?.overrides ?? []) {
+    if (target > resolveSubmitDailyCap(policy, override)) modes.add(override.mode);
+  }
+  if (config.autoFire?.rules.some(rule => target > rule.dailyCap)) modes.add("graduated");
+  return modes.size ? { warnings: [...modes].map(mode =>
+    `daily target is above the submit-policy daily cap under ${mode}; the day will stop at the cap`) } : {};
+}
+
+export function saveConfigSection(edits: ConfigSectionEdits): { warnings?: string[]; levelsRecomputed?: number; saved: string[]; schedule: string | null; scheduleDescription: string | null } {
   const { update, saved } = sectionUpdate(edits, "save_config_section");
   const result = saveConfig(update);
   if (!result.ok) throw new Error(result.error);
   const schedule = result.data.schedule ?? null;
-  return { saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
+  const levels = saved.includes("apply") ? recomputePriorityLevels(result.data) : undefined;
+  return { ...(levels && targetWarnings(result.data)), ...(levels && { levelsRecomputed: levels.updated }), saved, schedule, scheduleDescription: schedule ? describeCron(schedule) : null };
 }
 
 export interface ConfigChange {
@@ -220,6 +256,7 @@ export function engageKillSwitch(): { killSwitch: true; rulesKept: number } {
 }
 
 export interface SubmitPolicyView {
+  warnings?: string[];
   /** The saved policy, or null when none is set. */
   policy: unknown;
   /** The mode in effect for a gig no override matches. */
@@ -247,7 +284,7 @@ export function getSubmitPolicy(): SubmitPolicyView {
 export const SubmitPolicyEditsSchema = z
   .object({
     policy: SubmitPolicySchema.optional().describe(
-      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `dryRun` logs decisions and sends nothing.",
+      "The whole submit policy; replaces the saved one. `default` is the mode for every gig: manual (never send), on-approval (send when the draft is approved), graduated (the per source/tier rules decide) or auto (send every drafted gig that passes the checks). `overrides` change the mode per sourceId/tier/groupId, first match wins. `dailyCap` caps applications per 24h, counted across every source and channel. `autoTiers` and `requireInBand` tune auto mode. `eligibleLevels.graduated` / `eligibleLevels.auto` list apply.priorityLevels ids whose gigs pass that mode's fit check whatever their tier and band. `dryRun` logs decisions and sends nothing.",
     ),
     graduatedRules: z.array(AutoFireRuleConfigSchema).optional().describe("The per source/tier rules for graduated mode; replaces the saved list."),
     killSwitch: z.boolean().optional().describe("true stops every automatic submission. An agent cannot pass false: only the owner turns the kill switch off, from the dashboard."),
@@ -274,7 +311,7 @@ export function setSubmitPolicy(edits: SubmitPolicyEdits): SubmitPolicyView {
     autoFirePatch: Object.keys(autoFirePatch).length > 0 ? autoFirePatch : undefined,
   });
   if (!result.ok) throw new Error(result.error);
-  return getSubmitPolicy();
+  return { ...getSubmitPolicy(), ...targetWarnings(result.data) };
 }
 
 export function registerConfigTools(server: McpServer): void {
@@ -362,7 +399,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Edit criteria and schedule",
       description:
-        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, LLM settings or the apply profile; the submit policy has its own tool, set_submit_policy.",
+        "Replace whole config sections: profile, groups (each group's needs, role area, engagement profiles, rate bands, rank buckets), apply (recomputes rule-based priority levels), schedule (a cron expression), and the autoDraftOnScan / notifyOnGreenMatch / autoPrepOnApply toggles. Read get_config first and send each section complete: a section you pass replaces the saved one. The result is validated before anything is written. Can't change sources, LLM settings or the apply profile; the submit policy has its own tool, set_submit_policy.",
       inputSchema: ConfigSectionEditsSchema,
       annotations: WRITE,
     },
@@ -397,7 +434,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Set submit policy",
       description:
-        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
+        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, `missingInfo` (block or allow a gig with no tier, no fit score, no draft or unknown pay; defaults: tier block, fitScore allow, draft block, pay allow; graduated always needs a tier; an allowed missing draft applies only to channel agent (an agent filling the form itself, or gigradar's apply loop, which fills the form from answer memory) outside on-approval, never to a submit adapter), and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
       inputSchema: SubmitPolicyEditsSchema,
       annotations: WRITE_IDEMPOTENT,
     },

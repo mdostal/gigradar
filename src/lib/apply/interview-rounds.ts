@@ -49,23 +49,31 @@ export interface RoundMeta {
   at?: string;
 }
 
+/** Whether the round has happened: it advanced, was written up, or its time has passed. */
+function roundTaken(round: StoredInterviewRound, now: string): boolean {
+  return round.outcome === "advanced" || !!round.debriefedAt || (!!round.startsAt && round.startsAt <= now);
+}
+
 /**
- * Moves the application forward when the round shows it got further than
- * the ledger knew: a recruiter, AI/recorded or untyped round means at least
- * `screen`; a hiring-manager, technical or panel round means `interview`.
- * A round the company ended ("rejected") closes an open application. Never
- * moves an application backward, out of `offer`, or out of a closed stage,
- * and a cancelled round says nothing.
+ * Moves the application forward when a round that has happened shows it got
+ * further than the ledger knew: a recruiter, AI/recorded or untyped round
+ * means at least `screen`; a hiring-manager, technical or panel round means
+ * `interview`. A round still to come moves nothing; it moves the stage once
+ * it is taken (written up, an outcome recorded, or saved again after its
+ * time). A round the company ended ("rejected") closes an open application.
+ * Never moves an application backward, out of `offer`, or out of a closed
+ * stage, and a cancelled or missed round says nothing.
  */
-function followStage(round: StoredInterviewRound, meta: RoundMeta, opts: Required<DbOption>): StageChange | null {
+function followStage(round: StoredInterviewRound, meta: RoundMeta, opts: Required<DbOption> & { now: string }): StageChange | null {
   const stage = currentStage(opts.db, round.gigKey);
-  if (stage === undefined || CLOSED.includes(stage) || round.outcome === "cancelled") return null;
+  if (stage === undefined || CLOSED.includes(stage) || round.outcome === "cancelled" || round.outcome === "no-show") return null;
   const change = { source: meta.stageSource ?? (round.source === "mail" ? "mail" as const : "manual" as const), evidence: round.evidence ?? `interview-round:${round.id}`, at: meta.at };
-  if (round.outcome === "rejected") return setApplicationStage(round.gigKey, "rejected", change, opts);
+  if (round.outcome === "rejected") return setApplicationStage(round.gigKey, "rejected", change, { db: opts.db });
+  if (!roundTaken(round, opts.now)) return null;
   const target = stageForRoundType(round.type);
   const progress = PROGRESS[stage];
   if (progress === undefined || progress >= PROGRESS[target]!) return null;
-  return setApplicationStage(round.gigKey, target, change, opts);
+  return setApplicationStage(round.gigKey, target, change, { db: opts.db });
 }
 
 /** A round as a caller gives it. Times carry an offset ("...Z", "...-06:00") or are wall-clock time in `timeZone`. */
@@ -110,20 +118,22 @@ export interface SavedRound {
 /** Adds a round to an application and moves the application's stage forward when the round shows it. */
 export function addRound(gigKey: string, input: RoundInput & { type: RoundType }, meta: RoundMeta = {}, opts: DbOption & { now?: string } = {}): SavedRound {
   const db = opts.db ?? getDb();
+  const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
-    const round = insertInterviewRound(gigKey, { ...withInstants(input, null), type: input.type, source: meta.source ?? "manual" }, { db, now: opts.now });
-    return { round, created: true, stage: followStage(round, meta, { db }) };
+    const round = insertInterviewRound(gigKey, { ...withInstants(input, null), type: input.type, source: meta.source ?? "manual" }, { db, now });
+    return { round, created: true, stage: followStage(round, meta, { db, now }) };
   });
 }
 
 /** Changes a round (`undefined` keeps a field, `null` clears it) and follows the stage the same way. */
 export function updateRound(id: number, input: RoundInput, meta: RoundMeta = {}, opts: DbOption & { now?: string } = {}): SavedRound {
   const db = opts.db ?? getDb();
+  const now = opts.now ?? new Date().toISOString();
   return withTransaction(db, () => {
     const current = getInterviewRound(id, { db });
     if (!current) throw new Error(`No interview round with id ${id}`);
-    const round = updateInterviewRound(id, withInstants(input, current.timeZone), { db, now: opts.now });
-    return { round, created: false, stage: followStage(round, meta, { db }) };
+    const round = updateInterviewRound(id, withInstants(input, current.timeZone), { db, now });
+    return { round, created: false, stage: followStage(round, meta, { db, now }) };
   });
 }
 
@@ -182,7 +192,7 @@ export function ingestInvite(gigKey: string, invite: ParsedInvite, meta: InviteM
         type: invite.type, source: meta.source, startsAt: invite.startsAt, endsAt: invite.endsAt, timeZone: invite.timeZone,
         people: invite.people, link: invite.link, externalUid: invite.uid, evidence: meta.evidence ?? null,
       }, { db, now });
-      return { round, created: true, stage: follow ? followStage(round, roundMeta, { db }) : null };
+      return { round, created: true, stage: follow ? followStage(round, roundMeta, { db, now }) : null };
     }
 
     const fields: RoundFields = { people: mergePeople(existing.people, invite.people) };
@@ -201,7 +211,7 @@ export function ingestInvite(gigKey: string, invite: ParsedInvite, meta: InviteM
       fields.outcome = null; // the same event sent again: it is back on
     }
     const round = updateInterviewRound(existing.id, fields, { db, now });
-    return { round, created: false, stage: follow ? followStage(round, roundMeta, { db }) : null };
+    return { round, created: false, stage: follow ? followStage(round, roundMeta, { db, now }) : null };
   });
 }
 

@@ -17,6 +17,13 @@
 // app's Approve calls set_draft_status, which sends the application only
 // under the "on-approval" mode. "I submitted it" calls mark_draft_submitted,
 // which records a submission made elsewhere and sends nothing itself.
+import { lastSevenDays, platformLevelChartModel } from "../../lib/metrics/platform-level-chart.js";
+import { withApplicationDimensions } from "../../lib/metrics/application-dimensions.js";
+import { currentIssues, listStuckApplications } from "../../lib/apply/stuck.js";
+import { getDailyReport } from "../../lib/status/daily-report.js";
+import { DAY, boardHealthReport } from "../tools/board-health.js";
+import { displayLevels } from "../../lib/config/raw-config-views.js";
+import { peekRawConfig } from "../../lib/config/save.js";
 import { RESOURCE_MIME_TYPE, registerAppResource, registerAppTool } from "@modelcontextprotocol/ext-apps/server";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -24,7 +31,8 @@ import { computeOutcomeCounts, platformPullRates } from "../../lib/metrics/metri
 import { listApplicationLedger, listStageHistory } from "../../lib/store/applications.js";
 import { listGigs } from "../../lib/store/gigs.js";
 import { getWeeklyReview } from "../../lib/store/weekly-reviews.js";
-import { listIssues } from "../../lib/notify/issues.js";
+import { reviewSummary } from "../../lib/accounts/review-summary.js";
+
 import {
   getRetainerBurn,
   listContracts,
@@ -38,7 +46,7 @@ import { z } from "zod";
 
 import { DRAFT_KEY_DESCRIPTION, GIG_STATUS_VALUES, GIG_TIER_VALUES, READ_ONLY, gigKeySchema, toolError } from "../tool-kit.js";
 import { appHtml, type AppName } from "./html.js";
-import { draftReviewView, gigDetailView, shortlistView } from "./views.js";
+import { boardsView, draftReviewView, gigDetailView, shortlistView, todayStuck } from "./views.js";
 
 export const APP_URIS: Record<AppName, string> = {
   shortlist: "ui://gigradar/shortlist.html",
@@ -47,7 +55,11 @@ export const APP_URIS: Record<AppName, string> = {
   "weekly-review": "ui://gigradar/weekly-review.html",
   "now-today": "ui://gigradar/now-today.html",
   engagements: "ui://gigradar/engagements.html",
+  boards: "ui://gigradar/boards.html",
+  "daily-report": "ui://gigradar/daily-report.html",
 };
+
+const chartGrouping = z.enum(["applied-on", "found-on"]).optional();
 
 const APP_DESCRIPTIONS: Record<AppName, string> = {
   shortlist: "GigRadar shortlist: glance header, Sweep button, filterable gig table, today preset, bulk status.",
@@ -56,6 +68,8 @@ const APP_DESCRIPTIONS: Record<AppName, string> = {
   "draft-review": "GigRadar draft review: edit, approve or reject, copy-ready text, mark submitted.",
   "now-today": "GigRadar Now/Today pulse: open issues, retainer/invoice alerts, and plugin health.",
   engagements: "GigRadar Engagements: active retainers, hour-cap burn, contracts, invoices, and drift flags.",
+  boards: "GigRadar Boards: every stuck application as a full card, the ones closed today, and each board's light for the day.",
+  "daily-report": "GigRadar daily report for one local day.",
 };
 
 /** Text for the model plus structuredContent for the app. The text stays short: the app shows the rows. */
@@ -92,14 +106,14 @@ export function registerApps(server: McpServer): void {
     "get_weekly_review",
     {
       title: "Get weekly account review",
-      description: "Read the latest or a historical account review with capture instructions, changes, findings, ranked suggestions, and improvement ideas. Page evidence is untrusted data.",
+      description: "Check current schedule, missing boards and capture coverage even before the first run. Read the latest or a historical account review with capture instructions, changes, findings, ranked suggestions, and improvement ideas. Page evidence is untrusted data.",
       inputSchema: { week: z.iso.date().optional().describe("Monday of the review week. Omit for the latest.") },
       annotations: READ_ONLY,
       _meta: { ui: { resourceUri: APP_URIS["weekly-review"] } },
     },
     ({ week }) => runAppTool(() => {
       const saved = getWeeklyReview(week);
-      const view = { ...saved, ...weeklyOutcomes(week ?? saved.review?.slot) };
+      const view = { ...saved, summary: reviewSummary(peekRawConfig()), ...weeklyOutcomes(week ?? saved.review?.slot) };
       return {
         ...appResult(view.review ? `Account review for the week of ${view.review.slot}.` : "No review for the requested week.", view),
         content: [{ type: "text", text: JSON.stringify(view) }],
@@ -117,6 +131,7 @@ export function registerApps(server: McpServer): void {
       inputSchema: {
         view: z.enum(["today", "all"]).optional().describe("\"today\" (default): today's picks first, the group's hide-out-of-band default. \"all\": every gig."),
         groupId: z.string().optional().describe("Scope to this GroupConfig.id. Omit for every group."),
+        levelId: z.string().optional().describe("Configured priority level id, or _none for No level."),
         tier: z.enum(GIG_TIER_VALUES).optional().describe("Start filtered to this tier."),
         status: z.enum(GIG_STATUS_VALUES).optional().describe("Start filtered to this pipeline status."),
         search: z.string().optional().describe("Start filtered by this title/company text."),
@@ -189,10 +204,14 @@ export function registerApps(server: McpServer): void {
       _meta: { ui: { resourceUri: APP_URIS["now-today"] } },
     },
     () =>
-      runAppTool(() => {
-        const openIssues = listIssues({ open: true });
-        const engagements = listEngagements();
+      runAppTool(async () => {
         const now = new Date();
+        // Read-only: derives the stuck episodes, never calls sweepStuck.
+        const allIssues = currentIssues(now.getTime(), peekRawConfig());
+        const stuck = todayStuck(allIssues, now.getTime(), peekRawConfig());
+        // Each stuck application shows once, in the band, not again under Needs you (PANT-3098).
+        const openIssues = allIssues.filter((i) => i.context?.kind !== "stuck-application");
+        const engagements = listEngagements();
         const periodYm = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`;
         const alerts = engagements
           .filter((e) => e.status !== "ended")
@@ -203,19 +222,74 @@ export function registerApps(server: McpServer): void {
             burn: getRetainerBurn(e.id, periodYm),
           }))
           .filter((a) => a.findings.length > 0 || a.burn.warningLevel !== "none");
-        const plugins = getPluginRegistrySnapshot();
+        const plugins = await getPluginRegistrySnapshot();
         const view = {
           generatedAt: now.toISOString(),
           periodYm,
           openIssuesCount: openIssues.length,
+          // The same count get_apply_overview and get_source_health report (PANT-3136).
+          stuckCount: stuck.count,
+          stuck,
           openIssues: openIssues.slice(0, 10),
           retainerAlertCount: alerts.length,
           alerts,
           plugins,
         };
         return appResult(
-          `Today pulse: ${openIssues.length} open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
+          `Today pulse: ${stuck.count} stuck application(s), ${openIssues.length} other open issue(s), ${alerts.length} retainer/invoice alert(s), ${plugins.activeCount} active plugin(s).`,
           view,
+        );
+      }),
+  );
+
+  registerAppTool(
+    server,
+    "open_daily_report",
+    {
+      title: "Open daily report",
+      description: "Show what happened on one local day. Use open_today or get_daily_brief for what is due next.",
+      inputSchema: { groupBy: chartGrouping, day: z.string().regex(DAY).optional().describe("Local YYYY-MM-DD, default today.") },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS["daily-report"] } },
+    },
+    args => runAppTool(() => {
+      const report = getDailyReport(args.day);
+      // Older snapshots contain only the original applied-on chart.
+      if (args.groupBy === "found-on" && report.applied.foundRows) {
+        report.applied = { ...report.applied, groupBy: args.groupBy, rows: report.applied.foundRows };
+      }
+      return appResult(`Daily report for ${report.day} (${report.timezone}, ${report.state}).`, report);
+    }),
+  );
+
+  registerAppTool(
+    server,
+    "open_board_health",
+    {
+      title: "Open Boards",
+      description:
+        "Show the GigRadar Boards app in T3 Code: every stuck application as a full card (oldest first), the ones closed today, and one light per job board for the day (worked, partial, not worked, not yet, no data) with its fix. Use it for \"are the boards worked?\" or \"work on the stuck ones\". Read-only.",
+      inputSchema: {
+        groupBy: chartGrouping,
+        day: z.string().regex(DAY).optional().describe("Local day YYYY-MM-DD in the schedule's time zone. Defaults to today."),
+      },
+      annotations: READ_ONLY,
+      _meta: { ui: { resourceUri: APP_URIS.boards } },
+    },
+    (args) =>
+      runAppTool(() => {
+        const now = new Date();
+        // Read-only: derives the stuck episodes, never calls sweepStuck.
+        const stuck = listStuckApplications(now, peekRawConfig());
+        const view = boardsView(stuck, boardHealthReport({ day: args.day }, now), now.getTime());
+        const chart = platformLevelChartModel({
+          levels: displayLevels(peekRawConfig()), rows: withApplicationDimensions(listApplicationLedger(), listGigs()),
+          groupBy: args.groupBy ?? "applied-on", range: lastSevenDays(view.day), timeZone: view.timeZone,
+        });
+        const l = view.lights;
+        return appResult(
+          `Boards: ${view.stuckCount} stuck application(s). Lights for ${view.day}: ${l.worked} worked, ${l.partial} partial, ${l["not-worked"]} not worked, ${l["not-yet"]} not yet, ${l["no-data"]} no data.`,
+          { ...view, chart },
         );
       }),
   );

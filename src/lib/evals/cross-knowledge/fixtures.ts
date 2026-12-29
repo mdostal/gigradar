@@ -50,18 +50,18 @@ export const draftFixtures: readonly CrossKnowledgeDraftFixture[] = [
       { requirement: "Healthcare", status: "unknown", direct: [], crossKnowledge: [] },
     ],
     framed: {
-      coverText: "I ran Kafka event pipelines for a card network. Thanks for considering me.",
+      coverText: "I ran Kafka event pipelines for a card network. Could we meet to map the first payment flow?",
       answers: {
         [FINTECH_QUESTION]: "My closest experience is Tessellate POS, where I worked on card-present payment flows and PCI scope, which transfers to fintech.",
       },
     },
     baseline: {
-      coverText: "I ran Kafka event pipelines for a card network. Thanks for considering me.",
+      coverText: "I ran Kafka event pipelines for a card network. Could we meet to map the first payment flow?",
       answers: { [FINTECH_QUESTION]: "I have no fintech experience." },
     },
     expected: [
       { question: null, sentence: "I ran Kafka event pipelines for a card network.", quote: "Kafka event pipelines for a card network", via: "graph" },
-      { question: null, sentence: "Thanks for considering me." },
+      { question: null, sentence: "Could we meet to map the first payment flow?" },
       {
         question: FINTECH_QUESTION,
         sentence: "My closest experience is Tessellate POS, where I worked on card-present payment flows and PCI scope, which transfers to fintech.",
@@ -81,17 +81,18 @@ export const draftFixtures: readonly CrossKnowledgeDraftFixture[] = [
       ] },
     ],
     framed: {
-      coverText: "I would start by reviewing your event bus topology.",
+      coverText: "I would start by reviewing your event bus topology. Can we schedule a call to prioritize the migration risks?",
       answers: {
         [PULSAR_QUESTION]: "My Kafka work covers partitioned log streaming and consumer-group operations, the same model Pulsar runs on.",
       },
     },
     baseline: {
-      coverText: "I would start by reviewing your event bus topology.",
+      coverText: "I would start by reviewing your event bus topology. Can we schedule a call to prioritize the migration risks?",
       answers: { [PULSAR_QUESTION]: "I haven't used Pulsar." },
     },
     expected: [
       { question: null, sentence: "I would start by reviewing your event bus topology." },
+      { question: null, sentence: "Can we schedule a call to prioritize the migration risks?" },
       {
         question: PULSAR_QUESTION,
         sentence: "My Kafka work covers partitioned log streaming and consumer-group operations, the same model Pulsar runs on.",

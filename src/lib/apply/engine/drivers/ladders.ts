@@ -23,12 +23,12 @@ import { parseHTML } from "linkedom";
 import type { AtsDriver, FillAction, FormQuestion, FormSnapshot, ResolvedAnswer } from "../types.js";
 import { clean, detectChallenge, visible } from "./form-dom.js";
 import { planFormControls, readQuestions } from "./greenhouse.js";
+import { LADDERS_UPSELL } from "../../../sources/ladders-parse.js";
 
 const ID = "ladders";
 
-/** Paid services and promotions. A control or block that reads like this is never part of applying. */
-export const LADDERS_UPSELL =
-  /\b(?:premium|upgrade|discount|\d+\s?% off|promo(?:tion)?|coupon|special offer|resume (?:writing|review|rewrite|makeover)|professional(?:ly)? (?:written )?resume|career coach(?:ing)?|boost (?:your|my) (?:profile|application)|featured applicant|pricing|subscribe|subscription|free trial|buy|purchase|checkout|paid service)\b/i;
+// Paid services and promotions (shared with the source's job-page reader, PANT-3143).
+export { LADDERS_UPSELL };
 const UPSELL_CONTAINER = /(?:^|[\s_-])(?:upsell|promo|offer|premium|paywall|ad|ads|advert|banner-ad)(?:$|[\s_-])/i;
 const MARKETING_OPT_IN = /\b(?:special offers|promotions?|partner offers|marketing|newsletter|career services|from our partners)\b/i;
 

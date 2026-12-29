@@ -16,26 +16,30 @@
 // process start; retry_source and run_scan also call registerAllSources()
 // (idempotent via the ES module cache), so the handlers work when called
 // from a test or another entry point too.
+import { currentIssues } from "../../lib/apply/stuck.js";
+import { assessFromSavedConfig } from "./assess-option.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { importSourceSnapshot, runRadar } from "../../lib/apply/runner.js";
-import { KEEPALIVE_TARGETS, keepAliveSession } from "../../lib/auth/session-keepalive.js";
+import { keepaliveTargets, keepAliveSession } from "../../lib/auth/session-keepalive.js";
 import { checkSessionReadiness, type SessionReadiness } from "../../lib/auth/session-readiness.js";
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { runApplicationHistoryImport } from "../../lib/history/run.js";
 import { loadConfig } from "../../lib/config/load.js";
-import { readRawConfig } from "../../lib/config/save.js";
-import { listIssues, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
+import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
+import { type StoredIssue, resolveIssue, resolveIssuesForSource } from "../../lib/notify/issues.js";
 import { evaluateCodeFreshness } from "../../lib/status/code-freshness.js";
 import { addSource, setSourceEnabled, type AddSourceInput } from "../../lib/sources/add-source.js";
 import { customLlmSource } from "../../lib/sources/custom-llm-source.js";
+import { deleteRecipe } from "../../lib/sources/custom-source-recipe.js";
 import { MATCH_BOARDS, runBoardSetupCheck } from "../../lib/sources/match-board-check.js";
 import { KNOWN_SOURCES } from "../../lib/sources/origins.js";
 import { registerAllSources } from "../../lib/sources/register-all.js";
 import { workdayBoardFromUrl } from "../../lib/sources/workday-cxs.js";
 import { mergeGigs, undoGigMerge } from "../../lib/store/gig-merges.js";
 import { getLastScanCycle, recordScanCycle } from "../../lib/store/scan-cycles.js";
+import { linkSourceRunsToCycle } from "../../lib/store/source-runs.js";
 import { latestTrackerRuns } from "../../lib/store/tracker-runs.js";
 import { TrackerRowsSchema } from "../../lib/trackers/extract.js";
 import { importTrackerRows, importTrackerThreads } from "../../lib/trackers/import.js";
@@ -44,7 +48,7 @@ import { syncTracker } from "../../lib/trackers/reconcile.js";
 import { registerAllTrackers } from "../../lib/trackers/register-all.js";
 import { listTrackers } from "../../lib/trackers/tracker.js";
 import type { Profile, SourceConfig } from "../../lib/types.js";
-import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
+import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, ownerTimeZone, paginateList, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 import { MISSING_API_KEY_ERROR } from "./drafts.js";
 
@@ -52,14 +56,16 @@ import { MISSING_API_KEY_ERROR } from "./drafts.js";
 export async function runScan(trigger?: "t3-scheduled"): Promise<{ passedCount: number; newCount: number; errors: { sourceId: string; message: string }[]; sessionRefreshFailures?: string[] }> {
   await registerAllSources();
   const config = loadConfig();
-  const { passed, errors, newlyInsertedKeys } = await runRadar(config, {}, { credential: resolveLlmCredential() });
-  recordScanCycle({
+  const { passed, errors, newlyInsertedKeys, sourceRunIds } = await runRadar(config, {}, { credential: resolveLlmCredential() });
+  const cycleId = recordScanCycle({
     trigger,
     sourcesTotal: config.sources.filter((s) => s.enabled).length,
     incompleteSourceIds: errors.map((e) => e.sourceId),
   });
+  linkSourceRunsToCycle(sourceRunIds ?? [], cycleId);
   const sessionRefreshFailures: string[] = [];
-  for (const target of KEEPALIVE_TARGETS) {
+  for (const target of keepaliveTargets()) {
+    if (target.probeOnly) continue;
     const source = config.sources.find((candidate) =>
       candidate.id === target.sourceId && candidate.enabled && candidate.settings?.sessionBackend === "portunus");
     if (!source || errors.some((error) => error.sourceId === target.sourceId)) continue;
@@ -112,7 +118,7 @@ export async function retrySource(sourceId: string): Promise<{ ok: true; foundCo
   const config = loadConfig();
   const source = config.sources.find((s) => s.id === sourceId);
   if (!source) throw new Error(`retry_source: no source configured with id "${sourceId}"`);
-  const result = await runRadar({ ...config, sources: [{ ...source, enabled: true }] }, {}, { credential: resolveLlmCredential() });
+  const result = await runRadar({ ...config, sources: [{ ...source, enabled: true }] }, {}, { credential: resolveLlmCredential(), fullConfig: config });
   const failure = result.errors.find((e) => e.sourceId === sourceId);
   if (failure) throw new Error(failure.message);
   const resolvedIssues = resolveIssuesForSource(sourceId);
@@ -130,12 +136,19 @@ export async function testCustomSource(url: string, hint?: string): Promise<{ co
     kind: "custom-llm",
     settings: { url, ...(hint ? { hint } : {}) },
   };
-  const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
-  return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  // The throwaway id is shared by every test, so a recipe cached by an
+  // earlier test (another url or hint) must not be reused, nor left behind.
+  deleteRecipe(cfg.id);
+  try {
+    const gigs = await customLlmSource.fetch(cfg, testProfile, credential);
+    return { count: gigs.length, titles: gigs.slice(0, 5).map((g) => g.title) };
+  } finally {
+    deleteRecipe(cfg.id);
+  }
 }
 
 export function listIssuesView(open: boolean = true) {
-  return listIssues(open ? { open: true } : {});
+  return currentIssues(Date.now(), peekRawConfig(), open);
 }
 
 export function resolveIssueById(id: string): { id: string; resolved: true } {
@@ -151,8 +164,7 @@ interface RawSource {
 }
 
 /** The raw config's sources[], shape-checked loosely (the raw document may be mid-setup). */
-function rawSources(): RawSource[] {
-  const raw = readRawConfig();
+export function rawSources(raw = readRawConfig()): RawSource[] {
   const sources = Array.isArray(raw.sources) ? raw.sources : [];
   return sources.flatMap((s): RawSource[] => {
     if (typeof s !== "object" || s === null) return [];
@@ -211,21 +223,26 @@ export function addSourceView(input: AddSourceInput) {
  * contents) and its open-issue count, plus the last scan cycle.
  */
 export async function sourceHealth() {
-  const openIssues = listIssues({ open: true });
-  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number }[] = [];
+  const config = peekRawConfig();
+  const openIssues = currentIssues(Date.now(), config);
+  const sources: { id: string; label: string; enabled: boolean; session: SessionReadiness; openIssues: number; stuckIssues: StoredIssue[] }[] = [];
   // Sequential on purpose, like src/app/config/config-data.ts's loop.
-  for (const s of rawSources()) {
+  for (const s of rawSources(config)) {
+    const stuckIssues = openIssues.filter(i => i.context?.kind === "stuck-application" && i.context.discoveryBoard === s.id);
     const session = await checkSessionReadiness({ id: s.id, enabled: s.enabled, settings: s.settings ?? {} } as SourceConfig);
     sources.push({
       id: s.id,
       label: labelFor(s.id),
       enabled: s.enabled,
       session,
-      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length,
+      openIssues: openIssues.filter((i) => i.context?.sourceId === s.id).length + stuckIssues.length,
+      stuckIssues,
     });
   }
   return {
     sources,
+    // Every stuck application, board or not: the count get_apply_overview and open_today show (PANT-3136).
+    stuckCount: openIssues.filter(i => i.context?.kind === "stuck-application").length,
     lastScanCycle: getLastScanCycle() ?? null,
     codeFreshness: evaluateCodeFreshness(),
   };
@@ -310,7 +327,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Import a board's application rows",
       description:
-        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads no config, and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
+        "Reconcile rows from a board's applications page that some signed-in browser already read, through the same reconciler reconcile_statuses uses. Give rows (what the tracker's extractorScript from list_trackers returned in that page) or html (a saved copy of one applications page), never both. For a board with more than one list page, import each page. Opens no browser and no network connection, reads config only to judge a gig first found here (its tier, band and score), and importing the same rows twice changes nothing the second time. The rows are kept as a dated snapshot. Returns what moved, what was newly found, what was already current, rows it could not place and labels it does not know. To import messaging instead, give threadRows (from the messaging extractor) or threadHtml. Message previews are kept in local thread storage.",
       inputSchema: {
         trackerId: z.string().min(1).describe("The status tracker's id (from list_trackers)."),
         rows: TrackerRowsSchema.optional().describe("Rows as the tracker's extractorScript returned them. An empty array says the list is empty."),
@@ -330,7 +347,11 @@ export function registerOpsTools(server: McpServer): void {
         }
         return importTrackerThreads(args.trackerId, { rows: args.threadRows, html: args.threadHtml, takenAt: args.takenAt });
       }
-      return importTrackerRows(args.trackerId, { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows });
+      return importTrackerRows(
+        args.trackerId,
+        { rows: args.rows, html: args.html, takenAt: args.takenAt, list: args.list, reportedRows: args.reportedRows },
+        { assess: assessFromSavedConfig(), timeZone: ownerTimeZone() },
+      );
     }),
   );
 
@@ -429,7 +450,7 @@ export function registerOpsTools(server: McpServer): void {
     "list_issues",
     {
       title: "List issues",
-      description: `List the issues gigradar raised (source fetch failures, logins that need a human, …). Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
+      description: `List current stuck applications first, then other issues. A stuck: ID is derived until the next sweep. Clear the underlying blocker to resolve it. Open issues only by default. Returns { issues, total, nextCursor } (up to ${DEFAULT_LIST_LIMIT} per page by default; pass cursor from nextCursor to page).`,
       inputSchema: {
         open: z.boolean().optional().describe("true (default) for open issues only, false for every issue."),
         limit: listLimitSchema,
@@ -471,7 +492,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Turn a source on or off",
       description:
-        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Confirm with the user first.",
+        "Enable or disable one configured source (ids from list_sources). Its settings are kept; a disabled source is skipped by run_scan. Idempotent. Changes only what gets scanned: anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed.",
       inputSchema: {
         sourceId: z.string().min(1).describe("The configured source id (from list_sources)."),
         enabled: z.boolean(),
@@ -486,7 +507,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Add a source",
       description:
-        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Confirm with the user first. Never put a secret in url or hint.",
+        "Add an enabled source to config.json: either a preset (presetId from list_source_presets; pass url to point an ATS preset at one company's page, since preset urls are placeholders) or a custom LLM source for any listings page (sourceId + url, optional hint; try it with test_custom_source first). A taken id gets a -2, -3, … suffix. Returns the new source and `next` steps (login capture, Gmail, tracking) that stay on the dashboard. Adding a source only widens what gets scanned; anything applied to from it still follows the owner's submit policy (submitPolicy, kill switch, cap), so no separate confirmation is needed. Never put a secret in url or hint.",
       inputSchema: {
         presetId: z.string().min(1).optional().describe("A preset id from list_source_presets."),
         sourceId: z.string().regex(/^[a-z0-9][a-z0-9-]*$/, "lowercase letters, digits and dashes").optional().describe("For a custom source: the id to give it."),
@@ -511,7 +532,7 @@ export function registerOpsTools(server: McpServer): void {
     {
       title: "Source health",
       description:
-        "Per configured source: whether its login session is connected, needs a login, or isn't needed, and how many open issues it has; plus the last scan cycle. Never returns session contents.",
+        "Per configured source: whether its login session is connected, needs a login, or isn't needed, its open issue count and stuck applications, plus the last scan cycle. Never returns session contents.",
       annotations: READ_ONLY,
     },
     () => runTool(sourceHealth),

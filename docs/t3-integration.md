@@ -35,7 +35,8 @@ pages, the theme system and the setup wizard. A **minimal local fallback
 page** stays for the things that have to happen on the host machine with a
 human present: capturing logins in a real Chrome, Gmail OAuth, clearing a
 verification challenge, auto-fire and the kill switch, and an offline,
-read-only view of gigs and approved drafts. We don't fork T3 Code. If T3
+read-only view of gigs and approved drafts. The one T3 Code change we carry is a
+small, general page slot that shows a local app such as GigRadar from the sidebar. If T3
 needs a change, it goes upstream as a PR.
 
 ## What T3 Code gives us (from its own docs)
@@ -173,16 +174,68 @@ consent prompt covers every write.
    tier and band, status, Generate draft, and a prep packet tab. This
    replaces the slide-over and `/gigs/[key]/interview`.
 3. **Draft review**: edit cover text and answers while `draft`,
-   Approve or Reject, copy-ready text, a link to the real gig URL, and
+   Approve or Reject, copy-ready text, "Open job page" (a T3 side tab), and
    "I submitted it" (`mark_draft_submitted`). This replaces `/drafts`.
 
 No app for metrics (visual replies cover it), setup (questions cover it)
 or issues (a list in the thread is enough; a fourth app can come later).
 
+Every registered app now renders in a thread (PANT-3094): Shortlist, Gig
+detail, Draft review, Weekly account review, **Today** (`open_today`:
+Needs-you issues, retainer and invoice alerts, plugin health) and
+**Engagements** (`open_engagements`: retainer burn, drift findings,
+contracts, invoices, obligations) and **Boards** (`open_board_health`:
+stuck applications as full cards, closed today, one light per board; its
+fixes are Open in T3 tab and Retry source). Today, Engagements and the
+Boards tool itself are read-only.
+`src/mcp/__tests__/app-screens.test.ts` renders each one from a fixture
+under happy-dom and fails on a throw or the banner error.
+
 Limits to design around, from `html-renders.md`: apps stay viewable after
 a turn but only respond while the agent session runs. They need Codex or
-Claude Code 2.1.301+. Navigating away from the app's own page stops it,
-so the gig link opens externally.
+Claude Code 2.1.301+. Navigating away from the app's own page stops it.
+
+**Links open in a T3 side tab, never the system browser (RULE 0,
+PANT-3095).** In T3 desktop `app.openLink` reaches `shell.openExternal`
+and opens the owner's desktop browser, outside the signed-in T3 side tab
+where boards are worked. So no app calls `app.openLink`, `window.open` or
+navigates its frame. Every link button ("Open job page" in Gig detail and
+Draft review, the Weekly review links, and supported actions on
+stuck applications) calls `openInT3Tab()`
+(`src/mcp/apps/ui/components/openInT3Tab.js`). It sends the agent a chat
+message (`app.sendMessage`) built from a fixed template and ids only: the
+gig key, the episode id, the blocked-reason enum and the platform id, or a
+weekly review's week and item ref (`{accountId}:{surface}:{index}`). It
+never carries a URL, a title, a company or page text; the agent reads
+those through tools and opens the page in a T3 side tab. Each id must match
+its pattern, or nothing is sent. There is no Copy link. With no agent
+session the app shows "The agent session isn't running. Start it, then
+press again."; a declined consent shows "Not sent." T3 asks for consent
+once per click.
+
+### Apply in core's order from a thread
+
+The `gigradar-apply` skill takes its order only from `list_apply_batch`, by
+priority level and then by core's private rank key, asks `check_submit`, and
+reserves a slot with `reserve_apply_slots` before it opens a posting. A gig that an
+earlier run started without an outcome waits until someone looked for proof of a send. A platform limit stated on a
+page is recorded with `record_platform_limit` or `report_browser_apply` and
+lowers that platform's budget. The skill stops when the build that answers is too
+old or stale, and `cutover` in `get_level_readiness` says whether the day's
+work came from core. See "Which build answers" and "A day from core" in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
+### Work together on a stuck application
+
+From Today choose **All N on Boards**, or use `open_board_health` to see
+the full stuck cards and board lights. If only **Open gig** is available,
+inspect the gig and ask the agent to resume in the visible T3 side tab.
+Reuse the tab without reloading. Stop if another lane holds the gig.
+Pre-fill verified fields, bring the tab forward and ask the owner to
+clear the blocker. After handoff check for an existing send, then run
+`check_submit` before submitting under the owner's policy. Respect pacing
+and record the confirmed send with `record_application` before closing.
+Use `open_daily_report` for the day's totals by level and platform.
 
 ## Back-and-forth setup in the thread (story 5, PANT-1558)
 
@@ -235,6 +288,67 @@ The submit policy decides every send, as everywhere else: the run goes
 through `evaluateAutoFire()` and `attemptSubmit()`, so the kill switch,
 daily cap, dry run and audit log apply. A run nobody steps for 10 minutes
 is stopped and recorded as a failed attempt. At most 4 runs at once.
+
+### A signed-out board (#670)
+
+A browser run that finds a board signed out reports `blocked` with reason
+`sign-in`. The first such report on a platform returns `ownerAction` and
+`signedOut: { since, alreadyReported: false }`: ask the owner once. Until
+the board is signed in again, every later sign-in report on that platform
+returns `alreadyReported: true` and no `ownerAction`, `get_apply_overview`
+shows the platform's `signedOutSince`, and `list_apply_batch` skips its
+gigs with the reason `signed out`, so later paced slots move on to other
+boards instead of asking again. The stretch ends with the next `started`,
+`filled` or `needs-answer` report on the platform, or a `signed-in` report
+(`report_browser_apply` with `result: { status: "signed-in" }`) once the
+agent sees the board signed in. A stretch also lapses 24 hours after the
+report that opened it: the platform leaves the skip list and the next
+sign-in block asks the owner again.
+
+Which report opened a stretch is decided in arrival order and fixed once
+stored, so a retry with the same `reportId` answers the same way and a
+block observed earlier but delivered late does not ask again. Repeat
+sign-in blocks raise no stuck notification of their own: the owner gets
+one per stretch, and every blocked gig is still listed with the stuck
+applications. The state is read from the browser reports
+(`src/lib/apply/signed-out.ts`); nothing else is stored.
+
+### Filling a stored password into the T3 tab: what is still missing
+
+The goal: an agent fills a password stored in Portunus into the visible T3
+tab, on sites with a strict content security policy too, without the value
+reaching the agent, the page's scripts, a log or the clipboard.
+
+What exists (Portunus, not gigradar): `portunus browser fill` (MCP:
+`portunus_browser_fill`) types a stored value over the Chrome DevTools
+protocol, checks the page's origin against the origins a human allowed with
+`portunus browser allow`, and returns only a character count. Typing over
+DevTools does not run page script, so a content security policy should not
+block it; that is not tested yet.
+
+What is missing, outside this repo:
+
+1. **A way for Portunus to reach the T3 preview tab.** T3's preview browser
+   offers no DevTools endpoint (nothing answers on 9222). An open debugging
+   port would let any local program drive the signed-in browser, so this
+   needs a narrow, authenticated bridge in T3 that exposes only the preview
+   tab. That is an upstream T3 change.
+2. **Allowed origins per sign-in entry.** A human sets them in Portunus for
+   each board.
+
+Rules for the agent once the bridge exists:
+
+- Fill only with `portunus_browser_fill`, never `preview_act` or
+  `preview_evaluate` with the value, never the clipboard. `html()` already
+  leaves password inputs out of what it reads back.
+- An origin mismatch is a refusal: do not retry elsewhere; report the
+  sign-in block as above.
+- Press Sign in only when the fill reported a character count above zero.
+- After signing in, report `signed-in`.
+
+The loopback handoff helper stays refused on strict sites (they block calls
+to 127.0.0.1), so until the bridge lands the signed-out report above is the
+path: the owner is asked once and signs in by hand.
 
 ## GigRadar as a T3 plugin (PANT-2014)
 
@@ -455,3 +569,24 @@ known auth cookies to show their earliest persistent expiration on the
 dashboard up to seven days in advance. Portunus retention deadlines
 are shown when present in the vault record. A site can revoke access
 independently of either deadline.
+
+### Daily report
+
+The target bar counts each application once. “Stopped by” shows the latest recorded pacing refusal. Platform rows show the binding budget, its source and remaining slots. Expand Evidence to read the quoted notice. Employer holds list each role and its recorded reason. A dash means the value is unknown.
+
+| Question | Read-only tool |
+| --- | --- |
+| How did the day go? | `open_daily_report` or `get_daily_report` with optional local `day` (YYYY-MM-DD) |
+| What is due next? | `open_today` or `get_daily_brief` |
+
+At 00:05 in the profile timezone the scheduler saves the previous day.
+A missed close shows as reconstructed. Late records leave the saved totals intact.
+
+### Priority levels in MCP Apps
+
+With priority levels configured, Shortlist and Gig detail show the saved
+label or **No level**. Choose a level in either view to filter the shortlist.
+Boards shows open work by level and the last seven days of applications.
+The daily report uses the same legend for one day. Expand **No level by cause**
+to see why applications lack a level. Without configured levels the charts
+use one color and board coverage counts open green gigs.

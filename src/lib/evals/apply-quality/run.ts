@@ -3,6 +3,7 @@
 import { DRAFT_CHECKS } from "../draft-quality/checks.js";
 import { runDraftEvals } from "../draft-quality/run.js";
 import { runCrossKnowledgeEvals } from "../cross-knowledge/run.js";
+import { runThinListingEvals } from "../thin-listing/run.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadEngineSuite } from "./engine-suite.js";
@@ -47,6 +48,7 @@ export async function runApplyEvals(opts: {
     if (suite.name === "builtin") {
       report.draftQuality = await runDraftEvals();
       report.crossKnowledge = await runCrossKnowledgeEvals();
+      report.thinListing = await runThinListingEvals();
     }
     reports.push(report);
   }
@@ -56,7 +58,8 @@ export async function runApplyEvals(opts: {
 export function evalReportPassed(report: EvalReport): boolean {
   return report.fixturesPassed === report.fixturesTotal
     && (report.draftQuality?.results.every(({ pass }) => pass) ?? true)
-    && (report.crossKnowledge?.results.every(({ pass }) => pass) ?? true);
+    && (report.crossKnowledge?.results.every(({ pass }) => pass) ?? true)
+    && (report.thinListing?.results.every(({ pass }) => pass) ?? true);
 }
 
 /** Human-readable scorecard, one block per suite, failures spelled out. */
@@ -85,6 +88,14 @@ export function formatReport(report: EvalReport): string {
     for (const result of results) {
       const failed = Object.entries(result.checks).filter(([, ok]) => !ok).map(([check]) => check);
       lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id} (${result.kind})${failed.length ? `: ${failed.join(", ")}` : ""}`);
+    }
+  }
+  if (report.thinListing) {
+    const { passed, results } = report.thinListing;
+    lines.push(`thin-listing evals: ${passed}/${results.length} fixtures pass`);
+    for (const result of results) {
+      const failed = Object.entries(result.checks).filter(([, ok]) => !ok).map(([check]) => check);
+      lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id}${failed.length ? `: ${failed.join(", ")}` : ""}`);
     }
   }
   return lines.join("\n");

@@ -1,7 +1,7 @@
 import type { Source } from "./source.js";
 import type { Gig, SourceConfig } from "../types.js";
 import { registerSource } from "./source.js";
-import { listGigs } from "../store/index.js";
+import { listAwaitingPageRead, listGigs } from "../store/index.js";
 import type { StoredGig } from "../store/index.js";
 
 /**
@@ -62,9 +62,8 @@ import type { StoredGig } from "../store/index.js";
  * words "closed"/"filled" appear on EVERY FractionalJobs detail page
  * regardless of that listing's real status — a naive text search is a
  * false-positive trap this adapter does NOT fall into). A detected-closed
- * listing is simply OMITTED from this function's returned `Gig[]`, feeding
- * the EXISTING `recordScan()` delisting sweep (store/gigs.ts) exactly the
- * same way fractionus.ts's own mechanism does — no new archival mechanism.
+ * listing is returned with `closed: true`, so `recordScan()` (store/gigs.ts)
+ * stores that its page said closed and not only that it was missing (#700).
  * "Compensation Range" (list card or detail page) is FREQUENTLY the
  * literal text "Unknown" (live-verified: roughly half of a real 40-listing
  * sample), confirming the legacy tool's own `_flagOnly: true` caution was
@@ -85,6 +84,10 @@ interface FractionalJobsItem {
   company?: string;
   /** e.g. "Remote (USA only)", "Hybrid (NYC only)", "Onsite (Boston only)" — the card's own work-arrangement text. */
   location?: string;
+  /** The card's hidden `fs-cmsfilter-field="function"` value, e.g. "Sales", "Engineering". */
+  jobFunction?: string;
+  /** The card's visible more-info texts in order, separators dropped, e.g. ["10 hrs", "$6K - $8K / mo", "Remote (USA only)"]. */
+  cardFacts: string[];
   /** e.g. "August 10, 2026" — an ABSOLUTE date, unlike builtin.ts's relative "N days ago" text. */
   dateText?: string;
   /** This card's OWN weekly-hours figure, parsed straight off the list page — see file-level comment. */
@@ -148,11 +151,16 @@ function toPostedAt(dateText: string | undefined): string | undefined {
   return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
-/** "Remote..." -> true, "Onsite..." -> false. "Hybrid..." (genuinely mixed) or missing is left unknown rather than guessed — same convention as builtin.ts's toRemote(). */
+/**
+ * "Remote..." -> true; "Onsite..." and "Hybrid..." -> false, because a hybrid
+ * role needs regular attendance at the named place, so a remote-only gate
+ * must not pass it (the place itself stays on `Gig.location` for the
+ * location gate). Anything else or missing is left unknown.
+ */
 function toRemote(location: string | undefined): boolean | undefined {
   if (!location) return undefined;
   if (location.startsWith("Remote")) return true;
-  if (location.startsWith("Onsite")) return false;
+  if (location.startsWith("Onsite") || location.startsWith("Hybrid")) return false;
   return undefined;
 }
 
@@ -179,6 +187,7 @@ const COMPANY_TITLE_RE = /<h3[^>]*>([^<]*)<\/h3><h3[^>]*>[^<]*<\/h3><h3[^>]*>([^
 const MORE_INFO_RE = /job-item_more-info">(.*?)<div class="hide">/;
 const TEXT_INLINE_RE = /<div class="text-inline">([^<]*)<\/div>/g;
 const DATE_RE = /<div class="date">([^<]*)<\/div>/;
+const FUNCTION_RE = /<div fs-cmsfilter-field="function">([^<]*)<\/div>/;
 
 function parseCard(card: string): FractionalJobsItem | null {
   const href = HREF_RE.exec(card)?.[1];
@@ -200,13 +209,17 @@ function parseCard(card: string): FractionalJobsItem | null {
   let location: string | undefined;
   let cardWeeklyHours: number | undefined;
   let cardRate: FractionalJobsItem["cardRate"] = {};
+  let cardFacts: string[] = [];
   const moreInfo = MORE_INFO_RE.exec(card)?.[1];
   if (moreInfo) {
     const fields = [...moreInfo.matchAll(TEXT_INLINE_RE)].map((f) => decodeEntities(f[1] ?? "").trim());
     location = fields.length > 0 ? fields[fields.length - 1] : undefined;
     cardWeeklyHours = parseWeeklyCommitment(fields[0]);
     if (fields.length === 5) cardRate = parseCompensationRange(fields[2]);
+    cardFacts = fields.filter((f) => f.length > 0 && f !== "|");
   }
+  const jobFunctionRaw = FUNCTION_RE.exec(card)?.[1];
+  const jobFunction = jobFunctionRaw ? decodeEntities(jobFunctionRaw).trim() : "";
 
   const dateTextRaw = DATE_RE.exec(card)?.[1];
 
@@ -216,6 +229,8 @@ function parseCard(card: string): FractionalJobsItem | null {
     title: decodeEntities(title).trim(),
     company: company.length > 0 ? company : undefined,
     location,
+    jobFunction: jobFunction.length > 0 ? jobFunction : undefined,
+    cardFacts,
     dateText: dateTextRaw ? decodeEntities(dateTextRaw).trim() : undefined,
     cardWeeklyHours,
     cardRate,
@@ -236,6 +251,12 @@ interface FractionalJobsDetail {
   rateMax?: number;
   rateUnit?: "hour" | "month";
   weeklyHours?: number;
+  /** Plain text of the job's own description `<section>` (see `DETAIL_DESCRIPTION_RE`). */
+  description?: string;
+  /** The labeled "Location" field, e.g. "Remote (USA only)". */
+  location?: string;
+  industry?: string;
+  companyStage?: string;
 }
 
 /**
@@ -259,6 +280,40 @@ const DETAIL_CLOSED_BANNER_RE = /<div class="home-jobs_hiring-block-jobs([^"]*)"
 
 const DETAIL_WEEKLY_COMMITMENT_RE = /<h2 class="text-size-medium">Weekly Commitment<\/h2><\/div><div>([^<]*)<\/div>/;
 const DETAIL_COMPENSATION_RANGE_RE = /<h2 class="text-size-medium">Compensation Range<\/h2><\/div><div>([^<]*)<\/div>/;
+const DETAIL_LOCATION_RE = /<h2 class="text-size-medium">Location<\/h2><\/div><div>([^<]*)<\/div>/;
+const DETAIL_INDUSTRY_RE = /<h2 class="text-size-medium">Industry<\/h2><\/div><div>([^<]*)<\/div>/;
+const DETAIL_COMPANY_STAGE_RE = /<h2 class="text-size-medium">Company Stage<\/h2><\/div><div>([^<]*)<\/div>/;
+/**
+ * The job's own description body (live-verified 2026-12-18 on both a native
+ * listing and a syndicated one): the page's one `<section class="text-rich-
+ * text w-richtext">`. The other `text-rich-text` blocks on the page are
+ * `<div>`s holding the anonymised-company note and the site's "How to Get
+ * in Touch" boilerplate, so this matches the `<section>` only.
+ */
+const DETAIL_DESCRIPTION_RE = /<section class="text-rich-text w-richtext">([\s\S]*?)<\/section>/;
+
+/** Same markup-to-text reduction as builtin.ts's stripDescriptionHtml(), plus headings and Webflow's zero-width-joiner spacer paragraphs. */
+function stripDescriptionHtml(html: string): string {
+  return decodeEntities(
+    html
+      .replace(/<li[^>]*>/gi, "\n- ")
+      .replace(/<\/li>/gi, "")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|h[1-6]|ul|ol)>/gi, "\n")
+      .replace(/<[^>]+>/g, ""),
+  )
+    .replace(/\u200d/g, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function detailField(re: RegExp, html: string): string | undefined {
+  const raw = re.exec(html)?.[1];
+  if (raw === undefined) return undefined;
+  const text = decodeEntities(raw).trim();
+  return text.length > 0 ? text : undefined;
+}
 
 /**
  * "N - M hrs" (or a single "N hrs") -> `Gig.weeklyHours`'s upper bound,
@@ -313,7 +368,20 @@ function parseFractionalJobsDetail(html: string): FractionalJobsDetail {
   const weeklyHours = parseWeeklyCommitment(DETAIL_WEEKLY_COMMITMENT_RE.exec(html)?.[1]);
   const compensation = parseCompensationRange(DETAIL_COMPENSATION_RANGE_RE.exec(html)?.[1]);
 
-  return { status, rateMin: compensation.min, rateMax: compensation.max, rateUnit: compensation.unit, weeklyHours };
+  const descriptionHtml = DETAIL_DESCRIPTION_RE.exec(html)?.[1];
+  const descriptionText = descriptionHtml !== undefined ? stripDescriptionHtml(descriptionHtml) : "";
+
+  return {
+    status,
+    rateMin: compensation.min,
+    rateMax: compensation.max,
+    rateUnit: compensation.unit,
+    weeklyHours,
+    description: descriptionText.length > 0 ? descriptionText : undefined,
+    location: detailField(DETAIL_LOCATION_RE, html),
+    industry: detailField(DETAIL_INDUSTRY_RE, html),
+    companyStage: detailField(DETAIL_COMPANY_STAGE_RE, html),
+  };
 }
 
 /** Best-effort single detail-page fetch — a network error, non-ok response, or any other failure degrades to `undefined` (never throws, never blocks the list-page scan this rides along with). */
@@ -340,16 +408,66 @@ async function fetchFractionalJobsDetail(url: string): Promise<FractionalJobsDet
  * `MAX_DETAIL_FETCHES_PER_SCAN`.
  */
 const MAX_DETAIL_FETCHES_PER_SCAN = 15;
+/** The share of that budget for listed gigs a scan had closed: only their own page can open them again (#700). */
+const MAX_CLOSED_GIG_FETCHES_PER_SCAN = 3;
+/**
+ * A second, separate budget for listings that still lack the detail page's
+ * description: new listings (never stored) and stored ones whose
+ * description is still only the card summary. The list card carries no
+ * description, so without this a new listing is tiered on its title alone
+ * and role-fit fails. Each listing needs this fetch once; after that its
+ * description is carried forward.
+ */
+const MAX_DESCRIPTION_FETCHES_PER_SCAN = 15;
 const DETAIL_FETCH_CONCURRENCY = 3;
 
+function needsDescription(item: FractionalJobsItem, g: StoredGig | undefined): boolean {
+  if (!g) return true;
+  if (g.status === "archived" || g.status === "ignored") return false;
+  return g.description === undefined || g.description === cardSummary(item) || g.description === storedCardSummary(g);
+}
+
+/**
+ * The card summary the stored gig was written with, rebuilt from its stored
+ * card (`raw`): a card edited since then no longer matches `cardSummary()`
+ * of the current card, and its old summary must still read as "no detail
+ * description yet", not as a real one.
+ */
+function storedCardSummary(g: StoredGig): string | undefined {
+  const raw = g.raw as Partial<FractionalJobsItem> | undefined;
+  if (!raw || typeof raw.title !== "string" || !Array.isArray(raw.cardFacts)) return undefined;
+  return cardSummary(raw as FractionalJobsItem);
+}
+
 function selectDetailFetchCandidates(items: FractionalJobsItem[], stored: ReadonlyMap<string, StoredGig>): FractionalJobsItem[] {
-  const eligible = items.filter((item) => {
-    const g = stored.get(item.externalId);
-    if (!g) return false;
-    if (g.status === "archived" || g.status === "ignored") return false;
-    return g.tier === "green" || g.tier === "yellow";
-  });
-  return eligible.slice(0, MAX_DETAIL_FETCHES_PER_SCAN);
+  const awaiting = listAwaitingPageRead(items.map((item) => ({ sourceId: "fractionaljobs", externalId: item.externalId, item })))
+    .slice(0, MAX_CLOSED_GIG_FETCHES_PER_SCAN)
+    .map(({ item }) => item);
+  const closedChecks = items
+    .filter((item) => {
+      const g = stored.get(item.externalId);
+      if (!g) return false;
+      if (g.status === "archived" || g.status === "ignored") return false;
+      return g.tier === "green" || g.tier === "yellow";
+    })
+    .slice(0, MAX_DETAIL_FETCHES_PER_SCAN - awaiting.length);
+  const chosen = new Set([...awaiting, ...closedChecks].map((item) => item.externalId));
+  const descriptionFetches = items
+    .filter((item) => !chosen.has(item.externalId) && needsDescription(item, stored.get(item.externalId)))
+    .slice(0, MAX_DESCRIPTION_FETCHES_PER_SCAN);
+  return [...awaiting, ...closedChecks, ...descriptionFetches];
+}
+
+/**
+ * What the list card itself says, as text, used as the description until
+ * the detail page has been fetched (see MAX_DESCRIPTION_FETCHES_PER_SCAN).
+ * Every line is a value the card shows; nothing is inferred.
+ */
+function cardSummary(item: FractionalJobsItem): string {
+  const lines = [item.company ? `${item.title} at ${item.company}` : item.title];
+  if (item.jobFunction) lines.push(`Function: ${item.jobFunction}`);
+  if (item.cardFacts.length > 0) lines.push(item.cardFacts.join(" | "));
+  return lines.join("\n");
 }
 
 /** Fixed-size concurrency window, same shape as builtin.ts's own fetchDetailDescriptions() / fractionus.ts's own fetchDetailsBounded(). */
@@ -376,17 +494,34 @@ function mergeEnrichment(
   item: FractionalJobsItem,
   detail: FractionalJobsDetail | undefined,
   stored: StoredGig | undefined,
-): Pick<Gig, "rate" | "weeklyHours"> {
+): Pick<Gig, "rate" | "weeklyHours" | "description" | "location"> {
   const rate =
     item.cardRate.min !== undefined
       ? { min: item.cardRate.min, max: item.cardRate.max, unit: item.cardRate.unit! }
       : detail?.rateMin !== undefined && detail.rateUnit !== undefined
         ? { min: detail.rateMin, max: detail.rateMax, unit: detail.rateUnit }
         : stored?.rate;
-  return { rate, weeklyHours: item.cardWeeklyHours ?? detail?.weeklyHours ?? stored?.weeklyHours };
+  // The detail page's description, with its Industry / Company Stage
+  // fields appended, beats a stored one; a stored card summary is replaced
+  // by the current card's (the card may have changed).
+  const detailDescription =
+    detail?.description !== undefined
+      ? [
+          detail.description,
+          ...(detail.industry ? [`Industry: ${detail.industry}`] : []),
+          ...(detail.companyStage ? [`Company stage: ${detail.companyStage}`] : []),
+        ].join("\n\n")
+      : undefined;
+  const storedDescription = stored?.description !== undefined && !needsDescription(item, stored) ? stored.description : undefined;
+  return {
+    rate,
+    weeklyHours: item.cardWeeklyHours ?? detail?.weeklyHours ?? stored?.weeklyHours,
+    description: detailDescription ?? storedDescription ?? cardSummary(item),
+    location: item.location ?? detail?.location ?? stored?.location,
+  };
 }
 
-function toGig(item: FractionalJobsItem, enrichment: Pick<Gig, "rate" | "weeklyHours">): Gig {
+function toGig(item: FractionalJobsItem, enrichment: Pick<Gig, "rate" | "weeklyHours" | "description" | "location">): Gig {
   return {
     sourceId: "fractionaljobs",
     externalId: item.externalId,
@@ -397,7 +532,9 @@ function toGig(item: FractionalJobsItem, enrichment: Pick<Gig, "rate" | "weeklyH
     url: item.url,
     rate: enrichment.rate,
     weeklyHours: enrichment.weeklyHours,
-    remote: toRemote(item.location),
+    description: enrichment.description,
+    location: enrichment.location,
+    remote: toRemote(enrichment.location),
     postedAt: toPostedAt(item.dateText),
     raw: item,
   };
@@ -429,6 +566,7 @@ export const fractionalJobsSource: Source = {
   id: "fractionaljobs",
   label: "FractionalJobs",
   auth: "none",
+  readsClosedGigPages: true,
   // application-format-coverage-per-source story — REAL research, live
   // `curl` against several real `/jobs/<slug>` detail pages: EVERY one
   // checked carries the platform's own disclaimer verbatim — "This job was
@@ -468,19 +606,15 @@ export const fractionalJobsSource: Source = {
     const candidates = selectDetailFetchCandidates(dedupedItems, storedByExternalId);
     const details = candidates.length > 0 ? await fetchDetailsBounded(candidates) : new Map<string, FractionalJobsDetail | undefined>();
 
-    // A listing whose detail page confirms Closed is simply omitted here —
-    // the EXISTING recordScan() delisting sweep (store/gigs.ts) treats
-    // "returned by the source but missing from this scan's own results" as
-    // a real closure signal and does the actual archival; see file-level
-    // comment.
-    const openItems = dedupedItems.filter((item) => details.get(item.externalId)?.status !== "closed");
-
     // cards.length === 0 (container present, genuinely zero listings right
     // now) falls through here too, correctly returning [] rather than
     // throwing.
-    return openItems.map((item) =>
-      toGig(item, mergeEnrichment(item, details.get(item.externalId), storedByExternalId.get(item.externalId))),
-    );
+    return dedupedItems.map((item) => {
+      const detail = details.get(item.externalId);
+      const gig = toGig(item, mergeEnrichment(item, detail, storedByExternalId.get(item.externalId)));
+      if (!details.has(item.externalId)) return gig;
+      return detail?.status === "closed" ? { ...gig, closed: true } : { ...gig, pageRead: detail?.status ?? "unclear" };
+    });
   },
 };
 

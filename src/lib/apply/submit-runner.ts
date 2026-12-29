@@ -1,3 +1,4 @@
+import { postingHold } from "../forensics/screen.js";
 import { applicationProblems } from "../outbound/application.js";
 import { requireSafeOutbound } from "../outbound/sanitize.js";
 // Carries out one submission through a SubmitAdapter, after asking
@@ -13,6 +14,7 @@ import { raiseIssue } from "../notify/issues.js";
 import { ensureApplicationResearch } from "../research/public-info.js";
 import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
+import { buildApplicationSnapshot, resumeEvidence } from "../store/application-snapshot.js";
 import { reserveApplicationSubmission } from "../store/applications.js";
 import { getSubmitAdapter, readResumeAttachment, submitReviewedApplication } from "../submit/adapter.js";
 import type { ApplyProfileConfig, Config, SubmitMode } from "../types.js";
@@ -21,6 +23,7 @@ import { evaluateAutoFire } from "./autofire.js";
 import { splitJobUrls } from "./job-url.js";
 import { chooseResume, resumeSubmitProblem } from "./resume-choice.js";
 import { sentFromAddress } from "./sent-from.js";
+import { pinProfile } from "../store/profile-context.js";
 
 export type SubmitOutcome =
   | { status: "submitted"; mode: SubmitMode | undefined; confirmation: string }
@@ -35,7 +38,11 @@ export interface AttemptSubmitDeps {
   logPrefix?: string;
 }
 
-export async function attemptSubmit(key: string, config: Config, applyProfile: ApplyProfileConfig, deps: AttemptSubmitDeps = {}): Promise<SubmitOutcome> {
+export function attemptSubmit(...args: Parameters<typeof attemptSubmitPinned>): Promise<SubmitOutcome> {
+  return pinProfile(() => attemptSubmitPinned(...args));
+}
+
+async function attemptSubmitPinned(key: string, config: Config, applyProfile: ApplyProfileConfig, deps: AttemptSubmitDeps = {}): Promise<SubmitOutcome> {
   const evaluateAutoFireFn = deps.evaluateAutoFireFn ?? evaluateAutoFire;
   const getSubmitAdapterFn = deps.getSubmitAdapterFn ?? getSubmitAdapter;
   const logPrefix = deps.logPrefix ?? "gigradar";
@@ -126,7 +133,12 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
     const problem = stored.length === 0 ? undefined : resumeSubmitProblem(choice, latest.content.resumeId);
     if (problem) throw new Error(problem);
     const resume = stored.find((record) => record.id === choice.resumeId);
-    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, resume ? readResumeAttachment(resume) : null);
+    // Read once: the snapshot's hash is of the very bytes the adapter gets (#689).
+    const attachment = resume ? readResumeAttachment(resume) : null;
+    const result = await submitReviewedApplication(adapter, gig, latest.content, applyProfile, attachment, () => {
+      const hold = postingHold(getGig(key) ?? gig, config);
+      if (hold) throw new Error(hold);
+    });
     submitted = true;
     recordApplication(
       {
@@ -140,7 +152,7 @@ export async function attemptSubmit(key: string, config: Config, applyProfile: A
         sentFrom: sentFromAddress({ sources: config.sources, applyProfile }, gig.sourceId),
         ...splitJobUrls(gig.url),
       },
-      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine" },
+      { requireDraft: true, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC", snapshot: buildApplicationSnapshot(gig, { resume: resume && attachment ? resumeEvidence(resume.id, attachment.data).resume : null }) },
     );
     console.log(`${logPrefix}: auto-fired application for "${gig.title}" (${key}).`);
     return { status: "submitted", mode: decision.mode, confirmation: result?.confirmation ?? "" };

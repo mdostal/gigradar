@@ -59,3 +59,44 @@ export function recommendCoverLetter(
     ? "Easy Apply defaults to skipping a letter."
     : "No form requirement or priority signal calls for a letter." };
 }
+
+const genericClosers = ["happy to talk", "happy to chat", "let me know", "feel free to reach out",
+  "looking forward to hearing from you", "let's talk", "let's chat"];
+
+function sentences(text: string) {
+  return text.trim().split(/(?<=[.!?])(?=\s)|(?<!\s)(?=\n)/).filter(part => part.trim());
+}
+
+function normalize(line: string) {
+  return line.trim().toLowerCase().replace(/’/g, "'").replace(/\s+/g, " ");
+}
+
+function generic(line: string, extra: readonly string[]) {
+  const normalized = normalize(line);
+  return [...genericClosers, ...extra].some(phrase => normalize(phrase) && normalized.includes(normalize(phrase)));
+}
+
+const invitation = /^(?:please |let['’]s |can we |could we |would you |can you |could you |shall we |reach out |contact me )/i;
+
+// Require an action and a purpose in the same closing question.
+export function hasClosingAsk(text: string, extra: readonly string[] = []) {
+  const parts = sentences(text);
+  const last = parts.pop()?.trim() ?? "";
+  return last.endsWith("?") && last.indexOf("?") === last.length - 1 && !generic(last, extra)
+    && /\b(?:call|chat|meet|talk|connect|schedule|discuss|review|share|send|book|minutes|conversation|walk through)\b.*\b(?:to|so we can|about|through)\s+\w+\s+\w+/i.test(last)
+    && !parts.some(part => part.includes("?") || generic(part, extra) || invitation.test(part.trim()));
+}
+
+export function closeCoverText(text: string, proposal: boolean, extra: readonly string[] = []) {
+  const parts = sentences(text);
+  if (hasClosingAsk(text, extra)) return text.trim();
+  const specific = [...parts].reverse().find(part => hasClosingAsk(part, extra));
+  const body = parts.filter(part =>
+    !part.includes("?") && !generic(part, extra) && !invitation.test(part.trim()),
+  ).join("").trim();
+  const ask = proposal
+    ? "Could we schedule a short call to agree on the first deliverable?"
+    : "Could we schedule a short call to scope the first month?";
+  const fallback = generic(ask, extra) ? "Can we meet to define the first milestone?" : ask;
+  return [body, specific?.trim() ?? fallback].filter(Boolean).join("\n\n");
+}

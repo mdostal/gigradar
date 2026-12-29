@@ -69,6 +69,17 @@ async function createFakeGoFractionalMcpServer(state: FakeBoardState): Promise<{
                 weekly_hours: 15,
                 posted_at: "2026-12-14",
               },
+              {
+                id: "fractional-bd-manager-cm654321",
+                title: "Fractional Business Development Manager",
+                company: { name: "Private Security Services Company" },
+                summary: "Grow pipeline and win clients.",
+                location: "Denver, Colorado, United States",
+                locationType: "HYBRID",
+                remote: true,
+                minHourlyRate: 100,
+                maxHourlyRate: 125,
+              },
             ],
           }),
         },
@@ -342,12 +353,21 @@ describe("board-mcp (PANT-2531 / #413)", () => {
     setBoardMcpClientFactoryForTests(async () => fakeSource.createClient());
     try {
       const gigs = await gofractionalSource.fetch({ id: "gofractional", enabled: true }, {} as never);
-      expect(gigs).toHaveLength(1);
+      expect(gigs).toHaveLength(2);
       // Control char and bidi override stripped from title
       expect(gigs[0]!.title).toBe("Fractional CTO");
       expect(gigs[0]!.company).toBe("Acme Corp");
       expect(gigs[0]!.remote).toBe(true);
       expect(gigs[0]!.weeklyHours).toBe(15);
+      expect(gigs[0]!.rate).toBeUndefined();
+      // Hybrid wins over the unreliable `remote: true`; company object, rate band and location read.
+      expect(gigs[1]).toMatchObject({
+        company: "Private Security Services Company",
+        description: "Grow pipeline and win clients.",
+        location: "Denver, Colorado, United States",
+        remote: false,
+        rate: { min: 100, max: 125, unit: "hour" },
+      });
     } finally {
       await fakeSource.closeServer();
     }

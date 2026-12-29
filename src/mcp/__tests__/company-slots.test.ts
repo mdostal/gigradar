@@ -5,9 +5,12 @@ import { saveConfig } from "../../lib/config/save.js";
 import { enqueueGigForApply } from "../../lib/apply/apply-loop.js";
 import { checkCompanySlot, lockCompanyRoles, planCompanySlots, rebalanceAllCompanySlots } from "../../lib/apply/company-slots.js";
 import { nextApplyItem } from "../../lib/apply/queue.js";
+import { peekOrderedApplyItems } from "../../lib/store/apply-queue.js";
 import { getDb } from "../../lib/store/db.js";
 import { listApplyQueue, recordApplication, recordScan, saveDraft } from "../../lib/store/index.js";
-import { setStatus } from "../../lib/store/gigs.js";
+import { upsertCompany } from "../../lib/store/people.js";
+import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
+import { setPriorityLevel, setStatus } from "../../lib/store/gigs.js";
 import type { CompanySlotBudgetConfig } from "../../lib/types.js";
 import { connectedClient, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
@@ -199,4 +202,118 @@ it("keeps the reserved slot for a better-fitting role in its holdback instead of
   // Once the fresh role's holdback passes with no better sibling, the slot is its.
   const later = new Date(Date.now() + 13 * 3_600_000).toISOString();
   expect(states(planCompanySlots("Coinbase", config, { now: later }))).toEqual({ [fresh]: "locked", [old]: "waitlisted" });
+});
+
+const employer = "Fablequill";
+const priorityLevels = [{ id: "first", label: "First choice" }, { id: "third", label: "Later" }];
+const one = { apply: { priorityLevels, defaultCompanyCap: { maxApplications: 1, windowDays: 10 },
+  companySlots: { reserveBestFitSlots: 0, holdbackHours: 0 } } };
+
+function levelRole(id: string, score: number) {
+  const key = seed(id, score, employer);
+  setPriorityLevel(key, { levelId: id, source: "manual", reasons: [] });
+  return key;
+}
+
+it("shares one default cap across levels, drains unleveled last and respects a lower pin", () => {
+  const other = seed("other", 1, employer);
+  const low = levelRole("third", 0.9);
+  const high = levelRole("first", 0.2);
+  expect(evaluateCompanyCap(employer, one).cap).toMatchObject({ source: "default", note: "your default" });
+  expect(planCompanySlots(employer, one, { dryRun: true }).roles).toMatchObject([
+    { gigKey: high, levelId: "first", levelLabel: "First choice", slotState: "locked" },
+    { gigKey: low, slotState: "waitlisted", rationale: "held: a higher-level role at this employer is open (First choice)" },
+    { gigKey: other, levelId: null, slotState: "waitlisted" },
+  ]);
+  const events = () => getDb().prepare("SELECT employer_key,limit_type FROM apply_hold_events").all();
+  expect(events()).toEqual([]);
+  planCompanySlots(employer, one);
+  planCompanySlots(employer, one);
+  expect(events()).toEqual(Array(2).fill({ employer_key: "fablequill", limit_type: "employer-sibling" }));
+  expect(lockCompanyRoles([low], one).roles[0]).toMatchObject({ gigKey: low, slotState: "locked", lockSource: "manual" });
+});
+
+it("keeps the no-level fit order and rationales and has no implicit budget", () => {
+  const high = levelRole("first", 0.1);
+  const low = levelRole("third", 0.9);
+  expect(planCompanySlots(employer, {}).roles[0]?.rationale).toBe("Employer has no budget: every role may go");
+  expect(planCompanySlots(employer, { apply: { ...one.apply, priorityLevels: [] } }).roles).toMatchObject([
+    { gigKey: low, rationale: "Rank 1 of 1 remaining slot(s)" },
+    { gigKey: high, rationale: "A better-fitting sibling holds the slot" },
+  ]);
+});
+
+it("explains a late arrival by the sent and release dates, or the tighter open limit", () => {
+  recordApplication({ ...details, gigKey: levelRole("third", 0.5), submittedAt: "2026-10-01T00:00:00.000Z" });
+  getDb().exec("UPDATE applications SET stage='screen'");
+  const pin = levelRole("first", 1);
+  const now = "2026-10-02T00:00:00.000Z";
+  expect(planCompanySlots(employer, one, { now }).roles[0]?.rationale)
+    .toBe("held: this employer's cap is used by an application sent 2026-10-01; frees 2026-10-11");
+  const config = { apply: { ...one.apply, companyCaps: { fablequill: { maxApplications: 3, windowDays: 10 } },
+    companySlots: { ...one.apply.companySlots, defaultMaxOpenPerCompany: 1 } } };
+  expect(planCompanySlots(employer, config, { now }).roles[0]?.rationale).toBe("held: open-at-once limit reached");
+  lockCompanyRoles([pin], config, { now });
+  expect(checkCompanySlot(pin, employer, config, { now }).allowed).toBe(false);
+  getDb().exec("UPDATE applications SET stage='rejected'");
+  expect(planCompanySlots(employer, config, { now }).roles[0]).toMatchObject({ lockSource: "manual", slotState: "locked" });
+  expect(getDb().prepare("SELECT limit_type FROM apply_hold_events ORDER BY id").all())
+    .toEqual([{ limit_type: "employer-cap" }, { limit_type: "employer-open-at-once" }]);
+});
+
+it("exempts agencies and gigs without employers", () => {
+  upsertCompany({ name: employer, kind: "agency" });
+  levelRole("first", 1);
+  const key = seed("missing", 1, employer);
+  getDb().prepare("UPDATE gigs SET company=NULL WHERE key=?").run(key);
+  expect(planCompanySlots(employer, one)).toMatchObject({ budgeted: false,
+    roles: [{ rationale: "not capped: agency posting, client unknown" }] });
+  expect(checkCompanySlot(key, null, one)).toMatchObject({ allowed: true, reason: null });
+  expect(checkCompanySlot("board:first", employer, one)).toMatchObject({ allowed: true, reason: null });
+  expect(planCompanySlots("", one)).toMatchObject({ budgeted: false,
+    roles: [{ gigKey: key, rationale: "not capped: employer unknown" }] });
+});
+
+it.each(["expired", "abandoned"])("releases a stuck lock when %s and counts a live lease only once", (mode) => {
+  const top = levelRole("first", 1);
+  const next = levelRole("third", 0.5);
+  const db = getDb();
+  const config = { apply: { ...one.apply, stuckSlotHoldHours: 2 } };
+  const now = "2030-01-01T03:00:00.000Z";
+  planCompanySlots(employer, config, { now });
+  db.prepare(`INSERT INTO stuck_work
+    (gig_key, state, episode_started_at, holder, lease_until, blocker_json, actor, history_json, updated_at)
+    VALUES (?, 'reopened', ?, 'thread-1', ?, '{}', 'owner', '[]', ?)`)
+    .run(top, mode === "expired" ? "2030-01-01T00:00:00.000Z" : now, "2030-01-01T04:00:00.000Z", now);
+  db.prepare("INSERT INTO apply_reservations(gig_key,platform,local_day,lane,created_at,expires_at,state) VALUES (?,?,?,?,?,?,'live')")
+    .run(top, "greenhouse", "2030-01-01", "test", now, "2030-01-01T04:00:00.000Z");
+  expect(evaluateCompanyCap(employer, config, { now }).used).toBe(1);
+  db.exec("UPDATE apply_reservations SET state='expired'");
+  expect(states(planCompanySlots(employer, config, { now }))[next]).toBe("waitlisted");
+  db.exec(mode === "expired" ? "UPDATE stuck_work SET lease_until=NULL" : "UPDATE stuck_work SET state='abandoned'");
+  expect(planCompanySlots(employer, config, { now }).roles).toMatchObject([
+    { gigKey: next, slotState: "locked", rationale: "released: the top role here is stuck (Role first)" },
+  ]);
+  expect(checkCompanySlot(next, employer, config, { now }).allowed).toBe(true);
+});
+
+it("logs a spent employer cap on claim only, leaving ordered previews read-only", () => {
+  const sent = levelRole("third", 0.5);
+  const waiting = levelRole("first", 1);
+  enqueueGigForApply(waiting, { config: one });
+  recordApplication({ ...details, gigKey: sent, submittedAt: new Date().toISOString() });
+  const events = () => getDb().prepare("SELECT employer_key,limit_type FROM apply_hold_events").all();
+  const input = { platform: "greenhouse", config: one };
+  expect(peekOrderedApplyItems(input).skipped.map(row => row.gigKey)).toContain(waiting);
+  expect(events()).toEqual([]);
+  expect(nextApplyItem(input).item).toBeNull();
+  expect(events()).toEqual([{ employer_key: "fablequill", limit_type: "employer-cap" }]);
+});
+
+it("claims from twenty siblings", () => {
+  for (let i = 0; i < 20; i++) enqueueGigForApply(seed("many" + i, i / 20, employer), { config: one });
+  const start = performance.now();
+  const claimed = nextApplyItem({ platform: "greenhouse", config: one });
+  console.info("20-role claim ms", performance.now() - start);
+  expect(claimed.item?.gigKey).toBe("board:many19");
 });

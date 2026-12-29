@@ -40,6 +40,14 @@ export interface Source {
    */
   fetch(cfg: SourceConfig, profile: Profile, credential?: LlmCredential): Promise<Gig[]>;
   /**
+   * Optional: `fetch()` plus whether it read every page (#505). `complete`
+   * is true when the source knows it read the whole board, false when it
+   * knows it stopped early, null when it can't tell. The runner calls this
+   * instead of `fetch()` when present and stores `complete` on that scan's
+   * `source_runs` row; a source without it is stored as NULL.
+   */
+  fetchWithCoverage?(cfg: SourceConfig, profile: Profile, credential?: LlmCredential): Promise<{ gigs: Gig[]; complete: boolean | null }>;
+  /**
    * platform-aware-application-drafting epic. This platform's real
    * application UX, when known with real confidence — see
    * `DraftFormat`'s own doc comment (types.ts) for what each value
@@ -60,6 +68,13 @@ export interface Source {
   };
   /** A rolling feed where absence from a scan does not imply delisting. */
   incremental?: boolean;
+  /**
+   * This source reads the own page of listed gigs that a scan had closed
+   * (`listAwaitingPageRead()`). Such a source used to drop closed postings
+   * from its list, so the store takes an old "disappeared from <this source>"
+   * note as no proof that the gig was only missing (#700).
+   */
+  readsClosedGigPages?: boolean;
 }
 
 /**

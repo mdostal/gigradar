@@ -34,7 +34,7 @@ export interface StoredInterviewRound<Prep = unknown> {
   /** UTC instant. Always comes with `timeZone`. */
   startsAt: string | null;
   endsAt: string | null;
-  /** IANA zone the round was scheduled in. */
+  /** IANA zone the round was scheduled in. Kept without a time too, for a round whose zone is known before its time. */
   timeZone: string | null;
   people: RoundPerson[];
   link: string | null;
@@ -161,11 +161,12 @@ export function insertInterviewRound(
     const startsAt = fields.startsAt ? instant(fields.startsAt, "startsAt") : null;
     const timeZone = text(fields.timeZone) ?? null;
     if (startsAt && !timeZone) throw new Error("interview round: a time needs its time zone");
+    if (!startsAt && fields.endsAt) throw new Error("interview round: an end time needs a start time");
     const result = db.prepare(`INSERT INTO interview_rounds
       (gig_key, type, starts_at, ends_at, time_zone, people, link, outcome, notes, debriefed_at, external_uid, source, evidence, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       gigKey, fields.type, startsAt, startsAt && fields.endsAt ? instant(fields.endsAt, "endsAt") : null,
-      startsAt ? timeZone : null, cleanPeople(fields.people ?? []), text(fields.link) ?? null, fields.outcome ?? null,
+      timeZone, cleanPeople(fields.people ?? []), text(fields.link) ?? null, fields.outcome ?? null,
       text(fields.notes) ?? null, fields.debriefedAt ?? null, text(fields.externalUid) ?? null, fields.source,
       text(fields.evidence) ?? null, now, now,
     );
@@ -173,7 +174,7 @@ export function insertInterviewRound(
   });
 }
 
-/** Changes the given fields of a round. Throws for an unknown id, or a time left without a zone. */
+/** Changes the given fields of a round. Throws for an unknown id, a time left without a zone, or an end time with no start. */
 export function updateInterviewRound(id: number, fields: RoundFields, opts: DbOption & { now?: string } = {}): StoredInterviewRound {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
@@ -183,11 +184,12 @@ export function updateInterviewRound(id: number, fields: RoundFields, opts: DbOp
     const startsAt = fields.startsAt === undefined ? current.startsAt : fields.startsAt ? instant(fields.startsAt, "startsAt") : null;
     const timeZone = fields.timeZone === undefined ? current.timeZone : text(fields.timeZone) ?? null;
     if (startsAt && !timeZone) throw new Error("interview round: a time needs its time zone");
+    if (!startsAt && fields.endsAt) throw new Error("interview round: an end time needs a start time");
     const endsAt = fields.endsAt === undefined ? current.endsAt : fields.endsAt ? instant(fields.endsAt, "endsAt") : null;
     const pick = <T>(value: T | undefined, stored: T): T => (value === undefined ? stored : value);
     db.prepare(`UPDATE interview_rounds SET type = ?, starts_at = ?, ends_at = ?, time_zone = ?, people = ?, link = ?,
       outcome = ?, notes = ?, debriefed_at = ?, external_uid = ?, evidence = ?, updated_at = ? WHERE id = ?`).run(
-      fields.type ?? current.type, startsAt, startsAt ? endsAt : null, startsAt ? timeZone : null,
+      fields.type ?? current.type, startsAt, startsAt ? endsAt : null, timeZone,
       fields.people === undefined ? JSON.stringify(current.people) : cleanPeople(fields.people),
       pick(text(fields.link), current.link), pick(fields.outcome, current.outcome), pick(text(fields.notes), current.notes),
       pick(fields.debriefedAt, current.debriefedAt), pick(text(fields.externalUid), current.externalUid),

@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 test.use({ launchOptions: { args: ["--disable-gpu"] } });
 
-// PANT-1559: "/" is the local fallback page, the one page gigradar still
-// serves itself. Everything else (lists, filters, criteria, draft review)
+// PANT-1559: "/" is the local fallback page. Settings and session
+// issues also have direct routes. Everything else (lists, filters, criteria, draft review)
 // is driven from T3 over MCP. This spec runs against the production build
 // with no network beyond localhost, which is the page's whole job.
 
@@ -30,9 +30,31 @@ test("the fallback page shows every kept section and no removed route still answ
     await expect(page.locator(`section#${id}`)).toBeVisible();
   }
 
-  for (const removed of ["/gigs", "/today", "/metrics", "/drafts", "/setup", "/config", "/config/profile", "/issues", "/g1/today"]) {
+  for (const removed of ["/gigs", "/today", "/metrics", "/drafts", "/setup", "/config", "/config/profile", "/g1/today"]) {
     const response = await page.request.get(removed);
     expect(response.status(), removed).toBe(404);
+  }
+});
+
+test("expired and expiring sessions offer guided capture on the dashboard and issues page", async ({ page }) => {
+  const { recordSessionHealth } = await import("../../src/lib/store/session-health");
+  const { closeDb } = await import("../../src/lib/store/db");
+  recordSessionHealth("contra", "portunus", "expired");
+  recordSessionHealth("btg", "portunus", "expiring");
+  closeDb();
+  try {
+    for (const route of ["/issues#session-contra", "/"]) {
+      await page.goto(route);
+      for (const [id, status] of [["contra", "expired"], ["btg", "expiring"]]) {
+        const row = page.locator(`#session-${id}`);
+        await expect(row).toContainText(`Session ${status}`);
+        await expect(row.getByRole("button", { name: `Capture login for ${id}` })).toBeVisible();
+      }
+    }
+  } finally {
+    recordSessionHealth("contra", "portunus", "live");
+    recordSessionHealth("btg", "portunus", "live");
+    closeDb();
   }
 });
 

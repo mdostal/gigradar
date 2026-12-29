@@ -1,7 +1,7 @@
 // Shared by the browser script and the saved-HTML parser. The function must
 // remain self-contained because the browser evaluates its source directly.
 function readProfile(document: Document, pageUrl: string, rules: ProfileSelectors) {
-  const views = ["public", "preview", "client"] as const;
+  const views = ["public", "preview", "client", "editor", "pro"] as const;
   const months: Record<string, string> = {
     jan: "01", january: "01",
     feb: "02", february: "02",
@@ -271,10 +271,42 @@ function readProfile(document: Document, pageUrl: string, rules: ProfileSelector
     },
   };
 
+  const appPath = pageUrl.match(/^https?:\/\/app\.gofractional\.com(\/[^?#]*)/i)?.[1]?.replace(/\/$/, "");
+  if (appPath === "/settings/work") {
+    // Never apply generic text, rate or link selectors on the private settings page.
+    const hours = document.querySelector<HTMLInputElement>('input[name="hoursPerWeekAvailable"], input#hoursPerWeekAvailable');
+    const value = hours?.value.trim();
+    const toggle = [...document.querySelectorAll('input[type="checkbox"], [role="switch"]')].find((node) =>
+      /full[ _-]*time/i.test([node.id, node.getAttribute("name"), node.getAttribute("aria-label"),
+        node.closest("label")?.textContent, ...[...document.querySelectorAll("label[for]")]
+          .filter((label) => node.id && label.getAttribute("for") === node.id).map((label) => label.textContent)].join(" ")));
+    const enabled = toggle?.getAttribute("aria-checked") ?? (toggle?.matches("input")
+      ? String((toggle as HTMLInputElement).checked ?? toggle.hasAttribute("checked")) : undefined);
+    const availability = [
+      value && /^\d+(?:\.\d+)?$/.test(value) ? value + " hrs/week" : undefined,
+      enabled === "true" ? "full-time on" : enabled === "false" ? "full-time off" : undefined,
+    ].filter(Boolean).join(", ");
+    return { url: pageUrl, views: [{ view: "editor" as const, availability: availability || undefined }] };
+  }
   const markedViews = views.flatMap((view) => {
     const root = document.querySelector(`[data-profile-view="${view}"]`);
     return root ? [{ view, ...reader.read(root) }] : [];
   });
+  if (appPath && !markedViews.length) {
+    const client = document.querySelector('[data-testid="client-preview"], [aria-label="View as client"]:not(button):not(a)');
+    const editor = document.querySelector('form:has(input[name="headline"]), form:has(textarea[name="bio"])');
+    const card = document.querySelector('[data-testid="pro-card"], [aria-label="Pro card"]');
+    if (appPath === "/pro") return { url: pageUrl, views: [{ view: "pro" as const, ...reader.read(card ?? document) }] };
+    if (client || /\/client$/.test(appPath) || /[?&]view=client\b/i.test(pageUrl)) {
+      return { url: pageUrl, views: [
+        ...(client && editor ? [{ view: "editor" as const, ...reader.read(editor) }] : []),
+        { view: "client" as const, ...reader.read(client ?? document) },
+      ] };
+    }
+    if (/^\/profile(?:\/experience)?$/.test(appPath)) {
+      return { url: pageUrl, views: [{ view: "editor" as const, ...reader.read(document) }] };
+    }
+  }
   return { url: pageUrl, views: markedViews.length ? markedViews : [reader.read(document)] };
 }
 
@@ -317,7 +349,7 @@ export const PROFILE_SELECTORS = {
     skills: '[data-test="SkillTag"], [itemprop="knowsAbout"]',
   },
   gofractional: {
-    headline: 'input[name="headline"], input[name="title"], [aria-label="Headline"], [data-testid="profile-headline"], [itemprop="headline"]',
+    headline: 'input[name="headline"], input[name="title"], [aria-label="Headline"], [data-testid="profile-headline"], [itemprop="headline"], [itemprop="jobTitle"], [data-testid="card-headline"]',
     location: 'input[name="location"], [aria-label="Location"], [itemprop="addressLocality"]',
     summary: 'textarea[name="bio"], textarea[name="summary"], [aria-label="About"], [itemprop="description"]',
     rate: 'input[name="hourlyRate"], input[name="rate"], [aria-label*="rate" i], [data-testid="hourly-rate"], [itemprop="priceRange"]',

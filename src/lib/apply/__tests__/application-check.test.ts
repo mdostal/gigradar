@@ -12,6 +12,7 @@ import { reconcileTrackerRows } from "../../trackers/reconcile.js";
 import type { StatusTracker } from "../../trackers/tracker.js";
 import { checkPriorApplication, describePriorApplication, PRIOR_APPLICATION_WINDOW_DAYS } from "../application-check.js";
 import { findDuplicateApplication } from "../dedupe.js";
+import { linkJobUrls } from "../../store/job-links.js";
 
 const NOW = "2026-12-05T12:00:00.000Z";
 const daysAgo = (n: number) => new Date(Date.parse(NOW) - n * 86_400_000).toISOString();
@@ -201,5 +202,56 @@ describe("findDuplicateApplication with the job's URLs", () => {
     expect(findDuplicateApplication({ gigKey: key, company: "Northwind Robotics", role: "Staff Platform Engineer" }, { db, now: NOW })).toBeNull();
     expect(findDuplicateApplication({ gigKey: key, company: "Northwind Robotics", role: "Staff Platform Engineer", urls: [JOBGETHER_OUTLINK] }, { db, now: NOW }))
       .toMatchObject({ gigKey: "linkedin:1", inFlight: false });
+  });
+});
+
+describe("checkPriorApplication: duplicates #475 found", () => {
+  it("a reworded title at the same employer, 4 days later, is a similar-title match", () => {
+    const first = gig("greenhouse", "4012345", ATS, "Senior Software Engineer, Platform", "Northwind Robotics");
+    apply(first, { submittedAt: daysAgo(4) });
+    const key = gig("jobgether", "66f0c0aaaa", "https://jobgether.com/offer/66f0c0aaaa", "Senior Platform Engineer", "Northwind Robotics Inc.");
+    const result = check({ gigKey: key });
+    expect(result.alreadyApplied).toBe(true);
+    expect(result.priorApplications.map((p) => [p.gigKey, p.match, p.matchedOn])).toEqual([[first, "similar-title", "company+similar-title"]]);
+    expect(describePriorApplication(result.priorApplications[0]!)).toContain("same employer, similar title");
+    // Another seniority is another role.
+    const staff = gig("jobgether", "66f0c0bbbb", "https://jobgether.com/offer/66f0c0bbbb", "Staff Platform Engineer", "Northwind Robotics");
+    expect(check({ gigKey: staff }).alreadyApplied).toBe(false);
+  });
+
+  it("a gig with no company is matched under the employer its apply URL names", () => {
+    const first = ensureGig({ sourceId: "talenthop", externalId: "a1", title: "Staff Platform Engineer", url: "https://talenthop.example/jobs/a1", applyUrl: ATS }, { db }).key;
+    apply(first, { submittedAt: daysAgo(4) });
+    const key = ensureGig({
+      sourceId: "jobgether", externalId: "b2", title: "Staff Platform Engineer (Remote)", url: "https://jobgether.com/offer/b2",
+      applyUrl: "https://boards.greenhouse.io/northwind/jobs/4019999",
+    }, { db }).key;
+    const result = check({ gigKey: key });
+    // The URL's employer is only matched on, never reported as the gig's company.
+    expect(result.company).toBeNull();
+    expect(result.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-employer-title"]]);
+    // And a caller who names the employer matches it too.
+    expect(check({ company: "Northwind", title: "Staff Platform Engineer" }).priorApplications.map((p) => p.gigKey)).toEqual([first]);
+  });
+
+  it("two no-company listings on one board with the same title are not one employer", () => {
+    const first = ensureGig({ sourceId: "fractionaljobs", externalId: "stealth-fintech", title: "Fractional CTO", url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-stealth-fintech" }, { db }).key;
+    apply(first, { channel: "fractionaljobs", submittedAt: daysAgo(4) });
+    expect(check({ url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup", title: "Fractional CTO" }).alreadyApplied).toBe(false);
+    const key = ensureGig({ sourceId: "fractionaljobs", externalId: "health-startup", title: "Fractional CTO", url: "https://www.fractionaljobs.io/jobs/fractional-cto-at-health-startup" }, { db }).key;
+    expect(check({ gigKey: key }).alreadyApplied).toBe(false);
+  });
+
+  it("a recruiter's LinkedIn repost matches the marketplace job once the two are linked", () => {
+    const market = "https://marketplace.example/jobs/northwind-staff-platform-42";
+    const recruiterPost = "https://www.linkedin.com/jobs/view/3900000777/?trk=public";
+    const first = gig("marketplace", "42", market);
+    apply(first, { channel: "marketplace", submittedAt: daysAgo(30) });
+    gig("linkedin", "3900000777", "https://www.linkedin.com/jobs/view/3900000777/", "Platform Lead (Contract)", "Talent Partners LLC");
+    expect(check({ url: recruiterPost }).alreadyApplied).toBe(false);
+    linkJobUrls([recruiterPost, market], { db });
+    const result = check({ url: recruiterPost });
+    expect(result.alreadyApplied).toBe(true);
+    expect(result.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-job"]]);
   });
 });

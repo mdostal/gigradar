@@ -78,10 +78,10 @@ describe("fractionusSource", () => {
     const oscar = gigs.find((g) => g.externalId === "fractional-senior-director-network-contracting-at-oscar");
     expect(oscar).toMatchObject({ company: "Oscar", remote: false, postedAt: "2026-08-08" });
 
-    // "Hybrid" arrangement is genuinely mixed -> left unknown, never guessed.
+    // "Hybrid" needs an office, so it is not remote (PANT-3060); the location tag is kept as written.
     const cedar = gigs.find((g) => g.externalId === "fractional-cfo-at-cedar");
-    expect(cedar).toMatchObject({ company: "Cedar", title: "Interim Chief Financial Officer", postedAt: "2026-08-06" });
-    expect(cedar?.remote).toBeUndefined();
+    expect(cedar).toMatchObject({ company: "Cedar", title: "Interim Chief Financial Officer", postedAt: "2026-08-06", remote: false, location: "UK (London)" });
+    expect(monzo?.location).toBe("UK (Remote)");
 
     const stripe = gigs.find((g) => g.externalId === "fractional-payment-advisory-partnerships-lead-at-stripe");
     expect(stripe).toMatchObject({ company: "Stripe", remote: true });
@@ -94,12 +94,17 @@ describe("fractionusSource", () => {
     // that the list card never carries rate/hours/status — this same
     // fixture already had the real markup all along (see the fixture's own
     // "div-block-14 price"/"days"/"fracitonal" blocks), it just wasn't read
-    // until this story. cedar/estendio have a real price+days block ($75-
+    // until this story. cedar/estendio have a price+days block ($75-
     // $150/hr, 10-20 hrs/week); monzo/oscar/stripe have a "Fractional
     // Contract" block instead (no numeric hours, but a real employmentType
     // signal). All five are status "Active" (none excluded).
-    expect(cedar).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
-    expect(estendio).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
+    // PANT-3131: both price blocks carry the " * " estimate marker, so that
+    // band is Fractionus' guess, not a stated rate: no `rate`, text only.
+    expect(cedar).toMatchObject({ weeklyHours: 20 });
+    expect(estendio).toMatchObject({ weeklyHours: 20 });
+    expect(cedar?.rate).toBeUndefined();
+    expect(estendio?.rate).toBeUndefined();
+    expect(cedar?.description).toContain("Rate: $75 - $150/hr (Fractionus estimate, not stated by the poster)");
     expect(monzo).toMatchObject({ employmentType: "fractional" });
     expect(oscar).toMatchObject({ employmentType: "fractional" });
     expect(stripe).toMatchObject({ employmentType: "fractional" });
@@ -169,7 +174,7 @@ function fractionusCard(opts: {
   slug: string;
   title: string;
   status?: string;
-  price?: { min: number; max: number };
+  price?: { min: number; max: number; estimated?: boolean };
   days?: { min: number; max: number };
   fracitonal?: boolean;
 }): string {
@@ -178,7 +183,7 @@ function fractionusCard(opts: {
       ? `<div data-status-badge="true" class="w-layout-blockcontainer blog-post4-header_category-link-copy-c w-container"><div class="text-block-32 text-size-tiny">${opts.status}</div></div>`
       : "";
   const priceHtml = opts.price
-    ? `<div class="div-block-14 price"><p class="paragraph">$</p><p class="paragraph">${opts.price.min}</p><p class="paragraph dash"> - </p><p class="paragraph">$</p><p class="paragraph-2">${opts.price.max}</p><p class="paragraph hour w-dyn-bind-empty"></p></div>`
+    ? `<div class="div-block-14 price"><p class="paragraph">$</p><p class="paragraph">${opts.price.min}</p><p class="paragraph dash"> - </p><p class="paragraph">$</p><p class="paragraph-2">${opts.price.max}</p><p class="paragraph hour w-dyn-bind-empty"></p>${opts.price.estimated ? `<p data-tippy-content="Estimated from the job description" class="paragraph dash tippy"> * </p>` : ""}</div>`
     : "";
   const daysHtml = opts.days
     ? `<div class="div-block-14 days"><p class="paragraph">${opts.days.min}</p><p class="paragraph dash"> - </p><p class="paragraph-2">${opts.days.max}</p><p class="paragraph week w-dyn-bind-empty"></p><p class="paragraph week"> hrs/week</p></div>`
@@ -327,7 +332,9 @@ describe("fractionusSource: detail-enrichment + closed-detection", () => {
 
     const gigs = await fractionusSource.fetch(cfg2, profile2);
     const gig = gigs.find((g) => g.externalId === "fractional-cfo-at-find-great-people-fgp");
-    expect(gig).toMatchObject({ rate: { min: 75, max: 150, unit: "hour" }, weeklyHours: 20 });
+    // The detail page's $75-$150 band carries the " * " estimate marker (PANT-3131): hours are read, the band is not stored.
+    expect(gig).toMatchObject({ weeklyHours: 20 });
+    expect(gig?.rate).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(2); // the list page, plus exactly one bounded detail-page fetch
   });
 
@@ -400,5 +407,179 @@ describe("fractionusSource: detail-enrichment + closed-detection", () => {
     // rate) but the bound caps the actual fetch count well below that.
     expect(detailFetchedUrls.size).toBe(15);
     expect(fetchMock).toHaveBeenCalledTimes(1 + 15);
+  });
+
+  it("gives gigs missing a rate the detail slots first, and asks a native listing for its apply URL only once (PANT-3060)", async () => {
+    const rated = Array.from({ length: 16 }, (_, i) => `fractional-native-${i}-at-acme`);
+    const unrated = "fractional-unrated-at-acme";
+    const listHtml = jobsPageHtml(
+      rated.map((slug) => fractionusCard({ slug, title: "Some Role", status: "Active", price: { min: 100, max: 150 } })).join("") +
+        fractionusCard({ slug: unrated, title: "Some Role", status: "Active" }),
+    );
+    const detailFetches: string[] = [];
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://fractionus.com/jobs") return htmlResponse2(listHtml);
+      detailFetches.push(u);
+      // A native listing's detail page: no data-apply-url.
+      return htmlResponse2(fractionusCard({ slug: "irrelevant", title: "irrelevant", status: "Active", price: { min: 100, max: 100 } }));
+    });
+    global.fetch = fetchMock as unknown as typeof fetch;
+    recordScan([{
+      sourceId: "fractionus",
+      gigs: [...rated, unrated].map((slug) => ({
+        sourceId: "fractionus", externalId: slug, title: "Some Role", url: `https://fractionus.com/jobs/${slug}`, tier: "green" as const,
+      })),
+    }]);
+
+    await fractionusSource.fetch(cfg2, profile2);
+    expect(detailFetches).toHaveLength(15);
+    expect(detailFetches[0]).toBe(`https://fractionus.com/jobs/${unrated}`);
+
+    detailFetches.length = 0;
+    await fractionusSource.fetch(cfg2, profile2);
+    // The 14 native listings already read are not asked again; the 2 left over and the unrated one are.
+    expect(detailFetches.sort()).toEqual([
+      `https://fractionus.com/jobs/${rated[14]}`, `https://fractionus.com/jobs/${rated[15]}`, `https://fractionus.com/jobs/${unrated}`,
+    ].sort());
+  });
+});
+
+// PANT-3060: trimmed from the live /jobs pages 1 and 2 and one syndicated
+// detail page (2026-12-18); card markup verbatim. Page 1 links to page 2;
+// both carry the same closed card, which repeats on every real page.
+describe("fractionusSource: pagination, rate units, location, apply URL (PANT-3060)", () => {
+  const page1 = fs.readFileSync(path.join(fixturesDir, "fractionus-jobs-page1.html"), "utf8");
+  const page2 = fs.readFileSync(path.join(fixturesDir, "fractionus-jobs-page2.html"), "utf8");
+  const applyDetail = fs.readFileSync(path.join(fixturesDir, "fractionus-job-detail-apply-url.html"), "utf8");
+  const originalFetch = global.fetch;
+  let tmpDir: string;
+
+  beforeEach(() => {
+    closeDb();
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-fractionus-pages-test-"));
+    vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+    closeDb();
+    vi.unstubAllEnvs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  function pagedFetch(extra: Record<string, string> = {}) {
+    return vi.fn(async (url: string | URL) => {
+      const u = String(url);
+      if (u === "https://fractionus.com/jobs") return htmlResponse(page1);
+      if (u === "https://fractionus.com/jobs?cca22b44_page=2") return htmlResponse(page2);
+      if (extra[u] !== undefined) return htmlResponse(extra[u]!);
+      throw new Error(`unexpected fetch: ${u}`);
+    });
+  }
+
+  it("follows the Next Page link until it ends and drops the closed list that repeats on every page", async () => {
+    const fetchMock = pagedFetch();
+    global.fetch = fetchMock as unknown as typeof fetch;
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      "https://fractionus.com/jobs",
+      "https://fractionus.com/jobs?cca22b44_page=2",
+    ]);
+    expect(gigs.map((g) => g.externalId).sort()).toEqual([
+      "fractional-cfo-at-east-57th-street-partners-2",
+      "fractional-cfo-at-kingsley-green-recruitment",
+      "fractional-cfo-at-waterstone-human-capital",
+      "fractional-chief-medical-officer-health-tech-fractionus",
+      "fractional-controller-at-downeast-clothing",
+      "fractional-cto-at-fidarsi",
+      "fractional-director-partnerships-at-suitefit-llc",
+    ]);
+  });
+
+  it("reads a comma-grouped per-day price as a day rate: never stored as hourly, kept in the description", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const cmo = gigs.find((g) => g.externalId === "fractional-chief-medical-officer-health-tech-fractionus");
+    expect(cmo?.rate).toBeUndefined();
+    expect(cmo?.description).toContain("Rate: $2,200 - $2,800/day");
+    expect(cmo).toMatchObject({ location: "USA (Remote)", remote: true });
+  });
+
+  it("leaves a placeholder (estimated) band unbanded, keeps a stated band, and has no rate for a card without a price (PANT-3131)", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const byId = (id: string) => gigs.find((g) => g.externalId === id);
+
+    // "$150 - $300 *" and "$75 - $150 *": Fractionus' own "Estimated from the job description" figures.
+    for (const id of ["fractional-director-partnerships-at-suitefit-llc", "fractional-cto-at-fidarsi"]) {
+      expect(byId(id)?.rate).toBeUndefined();
+      expect(byId(id)?.description).toContain("(Fractionus estimate, not stated by the poster)");
+    }
+    // Stated bands, no marker.
+    expect(byId("fractional-cfo-at-waterstone-human-capital")?.rate).toEqual({ min: 150, max: 175, unit: "hour" });
+    expect(byId("fractional-controller-at-downeast-clothing")?.rate).toEqual({ min: 80, max: 80, unit: "hour" });
+    expect(byId("fractional-cfo-at-waterstone-human-capital")?.description).not.toContain("estimate");
+  });
+
+  it("clears a band stored from an earlier scan once the card shows it is an estimate, and has no rate for a card with no price (PANT-3131)", async () => {
+    const listHtml = jobsPageHtml(
+      fractionusCard({ slug: "fractional-cfo-at-acme", title: "Fractional CFO", status: "Active", price: { min: 150, max: 300, estimated: true } }) +
+        fractionusCard({ slug: "fractional-coo-at-acme", title: "Fractional COO", status: "Active" }),
+    );
+    global.fetch = vi.fn(async (url: string | URL) => {
+      if (String(url) === "https://fractionus.com/jobs") return htmlResponse(listHtml);
+      throw new Error(`unexpected fetch: ${String(url)}`);
+    }) as unknown as typeof fetch;
+    recordScan([{
+      sourceId: "fractionus",
+      gigs: [{
+        sourceId: "fractionus", externalId: "fractional-cfo-at-acme", title: "Fractional CFO",
+        url: "https://fractionus.com/jobs/fractional-cfo-at-acme", rate: { min: 150, max: 300, unit: "hour" },
+      }],
+    }]);
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    recordScan([{ sourceId: "fractionus", gigs }]);
+
+    expect(gigs.find((g) => g.externalId === "fractional-cfo-at-acme")?.rate).toBeUndefined();
+    expect(getGig("fractionus:fractional-cfo-at-acme")?.rate).toBeUndefined();
+    expect(gigs.find((g) => g.externalId === "fractional-coo-at-acme")?.rate).toBeUndefined();
+  });
+
+  it("derives remote from the work arrangement and the location together", async () => {
+    global.fetch = pagedFetch() as unknown as typeof fetch;
+    const byId = new Map((await fractionusSource.fetch(cfg, profile)).map((g) => [g.externalId, g]));
+    // A lone "Remote" tag is the arrangement, not a location.
+    expect(byId.get("fractional-cto-at-fidarsi")).toMatchObject({ remote: true });
+    expect(byId.get("fractional-cto-at-fidarsi")?.location).toBeUndefined();
+    // Hybrid is not remote.
+    expect(byId.get("fractional-cfo-at-kingsley-green-recruitment")).toMatchObject({ remote: false, location: "UK (London)" });
+    expect(byId.get("fractional-controller-at-downeast-clothing")).toMatchObject({ remote: false, location: "USA (Hybrid)" });
+    // A "Remote" badge on a city location, or a remote location with a Hybrid badge, is not trusted either way.
+    expect(byId.get("fractional-cfo-at-waterstone-human-capital")).toMatchObject({ location: "Canada (Toronto)" });
+    expect(byId.get("fractional-cfo-at-waterstone-human-capital")?.remote).toBeUndefined();
+    expect(byId.get("fractional-cfo-at-east-57th-street-partners-2")?.remote).toBeUndefined();
+  });
+
+  it("captures a syndicated listing's off-site data-apply-url from its detail page and keeps it on later scans", async () => {
+    const slug = "fractional-cto-at-fidarsi";
+    const detailUrl = `https://fractionus.com/jobs/${slug}`;
+    recordScan([{ sourceId: "fractionus", gigs: [{ sourceId: "fractionus", externalId: slug, title: "CTO", url: detailUrl, tier: "green" }] }]);
+    global.fetch = pagedFetch({ [detailUrl]: applyDetail }) as unknown as typeof fetch;
+
+    const gigs = await fractionusSource.fetch(cfg, profile);
+    const gig = gigs.find((g) => g.externalId === slug);
+    expect(gig?.applyUrl).toMatch(/^https:\/\/www\.linkedin\.com\/jobs\/view\/interim-director-/);
+
+    recordScan([{ sourceId: "fractionus", gigs }]);
+    const again = pagedFetch();
+    global.fetch = again as unknown as typeof fetch;
+    const next = await fractionusSource.fetch(cfg, profile);
+    expect(next.find((g) => g.externalId === slug)?.applyUrl).toBe(gig?.applyUrl);
+    expect(again).toHaveBeenCalledTimes(2); // both list pages; the stored apply URL needs no detail fetch
   });
 });

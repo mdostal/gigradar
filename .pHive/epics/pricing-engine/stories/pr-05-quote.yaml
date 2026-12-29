@@ -1,0 +1,14 @@
+id: pr-05-quote
+epic: pricing-engine
+title: 'One offer with its reasons'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: [pr-01-price-book, pr-04-proof-and-overlap]
+description: 'Takes the problem, what it costs the client, the size of the company and the time wanted. Returns an offer, a price, reasons, how sure, and what would change it. A client text on request, placed as a draft only.'
+acceptance_criteria:
+- 'Given a missing cost to the client, when quoting, then it asks for it and does not make one up.'
+- 'Given any client text, when checked, then it has no floor, no hourly rate and no working.'
+- 'Given a low market range, when quoting, then the price book price stands and the gap is shown to the owner.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md

@@ -1,5 +1,6 @@
 import { countConsolidationProposals, episodeStats, listConsolidationProposals } from "@/lib/store/episodes";
 import { ReviewClient } from "./review-client";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 // Single-user local app, no CDN — see src/app/page.tsx's header comment.
 export const dynamic = "force-dynamic";
@@ -15,13 +16,16 @@ export default function ReviewPage() {
   const counts = countConsolidationProposals();
   const stats = episodeStats();
   return (
-    <main className="mx-auto max-w-4xl p-6">
-      <h1 className="text-2xl font-semibold">Review queue</h1>
-      <p className="my-2 text-sm opacity-75">
-        {stats.total} episodes on record ({stats.pending} not yet read). {counts.approved} candidates approved, {counts.dismissed}{" "}
-        dismissed. Nothing below is in your memory until you approve it.
-      </p>
-      <ReviewClient initial={proposals} />
-    </main>
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-4xl p-6">
+        <h1 className="text-2xl font-semibold">Review queue</h1>
+        <p className="my-2 text-sm opacity-75">
+          {stats.total} episodes on record ({stats.pending} not yet read). {counts.approved} candidates approved, {counts.dismissed}{" "}
+          dismissed. Nothing below is in your memory until you approve it.
+        </p>
+        <ReviewClient initial={proposals} />
+      </main>
+    </>
   );
 }

@@ -148,12 +148,12 @@ describe("TalentHop matches page", () => {
     const gigs = talenthop.parseMatchesPage(fixture("talenthop-matches.html"));
     expect(gigs.map((g) => ({ ...g, raw: undefined }))).toEqual([
       {
-        sourceId: "talenthop", externalId: "th-48213", title: "Fractional CTO", url: "https://talenthop.com/jobs/th-48213",
+        sourceId: "talenthop", externalId: "th-48213", title: "Fractional CTO", url: "https://www.talenthop.com/jobs/th-48213",
         company: "Contoso Health", rate: { unit: "hour", min: 150, max: 200 }, remote: true, boardMatchScore: 87,
         applyUrl: atsUrl("https://jobs.lever.co/contoso/5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9"), raw: undefined,
       },
       {
-        sourceId: "talenthop", externalId: "th-50177", title: "VP Engineering", url: "https://talenthop.com/jobs/th-50177",
+        sourceId: "talenthop", externalId: "th-50177", title: "VP Engineering", url: "https://www.talenthop.com/jobs/th-50177",
         company: "Fabrikam Cloud", rate: { unit: "year", min: 240_000, max: 280_000 }, boardMatchScore: 90,
         applyUrl: atsUrl("https://boards.greenhouse.io/fabrikam/jobs/5023456"), raw: undefined,
       },

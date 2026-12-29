@@ -12,6 +12,7 @@ export type {
   ConsentRecord,
   FillAction,
   FormActuator,
+  OpenPage,
   FormQuestion,
   FormQuestionKind,
   FormSnapshot,

@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SourceConfig } from "../../types.js";
+import { PartialSourceFetchError } from "../source.js";
 import { fractionalFindersSource } from "../fractionalfinders.js";
 
 // A recorded, sanitized fixture of real fractionalfinders.com/jobs
@@ -35,6 +36,35 @@ function htmlResponse(body: string, ok = true, status = 200): Response {
     statusText: ok ? "OK" : "Error",
     text: async () => body,
   } as unknown as Response;
+}
+
+// Multi-page board built from the same real cards: Webflow's real
+// pagination markup (live fractionalfinders.com/jobs, 2026-12-19) links each
+// page to the next with `<a href="?7609dc66_page=N" aria-label="Next Page">`
+// and drops that link on the last page.
+const CARD_MARKER = '<div slug="" role="listitem" class="job-items w-dyn-item">';
+const fixtureCards = fixtureHtml
+  .split(CARD_MARKER)
+  .slice(1)
+  .map((c) => CARD_MARKER + c.replace(/<\/div><\/div><\/div><\/body><\/html>\s*$/, ""));
+const PAGE_URL = (n: number) => `https://www.fractionalfinders.com/jobs?7609dc66_page=${n}`;
+
+function boardPage(cards: string[], next?: number): string {
+  const nextLink =
+    next === undefined
+      ? ""
+      : `<a href="?7609dc66_page=${next}" aria-label="Next Page" class="w-pagination-next next-btn"><div>Next</div></a>`;
+  return `<html><body><div class="job-list-wrapper"><div class="jobs-cms-wrap w-dyn-list"><div role="list" class="jobs-cms-list w-dyn-items">${cards.join("")}</div><div role="navigation" aria-label="List" class="w-pagination-wrapper pagination-wrapper">${nextLink}</div></div></div></body></html>`;
+}
+
+function mockBoard(pages: Record<string, () => Response>) {
+  const fetchMock = vi.fn(async (url: string | URL) => {
+    const page = pages[String(url)];
+    if (!page) throw new Error(`unexpected url ${String(url)}`);
+    return page();
+  });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
 }
 
 const cfg: SourceConfig = { id: "fractionalfinders", enabled: true };
@@ -138,6 +168,103 @@ describe("fractionalFindersSource", () => {
     global.fetch = vi.fn(async () => htmlResponse(brokenHtml)) as unknown as typeof fetch;
 
     await expect(fractionalFindersSource.fetch(cfg, profile)).rejects.toThrow(/could not parse/);
+  });
+
+  it("follows the Next Page link through every page and stops on the last one", async () => {
+    const fetchMock = mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage(fixtureCards.slice(2, 3), 3)),
+      [PAGE_URL(3)]: () => htmlResponse(boardPage(fixtureCards.slice(3, 4))),
+    });
+
+    const gigs = await fractionalFindersSource.fetch(cfg, profile);
+
+    expect(fixtureCards).toHaveLength(4);
+    expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
+      "https://www.fractionalfinders.com/jobs",
+      PAGE_URL(2),
+      PAGE_URL(3),
+    ]);
+    expect(gigs.map((g) => g.externalId).sort()).toEqual(
+      ["animatous-2", "aora-educacao", "butler-rose-3", "rutherford-briant-recruitment"].sort(),
+    );
+  });
+
+  it("reads a single-page board (no Next Page link) with exactly one request", async () => {
+    const fetchMock = mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards)),
+    });
+
+    const gigs = await fractionalFindersSource.fetch(cfg, profile);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(gigs).toHaveLength(4);
+  });
+
+  it("stops on an empty page", async () => {
+    const fetchMock = mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage([], 3)),
+    });
+
+    const gigs = await fractionalFindersSource.fetch(cfg, profile);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(gigs).toHaveLength(2);
+  });
+
+  it("stops on a page that repeats listings already read", async () => {
+    const fetchMock = mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 3)),
+    });
+
+    const gigs = await fractionalFindersSource.fetch(cfg, profile);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(gigs).toHaveLength(2);
+  });
+
+  it("stops when the Next Page link points back to a page already read", async () => {
+    const fetchMock = mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage(fixtureCards.slice(2, 4), 2)),
+    });
+
+    const gigs = await fractionalFindersSource.fetch(cfg, profile);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(gigs).toHaveLength(4);
+  });
+
+  it("keeps the gigs already read and marks the run incomplete when a later page fails", async () => {
+    mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage(fixtureCards.slice(2, 3), 3)),
+      [PAGE_URL(3)]: () => htmlResponse("", false, 503),
+    });
+
+    const err = await fractionalFindersSource.fetch(cfg, profile).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(PartialSourceFetchError);
+    const partial = err as PartialSourceFetchError;
+    expect(partial.message).toMatch(/read 2 page\(s\), then page 3 failed: .*HTTP 503/);
+    expect(partial.gigs.map((g) => g.externalId).sort()).toEqual(
+      ["aora-educacao", "animatous-2", "rutherford-briant-recruitment"].sort(),
+    );
+  });
+
+  it("marks the run incomplete when a later page's cards stop parsing", async () => {
+    mockBoard({
+      "https://www.fractionalfinders.com/jobs": () => htmlResponse(boardPage(fixtureCards.slice(0, 2), 2)),
+      [PAGE_URL(2)]: () => htmlResponse(boardPage([`${CARD_MARKER}totally different markup now</div>`])),
+    });
+
+    const err = await fractionalFindersSource.fetch(cfg, profile).catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(PartialSourceFetchError);
+    expect((err as PartialSourceFetchError).message).toMatch(/could not parse/);
+    expect((err as PartialSourceFetchError).gigs).toHaveLength(2);
   });
 
   it("is registered with auth: none", () => {

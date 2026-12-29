@@ -12,6 +12,7 @@ export const linkedinFeedSource: Source = {
   auth: "browser-session",
   applicationFormat: "form-fields",
   incremental: true,
+  readsClosedGigPages: true,
   async fetch(cfg): Promise<Gig[]> {
     const search = new URL("/jobs/search/", LINKEDIN);
     search.searchParams.set("keywords", String(cfg.settings?.searchKeywords ?? "fractional"));

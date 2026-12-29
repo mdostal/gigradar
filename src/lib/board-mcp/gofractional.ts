@@ -69,14 +69,37 @@ function asArray(value: unknown): unknown[] {
   return [];
 }
 
-function normalizeRemote(raw: unknown): boolean | undefined {
-  if (typeof raw === "boolean") return raw;
-  if (typeof raw === "string") {
-    const lower = raw.trim().toLowerCase();
+/**
+ * Work type first: "Remote"/REMOTE -> true; "Hybrid"/HYBRID, "On-site" and
+ * IN_OFFICE -> false (a hybrid role needs attendance at its place). A bare
+ * boolean `remote` is used only when no work type is given: on the website's
+ * data it read `true` on a HYBRID role (live 2026-12-18).
+ */
+function normalizeRemote(workType: unknown, remoteFlag: unknown): boolean | undefined {
+  if (typeof workType === "string") {
+    const lower = workType.trim().toLowerCase().replace(/[\s_-]+/g, "");
     if (lower === "remote") return true;
-    if (lower === "on-site" || lower === "onsite") return false;
+    if (lower === "hybrid" || lower === "onsite" || lower === "inoffice" || lower === "office") return false;
   }
+  if (typeof remoteFlag === "boolean") return remoteFlag;
   return undefined;
+}
+
+/** Hourly min/max as the website's data names them; unset when the board gives neither. */
+function normalizeHourlyRate(rec: Record<string, unknown>): Gig["rate"] | undefined {
+  const min = normalizeNumber(rec.min_hourly_rate ?? rec.minHourlyRate);
+  const max = normalizeNumber(rec.max_hourly_rate ?? rec.maxHourlyRate);
+  if (min === undefined && max === undefined) return undefined;
+  return { min: min ?? max, max: max ?? min, unit: "hour" };
+}
+
+/** `company` may be a name or an object with `name`; anonymous listings carry `source_company_name`. */
+function normalizeCompany(rec: Record<string, unknown>): string | undefined {
+  const companyObj = asRecord(rec.company);
+  return sanitizeOptionalBoardText(
+    companyObj?.name ?? (typeof rec.company === "string" ? rec.company : undefined) ??
+      rec.company_name ?? rec.companyName ?? rec.source_company_name ?? rec.sourceCompanyName,
+  );
 }
 
 function normalizeNumber(raw: unknown): number | undefined {
@@ -117,10 +140,17 @@ export async function fetchGoFractionalJobsViaMcp(
       ? rawUrl
       : `${ORIGIN_BASE}/job/${encodeURIComponent(id)}`;
 
-    const company = sanitizeOptionalBoardText(rec.company ?? rec.company_name) ?? "Unknown";
-    const description = sanitizeOptionalBoardText(rec.description ?? rec.summary) ?? title;
+    // Field names beyond the original fake server's are the website's
+    // flight-data names (snake_case variants alongside); the real MCP
+    // payload has not been checked against them.
+    const company = normalizeCompany(rec);
+    const description = sanitizeOptionalBoardText(rec.description ?? rec.summary);
     const location = sanitizeOptionalBoardText(rec.location);
-    const remote = normalizeRemote(rec.remote ?? rec.work_type ?? rec.workType);
+    const remote = normalizeRemote(
+      rec.work_type ?? rec.workType ?? rec.location_type ?? rec.locationType,
+      rec.remote,
+    );
+    const rate = normalizeHourlyRate(rec);
     const weeklyHours = normalizeNumber(rec.weekly_hours ?? rec.weeklyHours ?? rec.hours_per_week ?? rec.hours);
     const postedAt = sanitizeOptionalBoardText(rec.posted_at ?? rec.postedAt);
 
@@ -128,9 +158,10 @@ export async function fetchGoFractionalJobsViaMcp(
       sourceId: "gofractional",
       externalId: id,
       title,
-      company,
+      ...(company ? { company } : {}),
       url,
-      description,
+      ...(description ? { description } : {}),
+      ...(rate ? { rate } : {}),
       ...(location ? { location } : {}),
       ...(remote !== undefined ? { remote } : {}),
       ...(weeklyHours !== undefined ? { weeklyHours } : {}),

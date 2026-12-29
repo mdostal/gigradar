@@ -26,6 +26,7 @@ To work through the application queue in the browser, use the
    owner in each group.
 3. Call `open_shortlist` to render the Shortlist app in the thread. It
    leads on to Gig detail and Draft review, so the user can stay in it.
+   Read priority labels from the shortlist. Never infer a level from tier or pay.
 
 Report what needs the user first: open issues, items due, then new
 gigs.
@@ -38,12 +39,17 @@ gigs.
 | Today's picks or a filtered list | `list_gigs` (`view: "today"`, or filters; returns `{ gigs, total, nextCursor }` with short rows — pass `cursor: nextCursor` to page and use `get_gig` for full descriptions), or `open_shortlist` |
 | One gig in full | `open_gig`, or `get_gig` for text only |
 | Why a gig passed or was rejected | `explain_gate`. Quote its reasons as they are. |
-| To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` |
+| To mark gigs applied, skipped or merged | `update_gig_status`, `bulk_update_gig_status`, `merge_gigs` (setting `ignored` needs a `reason`, e.g. "Not a fit: hands-on coding role") |
 | A draft or a prep packet | `generate_draft`, `generate_prep_packet`, then `open_draft` |
 | To edit, approve or reject a draft | `update_draft_content`, `set_draft_status` |
 | To record something they sent themselves | `mark_draft_submitted`, or `record_application` when there is no draft |
 | Real status back from the boards | `reconcile_statuses`, or `list_trackers` with `import_tracker_rows` from a signed-in browser |
 | Numbers and charts | `get_metrics`, drawn as a T3 visual reply |
+| What is stuck, or what they need to do now | `open_today` (stuck applications first, with count and rows, then the other open issues; read only) |
+| How did today or yesterday go? | `open_daily_report` for the local day, or `get_daily_report` for data |
+| Why did today stop? | Read `get_daily_report` and quote `target.stoppedBy`. If absent, say no stop was recorded. |
+| What is due next? | `get_daily_brief` or `open_today` |
+| Are the boards worked, or to work on the stuck ones | `open_board_health` (every stuck application as a full card, closed today, one light per board with its fix; read only) |
 | What is waiting on them | `list_application_due`, `list_pipeline`, `list_issues` |
 | To clear or retry a problem | `resolve_issue`, `retry_source`, `get_source_health` |
 | The weekly account review | `get_weekly_review` |
@@ -87,6 +93,12 @@ the conversation; the tools decide what to ask and save every answer.
 A skip is never a "no". When the owner says plainly that they have not
 done something, save that with `remember_answer`, not in the graph: the
 graph only holds what they did.
+
+`remember_answer` always saves an unconfirmed candidate. To make it one
+drafts and form fills reuse, call `get_answer_confirmation` and show
+the owner the exact `answer` and its link to the dashboard's Saved
+answers page (`/answers`), where they confirm or edit it. No tool can
+confirm it for them.
 
 ## Changing criteria and settings
 
@@ -140,3 +152,6 @@ drafts and their copy-ready text stay readable.
   say it is cleared.
 - **Keep the user's data out of the repository.** Criteria, resumes
   and private sources belong in config, never in a commit.
+
+For “work on the stuck ones” use the gigradar-apply stuck application
+protocol, one episode at a time. Reuse the visible T3 tab. Keep chat to IDs.

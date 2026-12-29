@@ -1,3 +1,4 @@
+import { recruiterScreen } from "../forensics/recruiter.js";
 import { z } from "zod";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
@@ -40,6 +41,7 @@ export function recordBoardThreads(
   const db = opts.db ?? getDb();
   const observedAt = new Date(opts.now ?? Date.now()).toISOString();
   const threads = parseTrackerThreads(input);
+  const screen = recruiterScreen(opts);
   const allowedOrigins = new Set(tracker.threads?.pageUrls.map((address) => new URL(address).origin));
   for (const thread of threads) {
     const address = new URL(thread.url);
@@ -94,6 +96,8 @@ export function recordBoardThreads(
       }
       save.run(tracker.id, thread.id, gigKey ?? null, thread.counterpart, company ?? person.company?.name ?? null, thread.url,
         at, thread.direction, thread.excerpt ?? null, observedAt);
+      const label = thread.direction === "inbound" ? screen(thread.counterpartHandle ?? thread.counterpart, thread.excerpt ?? "", company, gigKey, thread.counterpart) : null;
+      db.prepare("UPDATE board_message_threads SET recruiter_label=? WHERE tracker_id=? AND thread_id=?").run(label, tracker.id, thread.id);
       count += 1;
     }
     return count;

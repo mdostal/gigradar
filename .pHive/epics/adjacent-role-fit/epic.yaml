@@ -1,0 +1,15 @@
+name: adjacent-role-fit
+title: Explain adjacent roles using the work described
+methodology: classic
+stories:
+  - id: preview-adjacent-fit
+    title: Preview the duties matched by a group's rules
+    complexity: medium
+    depends_on: []
+  - id: explain-adjacent-fit
+    title: Show current description evidence beside the original gig decision
+    complexity: medium
+    depends_on: [preview-adjacent-fit]
+references:
+  - path: .pHive/epics/adjacent-role-fit/docs/design-discussion.md
+    relevant_excerpt: "PANT-3139 (#539) after #514. Description evidence can explain or flag for review only."

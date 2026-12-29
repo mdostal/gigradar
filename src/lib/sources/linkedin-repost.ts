@@ -1,5 +1,6 @@
 import { parseHTML } from "linkedom";
 import type { Gig } from "../types.js";
+import { listAwaitingPageRead } from "../store/index.js";
 import { LADDERS_CLOSED_TEXT, canonicalLaddersUrl, laddersJobId, parseLaddersPay } from "./ladders-parse.js";
 
 /**
@@ -22,6 +23,8 @@ import { LADDERS_CLOSED_TEXT, canonicalLaddersUrl, laddersJobId, parseLaddersPay
 export const LINKEDIN_POSTING_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/";
 /** Detail fetches per scan, so a feed full of reposts cannot fan out without bound. */
 export const MAX_REPOST_DETAILS = 15;
+/** The share of that budget for listed gigs a scan had closed: only their own page can open them again (#700). */
+const MAX_CLOSED_GIG_DETAILS = 3;
 
 export interface LinkedInPosting {
   company?: string;
@@ -91,6 +94,15 @@ export function parseLinkedInPosting(html: string): LinkedInPosting {
   return posting;
 }
 
+/**
+ * What a posting page says about taking applications. LinkedIn also answers
+ * with a sign-in wall, so a page with none of a posting's fields is unclear.
+ */
+function pageState(posting: LinkedInPosting): Pick<Gig, "closed" | "pageRead"> {
+  if (posting.closed) return { closed: true };
+  return { pageRead: posting.company || posting.description || posting.applyUrl ? "open" : "unclear" };
+}
+
 /** True for a LinkedIn listing posted under the company name Ladders. */
 export function isLaddersRepost(gig: Pick<Gig, "company">): boolean {
   return /^(?:the\s*)?ladders(?:,?\s*inc\.?)?$/i.test((gig.company ?? "").trim());
@@ -111,7 +123,7 @@ export function applyLaddersRepost(gig: Gig, posting: LinkedInPosting): Gig {
   const rate = parseLaddersPay(posting.pay) ?? parseLaddersPay(posting.description?.match(/\$\s?\d[\d,]*\s?[kK]?(?:\s*(?:-|–|to)\s*\$\s?\d[\d,]*\s?[kK]?)?(?:\s*(?:\/|per)\s*(?:hr|hour|yr|year))?/)?.[0]);
   if (rate) out.rate = rate;
   if (posting.description && !out.description) out.description = posting.description;
-  if (posting.closed) out.closed = true;
+  Object.assign(out, pageState(posting));
   out.raw = {
     ...(typeof gig.raw === "object" && gig.raw !== null ? gig.raw : { listing: gig.raw }),
     ladders: { reposter: "Ladders", ...(jobId && { jobId }), ...(posting.industryHint && { industryHint: posting.industryHint }) },
@@ -124,26 +136,38 @@ export function applyLaddersRepost(gig: Gig, posting: LinkedInPosting): Gig {
  * most MAX_REPOST_DETAILS per call). `jobIdOf` reads the LinkedIn job id.
  * A detail page that fails to load leaves its gig as it was: the listing
  * still came from the search, only the enrichment is missing.
+ *
+ * Up to MAX_CLOSED_GIG_DETAILS of those reads go to listed gigs, reposts or
+ * not, that a scan had closed, oldest reading first, to learn whether they
+ * are open again.
  */
 export async function enrichLaddersReposts(
   gigs: Gig[],
   jobIdOf: (gig: Gig) => string | undefined,
   fetchImpl: typeof fetch = fetch,
 ): Promise<Gig[]> {
-  let budget = MAX_REPOST_DETAILS;
+  const awaiting = new Set(listAwaitingPageRead(gigs.filter((gig) => /^\d+$/.test(jobIdOf(gig) ?? ""))).slice(0, MAX_CLOSED_GIG_DETAILS));
+  let budget = MAX_REPOST_DETAILS - awaiting.size;
   const out: Gig[] = [];
   for (const gig of gigs) {
-    const jobId = isLaddersRepost(gig) ? jobIdOf(gig) : undefined;
-    if (!jobId || !/^\d+$/.test(jobId) || budget <= 0) {
+    const reopening = awaiting.has(gig);
+    const jobId = reopening || isLaddersRepost(gig) ? jobIdOf(gig) : undefined;
+    if (!jobId || !/^\d+$/.test(jobId) || (!reopening && budget <= 0)) {
       out.push(gig);
       continue;
     }
-    budget--;
+    if (!reopening) budget--;
+    // A closed gig whose page fails still had its turn.
+    const unread: Gig = reopening ? { ...gig, pageRead: "unclear" } : gig;
     try {
       const res = await fetchImpl(`${LINKEDIN_POSTING_URL}${jobId}`, { headers: { accept: "text/html" } });
-      out.push(res.ok ? applyLaddersRepost(gig, parseLinkedInPosting(await res.text())) : gig);
+      if (!res.ok) out.push(unread);
+      else {
+        const posting = parseLinkedInPosting(await res.text());
+        out.push(isLaddersRepost(gig) ? applyLaddersRepost(gig, posting) : { ...gig, ...pageState(posting) });
+      }
     } catch {
-      out.push(gig);
+      out.push(unread);
     }
   }
   return out;
@@ -176,8 +200,12 @@ export async function enrichLinkedInDescriptions(
     budget--;
     try {
       const res = await fetchImpl(`${LINKEDIN_POSTING_URL}${jobId}`, { headers: { accept: "text/html" } });
-      const posting: Partial<LinkedInPosting> = res.ok ? parseLinkedInPosting(await res.text()) : {};
-      out.push({ ...gig, ...(posting.description && { description: posting.description }), ...(posting.closed && { closed: true }) });
+      if (!res.ok) {
+        out.push(gig);
+        continue;
+      }
+      const posting = parseLinkedInPosting(await res.text());
+      out.push({ ...gig, ...(posting.description && { description: posting.description }), ...pageState(posting) });
     } catch {
       out.push(gig);
     }

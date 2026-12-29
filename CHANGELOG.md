@@ -4,8 +4,373 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **One Google sign-in for gigradar and the google-workspace MCP (PANT-3930,
+  #490).** A Gmail mailbox's grant now asks for read mail, drafts
+  (`gmail.compose`) and read calendar, plus `gmail.modify` only when receipt
+  filing is on, and never `gmail.send`. Settings > Gmail shows the granted
+  scopes per mailbox and a **Re-grant** button for older read-only grants.
+  `npm run mcp:google-workspace` starts the google-workspace MCP on the same
+  OAuth client and sign-in, limited to the same scopes. See
+  `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
+  the Google Calendar API to your Google Cloud project before re-granting.
+
+- **Search profiles (#660).** One install can run separate job searches
+  for more than one person. Each profile has its own needs, rates,
+  location, sources, resumes, answers, sign-ins, submit policy, daily cap,
+  kill switch and store; the owner's own search stays the default and
+  single-profile installs are unchanged. A new profile starts in manual
+  submit mode and records what the person agreed may be sent for them.
+  A public board is fetched once per scan and scored per profile.
+  Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
+  profile as well (the owner's keys are unchanged). Removing a profile
+  deletes its data, including its Portunus entries. A dashboard action
+  runs for the profile its page shows, even from a stale tab, and a
+  mail sign-in is stored for the profile that started it. Every MCP tool takes an optional
+  `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
+  `pause_search_profile`, `resume_search_profile`,
+  `remove_search_profile` and `suggest_profile_matches`, a header
+  switcher and a Settings section. Scheduled auto-draft, auto-submit and
+  notifications still run for the owner's profile only.
+
+- **A signed-out board is reported once (#670).** The first sign-in
+  block a browser run reports on a platform asks the owner; later ones on
+  the same platform return `signedOut.alreadyReported: true` without an
+  owner action, `list_apply_batch` skips the platform's gigs (`signed out`)
+  and `get_apply_overview` shows `signedOutSince`, until a started, filled,
+  needs-answer or new `signed-in` report, or for 24 hours at most. Repeat
+  blocks raise no stuck notification of their own. `docs/t3-integration.md` records
+  what is still missing to fill a Portunus password into the T3 tab.
+
+- **Refer out (#659).** Good gigs the owner passes on, or that score well
+  on everything except match, can be marked "refer out" and matched to
+  people in the owner's network. Each person needs a recorded yes to being
+  matched and can be removed. Matches use the same five-part score from
+  the person's side, with reasons. GigRadar drafts a note asking the
+  employer whether they accept introductions and on what terms; nothing is
+  sent, and a person's name or resume is released only after they said yes
+  to that role and the employer agreed to terms. Tracks terms,
+  introduction date, outcome and fee. Gigs the owner applied to are left
+  out by default and never shown in the shared list. Employers that refuse
+  agency or third-party submissions are marked and skipped. Contracts,
+  invoicing and recruiting-licence rules are out of scope; check them
+  before charging a fee. Adds 17 tools, from `list_refer_out` to
+  `update_referral_outcome`, and the shared five-part combiner
+  (`src/lib/matching/five-part.ts`).
+
+- **Career interviews by voice (PANT-3926).** A voice agent plugs in as a
+  `ConversationEngine` and `runCareerInterviewCall()` runs a career
+  interview for one project or employer over it: GigRadar picks the gaps,
+  never re-asks a confirmed fact, asks conflicting sources as a choice,
+  and saves every reply as it comes, so a hang-up pauses the interview to
+  resume at the same question. Extracted facts stay proposed until the
+  owner confirms them. `createTextConversationEngine()` runs the same
+  interview by text with no voice engine installed.
+
+- **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
+  time: a panel on the page shows the company, role, what the company does,
+  the pay asked, the resume and numbered steps, and highlights the control
+  for the current step. Extra steps a posting asks for must be marked done
+  before the submit step; sent is recorded only from a success page or a
+  confirmation email; a form that refuses the owner's human check twice is
+  recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
+  `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
+  `finish_guided_application` MCP tools and a voice-adapter interface.
+
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
+
+- **Board care (#661).** On by default: every account in the registry gets
+  a weekday (spread evenly, at most three a day, new accounts on the
+  lightest day; the owner can move, pause or skip a site), missed days
+  are caught up oldest first under the same maximum, and one check per
+  site covers sign-in, whether clients can see the profile (the public
+  page against the editor), location, the resume on file, availability,
+  roles, setup steps, images, new features, inbox and matches. Confirmed
+  facts can be applied under `boardCare.fixPolicy`; everything else waits
+  for approval with its exact text, and paid upgrades are left out under
+  `boardCare.freeOnly`. Similar members are compared as counts only.
+  The daily brief gains a `boardCare` section. MCP: `get_board_care`,
+  `record_board_care_check`, `set_board_care_item_status`.
+  A fix marked `approved` through the MCP tool is listed under
+  `markedApproved` and never counts as the owner's approval (#751).
+  **Rollback note:** a build from before board care drops the
+  `boardCare` section the next time it saves the config, so
+  `boardCare.enabled: false` (and any other board care setting) is lost
+  and board care is on again once you return to this version. After a
+  rollback, set it again (#751).
+
+- **Offer comparison (#725).** Compares two or more job offers over four
+  years with one formula, in three cases: no growth, expected growth and
+  equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).
+  Options count only above the strike. A public grant is checked against
+  the market price on the offer day. Private equity is kept apart from
+  cash as "cannot be sold today". A refresh grant counts only when it is
+  in writing. Every number is labelled letter, looked-up (with source and
+  date) or estimate. An offer is typed in or read from a letter, and the
+  owner confirms it before it counts. A look-back values an old offer at
+  the real price on each vest date. Adds the `list_offers`, `save_offer`,
+  `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
+  `get_offer_look_back` and `delete_offer` tools.
+
+- **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
+  default. With `outreachApproval` on, scheduling and assessment replies
+  (also in `auto` mode) and messages agents file with `file_outreach` go out
+  only after the owner approved that exact text, once. Adds
+  `check_outreach`, `release_outreach`, `record_outreach_result`, a version
+  of the send guard that lets one released Gmail click through
+  (`guard/send_guard.py`, not installed by itself), and a Votum card that
+  asks Votum instead of an environment variable. Switching it off
+  keeps replies held that were put up for approval, and a setting that
+  vanishes from the config stops sending. While it is on, contracts are not
+  sent through DocuSeal unless the owner allows it, and older builds refuse
+  the config. Update every GigRadar process
+  before switching it on: see `docs/outreach-approval.md`.
+  A draft needs the contact's company or a plain `null`, and the scam check
+  covers company, gig, recipient and conversation, again at the release.
+  Links that look like another one are refused in drafts and written out in
+  mails the owner reads (#723).
+  With it off, no message is sent, saved or refused differently, but some
+  things do look different: the Votum card says "off" and no longer reads
+  `VOTUM_API_URL` and `CONSUS_API_URL`, the four tools are listed (filing
+  and releasing refuse), `approve_warm_outreach` says in its `next` text that
+  the message may be sent now, and a contract is refused when the config or
+  the mark can't be read.
+
+- **GigRadar asks Sosia (so-07).** Behind the new `Config.sosia`
+  setting, a staged draft's requirements are put to Sosia's `prove` and
+  every answer that differs from GigRadar's own is logged in
+  `sosia_differences`. The draft is unchanged; when Sosia cannot be
+  asked the draft says so in `sosia.note`. Off by default.
+- **Scheduling backlog triage and application approach (PANT-3577).**
+  `triage_scheduling_requests` labels every open scheduling request
+  `answered` (a reply, a booked round or a later stage shows it),
+  `stale` (application closed, listing gone, or older than
+  `staleAfterDays`, default 21) or `owes-reply`, with the reason and a
+  suggested reply. It sends nothing: the suggested reply is stored in
+  `scheduling_requests.triage_draft`, which the send path never reads,
+  and a request triaged `stale` is no longer drafted by the scheduling
+  review. `applications.approach` (`direct_outreach`, `platform_apply`,
+  `referral`, `inbound`) records how an application was approached,
+  apart from where it was sent: `backfill_application_approach` fills it
+  from a linked referrer, the first message on the gig, owner-sent
+  messages around the application and the channel label (plus an
+  optional `channelMap` for the owner's own labels), and
+  `set_application_approach` records the owner's word, which the
+  backfill never overrides. `get_analytics_scoreboard` gains
+  `attribution.byApproach` (`groupBy: "approach"`), an
+  `approachCoverage` KPI, and approach diagnostics.
+- **GigRadar as a page inside T3 Code.** The T3 Code desktop app
+  (`t3code://app`) may now show GigRadar in a frame. There, outside links
+  are handed to T3, which opens them in its own browser tab, and GigRadar
+  pages stay in the frame. Nothing changes in a normal browser.
+- **Workday career sites as a source (#563).** A source entry
+  `{ "kind": "workday", "settings": { "host": "<tenant>.wdN.myworkdayjobs.com", "site": "<site id>" } }`
+  (or host `wdN.myworkdaysite.com` with `tenant`; optional `searchText`
+  and `appliedFacets`) reads the site's public job list JSON, every page.
+  A refusal (401, 403, 429) or a web page served instead of the list is
+  reported as needing a browser (`headless-blocked`, with the list page
+  and the `import_source_snapshot` call), never as an empty board. The
+  source has a page extractor, so rows a signed-in or visible browser
+  reads from the list page, or the list JSON that page loaded, come in
+  through the snapshot import (`npm run sources:import -- --source <id>`).
+  The same needs-browser reporting applies to a custom source whose url
+  is a Workday site.
+- **Owner confirmation of saved answers (#535).** A new Saved answers page
+  (`/answers`, linked from Settings and Apply) lists answer memory with the
+  answers nobody has confirmed first, each with a one-click Confirm and an
+  edit that saves and confirms. Confirm is refused if the answer changed
+  after the page showed it. In a thread, the read-only
+  `get_answer_confirmation` MCP tool returns the exact stored answer and
+  the `/answers?topic=` link to show the owner. `remember_answer` still
+  saves only unconfirmed answers, and no MCP tool can confirm one.
+
 ### Fixed
 
+- **Small review findings (#751).** Receipt filing stops at a Gmail rate
+  limit without counting an attempt against any waiting message, so
+  repeated rate limits no longer leave receipts in the inbox for good. A
+  board care check no longer asks the configured model for profile
+  wording it throws away. `read_offer_letter` reads at most 100,000
+  characters and no longer stalls on a long run of digits; the docs now
+  say that the sentences carrying the figures are stored with the draft
+  (the full letter is not). `list_offers` no longer creates its table,
+  and `get_offer_comparison` refuses an offer listed twice.
+
+- **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
+  The draft is saved before Sosia is asked; GigRadar's own timer gives up on
+  a slow `prove` and sends SIGKILL to its process group; a failed write of
+  Sosia's answers is logged, never thrown. At most three questions run at
+  once and the first failure stops new ones, keeping the answers that came
+  back. The command gets only PATH, HOME, locale and temp settings, `SOSIA_*`
+  and the names in the new `Config.sosia.env`, and runs as
+  `prove -- <skill>`. Only skills are asked about. Every ask is recorded in
+  the new `sosia_asks` table (`listSosiaAsks()`), so a Sosia that was down
+  no longer looks like one that agreed. `{ enabled: false }` needs no
+  command. The T3 draft screen shows the note.
+
+- **Circleback sync survives rate limits (#489, PANT-3919).** HTTP 429 is
+  waited out (`Retry-After`, else exponential backoff) with at most two
+  meetings fetched at once, and meetings still refused get one more pass in
+  the same run. The cursor now always moves to the newest meeting seen, a
+  `full` run with failures included, instead of reading `null`; failed and
+  still-processing meetings are queued and fetched by id on the next run.
+  The result splits the old `skipped` count into `pending` and
+  `unavailable`, and adds `retries` and `failedIds`.
+- **Posting text no longer lifts a scam hold (#657).** `check_submit` kept
+  the posting details an agent passed in place of the stored text, which is
+  what the scam check reads. A clean description could release a job held as
+  a possible scam. A held job now keeps its stored text and pay.
+- **Braintrust history view no longer closes open applications (#664).**
+  With "Show closed applications" on (`?history=1`) Braintrust lists open
+  and closed applications together, and the tracker labelled every row on
+  that page closed. A row is now closed only when its own card shows a
+  closed state (Closed, Job filled, Withdrawn, Rejected, or On hold with
+  "not accepting applications", which maps to expired); other cards keep
+  their open label or Applied, which never moves a stage. Plain On hold is
+  an event. The card's company name is read even when it is not marked up.
+
+- **Board health counts held gigs apart from unworked ones (#565).** A
+  board with gigs held on purpose (an employer cap or slot, a date hold, the
+  owner's own company hold) read as not fully worked with no reason. Each
+  board now reports `counts` of unworked, held and done coverage gigs and
+  lists the held ones with their reason and release date; held gigs never
+  keep a board from `fullyWorked`, so a board whose only open gigs are held
+  is green with "N held, next release <date>" in its cause.
+- **A recorded submission closes the gig's apply-queue rows (#596).**
+  `record_application`, and an "application received" mail import, finish
+  every open queue row for that gig, on any platform, as submitted. The
+  note gives the submission time and the evidence (the confirmation, or
+  `mail:<id>`). A row a lane is running is left to that lane. Before each
+  claim, parked rows behind an application recorded earlier are closed the
+  same way. `get_apply_overview` never lists a gig with a recorded
+  application under `awaitingSend`.
+- **`list_application_due` returns a short page (#593).** It returns
+  `{items, nextCursor, total, omitted}`: 25 rows by default (`limit` up to
+  100, `cursor` for the next page), cut short to stay under 40K characters.
+  `waiting` rows are left out unless `includeWaiting` is set. An assessment
+  invite read from mail with no gig is linked to the one open application
+  its sender domain, company and role name (`matchedBy`); one linked to none
+  carries its `sender` and `subject`. An assessment whose deadline passed,
+  or with no deadline and older than
+  `applicationDue.assessmentExpireAfterDays` (default 14, zero keeps
+  them), is expired and left out unless `includeExpired` is set.
+- **`record_application` without a gig key files under the real board
+  (#564).** It matches a stored gig by URL, then the one stored gig with
+  the same company and role and no application yet, before creating one;
+  a new gig takes the configured source its board or ATS URL's host maps
+  to, and `import` only when none does, so board counts, board health, the
+  platform chart and dedupe see it. The reply's `gigMatch` says which gig
+  it matched or created and why. `check_submit` resolves a URL the same
+  way.
+- **`list_accounts` and `update_account` answer short (#557).** By
+  default `list_accounts` returns one row per account (id, platform,
+  sign-in method, overall health), invalid entries and missing-account
+  offers by platform, instead of the whole registry with every platform
+  descriptor (over 100K characters). Pass `id` for one account's entry,
+  health signals, program states and platform descriptor, or
+  `detail: true` for everything. `update_account` returns only the entry it
+  wrote, or `{id, removed}`. Workday is one entry whose `tenants` lists
+  every employer tenant; a second Workday entry is refused with the id to
+  extend.
+- **Ladders gigs carry a description and the employer's apply link
+  (#542).** A Ladders scan reads each new listing's job page in the
+  signed-in session (at most 15 a scan, `settings.descriptionDetails`) and
+  stores its description and the employer's own application link
+  (`applyUrl`, unwrapped from Ladders' redirect). A card's own description
+  is kept when the feed shows one. A listing with neither is marked
+  title-only (`raw.ladders.description`). A job URL that lands on a
+  paid-upgrade offer marks the gig `paywalled`; the offer is never stored
+  as the application route.
+- **Himalayas gigs carry the employer's own application link (#541).**
+  An `applicationLink` off Himalayas (an ATS or the employer's careers
+  page), or an ATS link in the description, becomes the gig's apply link,
+  and Greenhouse, Lever, Workable, Ashby, Rippling, Breezy and
+  SmartRecruiters are named as the apply platform. A listing with no such
+  link says no direct link was found. Himalayas pages sit behind a
+  verification check, so they are never read headless: they are marked
+  for the visible-browser path, and research reads the employer's page
+  instead.
+- **MCP App links open in a T3 side tab, never the system browser (#495).**
+  "Open job page" in Gig detail and Draft review and the Weekly review links
+  no longer call `app.openLink`, which in T3 desktop opened the desktop
+  browser outside the signed-in T3 tab. They ask the agent, through a chat
+  message built from ids only (gig key, episode id, reason, platform id, or
+  a review week and item ref, never a URL, title, company or page text), to
+  open the page in a T3 side tab. With no agent session the app says to
+  start it and press again.
+- **`npm run sources:import` uses the dashboard's data directory (#534).**
+  On a systemd install the CLI reads `XDG_DATA_HOME`, `XDG_CONFIG_HOME`
+  and `GIGRADAR_DB_PATH` from the `service.env` that the dashboard and MCP
+  server start with, then resolves the store with the same
+  `getDefaultDataDir()`. It no longer falls back to
+  `~/.local/share/gigradar` unless those variables are exported by hand.
+  If any of the three is already set in the shell, none is read from the
+  file, and values that are not absolute paths are not used.
+- **The apply overview lists stuck applications (#536).** The needs-a-human
+  list in `get_apply_overview` and on `/apply` is built from the stuck
+  detector plus every gig an open question holds, so it no longer reads
+  empty while an application waits on a check or an answer. The overview,
+  `open_today` and `get_source_health` each return the same `stuckCount`
+  for the same moment.
+- **`record_application` keeps late evidence and date-only days (#501).**
+  Recording a gig again fills a confirmation, resume, answers or cover
+  letter nobody had and never replaces a known one. A date-only
+  `submittedAt` (`record_application`, `import_applications`) is stored at
+  the start of that day in `profile.timezone` with the new
+  `submitted_precision = 'day'`, instead of 00:00Z (the previous local day
+  west of UTC); a later instant on the same local day upgrades it. The
+  daily cap counts a day-precision application whenever its local day
+  overlaps the trailing 24 hours.
+- **`list_inbox_mail` links outcomes to their gig and stops mislabelling
+  newsletters (#556).** A mail outcome is linked by a link in the message to
+  the gig's listing or application URL first, then by the company and role
+  it names when the sender is the listing's or application's host, the
+  employer's own domain or an applicant tracking system. Each outcome says
+  `match: "matched"` or `"unmatched"`. Mail with a `List-Unsubscribe`
+  header, from a newsletter service or a newsletter address is never
+  labelled interview or assessment, and an application receipt that only
+  says an interview may follow is labelled `receipt`, not interview.
+- **Axial Search gigs carry a company (#533).** The source reads the
+  employer from a stored listing's detail page (JobPosting
+  `hiringOrganization`) when it names someone other than Axial Search,
+  at most 15 pages a scan. A listing that names no employer is stored as
+  "Undisclosed client (via Axial Search)" instead of an empty company, so
+  per-employer caps, dedupe and the platform chart see it.
+- **FractionalFinders reads every results page (#530).** The source
+  follows the board's Next Page link until the last page and stops on an
+  empty or repeated page, instead of reading page 1 only (8 of about 54
+  listings). If a later page fails, the gigs already read are kept and the
+  run is marked incomplete.
+- **`check_submit` duplicates, policy vs fit, and dry run (#475).** The
+  prior-application check also matches a reworded title at the same
+  employer within 90 days ("Senior Software Engineer, Platform" and
+  "Senior Platform Engineer"), a gig with no company under the employer its
+  apply URL names, and URLs linked as one job with `aliasUrls` on
+  `check_submit` or `record_application` (a recruiter's LinkedIn repost and
+  the marketplace page; `unlink_job_urls` removes a wrong link). An
+  employer is read from a URL only when it names one (an ATS board, a
+  hosted-ATS subdomain, a `careers.` host), never from a job board's host,
+  and is never stored on the gig. `check_submit` returns separate `policy`
+  and `fit` verdicts, and `dryRun` is always the saved policy's.
+- **Tailoring and drafts on thin or teaching listings (PANT-3062).** The
+  sentence splitter no longer cuts at "C#/.NET" or at Asst./Assoc./Adj./
+  Dept./Mgr., so true resume lines are not flagged unsourced and the
+  tailored resume is not `blocked`. `tailor_resume` and the apply loop
+  send the resume the owner's rules pick (status `fallback`) when the
+  listing has no description or nothing in it the career graph backs,
+  instead of a skeleton. A resume rule can name `"roleFamily":
+  "teaching"` to map faculty, adjunct, lecturer and instructor listings
+  to a resume. Drafts for thin listings stay short and about the role.
+  `npm run eval:apply` covers these as `thin-listing` evals.
 - **Calendar holds from newsletters and past dates (#464).** Automated
   senders and list mail no longer become calendar placeholders. A proposed
   hold whose time is over is not listed as active and is never the "Next
@@ -70,6 +435,56 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Eightfold apply driver (#543).** Careers sites on Eightfold
+  (`*.eightfold.ai/careers` and employer domains that load Eightfold's app)
+  are filled by the apply engine. The prefilled resume is replaced with the
+  chosen one, and the replacement must show on the page before the run goes
+  on. The candidate-privacy dialog that holds a new upload is accepted only
+  when it is the standard notice, and recorded as a consent; any other
+  dialog is needs-human. An upload left held (the dialog never appeared in
+  a hidden tab) now fails the run instead of stalling it. Success is only
+  Eightfold's own confirmation. `npm run eval:apply` has an `eightfold`
+  case. The notice wording and page markup are not yet checked against a
+  live site.
+- **Ledger rows missing from the store (#537).** `import_applications`
+  takes `dryRun` and reports every row as matched (an application on
+  record by URL, then by company and role within 45 days) or missing;
+  `npm run apply:import-log -- <file> --dry-run` lists the missing rows by
+  line. A non-dry run records only the missing rows, with their original
+  date and `import` as where they were learned, so applications a bulk run
+  wrote to a ledger file reach stats, dedupe and follow-ups. A
+  near-duplicate of a recorded application is never recorded twice. The
+  tool now returns `{ dryRun, matched, missing, recorded, rows }`.
+- **Platform limits seen in the browser are recorded (PANT-3120, #520).**
+  `record_platform_limit` stores a limit a platform states (per day, week
+  or month) with the notice's exact text, and `report_browser_apply`
+  stores a hit when a `rate-limited` report carries `noticeText` (with
+  optional `limit`, `window`, `resetAt`). Out-of-bounds values, resets and
+  hits with no recent attempt are kept as `rejected` and raise a warning
+  issue; rows expire after 30 days or at their reset, and
+  `clear_platform_limit` clears one with a reason. `get_apply_overview`
+  shows the latest per platform under `limits`. Nothing enforces these
+  yet: the caps and the rate-limited hold are unchanged.
+- **Survey-tool application forms: Fillout, Typeform and Tally
+  (PANT-3128).** Apply drivers that read each screen's questions
+  (verbatim label, kind, required flag, options, custom choice widgets),
+  walk the form with its own Next button (never Skip), wait for the upload
+  widget to show the file as uploaded (a stuck upload becomes
+  `needs-human` after `uploadWait.timeoutMs`) and count only the form's
+  thank-you screen as submitted. `npm run eval:apply` gains `fillout`,
+  `typeform`, `typeform-unanswered` and `tally` cases. Fixtures and eval
+  pages are captured from each tool's own public template forms. A label
+  repeated on one screen (a reference's "Full Name") is never filled from
+  the applicant's profile.
+
+- **BambooHR apply driver (#529).** `*.bamboohr.com/careers/<id>` pages
+  are filled by the apply engine. BambooHR's custom single-select fields
+  are opened and the option is clicked by its visible text (several only
+  where the field allows several), so a form no longer ends up with every
+  option or none chosen. A reCAPTCHA on submit is reported as needs-human
+  with the page left open for the owner, never retried headless. Success
+  is only BambooHR's own confirmation. `npm run eval:apply` has a
+  `bamboohr` case.
 - **Workday career sites as a source (#463).** A custom source whose URL is
   a `myworkdayjobs.com` site is read from its public JSON endpoint, with no
   browser, sign-in or LLM credential.

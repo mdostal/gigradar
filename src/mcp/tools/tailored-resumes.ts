@@ -5,11 +5,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
+import { chooseResume } from "../../lib/apply/resume-choice.js";
 import { readResumeProfile } from "../../lib/config/resume-rules.js";
 import { readRawConfig } from "../../lib/config/save.js";
 import { loadBaseResume } from "../../lib/documents/base-resume.js";
 import { RESUME_TEMPLATES } from "../../lib/documents/resume-render.js";
-import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, verifyTailoredResume } from "../../lib/documents/tailored-resume.js";
+import { resumeHeaderFromConfig, tailoredResumeFile, tailorResume, tailoringFallbackReason, verifyTailoredResume } from "../../lib/documents/tailored-resume.js";
 import { getGig, resolveGigKey } from "../../lib/store/gigs.js";
 import { getResumeOverride } from "../../lib/store/resume-overrides.js";
 import { attachTailoredResume, getTailoredResume, listTailoredResumes, type TailoredResumeRecord } from "../../lib/store/tailored-resumes.js";
@@ -28,7 +29,7 @@ export function registerTailoredResumeTools(server: McpServer) {
     {
       title: "Tailor a resume to a gig",
       description:
-        "Writes a resume for one gig from the career knowledge graph: the projects, roles, stack versions, outcomes, live deployments and owner-confirmed transferable experience that back the listing's requirements, every line cited to the graph facts it is built from. Each employer's bullets come first from the stored resume the resume rules (or this gig's pick) choose, quoted as written, then from the graph. No model call; the same graph and listing give the same bytes. Every line goes through the grounding review: an unsourced sentence, a volunteered lack or a placeholder stores it as `blocked` (with the warnings) and it can never be sent. One that passes but shows too little work (fewer than two recent employers with two accomplishment bullets) is stored as `sparse` (reason in `grounding.sparse`) and is not sent either: send the stored resume instead. A `ready` one comes back with `file`: upload `file.fileRef` and record the application with `resumeUsed` set to `file.id` (`tailored:<id>`). Requirements the graph knows nothing about are listed under `requirements.unknown` and left out of the resume. Stores a new resume each call.",
+        "Writes a resume for one gig from the career knowledge graph: the projects, roles, stack versions, outcomes, live deployments and owner-confirmed transferable experience that back the listing's requirements, every line cited to the graph facts it is built from. Each employer's bullets come first from the stored resume the resume rules (or this gig's pick) choose, quoted as written, then from the graph. No model call; the same graph and listing give the same bytes. Every line goes through the grounding review: an unsourced sentence, a volunteered lack or a placeholder stores it as `blocked` (with the warnings) and it can never be sent. One that passes but shows too little work (fewer than two recent employers with two accomplishment bullets) is stored as `sparse` (reason in `grounding.sparse`) and is not sent either: send the stored resume instead. A `ready` one comes back with `file`: upload `file.fileRef` and record the application with `resumeUsed` set to `file.id` (`tailored:<id>`). Requirements the graph knows nothing about are listed under `requirements.unknown` and left out of the resume. A listing with no description, or whose description names nothing the graph backs, is not tailored: it comes back as `status: \"fallback\"` with the `reason` and the stored resume the resume rules choose for the role (`resume`); send that one and record it as `resumeUsed`. Stores a new resume each call it tailors.",
       inputSchema: {
         key: z.string().min(1).describe(GIG_KEY_DESCRIPTION),
         template: z.enum(RESUME_TEMPLATES).optional().describe('PDF layout: "classic" (default) or "compact".'),
@@ -40,7 +41,10 @@ export function registerTailoredResumeTools(server: McpServer) {
         const raw = readRawConfig();
         const gigKey = resolveGigKey(key);
         const gig = getGig(gigKey);
-        const baseResume = gig ? await loadBaseResume(gig, readResumeProfile(raw), getResumeOverride(gigKey)) : null;
+        const profile = readResumeProfile(raw);
+        const thin = gig ? tailoringFallbackReason(gig) : null;
+        if (gig && thin) return { status: "fallback" as const, reason: thin, resume: chooseResume(gig, profile, getResumeOverride(gigKey)), file: null };
+        const baseResume = gig ? await loadBaseResume(gig, profile, getResumeOverride(gigKey)) : null;
         return view(tailorResume(gigKey, { header: resumeHeaderFromConfig(raw), template, baseResume }).record);
       }),
   );

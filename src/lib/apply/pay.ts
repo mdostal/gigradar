@@ -1,5 +1,5 @@
 import { effectiveEngagementType, normalizeRate, postedPayCeiling } from "../matching/gate.js";
-import type { Config, EngagementProfile, Gig } from "../types.js";
+import type { Config, EngagementProfile, Gig, Rate } from "../types.js";
 
 type PayConfig = Pick<Config, "applicationTerms" | "groups" | "sources">;
 type RateUnit = EngagementProfile["rateUnit"];
@@ -30,6 +30,11 @@ export function configuredAsk(gig: Gig, config: Partial<PayConfig>, unit: RateUn
 
 export function postedAsk(gig: Gig, unit: RateUnit): number | undefined {
   return gig.rate?.unit === unit ? postedPayCeiling(gig, unit) : undefined;
+}
+
+/** True when a private floor applies to the gig, so privatePayPriority() can tell 1 (clears it) from 0. */
+export function hasPrivatePayFloor(gig: Gig, config: Partial<PayConfig>): boolean {
+  return applicableProfiles(gig, config).some((profile) => profile.privateFloor !== undefined);
 }
 
 /** Used inside the queue transaction. The ordinal never leaves the claim. */
@@ -72,4 +77,12 @@ export function draftPayTerms(gig: Gig, config: PayConfig): DraftPayTerms | unde
   const annualAsk = configuredAsk(gig, config, "year");
   if (!config.applicationTerms && hourlyAsk === undefined && annualAsk === undefined) return undefined;
   return { hourlyAsk, annualAsk, availableWeeklyHours: config.applicationTerms?.availableWeeklyHours };
+}
+
+export function bandPoint(rate: Rate | undefined, compareAt: "min" | "upper-mid" | "max"): number | undefined {
+  if (rate?.min == null) return rate?.max;
+  if (rate.max == null) return rate.min;
+  if (compareAt === "min") return rate.min;
+  if (compareAt === "max") return rate.max;
+  return rate.min + 0.75 * (rate.max - rate.min);
 }

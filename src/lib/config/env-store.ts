@@ -36,6 +36,7 @@ import { type ActionResult, actionErr, actionOk } from "../actions/result.js";
 import { decrypt, encrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError } from "../security/vault.js";
 import { getEnvPath, hasAnyEncryptedFile } from "./load.js";
 import { readRawConfig } from "./save.js";
+import { DEFAULT_PROFILE_ID, runInProfile } from "../store/profile-context.js";
 
 /**
  * Local, deliberately-DUPLICATED equivalent of load.ts's private
@@ -213,8 +214,16 @@ const PROVIDER_ENV_VARS: Record<LlmProvider, string> = {
  * values resolved somewhere other than `.env` — today only the Pantheon
  * secrets facade (src/lib/pantheon/secrets.ts). A value there wins over
  * `.env`'s; omitted, this behaves exactly as before.
+ *
+ * Search profiles (#660): the model is the install's, not a profile's, so
+ * this always reads the default profile's config and .env, whichever
+ * profile is active.
  */
 export function resolveLlmCredential(injected: Readonly<Record<string, string>> = {}): LlmCredential | undefined {
+  return runInProfile(DEFAULT_PROFILE_ID, () => resolveInstallLlmCredential(injected));
+}
+
+function resolveInstallLlmCredential(injected: Readonly<Record<string, string>>): LlmCredential | undefined {
   const raw = readRawConfig();
   if (raw.llmCredentialKind === "claude-code-harness") {
     return { kind: "claude-code-harness" };

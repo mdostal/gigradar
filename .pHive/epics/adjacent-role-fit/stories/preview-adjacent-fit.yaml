@@ -1,0 +1,19 @@
+id: preview-adjacent-fit
+epic: adjacent-role-fit
+title: Preview the duties matched by a group's rules
+status: planned
+complexity: medium
+methodology: classic
+depends_on: []
+description: |
+  As an owner I want to try my group's title and function phrases against a sample
+  listing before relying on the result. Extend GroupConfig and its schema and
+  expose a pure preview helper in src/lib/matching using the design table.
+acceptance_criteria:
+  - Round-trip adjacentFit through raw config. Reject blank terms, empty titles or inclusions and unknown keys. Allow empty exclusions.
+  - Omitted settings and unrelated titles produce no note. Changing only config changes which titles and functions match without a core list.
+  - Match bounded literal phrases ignoring case and repeated whitespace. Test punctuation, substrings and title text that would falsely count as a duty.
+  - Missing text and no evidence have distinct explanations. Mixed hits flag review and preserve both configured phrases in deterministic order.
+verification: |
+  Add schema and table-driven preview tests with synthetic phrases and frozen inputs.
+  Run npm test and npm run typecheck.

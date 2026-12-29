@@ -59,7 +59,8 @@ test("rounds are added, written up and listed on the pipeline", async ({ page })
   await expect(page).toHaveURL(/\/pipeline$/);
   const row = page.getByRole("row").filter({ hasText: "Fractional CTO at Umbrella" });
   await expect(row.getByText("Umbrella Health")).toBeVisible();
-  await expect(row.getByText("Interview", { exact: true })).toBeVisible();
+  // Only the recruiter round has an outcome. A future panel does not advance the stage.
+  await expect(row.getByText("Screen", { exact: true })).toBeVisible();
   await expect(row.getByText("Attend the panel round with Sam Ortiz")).toBeVisible();
   await expect(row.getByText("Tue, Mar 12, 2030, 2:00 PM EDT")).toBeVisible();
   await expect(row.getByRole("link", { name: "recruiter" })).toBeVisible();

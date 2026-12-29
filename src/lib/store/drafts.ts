@@ -60,6 +60,20 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
   }
 }
 
+/**
+ * so-07: stamps what asking Sosia found onto the draft `saveDraft()` wrote
+ * at `generatedAt`. Only `content.sosia` changes, so an edit or approval
+ * made while Sosia was being asked is kept; a draft replaced since then is
+ * left alone. Returns whether a draft was stamped.
+ */
+export function stampDraftSosia(gigKey: string, generatedAt: string, sosia: NonNullable<DraftContent["sosia"]>, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  const result = db.prepare(
+    "UPDATE application_drafts SET content = json_set(content, '$.sosia', json(?)) WHERE gig_key = ? AND generated_at = ?",
+  ).run(JSON.stringify(sosia), gigKey, generatedAt);
+  return Number(result.changes) > 0;
+}
+
 /** Fetch one draft by its linked gig's key. */
 export function getDraft(gigKey: string, opts: DbOption = {}): StoredDraft | undefined {
   const db = opts.db ?? getDb();
@@ -109,7 +123,7 @@ export function setDraftStatus(gigKey: string, status: DraftStatus, opts: DbOpti
 /** Record a submission through the same transaction used for browser applications. */
 export function markDraftSubmitted(
   gigKey: string,
-  opts: DbOption & { now?: string; channel?: string; atsUrl?: string | null; boardUrl?: string | null } = {},
+  opts: DbOption & { now?: string; channel?: string; atsUrl?: string | null; boardUrl?: string | null; /** The owner's zone (#501). */ timeZone?: string } = {},
 ): void {
   recordApplication({
     gigKey,
@@ -120,7 +134,7 @@ export function markDraftSubmitted(
     answersUsed: null,
     confirmation: null,
     submittedAt: opts.now,
-  }, { db: opts.db, requireDraft: true });
+  }, { db: opts.db, requireDraft: true, timeZone: opts.timeZone });
 }
 
 /**

@@ -1,3 +1,4 @@
+import { readLaddersSettings } from "./ladders-settings.js";
 import { createHash } from "node:crypto";
 import { withBrowserSession } from "../auth/browser-session.js";
 import { readRawConfig } from "../config/save.js";
@@ -13,12 +14,13 @@ import { importProfileSnapshot, ProfileLayoutChangedError } from "./import-profi
 import { importPlatformCapture, platformWatchPlan } from "./platform-watch.js";
 import { WatchPageUrl, watchPageExtractor, type WatchPageKind } from "./platform-watch-page.js";
 import { getPlatform } from "./platforms.js";
+import { readHimalayas, privacy } from "./himalayas.js";
 import { auditProfiles } from "./profile-audit.js";
 import { diffProfileFields } from "./profile-snapshot.js";
 import type { ProfileFinding } from "./profile-audit-rules.js";
 
 type CapturePage = { kind: "profile" | WatchPageKind; url: string; label: string };
-type ManualPage = CapturePage & { tool: string; arguments: Record<string, string> };
+type ManualPage = CapturePage & { tool: string; arguments: Record<string, string | { url: string; html: string }[]> };
 type CaptureContext = { account: AccountConfig; cdpUrl: string };
 type CaptureHtml = (page: CapturePage, context: CaptureContext) => Promise<string>;
 
@@ -30,8 +32,10 @@ export interface WeeklyReview {
     accountId: string;
     label: string;
     platform: string;
+    ladders?: { homeZip?: "match" | "mismatch" | "unconfirmed"; resumes?: { name: string; uploaded: string }[] };
     changes: { description: string; url: string }[];
     findings: ProfileFinding[];
+    controls?: ReturnType<typeof readHimalayas>["controls"];
     suggestions: ReviewAction[];
     needsHuman?: { pages: ManualPage[]; missing: string[] };
   }[];
@@ -54,10 +58,10 @@ function resolvePageUrl(template: string, account: AccountConfig): string | unde
   return template;
 }
 
-function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
+export function capturePlan(account: AccountConfig, raw: Record<string, unknown>): CapturePage[] {
   const platform = getPlatform(account.platform);
   const profileCandidates: { url: string; label: string }[] = [];
-  if (account.profileUrl) profileCandidates.push({ url: account.profileUrl, label: "Profile" });
+  if (account.profileUrl && account.platform !== "himalayas" && account.platform !== "ladders") profileCandidates.push({ url: account.profileUrl, label: "Profile" });
   for (const p of platform?.profilePages ?? []) {
     const resolved = resolvePageUrl(p.url, account);
     if (resolved) profileCandidates.push({ url: resolved, label: p.label });
@@ -85,20 +89,46 @@ function capturePlan(account: AccountConfig, raw: Record<string, unknown>): Capt
   });
 }
 
-const readAttachedPage: CaptureHtml = (target, { account, cdpUrl }) => withBrowserSession({
-  sourceId: account.platform,
-  url: target.url,
-  cdpUrl,
-  attended: false,
-  allowedOrigins: [new URL(target.url).hostname],
-  isAuthenticated: async (page) => {
-    const current = new URL(page.url());
-    const login = getPlatform(account.platform)?.signInUrl;
-    const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
-    return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
-      && await page.locator('input[type="password"]').count() === 0;
+function sessionOptions(target: CapturePage, { account, cdpUrl }: CaptureContext): import("../auth/browser-session.js").BrowserSessionOptions {
+  return {
+    sourceId: account.platform,
+    url: target.url,
+    cdpUrl,
+    attended: false,
+    allowedOrigins: [new URL(target.url).hostname],
+    isAuthenticated: async (page) => {
+      const current = new URL(page.url());
+      if (account.platform === "himalayas" && target.kind === "profile" &&
+          current.origin + current.pathname.replace(/\/$/, "") !== target.url) return false;
+      if (account.platform === "ladders" && current.origin + current.pathname !== target.url) return false;
+      const login = getPlatform(account.platform)?.signInUrl;
+      const exactLogin = login && current.pathname === new URL(login).pathname && login !== target.url;
+      return !exactLogin && !/\/(login|log-in|signin|sign-in|authwall|checkpoint)(\/|$)/i.test(current.pathname)
+        && await page.locator('input[type="password"]').count() === 0;
+    },
+  };
+}
+
+const readAttachedPage: CaptureHtml = (target, context) => withBrowserSession(
+  sessionOptions(target, context),
+  async (page) => {
+    if (context.account.platform !== "gofractional" || !target.url.includes("/settings/")) return page.content();
+    // page.content() alone can return initial attributes after hydration. Copy
+    // live values into a detached clone, never interacting with the live controls.
+    return page.evaluate(() => {
+      const copy = document.documentElement.cloneNode(true) as HTMLElement;
+      const inputs = document.querySelectorAll("input");
+      copy.querySelectorAll("input").forEach((el, index) => {
+        const source = inputs[index]!;
+        el.removeAttribute("value");
+        if (source.name === "hoursPerWeekAvailable" || source.id === "hoursPerWeekAvailable") el.setAttribute("value", source.value);
+        if (source.type === "checkbox") el.toggleAttribute("checked", source.checked);
+      });
+      copy.querySelectorAll("script, style").forEach((el) => el.remove());
+      return copy.outerHTML;
+    });
   },
-}, (page) => page.content());
+);
 
 function manualPage(accountId: string, page: CapturePage): ManualPage {
   const { kind, url } = page;
@@ -153,6 +183,32 @@ export async function runWeeklyReview(input: {
     const capturedProfilePages: { page: CapturePage; html: string }[] = [];
     for (const page of plan) {
       const profile = page.kind === "profile";
+      if (profile && account.platform === "ladders") {
+        const { url } = page;
+        try {
+          const result = cdpUrl && await withBrowserSession(sessionOptions(page, { account, cdpUrl }),
+            browserPage => browserPage.evaluate(readLaddersSettings, url));
+          if (!result) throw new Error("Unavailable settings");
+          entry.ladders ??= {};
+          let title: string | undefined;
+          if (result.zip) {
+            const expected = config.profile.homeBase?.zip?.slice(0, 5);
+            entry.ladders.homeZip = !expected ? "unconfirmed" : expected === result.zip ? "match" : "mismatch";
+            if (entry.ladders.homeZip === "mismatch") title = "Check the Ladders home ZIP against your confirmed ZIP";
+          } else if (result.resumes) {
+            entry.ladders.resumes = result.resumes;
+            if (!result.resumes.length) title = "Review the empty Ladders resume list";
+          }
+          if (title) entry.suggestions.push(suggestion({
+            accountId: account.id, title, url, rank: 10, proposedText: title,
+            prep: "Verify the current settings before making any changes.",
+          }, null));
+        } catch {
+          // Never fall back to asking for an export of the account form.
+          manual.push({ ...page, tool: "manual", arguments: { url } });
+        }
+        continue;
+      }
       const imported = profile
         ? previousProfiles.some((view) => view.url === page.url && view.takenAt > since && view.takenAt <= takenAt)
         : watchHistory.some((capture) => capture.kind === page.kind && capture.url === page.url && capture.takenAt > since && capture.takenAt <= takenAt);
@@ -168,6 +224,15 @@ export async function runWeeklyReview(input: {
             await importProfileSnapshot({ accountId: account.id, takenAt, fetchWebsite: true }, opts);
           } else {
             capturedProfilePages.push({ page, html });
+            if (account.platform === "himalayas" && page.url === privacy) {
+              const data = readHimalayas(capturedProfilePages.map(item => ({ url: item.page.url, html: item.html })));
+              const url = data.overview.talentUrl;
+              if (data.privacy === "public" || data.privacy === "unlisted") {
+                if (url) plan.push({ kind: "profile", label: "Talent page", url });
+                else review.improvementIdeas.push({ accountId: account.id, url: capturedProfilePages[0]?.page.url,
+                  description: "Check the signed-in overview for a unique talent page link." });
+              }
+            }
           }
         } else {
           if (!html || (kind === "navigation" && !watchPageExtractor(kind, page.url).parse(html).length)) {
@@ -214,6 +279,30 @@ export async function runWeeklyReview(input: {
         });
       }
     }
+    if (account.platform === "himalayas" && manual.some(page => page.kind === "profile")) {
+      // A single-tab retry would lose the overview binding and the other controls.
+      const pages = plan.filter(page => page.kind === "profile").map(({ url }) => ({ url, html: "<saved page HTML>" }));
+      for (const item of manual) {
+        if (item.kind === "profile") item.arguments = { accountId: account.id, pages };
+      }
+    }
+    if (account.platform === "gofractional") {
+      // View as client may require a UI action on the editor URL. Ask for
+      // the rendered view when it was not embedded in this week's capture.
+      const fresh = latestProfileViews(account.id, account.platform, opts)
+        .filter(({ takenAt: time }) => time > since && time <= takenAt);
+      if (!fresh.some(({ view }) => view === "client")) {
+        const client = manualPage(account.id, {
+          kind: "profile", label: "View as client", url: "https://app.gofractional.com/profile",
+        });
+        client.arguments.view = "client";
+        manual.push(client);
+      }
+      if (!fresh.some(({ view }) => view === "public") && (!account.profileUrl ||
+          new URL(account.profileUrl).hostname === "app.gofractional.com")) {
+        review.improvementIdeas.push({ accountId: account.id, description: "Configure the public member URL as profileUrl." });
+      }
+    }
     if (manual.length || missing.length) entry.needsHuman = { pages: manual, missing };
     const revisions = profileViewRevisions(account.id, account.platform, takenAt, opts);
     profiles.set(account.id, revisions);
@@ -253,18 +342,32 @@ export async function runWeeklyReview(input: {
   const networking = weeklyNetworkingSuggestions(now, opts);
   for (const entry of review.accounts) {
     const { accountId, platform } = entry;
-    entry.findings = audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
+    const current = profiles.get(accountId)?.get("preview")?.snapshot;
+    const himalayas = current?.fields.himalayas;
+    const stale = platform === "himalayas" && current && current.takenAt <= since;
+    if (!stale && himalayas) entry.controls = himalayas.controls;
+    entry.findings = stale ? [] : audit.findings.filter(({ observed, expected }) => [observed.source, expected?.source]
       .some((source) => source && "accountId" in source && source.accountId === accountId));
+    for (const finding of entry.findings) {
+      const source = finding.observed.source;
+      if (!finding.guidance || !finding.editUrl || !("accountId" in source) || source.accountId !== accountId) continue;
+      entry.suggestions.push(suggestion({
+        accountId, title: `Review stale ${source.view} ${finding.field}`, url: finding.editUrl, rank: 10,
+        proposedText: finding.guidance, prep: "Compare both views before making any change.",
+      }, [profiles.get(accountId)?.get(source.view)?.id, profiles.get(accountId)?.get("editor")?.id]));
+    }
     const ranked = new Map<string, typeof audit.suggestions[number]>();
-    for (const item of audit.suggestions.filter((item) => item.accountId === accountId)) {
+    for (const item of audit.suggestions.filter((item) => !stale && item.accountId === accountId)) {
       ranked.set(`${item.view}:${item.field}`, item);
     }
     for (const item of ranked.values()) {
       const observed = profiles.get(accountId)?.get(item.view);
       entry.suggestions.push(suggestion({
-        accountId, title: `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
-        proposedText: item.proposedText, prep: "Check the profile finding and confirm this wording before editing.",
-      }, observed?.id));
+        accountId, title: himalayas ? item.proposedText : `Update profile ${item.field} (${item.view})`, url: item.editUrl, rank: 10,
+        proposedText: item.proposedText, prep: himalayas ? "Review privately before making any changes." : "Check the profile finding and confirm this wording before editing.",
+      }, himalayas ? [himalayas.overview.talentUrl, entry.findings
+        .filter(finding => finding.field === item.field)
+        .map(finding => [finding.observed.value, finding.expected?.value])] : observed?.id));
     }
     const primaryForPlatform = review.accounts.find((account) => account.platform === platform)?.accountId === accountId;
     for (const item of networking.filter((item) => primaryForPlatform && item.platform === platform)) {
@@ -273,7 +376,11 @@ export async function runWeeklyReview(input: {
       entry.suggestions.push(suggestion({
         accountId, title: `${item.action}: ${item.title}`, url, rank: 30,
         proposedText: `${item.action}: ${item.title}.`,
-        prep: `Check the details for ${item.date} and prepare your response before taking action.`,
+        ...(item.reconciliation ? { introId: item.id, introAction: item.action } : {}),
+        prep: item.reconciliation?.evidence.length
+          ? [item.reconciliation.platformLabel, ...item.reconciliation.evidence.map(e => `${e.kind} (${e.source}, ${e.at})`),
+            item.reconciliation.manualCorrection].filter(Boolean).join(" · ")
+          : `Check the details for ${item.date} and prepare your response before taking action.`,
       }, [item.id, item.title, item.date, item.people]));
     }
     entry.suggestions = [...new Map(entry.suggestions.map((action) => [action.id, action])).values()]

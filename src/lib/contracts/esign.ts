@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { requireContractSending } from "../outreach/contracts.js";
 import { getDefaultDbPath } from "../store/path.js";
 import type { DbOption } from "../store/gigs.js";
 import {
@@ -141,6 +142,7 @@ export class DocuSealESignProvider implements ESignProvider {
     if (request.signers.length === 0) {
       throw new Error("At least one signer is required to send a contract for signature");
     }
+    requireContractSending();
     const payload = {
       name: request.title,
       send_email: true,
@@ -295,6 +297,9 @@ export async function sendContractForSignature(
   if (!engagement) {
     throw new Error(`Engagement not found: ${contract.engagementId}`);
   }
+
+  // The manual provider sends nothing itself.
+  if (!(provider instanceof ManualESignProvider)) requireContractSending();
 
   let pdfPath = contract.renderedPdfPath;
   let pdfBuffer: Buffer;

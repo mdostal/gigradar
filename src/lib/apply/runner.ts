@@ -6,7 +6,9 @@ import { listAvoidedDraftPhrases } from "../store/draft-learning.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { enqueueGigForApply } from "./apply-loop.js";
 import { findDuplicateApplication, sameCompanyRole } from "./dedupe.js";
+import { fillAfterScan } from "./queue-fill.js";
 import { getDb, withTransaction } from "../store/db.js";
+import { ensureMatchingRules } from "../store/matching-rules.js";
 import { finishInboxLead, isInboxLeadPending, listInboxLeads } from "../store/inbox-followups.js";
 import { isMailboxSource, sweepMailbox } from "../inbox/mailboxes.js";
 import type { Config, DraftContent, Gig, MatchResult, RankBucketAssignment, SourceConfig } from "../types.js";
@@ -15,21 +17,26 @@ import { getSource, PartialSourceFetchError, type Source } from "../sources/sour
 import { isVerificationChallengeContent, VerificationChallengeError } from "../sources/verification-challenge.js";
 import { customLlmSource } from "../sources/custom-llm-source.js";
 import { gmailDigestSource } from "../sources/gmail-digest-source.js";
+import { workdaySourceFor } from "../sources/workday-source.js";
 import { registerAllSources } from "../sources/register-all.js";
-import { gate } from "../matching/gate.js";
-import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
 import { COMP_ANOMALY_LLM_CAP, detectCompAnomaly, reconcileCompAnomaly } from "../matching/comp-anomaly.js";
-import { matchGroups } from "../matching/group-match.js";
-import { computeTier } from "../matching/score-tiering.js";
 import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
-import { getCompAnomaly, gigKey, listApplyQueue, listGigs, listGroupScores, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
-import type { DbOption, RecordScanOptions, SourceScanBatch } from "../store/index.js";
+import { assignPriorityLevel } from "../matching/priority-level.js";
+import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, recordSosiaComparison, resolveGigKey, saveDraft, stampDraftSosia, withStoredPostingDetails } from "../store/index.js";
+import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
+import { recordSourceRun } from "../store/source-runs.js";
+import { listCareerNodes } from "../store/career-graph.js";
+import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
+import { activeOtherProfiles } from "../profiles/registry.js";
+import { isDefaultProfileActive, pinProfile, runInProfile } from "../store/profile-context.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
+import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
+import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
  * scan-pipeline-per-source-timeout story (usability-and-completeness-audit
@@ -126,6 +133,8 @@ export const RANK_BUCKET_AI_OVERLAY_CAP = 10;
  */
 export const AI_VERIFY_CAP = 10;
 
+const KEPT_MATCH_REASON = "— match kept — it was made outside a scan, and there is no text to judge it by";
+
 /** Thrown by {@link fetchWithTimeout} when `SOURCE_FETCH_TIMEOUT_MS` elapses before `src.fetch()` settles — distinguishable from a real thrown error (never confused with e.g. a bad-login `Error` in the catch block below) by its own `name` and a message that always contains "timed out after". */
 export class SourceFetchTimeoutError extends Error {
   constructor(sourceId: string, timeoutMs: number) {
@@ -171,6 +180,32 @@ interface SourceScanError {
   importCall?: string;
 }
 
+/** "HTTP 403" / "answered HTTP 429" / "answered 403" in a source's own error message. */
+const HTTP_STATUS_IN_MESSAGE = /(?:\bHTTP\s+|\banswered\s+(?:HTTP\s+)?)([1-5]\d\d)\b/;
+
+/**
+ * The source_runs outcome and core error class for an error a source's
+ * fetch threw (#505). A verification page or a headless 403/429 is
+ * `headless-blocked`, never `failed`: a headless result says nothing about
+ * the owner's signed-in board. Reads the error's type and status code
+ * only; the message itself is never stored.
+ */
+export function classifySourceError(e: unknown): { outcome: SourceRunOutcome; errorClass: SourceRunErrorClass } {
+  if (e instanceof VerificationChallengeError) return { outcome: "headless-blocked", errorClass: "verification-challenge" };
+  if (e instanceof SessionAuthError || (typeof e === "object" && e !== null && (e as { outcome?: unknown }).outcome === "needs-sign-in")) {
+    return { outcome: "needs-sign-in", errorClass: "sign-in" };
+  }
+  if (e instanceof PartialSourceFetchError) return { outcome: "partial", errorClass: "partial-fetch" };
+  if (e instanceof SourceFetchTimeoutError) return { outcome: "failed", errorClass: "timeout" };
+  const status = typeof e === "object" && e !== null && typeof (e as { status?: unknown }).status === "number"
+    ? (e as { status: number }).status
+    : Number(HTTP_STATUS_IN_MESSAGE.exec(e instanceof Error ? e.message : String(e))?.[1] ?? NaN);
+  if (status === 403) return { outcome: "headless-blocked", errorClass: "http-403" };
+  if (status === 429) return { outcome: "headless-blocked", errorClass: "http-429" };
+  if (Number.isFinite(status)) return { outcome: "failed", errorClass: "http-error" };
+  return { outcome: "failed", errorClass: "error" };
+}
+
 export async function importSourceSnapshot(
   config: Config,
   sourceId: string,
@@ -183,7 +218,7 @@ export async function importSourceSnapshot(
   }
   const source = config.sources.find((entry) => entry.id === sourceId);
   if (!source) throw new Error(`No configured source "${sourceId}".`);
-  const extractor = getSource(sourceId)?.pageExtractor;
+  const extractor = source.kind === "workday" ? workdaySourceFor(source).pageExtractor : getSource(sourceId)?.pageExtractor;
   if (!extractor) throw new Error(`Source "${sourceId}" has no page extractor.`);
 
   let listings = input.listings;
@@ -201,7 +236,7 @@ export async function importSourceSnapshot(
   const { results, passed, newlyInsertedKeys } = await runRadar(
     { ...config, sources: [{ ...source, enabled: true }] },
     storeOpts,
-    { snapshot, inboxSources: [], credential },
+    { snapshot, inboxSources: [], credential, fullConfig: config },
   );
   return { found: results.length, passed: passed.length, newlyInsertedKeys };
 }
@@ -245,10 +280,18 @@ export async function importSourceSnapshot(
  * never module-scope — same discipline `stageApplication()`'s own
  * `credential` parameter already established.
  */
-export async function runRadar(
+export function runRadar(...args: Parameters<typeof runRadarPinned>): ReturnType<typeof runRadarPinned> {
+  return pinProfile(() => runRadarPinned(...args));
+}
+
+async function runRadarPinned(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[] } = {},
+  /**
+   * `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source.
+   * `fanOut`: with `fullConfig`, still scan the other search profiles (#660). A full scan always does.
+   */
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config; prefetched?: SharedFetches; fanOut?: boolean } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -269,10 +312,26 @@ export async function runRadar(
    * when every enabled source errored (recordScan() never ran).
    */
   newlyInsertedKeys: string[];
+  /**
+   * The `source_runs` rows this call wrote, one per enabled source (#505).
+   * A caller that records a scan cycle links them to it with
+   * `linkSourceRunsToCycle()`.
+   */
+  sourceRunIds?: number[];
+  /**
+   * Search profiles (#660): one entry per other active profile this full
+   * scan also ran for, with that profile's own outcome. Absent when the
+   * install has one profile, or the call was not a full scan of the
+   * default profile.
+   */
+  profileRuns?: ProfileRunSummary[];
 }> {
+  ensureMatchingRules(runOpts.fullConfig ?? config, { db: storeOpts.db, now: storeOpts.now });
   const results: MatchResult[] = [];
   const errors: SourceScanError[] = [];
   const batches: SourceScanBatch[] = [];
+  // One source_runs row per enabled source, written once recordScan() has said which gigs were new.
+  const sourceRuns: (SourceRunInput & { keys?: Set<string> })[] = [];
   // rank-bucket-ai-overlay-timeout-and-cap story: counts only calls that
   // actually invoke the AI (see the call site below) — local to one
   // runRadar() invocation (one scan cycle), never module-scope state, so
@@ -283,6 +342,9 @@ export async function runRadar(
   // invocation, never module-scope state" discipline as
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
+
+  // Listings fetched this run from sources other profiles may reuse (sharedFetchKey()).
+  const capturedFetches: SharedFetches = new Map();
 
   let compCalls = 0;
   async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
@@ -313,12 +375,12 @@ export async function runRadar(
     // happens here (the one impure call site) rather than inside the pure
     // matchGroups()/computeTier() pipeline. A group not using percentile
     // mode never gets a DB query.
-    const scorePopulations: Record<string, number[]> = {};
-    for (const grp of scopedGroups) {
-      if (grp.tierScoring?.kind === "percentile") {
-        scorePopulations[grp.id] = listGroupScores(grp.id, storeOpts);
-      }
-    }
+    const scorePopulations = scorePopulationsFor(scopedGroups, storeOpts);
+
+    // A feed card often has no description. What the store knows about those
+    // gigs is read once per source, so they are not judged by their title alone.
+    const withoutText = (g: Gig) => !g.description?.trim();
+    const readings = listStoredReadings(gigs.filter((g) => !g.closed && withoutText(g)).map((g) => gigKey(g.sourceId, g.externalId)), storeOpts);
 
     // Dedup this source's own fetch by key (defends against a single fetch
     // call returning the same externalId twice) before gating and persisting.
@@ -332,6 +394,10 @@ export async function runRadar(
       // A posting its source shows as closed is never matched or drafted;
       // recordScan only uses it to mark the stored gig unavailable.
       if (g.closed) { deduped.push(g); continue; }
+      const reading = withoutText(g) ? readings.get(key) : undefined;
+      if (reading?.description?.trim()) g.description = reading.description;
+      // Without text anywhere, a match made outside a scan is kept: this scan only adds to it.
+      const outside = reading && withoutText(g) && isOutsideMatch(reading) ? reading : undefined;
 
       // Only the owner tool can confer manual status, never the incoming source.
       delete g.compAnomaly;
@@ -340,7 +406,9 @@ export async function runRadar(
         g.compAnomaly = prior;
         g.rate = prior.correctedRate ?? prior.originalRate;
       } else {
-        const triggers = detectCompAnomaly(g);
+        // Pay an agent read on the employer's page outlives a listing that posts none (#657).
+        Object.assign(g, withStoredPostingDetails(g, getPostingDetails(key, storeOpts)));
+        const triggers = detectCompAnomaly(g, config.apply?.payCheck);
         if (triggers.length) {
           const credential = compCalls < COMP_ANOMALY_LLM_CAP ? runOpts.credential : undefined;
           if (credential) compCalls++;
@@ -348,10 +416,10 @@ export async function runRadar(
         }
       }
 
-      const gateResult = primaryGroup
-        ? gate(g, primaryGroup.needs, config.profile, primaryGroup.roleArea)
-        : { gig: g, pass: false, reasons: ["no group in scope for this source"], score: 0, matchedProfiles: [] };
-      const { matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = matchGroups(g, scopedGroups, config.profile, scorePopulations);
+      // The synchronous gate, group match and flat tier (assess.ts); the
+      // async AI steps stay here, around it.
+      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations, deferPriority: true });
+      const { gate: gateResult, matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = assessed;
       // ai-match-verification epic: a second, LLM-driven check, spent only
       // on groups the heuristic ALREADY matched and that opted in via
       // GroupConfig.aiVerify — see matching/ai-verify.ts's header comment.
@@ -366,9 +434,10 @@ export async function runRadar(
       // RANK_BUCKET_AI_OVERLAY_CAP's below) — `callsMade` reports back how
       // many real calls it actually made, so this cycle's running counter
       // stays accurate across every gig/source this loop still has left.
-      const { matchedGroupIds, aiFlags, callsMade: aiVerifyCallsMade } = await applyAiVerification(
+      // A kept group is not asked about again: the AI would see only the title.
+      const { matchedGroupIds, aiFlags: newAiFlags, callsMade: aiVerifyCallsMade } = await applyAiVerification(
         g,
-        heuristicMatchedGroupIds,
+        heuristicMatchedGroupIds.filter((id) => !outside?.matchedGroupIds?.includes(id)),
         scopedGroupsById,
         config.profile,
         config.applyProfile,
@@ -376,16 +445,14 @@ export async function runRadar(
         Math.max(0, AI_VERIFY_CAP - aiVerifyCallsThisCycle),
       );
       aiVerifyCallsThisCycle += aiVerifyCallsMade ?? 0;
+      const aiFlags = { ...outside?.aiFlags, ...newAiFlags };
+      const kept = outside && addToMatch({ ...outside, aiFlags }, assessed, matchedGroupIds, primaryGroup?.id ?? "");
       // The flat/legacy Gig.tier stays anchored to the primary group's OWN
       // tier result (customizable-tier-scoring epic: respects that group's
       // own tierScoring mode now, not always the keyword classifier) —
       // EMPTY_ROLE_AREA_CONFIG's "yellow" default when there's no primary
-      // group at all. Reuses groupScores[primaryGroup.id] (already
-      // computed by matchGroups() above) rather than a third gate() call.
-      const primaryTierResult =
-        primaryGroup && primaryGroup.tierScoring && primaryGroup.tierScoring.kind !== "keyword"
-          ? computeTier(groupScores[primaryGroup.id]!, primaryGroup.tierScoring, scorePopulations[primaryGroup.id] ?? [])
-          : tier(g, primaryGroup?.roleArea ?? EMPTY_ROLE_AREA_CONFIG);
+      // group at all. assessGig() computed it above.
+      const primaryTierResult = { tier: assessed.tier, reasons: assessed.tierReasons };
       // ai-verify-tier-integration story (config-rebuild-and-match-quality
       // epic): applyAiVerification()'s verdict used to be computed and
       // persisted (aiFlags, ai_flags DB column) but never actually
@@ -407,13 +474,13 @@ export async function runRadar(
       const flatReasons = aiDowngraded
         ? [...primaryTierResult.reasons, `⚠ AI verification: ${primaryAiFlag!.reason} (downgraded green → yellow)`]
         : primaryTierResult.reasons;
-      const flatScore = primaryGroup ? groupScores[primaryGroup.id]! : gateResult.score;
+      const flatScore = assessed.score;
       // rate-band-match-quality epic: same primary-group-anchoring
       // convention as flatTier/flatScore above -- "out-of-band" (not
       // undefined) when there's no primary group at all, since nothing
       // configured means nothing can be in-band, mirroring gateResult's
       // own fail-closed default in that same no-primary-group case above.
-      const flatMatchBand = primaryGroup ? groupBands[primaryGroup.id]! : "out-of-band";
+      const flatMatchBand = assessed.band;
       // rank-buckets epic: only groups that actually have rankBuckets
       // configured get an entry -- same sparse-entry convention aiFlags
       // already uses (a group with nothing to check has no entry at all,
@@ -465,11 +532,14 @@ export async function runRadar(
         matchBand: flatMatchBand,
         matchedGroupBands: groupBands,
         matchedGroupProfileIds: groupProfileIds,
+        assessment: assessed.assessment,
+        ...(kept && { ...kept, assessment: outside.assessment }),
         ...(Object.keys(aiFlags).length > 0 ? { aiFlags } : {}),
         ...(Object.keys(matchedRankBuckets).length > 0 ? { matchedRankBuckets } : {}),
         ...(flatRankBucket ? { rankBucket: flatRankBucket } : {}),
       };
 
+      gigWithTier.priorityAssignment = assignPriorityLevel(gigWithTier, config);
       deduped.push(gigWithTier);
       matches.push({
         ...gateResult,
@@ -479,11 +549,12 @@ export async function runRadar(
         // match in ANY of the owner's groups, not just whichever happens
         // to be first. Byte-identical to before for a single-group install
         // (there IS only one group to check).
-        pass: matchedGroupIds.length > 0,
+        pass: (kept?.matchedGroupIds ?? matchedGroupIds).length > 0,
         gig: gigWithTier,
-        tier: flatTier,
-        matchBand: flatMatchBand,
-        reasons: [...gateResult.reasons, ...flatReasons],
+        tier: gigWithTier.tier,
+        matchBand: gigWithTier.matchBand,
+        ...(kept?.matchedProfileIds && { matchedProfiles: kept.matchedProfileIds }),
+        reasons: [...gateResult.reasons, ...(kept ? [KEPT_MATCH_REASON] : flatReasons)],
       });
     }
     return { gigs: deduped, matches };
@@ -502,8 +573,18 @@ export async function runRadar(
     // PANT-1963: a config whose kind names its own adapter keeps it even
     // when a built-in source later takes the same id (an "indeed" config
     // added from the Indeed preset predates the built-in "indeed" source).
-    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" ? undefined : getSource(sc.id);
-    const src: Pick<Source, "id" | "fetch" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? (
+    const builtin = sc.kind === "custom-llm" || sc.kind === "gmail-digest" || sc.kind === "workday" ? undefined : getSource(sc.id);
+    let workday: ReturnType<typeof workdaySourceFor> | undefined;
+    if (sc.kind === "workday") {
+      try {
+        workday = workdaySourceFor(sc);
+      } catch (e) {
+        errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
+        continue;
+      }
+    }
+    const src: Pick<Source, "id" | "fetch" | "fetchWithCoverage" | "incremental" | "pageExtractor" | "browserPreferred"> | undefined = builtin ?? workday ?? (
       sc.kind === "custom-llm" ? customLlmSource :
       sc.kind === "gmail-digest" ? {
         id: gmailDigestSource.id,
@@ -516,19 +597,42 @@ export async function runRadar(
           }),
       } : undefined
     );
-    if (!src) { errors.push({ sourceId: sc.id, message: "no such registered source" }); continue; }
+    if (!src) {
+      errors.push({ sourceId: sc.id, message: "no such registered source" });
+      sourceRuns.push({ sourceId: sc.id, outcome: "failed", errorClass: "unregistered-source" });
+      continue;
+    }
     let gigs: Gig[] = [];
     let isPartial = false;
+    // NULL unless the source says whether it read every page (Source.fetchWithCoverage).
+    let complete: boolean | null = null;
+    const fetchWithCoverage = src.fetchWithCoverage?.bind(src);
+    const fetchListings: Source["fetch"] = fetchWithCoverage
+      ? async (cfg, profile, credential) => {
+        const read = await fetchWithCoverage(cfg, profile, credential);
+        complete = read.complete;
+        return read.gigs;
+      }
+      : src.fetch.bind(src);
+    // Search profiles (#660): a public board's listings are the same for
+    // everyone, so a scan fetches them once and every profile scores them.
+    const shareKey = runOpts.snapshot ? undefined : sharedFetchKey(sc, builtin);
+    const shared = shareKey ? runOpts.prefetched?.get(shareKey) : undefined;
     try {
+      if (shared) {
+        gigs = structuredClone(shared.gigs);
+        complete = shared.complete;
+      } else
       // scan-pipeline-per-source-timeout story: raced against a 60s
       // deadline (see fetchWithTimeout's own doc comment above) so a
       // source whose fetch() never settles can't block every source after
       // it in this loop forever — see this story's progress_note for the
       // live-confirmed hang this fixes.
       gigs = runOpts.snapshot ?? await fetchWithTimeout(
-        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings(src, cfg, profile, credential) },
+        { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings({ fetch: fetchListings, pageExtractor: src.pageExtractor, browserPreferred: src.browserPreferred }, cfg, profile, credential) },
         sc, config.profile, runOpts.credential,
       );
+      if (shareKey && !shared && !runOpts.snapshot) capturedFetches.set(shareKey, { gigs: structuredClone(gigs), complete });
     } catch (e) {
       if (e instanceof PartialSourceFetchError) {
         // A paginated source failed on a later page after earlier pages
@@ -537,6 +641,7 @@ export async function runRadar(
         // still report the source as incomplete in errors[].
         gigs = e.gigs;
         isPartial = true;
+        complete = false;
         errors.push({ sourceId: sc.id, message: e.message });
       } else {
         // A source that needs login throws — report it, don't fake zero results.
@@ -559,6 +664,7 @@ export async function runRadar(
         } else {
           errors.push({ sourceId: sc.id, message: e instanceof Error ? e.message : String(e) });
         }
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
         continue;
       }
     }
@@ -568,12 +674,36 @@ export async function runRadar(
     // Mail digests are incremental and cannot tell us that a posting disappeared.
     // Partial fetches also cannot tell us that postings on unread pages disappeared.
     batches.push({ sourceId: sc.id, gigs: evaluated.gigs, isFullScan: runOpts.snapshot === undefined && !src.incremental && !isPartial });
+    sourceRuns.push({
+      sourceId: sc.id,
+      outcome: isPartial ? "partial" : "ok",
+      ...(isPartial && { errorClass: "partial-fetch" as const }),
+      fetched: gigs.length,
+      passed: evaluated.matches.filter((m) => m.pass).length,
+      complete,
+      keys: new Set(evaluated.gigs.map((g) => gigKey(g.sourceId, g.externalId))),
+    });
   }
 
   // Persist the scan + run delisting detection. Skipped when every enabled
   // source errored (nothing to record, no DB connection needs opening).
   const newlyInsertedKeys =
-    batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+    batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses ?? false, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+
+  // A failed insert never fails the scan; it is logged with a core string only.
+  const sourceRunIds: number[] = [];
+  const ranAt = storeOpts.now ?? new Date().toISOString();
+  for (const { keys, ...run } of sourceRuns) {
+    try {
+      sourceRunIds.push(recordSourceRun({
+        ...run,
+        ranAt,
+        ...(keys && { new: newlyInsertedKeys.filter((key) => keys.has(key)).length }),
+      }, storeOpts));
+    } catch {
+      console.error(`gigradar: could not record the source_runs row for "${run.sourceId}".`);
+    }
+  }
 
   const sweptMailboxes = new Set<string>();
   // Every connected mailbox (#294), Gmail or IMAP; each read lands in mailbox_runs as that mailbox's health.
@@ -628,6 +758,7 @@ export async function runRadar(
       }
     }
   }
+  if (batches.length > 0) fillAfterScan(runOpts.fullConfig ?? config, storeOpts);
   // Every gig and email lead carries the resume chosen for its role, and why.
   if (results.length > 0) {
     const overrides = listResumeOverrides(storeOpts);
@@ -636,7 +767,61 @@ export async function runRadar(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  return { results, passed, errors, newlyInsertedKeys };
+  // A scan of only some sources (fullConfig given: a single-source retry) leaves the other profiles alone,
+  // unless the caller asks for them: the scheduler's cycle does.
+  const fanOut =
+    !storeOpts.db && !runOpts.snapshot && !runOpts.prefetched && (!runOpts.fullConfig || runOpts.fanOut === true) && isDefaultProfileActive();
+  const profileRuns = fanOut ? await runOtherProfiles(capturedFetches, runOpts.credential) : [];
+  return { results, passed, errors, newlyInsertedKeys, sourceRunIds, ...(profileRuns.length > 0 && { profileRuns }) };
+}
+
+/** One source's listings as fetched once in a scan, keyed by sharedFetchKey(). */
+export type SharedFetches = Map<string, { gigs: Gig[]; complete: boolean | null }>;
+
+export interface ProfileRunSummary {
+  profileId: string;
+  label: string;
+  ok: boolean;
+  passed: number;
+  newCount: number;
+  errors: SourceScanError[];
+}
+
+/** Kinds whose listings depend on who is signed in or which mailbox is read: never shared. */
+const UNSHARED_KINDS = new Set(["custom-llm", "gmail-digest", "imap-mailbox", "workday"]);
+
+/**
+ * The key two profiles' identical source configs share a fetch under, or
+ * undefined when the fetch must stay the profile's own: a source that
+ * signs in, holds a key, or reads a mailbox fetches what that one person
+ * can see.
+ */
+export function sharedFetchKey(sc: SourceConfig, source: Pick<Source, "auth"> | undefined): string | undefined {
+  if (!source || source.auth !== "none" || (sc.kind && UNSHARED_KINDS.has(sc.kind))) return undefined;
+  if (Object.values(sc.settings ?? {}).some((v) => typeof v === "string" && v.startsWith("env:"))) return undefined;
+  const { enabled: _enabled, groupIds: _groupIds, ...fetchShape } = sc;
+  return JSON.stringify(Object.entries(fetchShape).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * Runs the scan for every other active search profile (#660) in that
+ * profile's own context: its config, .env, sessions and store. Public
+ * listings the default profile's run already fetched are reused; anything
+ * signed in is fetched with the profile's own session. One profile's
+ * failure never stops another's.
+ */
+async function runOtherProfiles(fetched: SharedFetches, credential: LlmCredential | undefined): Promise<ProfileRunSummary[]> {
+  const summaries: ProfileRunSummary[] = [];
+  for (const profile of activeOtherProfiles()) {
+    try {
+      const run = await runInProfile(profile.id, () => runRadar(loadConfig(), {}, { credential, prefetched: fetched }));
+      summaries.push({ profileId: profile.id, label: profile.label, ok: true, passed: run.passed.length, newCount: run.newlyInsertedKeys.length, errors: run.errors });
+    } catch (e) {
+      summaries.push({ profileId: profile.id, label: profile.label, ok: false, passed: 0, newCount: 0,
+        errors: [{ sourceId: "profile", message: e instanceof Error ? e.message : String(e) }] });
+    }
+  }
+  return summaries;
 }
 
 /**
@@ -652,6 +837,12 @@ export interface ApplicationDraft {
   gig: Gig;
   content: DraftContent;
   status: "draft";
+}
+
+/** so-07: whether a requirement names a skill node of the career graph (requirements are named after their node). */
+function careerSkillNames(storeOpts: DbOption): (requirement: string) => boolean {
+  const skills = new Set(listCareerNodes({ kind: "skill" }, storeOpts).map((node) => node.name.toLowerCase()));
+  return (requirement) => skills.has(requirement.toLowerCase());
 }
 
 /**
@@ -676,12 +867,18 @@ export interface ApplicationDraft {
  * itself; it only ever forwards `credential` straight through to
  * `generateDraft()`.
  */
-export async function stageApplication(
+export function stageApplication(...args: Parameters<typeof stageApplicationPinned>): ReturnType<typeof stageApplicationPinned> {
+  return pinProfile(() => stageApplicationPinned(...args));
+}
+
+async function stageApplicationPinned(
   r: MatchResult,
   config: Config,
   credential: LlmCredential,
   storeOpts: DbOption = {},
   resumeId?: string,
+  /** so-07: overrides the client built from `config.sosia.command` (tests). */
+  sosiaClient?: SosiaClient,
 ): Promise<ApplicationDraft> {
   if (r.tier === "red") {
     throw new Error(
@@ -716,11 +913,28 @@ export async function stageApplication(
     // What public research there is (PANT-2754). Read-only: drafting itself fetches nothing.
     researchPromptBlock(key, storeOpts),
   );
-  const content = choice.resumeId ? {
+  let content: DraftContent = choice.resumeId ? {
     ...generated,
     resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
   } : generated;
-  saveDraft(key, content, storeOpts);
+  const generatedAt = new Date().toISOString();
+  saveDraft(key, content, { ...storeOpts, now: generatedAt });
+  // so-07: behind the setting, ask Sosia the same questions and write down
+  // where it differs. The draft stays GigRadar's own either way, and is
+  // already saved: nothing about asking Sosia can lose it or fail staging.
+  if (config.sosia?.enabled) {
+    try {
+      const requirements = draftRequirements(content, careerSkillNames(storeOpts));
+      if (requirements.length === 0) return { gig: r.gig, content, status: "draft" };
+      const comparison = await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!));
+      const sosia = sosiaNote(comparison);
+      if (stampDraftSosia(key, generatedAt, sosia, storeOpts)) content = { ...content, sosia };
+      recordSosiaComparison(key, requirements.length, comparison, storeOpts);
+    } catch (error) {
+      // Only the error's name: a message could carry the owner's material.
+      console.warn(`gigradar apply: could not record Sosia's answers for ${key} (${error instanceof Error ? error.name : "error"}).`);
+    }
+  }
 
   return { gig: r.gig, content, status: "draft" };
 }

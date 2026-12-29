@@ -10,6 +10,9 @@ import type { Gig } from "../types.js";
  */
 
 export const LADDERS_ORIGIN = "https://www.theladders.com";
+/** Paid services and promotions. A control or block that reads like this is never part of applying. */
+export const LADDERS_UPSELL =
+  /\b(?:premium|upgrade|discount|\d+\s?% off|promo(?:tion)?|coupon|special offer|resume (?:writing|review|rewrite|makeover)|professional(?:ly)? (?:written )?resume|career coach(?:ing)?|boost (?:your|my) (?:profile|application)|featured applicant|pricing|subscribe|subscription|free trial|buy|purchase|checkout|paid service)\b/i;
 /** Phrases Ladders and LinkedIn use for a posting that no longer takes applications. */
 export const LADDERS_CLOSED_TEXT =
   /\b(?:no longer accepting applications|not currently accepting applications|this job (?:is|has) (?:closed|expired)|job (?:is )?closed|position (?:has been )?filled)\b/i;
@@ -53,16 +56,26 @@ export function canonicalLaddersUrl(value: string): string | undefined {
   return path ? `${LADDERS_ORIGIN}${path}` : `${LADDERS_ORIGIN}/job/${laddersJobId(url.href)}`;
 }
 
-const MONEY = String.raw`\$\s?(\d[\d,]*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
+const FIGURE = String.raw`(\d+(?:,\d+)*(?:\.\d+)?)\s?([kKmM](?![a-zA-Z]))?`;
+const MONEY = String.raw`\$\s?${FIGURE}`;
+// The second figure may drop its dollar sign when it is written in full
+// ("$150K - 180,000"), so "401k" or "40 hours" after a dash is not read as pay.
+const SECOND = String.raw`(\$\s?|(?=\d{1,3}(?:,\d{3})+(?!\d)|\d{5,}))${FIGURE}`;
 const UNIT = String.raw`(?:\s*(?:/|per|an?)\s*(hr|hour|yr|year|annum|month|mo)\b)?`;
 // Each figure may carry its own unit ("$220,000.00/yr - $260,000.00/yr").
-const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${MONEY}${UNIT})?`, "i");
+const PAY_RE = new RegExp(`${MONEY}(?:\\s?\\+)?${UNIT}(?:\\s*(?:-|–|—|to)\\s*${SECOND}${UNIT})?`, "i");
+// What may follow a second figure that has no dollar sign: the end of the text, a separator or a pay word.
+const TOP_END_RE = /^[^\S\n]*(?:$|[\n,;|)·•.]|[-–—]\s(?!\s*\d)|(?:(?:plus|and|\+)\s+)?(?:usd|ote|base|salary|bonus|commission|equity|benefits|annually)\b)/i;
 
 /**
  * A pay range as Ladders prints it: "$150K - $200K", "$180K+", "$95/hr",
  * "$150,000 to $175,000 per year". A figure with a K/M suffix, or a bare
  * figure of 20,000 or more, is annual; a figure with no unit below that is
- * left unset rather than guessed.
+ * left unset rather than guessed. A second figure without a dollar sign is
+ * read as written, and counts only when it is clearly the top of the range:
+ * it has a comma, a suffix or its own unit; its unit is the first figure's
+ * period; it is one to three times the first; and TOP_END_RE follows it.
+ * Otherwise it is dropped with its unit.
  */
 export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | undefined {
   if (!text) return undefined;
@@ -72,17 +85,29 @@ export function parseLaddersPay(text: string | null | undefined): Gig["rate"] | 
     if (digits === undefined) return undefined;
     const n = Number(digits.replaceAll(",", ""));
     if (!Number.isFinite(n)) return undefined;
-    const mult = suffix?.toLowerCase() === "k" ? 1_000 : suffix?.toLowerCase() === "m" ? 1_000_000 : 1;
+    // "$180,000k" is already in full: the suffix, its own or the first figure's, adds nothing.
+    const mult = n >= 10_000 ? 1 : suffix?.toLowerCase() === "k" ? 1_000 : suffix?.toLowerCase() === "m" ? 1_000_000 : 1;
     return Math.round(n * mult);
   };
+  const period = (unit: string | undefined): NonNullable<Gig["rate"]>["unit"] | undefined =>
+    !unit ? undefined : /^h/i.test(unit) ? "hour" : /^m/i.test(unit) ? "month" : "year";
   const min = amount(m[1], m[2]);
-  const max = amount(m[4], m[5] ?? (m[4] !== undefined ? m[2] : undefined));
-  const unitText = (m[6] ?? m[3])?.toLowerCase();
-  const unit: NonNullable<Gig["rate"]>["unit"] | undefined =
-    unitText === "hr" || unitText === "hour" ? "hour" :
-    unitText === "month" || unitText === "mo" ? "month" :
-    unitText ? "year" :
-    m[2] || (min ?? 0) >= 20_000 ? "year" : undefined;
+  const firstUnit = period(m[3]);
+  const secondUnit = period(m[7]);
+  const plain = m[5] !== undefined && m[4] === "";
+  // Only a figure with its own dollar sign takes the first figure's suffix.
+  let max = amount(m[5], m[6] ?? (plain ? undefined : m[2]));
+  let unit = secondUnit ?? firstUnit;
+  if (plain && max !== undefined && min !== undefined && !(
+    (m[5]!.includes(",") || m[6] || secondUnit) &&
+    (!firstUnit || !secondUnit || secondUnit === firstUnit) &&
+    max >= min && max <= 3 * min &&
+    TOP_END_RE.test(text.slice(m.index + m[0].length))
+  )) {
+    max = undefined;
+    unit = firstUnit;
+  }
+  unit ??= m[2] || (min ?? 0) >= 20_000 ? "year" : undefined;
   if (!unit || min === undefined) return undefined;
   return { unit, min, ...(max !== undefined && max >= min && { max }) };
 }
@@ -94,6 +119,127 @@ export function laddersRemote(location: string | null | undefined): boolean | un
   if (/\b(?:on-?site|in[- ]office)\b/i.test(location)) return false;
   return undefined;
 }
+// ---------------------------------------------------------------------------
+// Job pages (PANT-3143)
+
+/** What a Ladders job page gave: the posting itself, or a paid-upgrade offer in its place. */
+export interface LaddersJobPage {
+  /** "upsell" when the job URL led to a paid-upgrade offer instead of the posting. */
+  kind: "posting" | "upsell";
+  /** The listing's description as text, when the page shows one. */
+  description?: string;
+  /** The employer's own application link, when the page links to one. Never a theladders.com page. */
+  applyUrl?: string;
+}
+
+/** Ladders pages that sell an upgrade. A job URL that lands on one shows no posting. */
+const UPSELL_PATH = /^\/(?:premium|upgrade|pricing|plans?|checkout|subscribe|subscription|membership|join-premium)(?:\/|$)/i;
+const UPSELL_BLOCK = /(?:^|[\s_-])(?:upsell|promo|offer|premium|paywall|ad|ads|advert|banner-ad)(?:$|[\s_-])/i;
+const APPLY_LABEL = /\bapply\b/i;
+const DESCRIPTION_SELECTOR = "[itemprop='description'], [class*='job-description'], [class*='jobDescription'], [data-job-description], #job-description";
+/** Shorter than this, a description block is a teaser or a placeholder, not the listing. */
+const MIN_DESCRIPTION_CHARS = 80;
+
+function inUpsellBlock(el: Element): boolean {
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    if (UPSELL_BLOCK.test(cur.getAttribute("class") ?? "") || cur.hasAttribute("data-upsell")) return true;
+  }
+  return false;
+}
+
+/** HTML (markup or an HTML string from JSON-LD) as text, one line per paragraph or list item. */
+function descriptionText(html: string): string {
+  const marked = html
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|li|h[1-6]|ul|ol|section|tr)>/gi, "\n")
+    .replace(/<li\b[^>]*>/gi, "\n- ");
+  const { document } = parseHTML(`<!doctype html><html><body>${marked}</body></html>`);
+  for (const el of document.querySelectorAll("script, style")) el.remove();
+  return (document.body.textContent ?? "")
+    .split("\n")
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter((line) => line.length > 0 && line !== "-")
+    .join("\n");
+}
+
+/** A real description: long enough, and not an upgrade teaser ("Upgrade to Premium to see the full description"). */
+function usableDescription(text: string | undefined): string | undefined {
+  if (!text || text.length < MIN_DESCRIPTION_CHARS) return undefined;
+  if (text.length < 300 && LADDERS_UPSELL.test(text)) return undefined;
+  return text;
+}
+
+function jsonLdDescription(document: Document): string | undefined {
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    let data: unknown;
+    try {
+      data = JSON.parse(script.textContent ?? "");
+    } catch {
+      continue;
+    }
+    const nodes = Array.isArray(data) ? data : [data, ...((data as { "@graph"?: unknown[] } | null)?.["@graph"] ?? [])];
+    for (const node of nodes) {
+      const n = node as { "@type"?: unknown; description?: unknown } | null;
+      if (n && n["@type"] === "JobPosting" && typeof n.description === "string") {
+        const text = usableDescription(descriptionText(n.description));
+        if (text) return text;
+      }
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The off-site URL a Ladders link leads to: the link itself when it leaves
+ * theladders.com, or the first off-site URL a theladders.com redirect
+ * carries in a query parameter. A link that stays on theladders.com (its own
+ * apply flow, an upgrade page) has none.
+ */
+function offSiteUrl(href: string): string | undefined {
+  const url = URL.parse(href, LADDERS_ORIGIN);
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) return undefined;
+  if (!isLaddersHost(url.hostname)) return url.href;
+  for (const inner of url.searchParams.values()) {
+    const wrapped = URL.parse(inner);
+    if (wrapped && (wrapped.protocol === "https:" || wrapped.protocol === "http:") && !isLaddersHost(wrapped.hostname)) return wrapped.href;
+  }
+  return undefined;
+}
+
+/**
+ * Read a Ladders job page, given the URL the browser ended on. A job URL
+ * that ends on an upgrade page (`/premium`, `/upgrade`, `/pricing`, ...), or
+ * a page with no description and no application link whose headings sell
+ * an upgrade, is `upsell`. The application link is the first Apply link or
+ * button whose target leaves theladders.com (unwrapped from a Ladders
+ * redirect); a control whose label, target or container reads as an offer
+ * is never taken, so an upgrade page is never the application route.
+ */
+export function parseLaddersJobPage(html: string, finalUrl: string): LaddersJobPage {
+  const landed = URL.parse(finalUrl);
+  if (landed && isLaddersHost(landed.hostname) && UPSELL_PATH.test(landed.pathname)) return { kind: "upsell" };
+  const { document } = parseHTML(html);
+
+  const block = [...document.querySelectorAll(DESCRIPTION_SELECTOR)].find((el) => !inUpsellBlock(el));
+  const description = jsonLdDescription(document) ?? usableDescription(block ? descriptionText(block.innerHTML) : undefined);
+
+  let applyUrl: string | undefined;
+  for (const el of document.querySelectorAll("a[href], [data-apply-url]")) {
+    const label = (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim();
+    if (!APPLY_LABEL.test(label) || LADDERS_UPSELL.test(label) || inUpsellBlock(el)) continue;
+    const target = offSiteUrl(el.getAttribute("data-apply-url") ?? el.getAttribute("href") ?? "");
+    if (!target || LADDERS_UPSELL.test(URL.parse(target)?.pathname.replace(/[-/]/g, " ") ?? "")) continue;
+    applyUrl = target;
+    break;
+  }
+
+  if (!description && !applyUrl) {
+    const headings = [...document.querySelectorAll("title, h1, h2")].map((el) => el.textContent ?? "").join(" ");
+    if (LADDERS_UPSELL.test(headings)) return { kind: "upsell" };
+  }
+  return { kind: "posting", ...(description && { description }), ...(applyUrl && { applyUrl }) };
+}
+
 // ---------------------------------------------------------------------------
 // Alert emails
 

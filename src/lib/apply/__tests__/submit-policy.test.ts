@@ -1,6 +1,7 @@
 // The owner's submit policy (Config.submitPolicy): every mode from "manual"
 // to "auto" is a setting, resolved per gig, and evaluateAutoFire() is the
 // one place that decides. Real temp SQLite db, same setup as autofire.test.ts.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { closeDb, getDb } from "../../store/db.js";
 import { getDraft, listAutoFireDecisions, saveDraft, setDraftStatus } from "../../store/drafts.js";
 import { getGig, recordScan } from "../../store/gigs.js";
 import { recordApplication } from "../../store/applications.js";
+import { getApplicationSnapshot } from "../../store/application-snapshot.js";
+import { saveResume } from "../../documents/resume-store.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
@@ -126,8 +129,50 @@ describe("evaluateAutoFire under each submit mode", () => {
   it("auto: fires a never-approved draft with no rule and no approval history", () => {
     const key = seed("a1");
     const d = evaluateAutoFire(key, cfg({ default: "auto" }), { db, now: NOW });
-    expect(d).toMatchObject({ fired: true, mode: "auto", reasons: ["all checks passed (submit policy: auto)"] });
+    expect(d).toMatchObject({ fired: true, mode: "auto" });
+    expect(d.reasons[0]).toBe("all checks passed (submit policy: auto)");
     expect(listAutoFireDecisions(key, { db })).toHaveLength(1);
+  });
+
+  describe("check pay", () => {
+    const NOTE = "pay unknown: the posted figure needs a check";
+    const levels = { apply: { priorityLevels: [{ id: "top", label: "Top", rate: { atLeast: 200, unit: "hour" as const } }] }, sources: [], groups: [] };
+    const eligibleLevels = { auto: ["top"], graduated: ["top"] };
+    const odd: Partial<Gig> = {
+      tier: "yellow", matchBand: "out-of-band", rate: { unit: "hour", max: 9_000 },
+      compAnomaly: { status: "flagged-unverified", originalRate: { unit: "hour", max: 9_000 }, triggers: ["hourly-over-limit"], source: "heuristic", reason: "test", checkedAt: NOW },
+    };
+
+    it("auto: sends a gig of an eligible level, refuses nothing for its pay, and says the pay is unknown", () => {
+      const key = seed("odd", odd);
+      const d = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels }, levels), { db, now: NOW });
+      expect(d).toMatchObject({ fired: true, refusals: [] });
+      expect(d.reasons).toContain(NOTE);
+      expect(listAutoFireDecisions(key, { db })[0]?.reasons).toContain(NOTE);
+      const known = seed("known", { ...odd, compAnomaly: undefined });
+      expect(evaluateAutoFire(known, cfg({ default: "auto", eligibleLevels }, levels), { db, now: NOW }).reasons).not.toContain(NOTE);
+    });
+
+    it("passes in graduated and on-approval too, and says so in a dry run", () => {
+      const key = seed("odd", odd);
+      setDraftStatus(key, "approved", { db, now: NOW });
+      const rules = [{ sourceId: SOURCE, tier: "yellow" as const, enabled: true, minApprovals: 1, dailyCap: 5 }];
+      for (const [policy, extra] of [[{ default: "graduated", eligibleLevels }, { autoFire: { rules } }], [{ default: "on-approval" }, {}]] as [SubmitPolicyConfig, Partial<Config>][]) {
+        const d = evaluateAutoFire(key, cfg(policy, { ...levels, ...extra }), { db, now: NOW });
+        expect(d, policy.default).toMatchObject({ fired: true, refusals: [] });
+        expect(d.reasons).toContain(NOTE);
+      }
+      const dry = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels, dryRun: true }, levels), { db, now: NOW });
+      expect(dry.refusals?.map((r) => r.rule)).toEqual(["dry-run"]);
+      expect(dry.reasons.slice(1)).toContain(NOTE);
+      expect(listAutoFireDecisions(key, { db }).some((d) => !d.fired && d.reasons.includes(NOTE))).toBe(true);
+    });
+
+    it("does not list the pay among the reasons of a refusal", () => {
+      const key = seed("odd", odd);
+      const d = evaluateAutoFire(key, cfg({ default: "auto", eligibleLevels }, { ...levels, autoFire: { killSwitch: true, rules: [] } }), { db, now: NOW });
+      expect(d.reasons).toEqual(["kill switch enabled"]);
+    });
   });
 
   it("auto: green + in-band by default; autoTiers and requireInBand widen it", () => {
@@ -165,6 +210,8 @@ describe("evaluateAutoFire under each submit mode", () => {
     const policy: SubmitPolicyConfig = { default: "auto", dryRun: true, dailyCap: 1 };
     const d = evaluateAutoFire(key, cfg(policy), { db, now: NOW });
     expect(d).toMatchObject({ fired: false, dryRun: true });
+    expect(d.refusals).toEqual([{ rule: "dry-run", configKey: "submitPolicy.dryRun",
+      reason: "dry run: this would have been sent under auto. Nothing was sent. Turn off submitPolicy.dryRun to send." }]);
     expect(d.reasons[0]).toContain("dry run");
     expect(evaluateAutoFire(key, cfg({ default: "auto", dailyCap: 1 }), { db, now: NOW }).fired).toBe(true);
   });
@@ -249,6 +296,49 @@ describe("attemptSubmit", () => {
     expect(submit).toHaveBeenCalledTimes(1);
     expect(getDraft(key)?.status).toBe("submitted");
     expect(getGig(key)?.status).toBe("applied");
+  });
+
+  it("keeps a snapshot of the posting and the exact resume it sent (#689)", async () => {
+    const file = saveResume(Buffer.from("%PDF invented"), "application/pdf", "resume-a");
+    const resumes = [{ id: "resume-a", label: "A", path: file.path, uploadedAt: NOW }];
+    let shown: string | null = null;
+    registerSubmitAdapter({ id: "policy-test-snapshot", prepare: async (_gig, _draft, _profile, attachment) => {
+      shown = attachment?.fileName ?? null;
+      return { readResumeFileName: async () => shown, submit };
+    } });
+    const own = seed("snap", { description: "Invented posting.", rate: { max: 5, unit: "hour" } }, "policy-test-snapshot");
+    saveDraft(own, { ...GOOD, resumeId: "resume-a" }, { db, now: NOW });
+
+    expect((await attemptSubmit(own, cfg({ default: "auto" }), { ...APPLY_PROFILE, resumes })).status).toBe("submitted");
+    expect(getApplicationSnapshot(own, { db })).toMatchObject({
+      resume: { id: "resume-a", sha256: createHash("sha256").update("%PDF invented").digest("hex") },
+      posting: { text: "Invented posting." }, postedRange: { max: 5, unit: "hour", state: "posted" }, ask: { state: "unknown" },
+    });
+  });
+
+  it("takes the resume hash from the bytes it hands to the adapter, not from a second read (#689)", async () => {
+    const file = saveResume(Buffer.from("%PDF invented, sent"), "application/pdf", "resume-a");
+    const resumes = [{ id: "resume-a", label: "A", path: file.path, uploadedAt: NOW }];
+    let uploaded: Buffer | undefined;
+    registerSubmitAdapter({ id: "policy-test-one-read", prepare: async (_gig, _draft, _profile, attachment) => {
+      uploaded = attachment?.data;
+      return { readResumeFileName: async () => attachment?.fileName ?? null, submit };
+    } });
+    const own = seed("one-read", {}, "policy-test-one-read");
+    saveDraft(own, { ...GOOD, resumeId: "resume-a" }, { db, now: NOW });
+    // The stored file is replaced right after its first read.
+    const read = fs.readFileSync;
+    const spy = vi.spyOn(fs, "readFileSync").mockImplementation(((target: fs.PathOrFileDescriptor, options?: never) => {
+      const content = read(target, options);
+      if (target === file.path) {
+        spy.mockRestore();
+        saveResume(Buffer.from("%PDF invented, newer"), "application/pdf", "resume-a");
+      }
+      return content;
+    }) as typeof fs.readFileSync);
+
+    expect((await attemptSubmit(own, cfg({ default: "auto" }), { ...APPLY_PROFILE, resumes })).status).toBe("submitted");
+    expect(getApplicationSnapshot(own, { db })?.resume).toEqual({ id: "resume-a", sha256: createHash("sha256").update(uploaded!).digest("hex") });
   });
 
   it("manual: sends nothing and reports the reasons", async () => {

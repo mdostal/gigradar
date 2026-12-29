@@ -1,6 +1,10 @@
+import { KEPT_RED_NOTE, keptDespiteRed, queueEvictionReason, refreshStoredMatch } from "../apply/pacing.js";
+import { levelPosition, queueRanking, type ApplyConfigSource, type LevelPosition } from "../apply/queue-ranking.js";
+import { findDuplicateApplication } from "../apply/dedupe.js";
 import { evaluateCompanyCap } from "../apply/company-caps.js";
 import { checkCompanySlot, type CompanySlotPlan } from "../apply/company-slots.js";
 import type { Config } from "../types.js";
+import { listSlotCandidates, recordEmployerHold } from "./company-slots.js";
 import { deferForCompany } from "./company-policies.js";
 // Persistence for the apply queue (PANT-1863): one row per gig per
 // platform waiting to be applied to. The only place that writes raw SQL
@@ -25,9 +29,13 @@ import { deferForCompany } from "./company-policies.js";
 // which joins a transaction the caller already opened, so the policy layer
 // can compose several of these into one.
 import type { DatabaseSync } from "node:sqlite";
+import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "./apply-started.js";
+import { hasLiveReservation } from "./reservation-state.js";
 import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
-import type { DbOption } from "./gigs.js";
+import { getDraft } from "./drafts.js";
+import { getGig, type DbOption } from "./gigs.js";
+import { reviveEvictedRow } from "./queue-revive.js";
 import type { ApplyAttemptStatus, ApplyQueueLastStatus, ApplyQueueState, StoredApplyQueueItem } from "./types.js";
 
 /** How many claims an item gets before a `failed` (or interrupted) result parks it. */
@@ -38,14 +46,10 @@ export const DEFAULT_APPLY_LEASE_MS = 15 * 60_000;
 export const FAILED_RETRY_BACKOFF_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
 
-/** The order a platform's queue is drained in: a draft first, then highest pay, then oldest. */
+/** Stable tie-break order within a platform: a draft first, then highest pay, then oldest. */
 const DRAIN_ORDER = "has_draft DESC, pay_top DESC NULLS LAST, created_at ASC, id ASC";
 
-/** Refresh the pay sort key without changing a claim, lease or retry time. */
-export function refreshQueuePay(db: DatabaseSync, key: string, annualPay: number | null) {
-  db.prepare("UPDATE apply_queue SET pay_top = ? WHERE gig_key = ? AND state <> 'done' AND pay_top IS NOT ?")
-    .run(annualPay, key, annualPay);
-}
+export { refreshQueuePay } from "./queue-pay.js";
 
 interface ApplyQueueRow {
   id: number;
@@ -111,7 +115,7 @@ export interface EnqueueApplicationInput {
   url: string;
   company?: string | null;
   role: string;
-  /** Top of the pay range, in whatever one unit the caller ranks by. */
+  /** Top of the posted pay as a yearly figure, from effectiveAnnualPostedPay(). */
   payTop?: number | null;
   hasDraft?: boolean;
   /** Hold the item back until this ISO datetime. */
@@ -232,8 +236,15 @@ export interface ClaimApplyItemInput {
    * no application the cap has not counted.
    */
   needsCheckOnly?: boolean;
+  rankKey?: (gigKey: string, needsCheck: boolean, meta: Pick<StoredApplyQueueItem, "payTop" | "hasDraft" | "createdAt">) => readonly number[];
+  /** Caller policy for a cross-platform preview. */
+  skipReason?: (item: StoredApplyQueueItem, countedCheck: boolean) => string | null;
   /** Optional priority before the standard drain order, evaluated within the claim transaction. */
-  priority?: (gigKey: string, needsCheck: boolean) => number;
+  priority?: (
+    gigKey: string,
+    needsCheck: boolean,
+    meta?: { payTop: number | null; hasDraft: boolean; createdAt: string },
+  ) => number;
 }
 
 /**
@@ -241,7 +252,9 @@ export interface ClaimApplyItemInput {
  * nothing is claimable. Candidates are `queued` items, and `deferred`
  * items whose hold has passed, with `not_before` null or not in the
  * future, on a platform with no active hold (deferPlatform()), whose gig
- * is not already running on another platform. The pick is a draft first,
+ * is not already running on another platform. A row whose gig is no longer
+ * `new`, or whose listing is unavailable, is passed over unless it needs a
+ * check; a gig that is not in the store does not hold its row back. Rank ties prefer a draft first,
  * then highest pay, then oldest. The item becomes `running`, its attempt
  * is counted and it carries a lease: keep it alive with extendApplyLease()
  * for work that may outlast `leaseMs`.
@@ -256,50 +269,112 @@ export function claimNextApplyItem(input: ClaimApplyItemInput = {}, opts: DbOpti
   const now = iso(input.now);
   const leaseExpiresAt = new Date(Date.parse(now) + (input.leaseMs ?? DEFAULT_APPLY_LEASE_MS)).toISOString();
   return withTransaction(db, () => {
-    const params: string[] = [now, now];
-    let platformClause = "";
-    if (input.platform !== undefined) {
-      platformClause = " AND q.platform = ?";
-      params.push(input.platform);
+    const { items } = orderedCandidates(input, db, now, true);
+    const first = items[0];
+    return first ? claimApplyItem(db, first.item.id, input.lane, now, leaseExpiresAt) : null;
+  });
+}
+
+/** The same candidate snapshot as a claim, without deferrals, slot writes or leases. */
+export function peekOrderedApplyItems(input: ClaimApplyItemInput = {}, opts: DbOption = {}) {
+  return orderedCandidates(input, opts.db ?? getDb(), iso(input.now), false);
+}
+
+/** Preview the first non-duplicate using the same ranking as nextApplyItem. */
+export function peekNextApplyItem(input: { platform: string; config: ApplyConfigSource; now: string }, opts: DbOption = {}) {
+  const snapshot = { db: opts.db ?? getDb(), now: input.now, readOnly: true };
+  const { items } = peekOrderedApplyItems({ ...input, ...queueRanking(input.config, snapshot) }, snapshot);
+  for (const { item, rankKey } of items) {
+    const { gigKey, company, role, id: queueId } = item;
+    if (!findDuplicateApplication({ gigKey, company, role, queueId }, snapshot)) return { item, rankKey };
+  }
+  return null;
+}
+
+export function compareApplyRankKeys(a: readonly number[], b: readonly number[]) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    if (a[i] !== b[i]) return b[i]! - a[i]!;
+  }
+  return b.length - a.length;
+}
+
+function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: string, claiming: boolean) {
+  const hasWork = db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stuck_work'").get();
+  const lease = hasWork ? `WHEN EXISTS (SELECT 1 FROM stuck_work w WHERE w.gig_key=q.gig_key
+    AND w.state NOT IN ('submitted','abandoned') AND (w.checkpoint_json IS NOT NULL
+      OR w.lease_until > :now OR CASE WHEN json_valid(w.blocker_json)
+        THEN json_extract(w.blocker_json,'$.reason') IN ('sign-in','verification') END)) THEN 'stuck work leased'` : "";
+  // Preserve SQL order for ties. Keep excluded rows for the preview's explanations.
+  const rows = db.prepare(`
+    SELECT q.*, g.company AS employer, g.priority_level,
+      CASE
+        -- A closed gig is no longer work, unless an earlier attempt still needs checking.
+        WHEN q.needs_check = 0 AND g.status <> 'new' THEN 'gig is ' || g.status
+        WHEN q.needs_check = 0 AND g.unavailable_since IS NOT NULL THEN 'listing unavailable'
+        WHEN EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform=q.platform AND h.until > :now) THEN 'platform hold'
+        WHEN q.not_before > :now THEN 'not before ' || q.not_before
+        WHEN EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key=q.gig_key AND r.state='running') THEN 'already running'
+        ${lease}
+      END AS reason,
+      q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id=q.id
+        AND (a.status='interrupted' OR a.outcome_unknown=1) AND a.finished_at > :since) AS counted
+    FROM apply_queue q LEFT JOIN (SELECT key,company,priority_level,status,unavailable_since FROM gigs) g ON g.key=q.gig_key
+    WHERE q.state IN ('queued','deferred') AND (:platform IS NULL OR q.platform=:platform)
+    ORDER BY ${DRAIN_ORDER}`).all({
+      now, platform: input.platform ?? null, since: new Date(Date.parse(now) - DAY_MS).toISOString(),
+    }) as unknown as (ApplyQueueRow & {
+      employer: string | null; priority_level: string | null; reason: string | null; counted: number;
+    })[];
+  // `group` counts together reasons whose words differ per employer or date.
+  const skipped: { gigKey: string; reason: string; group?: string }[] = [];
+  const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null; slot: LevelPosition["slot"];
+    countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
+  const plans = new Map<string, CompanySlotPlan>();
+  // listSlotCandidates scans all open gigs. Group once for the entire claim.
+  let grouped: ReturnType<typeof listSlotCandidates> | undefined;
+  const candidates = () => (grouped ??= listSlotCandidates({ db }));
+  const config = input.config ?? {};
+  const levels = config.apply?.priorityLevels ?? [];
+  const started = startedWithoutOutcome(db);
+  for (const row of rows) {
+    const item = toStored(row);
+    const { gigKey, needsCheck } = item;
+    const countedCheck = row.counted === 1;
+    const levelId = levels.find(l => l.id === row.priority_level)?.id ?? null;
+    const slot = levelId ? "level" : levels.length ? levelPosition(getGig(gigKey, { db, readOnly: !claiming }), config).slot : "none";
+    // A row that needs a check is handed out to be checked, and the batch marks it.
+    const unsettled = !needsCheck && started.has(gigKey) && !hasLiveReservation(db, gigKey, now);
+    const reason = row.reason ?? (unsettled ? STARTED_WITHOUT_OUTCOME : input.needsCheckOnly && !countedCheck ? "platform cap reached"
+      : levels.length && slot === "none" && config.apply?.unleveled === "hold" ? "unleveled: held by config"
+      : input.skipReason?.(item, countedCheck));
+    if (reason) {
+      skipped.push({ gigKey, reason, ...(reason.startsWith("not before ") && { group: "held until a later time" }) });
+      continue;
     }
-    if (input.needsCheckOnly) {
-      // Only an item whose own unverified attempt is inside the cap's window: that attempt is what already used the slot.
-      platformClause +=
-        " AND q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id = q.id" +
-        " AND (a.status = 'interrupted' OR a.outcome_unknown = 1) AND a.finished_at > ?)";
-      params.push(new Date(Date.parse(now) - 86_400_000).toISOString());
+    const company = row.employer ?? item.company;
+    const cap = evaluateCompanyCap(company, config, { db, now, excludeGigKey: gigKey });
+    if (!cap.allowed) {
+      if (claiming) {
+        if (cap.capReason && !cap.activeHold) recordEmployerHold(db, cap.companyKey, gigKey, now, "employer-cap", cap.capReason);
+        deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
+      }
+      skipped.push({ gigKey, reason: cap.reason!, group: "company cap reached" });
+      continue;
     }
-    const candidates = db
-      .prepare(
-        `SELECT q.id, q.gig_key, q.needs_check, COALESCE(g.company,q.company) AS company
-         FROM apply_queue q LEFT JOIN (SELECT key,company FROM gigs) g ON g.key=q.gig_key
-         WHERE q.state IN ('queued', 'deferred') AND (q.not_before IS NULL OR q.not_before <= ?)
-           AND NOT EXISTS (SELECT 1 FROM apply_platform_holds h WHERE h.platform = q.platform AND h.until > ?)
-           AND NOT EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key = q.gig_key AND r.state = 'running')${platformClause}
-         ORDER BY ${DRAIN_ORDER}`,
-      )
-      .all(...params) as { id: number; gig_key: string; needs_check: number; company: string | null }[];
-    const priority = input.priority;
-    const ordered = priority
-      ? candidates.map((row) => ({ row, rank: priority(row.gig_key, row.needs_check === 1) }))
-        .sort((a, b) => b.rank - a.rank).map(({ row }) => row)
-      : candidates;
-    // Under the same write lock as the claim. A skipped employer consumes no attempt.
-    const plans = new Map<string, CompanySlotPlan>();
-    for (const row of ordered) {
-      const cap = evaluateCompanyCap(row.company, input.config ?? {}, { db, now, excludeGigKey: row.gig_key });
-      if (!cap.allowed) {
-        deferForCompany(row.id, cap.nextAvailableAt!, { db, now });
+    if (!needsCheck) {
+      const companySlot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
+      if (!companySlot.allowed) {
+        skipped.push({ gigKey, reason: companySlot.reason!, group: "company slot kept for another role" });
         continue;
       }
-      // A waitlisted or held-back role waits for its employer's best-fit siblings (#434).
-      // A row that may already have been sent is handed out to be checked, whatever its slot.
-      if (row.needs_check === 1 || checkCompanySlot(row.gig_key, row.company, input.config ?? {}, { db, now, plans }).allowed) {
-        return claimApplyItem(db, row.id, input.lane, now, leaseExpiresAt);
-      }
     }
-    return null;
-  });
+    const meta = { payTop: item.payTop, hasDraft: item.hasDraft, createdAt: item.createdAt };
+    const rankKey = input.rankKey?.(gigKey, needsCheck, meta)
+      ?? (input.priority ? [input.priority(gigKey, needsCheck, meta)] : []);
+    items.push({ item, rankKey, levelId, slot, countedCheck, companyKey: cap.companyKey, remaining: cap.remaining });
+  }
+  items.sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey));
+  return { items, skipped };
 }
 
 function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, now: string, leaseExpiresAt: string): StoredApplyQueueItem {
@@ -309,6 +384,32 @@ function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, 
        claim_seq = (SELECT COALESCE(MAX(claim_seq), 0) + 1 FROM apply_queue) WHERE id = ?`,
   ).run(lane ?? null, leaseExpiresAt, now, now, id);
   return requireItem(id, { db });
+}
+
+/**
+ * Puts rows that cleanup evicted back to `queued` when their gig is open and
+ * now has a position (levelPosition()), for example because it gained a level.
+ * A row that cleanup would evict again stays parked, and so does one parked for
+ * any other reason, or whose draft the owner rejected. At most one row per gig comes
+ * back, the first in drain order. `gigKeys` limits it to those gigs.
+ */
+export function reviveEvictedApplyItems(config: ApplyConfigSource, opts: NowOption & { gigKeys?: ReadonlySet<string> } = {}): StoredApplyQueueItem[] {
+  if (!config.apply?.priorityLevels?.length) return [];
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  return withTransaction(db, () => listApplyQueue({ state: "parked" }, { db }).filter((item) => {
+    if (item.lastStatus !== "skipped" || !item.lastNote?.startsWith("evicted before apply")) return false;
+    if (opts.gigKeys && !opts.gigKeys.has(item.gigKey)) return false;
+    const stored = getGig(item.gigKey, { db });
+    if (!stored || stored.status !== "new") return false;
+    // Judged by the current config, as cleanup judges a waiting row.
+    const gig = refreshStoredMatch(stored, config, db);
+    if (levelPosition(gig, config).slot === "none") return false;
+    const draft = getDraft(item.gigKey, { db });
+    if (draft?.status === "rejected") return false; // the owner turned this application down
+    if (queueEvictionReason(gig, { createdAt: item.createdAt, hasDraft: draft !== undefined }, config, Date.parse(now))) return false;
+    return reviveEvictedRow(db, { ...item, hasDraft: draft !== undefined }, keptDespiteRed(gig, config) ? KEPT_RED_NOTE : "back in the queue: the gig has a position now", now);
+  }).map((item) => requireItem(item.id, { db })));
 }
 
 /** Claims an idle row only to record work that already happened outside the queue. */
@@ -464,7 +565,7 @@ function hasSubmittedAttempt(db: DatabaseSync, id: number): boolean {
 }
 
 /** Finishes an item as submitted and settles the items waiting on it. */
-function finishAsSubmitted(db: DatabaseSync, id: number, now: string, note: string): StoredApplyQueueItem {
+export function finishAsSubmitted(db: DatabaseSync, id: number, now: string, note: string): StoredApplyQueueItem {
   db.prepare(
     `UPDATE apply_queue SET state = 'done', last_status = 'submitted', needs_check = 0, not_before = NULL, duplicate_of = NULL,
        last_note = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ?`,
@@ -496,6 +597,63 @@ export function reconcileSubmittedApplyItems(now?: string, opts: DbOption = {}):
       )
       .all() as unknown as { id: number }[];
     return rows.map(({ id }) => finishAsSubmitted(db, id, nowIso, FROM_RESULT_LOG));
+  });
+}
+
+/**
+ * An application for `gigKey` was recorded (by the owner, an agent's
+ * `record_application`, an import or a confirmation mail), so none of its
+ * queue rows may be sent again (PANT-3180). Every row for the gig, on any
+ * platform, that is not running and not already finished (or finished
+ * with `needsCheck` still set) moves to `done`/`submitted`, with a note
+ * carrying the submission time and the evidence. A running row is left to
+ * its lane: it is either the lane recording this very submission, or one
+ * whose late result applyOverview() keeps out of `awaitingSend`. Returns
+ * the rows it closed.
+ */
+export function closeApplyItemsForRecordedSubmission(
+  gigKey: string,
+  input: { submittedAt: string; evidence?: string | null },
+  opts: NowOption = {},
+): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const evidence = input.evidence?.trim();
+  const note = `closed: an application for this gig was recorded as submitted at ${iso(input.submittedAt)}${evidence ? ` (evidence: ${evidence})` : ""}`;
+  return withTransaction(db, () => {
+    const rows = db
+      .prepare(
+        `SELECT id FROM apply_queue
+         WHERE gig_key = ? AND state <> 'running' AND (state <> 'done' OR needs_check = 1)
+           AND NOT (state = 'done' AND last_status IS 'submitted')
+         ORDER BY id`,
+      )
+      .all(gigKey) as unknown as { id: number }[];
+    return rows.map(({ id }) => finishAsSubmitted(db, id, now, note));
+  });
+}
+
+const FROM_APPLICATIONS = "the application this gig had recorded";
+
+/**
+ * Closes the queue rows of every gig that already has a recorded
+ * application and a parked (or needs-check) row, the rows no claim would
+ * look at again (left open before PANT-3180, or parked by a lane that was
+ * running when the application was recorded). Queued and deferred rows are
+ * left to the claim-time duplicate check, which logs them as duplicates.
+ * Run before every claim with reconcileSubmittedApplyItems().
+ */
+export function reconcileRecordedApplications(now?: string, opts: DbOption = {}): StoredApplyQueueItem[] {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gigs = db
+      .prepare(
+        `SELECT DISTINCT q.gig_key AS gig_key, a.submitted_at AS submitted_at FROM apply_queue q JOIN applications a ON a.gig_key = q.gig_key
+         WHERE q.state = 'parked' OR (q.state = 'done' AND q.needs_check = 1 AND q.last_status IS NOT 'submitted')
+         ORDER BY q.gig_key`,
+      )
+      .all() as unknown as { gig_key: string; submitted_at: string }[];
+    return gigs.flatMap((gig) => closeApplyItemsForRecordedSubmission(gig.gig_key, { submittedAt: gig.submitted_at, evidence: FROM_APPLICATIONS }, { db, now }));
   });
 }
 
@@ -717,6 +875,28 @@ export function deferPlatform(platform: string, until: string, opts: NowOption =
       `INSERT INTO apply_platform_holds (platform, until, updated_at) VALUES (?, ?, ?)
        ON CONFLICT(platform) DO UPDATE SET until = excluded.until, updated_at = excluded.updated_at
        WHERE excluded.until > apply_platform_holds.until`,
+    ).run(platform, untilIso, now);
+    const row = db
+      .prepare("SELECT COUNT(*) AS total FROM apply_queue WHERE platform = ? AND state IN ('queued', 'deferred')")
+      .get(platform) as { total: number };
+    return row.total;
+  });
+}
+
+/**
+ * Sets the platform's hold to end exactly at `until`, shorter or longer than
+ * any hold it had (PANT-3121): a valid observed hit closes the platform until
+ * its stated reset, not later. deferPlatform() only ever lengthens a hold.
+ * Returns how many items wait behind the hold.
+ */
+export function setPlatformHold(platform: string, until: string, opts: NowOption = {}): number {
+  const db = opts.db ?? getDb();
+  const untilIso = iso(until);
+  const now = iso(opts.now);
+  return withTransaction(db, () => {
+    db.prepare(
+      `INSERT INTO apply_platform_holds (platform, until, updated_at) VALUES (?, ?, ?)
+       ON CONFLICT(platform) DO UPDATE SET until = excluded.until, updated_at = excluded.updated_at`,
     ).run(platform, untilIso, now);
     const row = db
       .prepare("SELECT COUNT(*) AS total FROM apply_queue WHERE platform = ? AND state IN ('queued', 'deferred')")

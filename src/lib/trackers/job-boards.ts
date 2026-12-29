@@ -1,7 +1,9 @@
 import { withBrowserSession } from "../auth/browser-session.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
-import { jobBoardListing, type JobBoard } from "../store/listing-identity.js";
+import { checkedBoardExtractor } from "../sources/page-extractor.js";
+import { talenthopPages } from "../sources/talenthop-pages.js";
+import { boardListingId, jobBoardListing, type JobBoard } from "../store/listing-identity.js";
 import type { SourceConfig } from "../types.js";
 import { cdpUrlFrom, pageExtractor } from "./extract.js";
 import type { StatusTracker, TrackerLabel, TrackerRow } from "./tracker.js";
@@ -28,6 +30,7 @@ interface BoardList {
   domain: string;
   /** Matches a listing link's path + query on the board. */
   jobPattern: string;
+  requireStatus?: boolean;
 }
 
 /**
@@ -75,11 +78,18 @@ function extractBoardApplied(doc: Document, list: BoardList): TrackerRow[] {
       [card.querySelector("[data-role=status], [role=status], [class*='status'], [class*='Status'], [data-testid*='status']")],
       [card.querySelector("[data-role=updated], time, [class*='date'], [class*='Date'], [class*='updated']")],
     ].map((nodes) => nodes.map((node) => (node?.textContent ?? "").replace(/\s+/g, " ").trim()).find((value) => value.length > 0) ?? "");
-    if (!title) continue;
+    if (!title || (list.requireStatus && !stageLabel)) continue;
     const row: TrackerRow = { company: company!, title, stageLabel: stageLabel!, jobUrl: url.href };
     if (updated) row.updatedText = updated;
     seen.add(key);
     rows.push(row);
+  }
+  if (list.requireStatus && !rows.length) {
+    const content = (doc.querySelector("main") ?? doc.body).cloneNode(true) as Element;
+    for (const el of content.querySelectorAll("script,style,nav,[hidden],[aria-hidden=true]")) el.remove();
+    if (listings.some((item) => item.visible) || !/\b(?:no (?:tracked jobs|applications|applied jobs|jobs tracked|jobs yet)|you (?:haven[’']t|have not) applied)\b/i.test((content as HTMLElement).innerText.replace(/\s+/g, " "))) {
+      throw new Error("Tracker unavailable: no application statuses or explicit empty list");
+    }
   }
   return rows;
 }
@@ -117,7 +127,7 @@ interface BoardTrackerSpec {
   /** The configured source whose session this tracker reads. Defaults to `id`. */
   sourceId?: string;
   label: string;
-  board: JobBoard;
+  board: JobBoard | "talenthop";
   domain: string;
   listUrl: string;
   jobPattern: string;
@@ -125,10 +135,14 @@ interface BoardTrackerSpec {
 }
 
 export function jobBoardTracker(spec: BoardTrackerSpec): StatusTracker {
-  const list: BoardList = { listUrl: spec.listUrl, domain: spec.domain, jobPattern: spec.jobPattern };
-  const extractor = pageExtractor(extractBoardApplied, list);
+  const list: BoardList = { listUrl: spec.listUrl, domain: spec.domain, jobPattern: spec.jobPattern, requireStatus: spec.board === "talenthop" };
+  const extractor = (list.requireStatus ? checkedBoardExtractor : pageExtractor)(extractBoardApplied, list);
   const sourceId = spec.sourceId ?? spec.id;
   const jobIdFromUrl = (url: string) => {
+    if (spec.board === "talenthop") {
+      const key = boardListingId(url);
+      return key?.startsWith("talenthop:") ? key.slice("talenthop:".length) : undefined;
+    }
     const listing = jobBoardListing(url);
     return listing?.board === spec.board ? listing.id : undefined;
   };
@@ -178,7 +192,7 @@ export function jobBoardTracker(spec: BoardTrackerSpec): StatusTracker {
         },
       );
       const rows = extractor.parse(html);
-      if (rows.length === 0 && !EMPTY_LIST_TEXT.test(html.replace(/<[^>]*>/g, " ").replace(/&#39;|&apos;|&rsquo;/g, "'"))) {
+      if (!list.requireStatus && rows.length === 0 && !EMPTY_LIST_TEXT.test(html.replace(/<[^>]*>/g, " ").replace(/&#39;|&apos;|&rsquo;/g, "'"))) {
         throw new Error(`${spec.id} tracker: found no applications and no empty-list message at ${spec.listUrl} — the page markup this tracker expects may have changed`);
       }
       return rows;
@@ -237,4 +251,14 @@ export const builtinTracker = jobBoardTracker({
   domain: "builtin.com",
   listUrl: "https://builtin.com/my-jobs/applied",
   jobPattern: "^/job/[^/]+/(\\d{3,})/?(?:\\?|$)",
+});
+
+
+export const talenthopTracker = jobBoardTracker({
+  id: "talenthop",
+  board: "talenthop",
+  label: "TalentHop",
+  domain: "talenthop.com",
+  listUrl: talenthopPages.tracker,
+  jobPattern: "^/apply-with-ai/([a-zA-Z0-9_-]+)/?(?:[?]|$)",
 });

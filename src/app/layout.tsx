@@ -11,14 +11,16 @@ import "./globals.css";
 import { resolveAppIcon } from "@/lib/app-icons";
 import { readRawConfig } from "@/lib/config/save";
 import { listIssues } from "@/lib/notify/issues";
-import { registerCurrentProcess } from "@/lib/status/code-freshness";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { getPluginRegistrySnapshot } from "@/lib/plugins/registry";
 import { listEngagements } from "@/lib/store/engagements";
 import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { AppShell } from "./app-shell";
 import { CodeFreshnessBanner } from "./code-freshness-banner";
+import { HostLinks } from "./host-links";
+import { NavigationWake } from "./navigation-wake";
 import { issuesBadgeInfo } from "./issues-badge";
+import { readSearchProfileNav } from "./search-profile-nav";
 import { readTodayStrip } from "./today-strip";
 import { UpdateNotifier } from "./update-notifier";
 
@@ -64,11 +66,12 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  registerCurrentProcess("dashboard");
+  // Resets a stale pick to the owner's; the page itself renders alongside, not after.
+  const searchProfiles = readSearchProfileNav();
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
-  const pluginRegistry = getPluginRegistrySnapshot();
+  const pluginRegistry = await getPluginRegistrySnapshot();
 
   let retainerAlertCount = 0;
   try {
@@ -108,6 +111,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <Suspense fallback={null}>
           <AppShell
             issuesBadge={issuesBadgeInfo(openIssues)}
+            searchProfiles={searchProfiles}
             nowStrip={nowStrip}
             pluginRegistry={pluginRegistry}
             initialEmbedJanus={initialEmbedJanus}
@@ -118,6 +122,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
             {children}
           </AppShell>
         </Suspense>
+        <HostLinks />
+        <NavigationWake />
         <UpdateNotifier />
       </body>
     </html>

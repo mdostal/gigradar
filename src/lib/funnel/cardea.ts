@@ -13,11 +13,11 @@ export function cardea(dispatchUrl: URL, outcomesUrl: URL, token: string, reques
     return response;
   }
   return {
-    async dispatchToCommsChannel(cardeaAgentId, approvedBatch) {
+    async dispatchToCommsChannel(cardeaAgentId, approvedBatch, contexts) {
       await send(dispatchUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": approvedBatch.batchId },
-        body: JSON.stringify({ cardeaAgentId, approvedBatch }),
+        body: JSON.stringify({ cardeaAgentId, approvedBatch, ...(contexts ? { contexts } : {}) }),
       });
     },
     async pullOutcomes(cursor) {

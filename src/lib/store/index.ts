@@ -2,8 +2,8 @@
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
 export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, listGigs, listGroupScores, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setRankBucket, setStatus, setTier } from "./gigs.js";
-export type { DbOption, RecordScanOptions } from "./gigs.js";
+export { addToMatch, ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, isOutsideMatch, listAwaitingPageRead, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier, updateGigPosting, withPosting, getPostingDetails, withStoredPostingDetails } from "./gigs.js";
+export type { DbOption, GigPosting, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, backfillCompAnomalies, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";
 export {
@@ -16,9 +16,14 @@ export {
   recordAutoFireDecision,
   saveDraft,
   setDraftStatus,
+  stampDraftSosia,
 } from "./drafts.js";
 export { getInterviewPrep, listInterviewPrep, saveInterviewPrep } from "./prep.js";
+export { listSosiaAsks, listSosiaDifferences, recordSosiaComparison, recordSosiaDifferences } from "./sosia-differences.js";
+export type { StoredSosiaAsk, StoredSosiaDifference } from "./sosia-differences.js";
 export { getLastScanCycle, recordScanCycle } from "./scan-cycles.js";
+export { linkSourceRunsToCycle, listSourceRuns, recordSourceRun } from "./source-runs.js";
+export type { SourceRunErrorClass, SourceRunInput, SourceRunOutcome, StoredSourceRun } from "./source-runs.js";
 export {
   completeAdapterRun,
   createAdapterRun,
@@ -159,7 +164,9 @@ export {
   importApplications,
   listApplicationLedger,
   listApplications,
+  gigsWithRecordedApplication,
   listStageHistory,
+  reconcileApplicationLedger,
   recordApplication,
   recordApplicationEvent,
   setApplicationStage,
@@ -170,6 +177,8 @@ export type {
   ApplicationLedgerEntry,
   ImportedApplication,
   ImportedApplicationResult,
+  LedgerReconcileResult,
+  LedgerRowReport,
   RecordedApplicationMatch,
   StageHistoryEntry,
 } from "./applications.js";
@@ -211,12 +220,17 @@ export {
   DEFAULT_MAX_APPLY_ATTEMPTS,
   FAILED_RETRY_BACKOFF_MS,
   claimNextApplyItem,
+  peekOrderedApplyItems,
+  peekNextApplyItem,
+  compareApplyRankKeys,
   claimApplyItemForReport,
   clearPlatformHold,
   DUPLICATE_PENDING_STALE_MS,
   markApplyItemNeedsCheck,
   markApplyItemSent,
   reconcileSubmittedApplyItems,
+  reconcileRecordedApplications,
+  closeApplyItemsForRecordedSubmission,
   releaseStaleDuplicatePending,
   completeApplyItem,
   deferPlatform,
@@ -231,6 +245,7 @@ export {
   requeueAnswered,
   requeueApplyItem,
   requeueParked,
+  setPlatformHold,
 } from "./apply-queue.js";
 export type {
   ApplyQueueFilter,
@@ -253,11 +268,13 @@ export {
 export type { ApplyAttemptFilter, ApplyTallyRow, FinishApplyAttemptInput, StartApplyAttemptInput } from "./apply-attempts.js";
 export { dismissNeedsAnswer, listNeedsAnswer, needsAnswerKey, raiseNeedsAnswer, resolveNeedsAnswer } from "./needs-answer.js";
 export type { NeedsAnswerKeyOptions, RaiseNeedsAnswerInput } from "./needs-answer.js";
+export { HOLD_LIMIT_TYPES, holdEventDedupeKey, listHoldEvents, recordHoldEvent } from "./apply-hold-events.js";
+export type { HoldEventInput, HoldLimitType, StoredHoldEvent } from "./apply-hold-events.js";
 export { foldText, keyTokens } from "./text-key.js";
 export { listConsents, logConsent } from "./consent-log.js";
 export type { ConsentFilter, LogConsentInput } from "./consent-log.js";
-export { getProcessRuntime, listProcessRuntimes, recordProcessRuntime } from "./process-runtime.js";
-export type { ProcessLaunchMode, ProcessRole, RecordProcessRuntimeInput, StoredProcessRuntime } from "./process-runtime.js";
+export { listProcessInstances, pruneProcessInstances, removeProcessInstance, writeProcessInstance } from "./process-runtime.js";
+export type { ProcessInstance, ProcessLaunchMode, ProcessRole } from "./process-runtime.js";
 export {
   BILLABLE_MODES,
   BILLING_CADENCES,

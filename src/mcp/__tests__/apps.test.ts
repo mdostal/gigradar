@@ -2,22 +2,20 @@
 // Server side only: the ui:// resources, the open_* tools' metadata and
 // payloads, the inlined ext-apps runtime, and static checks on the view
 // code (untrusted text never goes through innerHTML; no submit path).
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { describe, expect, it } from "vitest";
 import { saveConfig } from "../../lib/config/save.js";
-import { recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
+import { saveCounterpartyVerification } from "../../lib/forensics/counterparty-vet.js";
+import { recordApplication, recordScan, saveDraft, setDraftStatus } from "../../lib/store/index.js";
 import { APP_URIS } from "../apps/register.js";
-import { appHtml, inlineExtAppsBundle } from "../apps/html.js";
-import { copyReadyText, shortlistView } from "../apps/views.js";
+import { appHtml, inlineExtAppsBundle, viewSource } from "../apps/html.js";
+import { CORE_IGNORE_REASONS, copyReadyText, shortlistView } from "../apps/views.js";
 import { callTool, connectedClient, expectToolError, makeGig, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const appJs = fs.readFileSync(path.resolve(here, "../apps/ui/app.js"), "utf8");
+// The whole view code as inlined: ui/components/*.js, ui/screens/*.js and the ui/app.js bootstrap.
+const appJs = viewSource();
 
 function seed(): void {
   saveConfig(validConfigDoc() as never);
@@ -71,6 +69,8 @@ describe("app resources", () => {
       expect(meta("open_gig")).toBe(APP_URIS["gig-detail"]);
       expect(meta("open_draft")).toBe(APP_URIS["draft-review"]);
       expect(meta("get_weekly_review")).toBe(APP_URIS["weekly-review"]);
+      expect(meta("open_board_health")).toBe("ui://gigradar/boards.html");
+      expect(meta("open_daily_report")).toBe("ui://gigradar/daily-report.html");
     } finally {
       await close();
     }
@@ -156,6 +156,34 @@ describe("open_gig", () => {
     seed();
     expect(expectToolError(await callTool("open_gig", { key: "braintrust:nope" }))).toMatch(/nope/);
   });
+
+  it("carries the counterparty warning and its badge on the gig and its shortlist row (PANT-2905)", async () => {
+    seed();
+    saveCounterpartyVerification({
+      key: "entity:acme", domain: null, entityName: "Acme", verdict: "high_risk", riskScore: 85,
+      signals: [{ code: "fee", severity: "high_risk", label: "Asks for a fee", detail: "onboarding fee" }],
+      rdapCreatedAt: null, rdapCountry: null, checkedAt: "2026-12-19T00:00:00Z", userDisposition: null, dispositionNote: null, updatedAt: "2026-12-19T00:00:00Z",
+    });
+    const detail = structured(await callTool("open_gig", { key: "braintrust:1" }));
+    expect(detail.scamBadge).toEqual({ label: "Scam risk", tone: "danger", title: "Asks for a fee: onboarding fee" });
+    const rows = structured(await callTool("open_shortlist", { view: "all" })).rows as { key: string; scamBadge?: unknown }[];
+    expect(rows.find((r) => r.key === "braintrust:1")?.scamBadge).toEqual(detail.scamBadge);
+    expect(rows.find((r) => r.key === "braintrust:2")).not.toHaveProperty("scamBadge");
+  });
+});
+
+describe("Ignore reason chips (PANT-3100)", () => {
+  it("shortlist and gig payloads carry the core chips, then config ignoreReasons", async () => {
+    saveConfig(validConfigDoc({ ignoreReasons: ["Hands-on coding role", "Not a fit"] }) as never);
+    recordScan([{ sourceId: "braintrust", gigs: [makeGig({ sourceId: "braintrust", externalId: "1", title: "A" })] }]);
+    const expected = [...CORE_IGNORE_REASONS, "Hands-on coding role"];
+    expect(structured(await callTool("open_shortlist", { view: "all" })).ignoreReasons).toEqual(expected);
+    expect(structured(await callTool("open_gig", { key: "braintrust:1" })).ignoreReasons).toEqual(expected);
+  });
+
+  it("without config the chips are the core presets", async () => {
+    expect((await shortlistView()).ignoreReasons).toEqual([...CORE_IGNORE_REASONS]);
+  });
 });
 
 describe("open_draft", () => {
@@ -179,7 +207,7 @@ describe("open_draft", () => {
   });
 });
 
-describe("app view code (ui/app.js)", () => {
+describe("app view code (viewSource(): ui/components/*.js, ui/screens/*.js and ui/app.js)", () => {
   it("parses as JavaScript", () => {
     expect(() => new Function(appJs)).not.toThrow();
   });
@@ -201,8 +229,44 @@ describe("app view code (ui/app.js)", () => {
     for (const name of called) expect(name).not.toMatch(/kill_switch|autofire|auto_fire|save_config/);
   });
 
-  it("opens job links through the host, not by navigating the frame", () => {
-    expect(appJs).toContain("app.openLink(");
+  it("never reaches the system browser: no app.openLink, window.open or frame navigation", () => {
+    expect(appJs).not.toContain("app.openLink(");
     expect(appJs).not.toMatch(/window\.open\(|location\.href\s*=/);
   });
+
+  it("offers no Copy link action in any view", () => {
+    expect(appJs).not.toMatch(/copy[\s_-]*link/i);
+  });
+
+  it("sends chat messages only from ui/components/openInT3Tab.js", () => {
+    const files = appJs.split(/^\/\/ ---- ui\/(\S+) ----$/m);
+    const callers = files.flatMap((part, i) => (i % 2 === 1 && files[i + 1]?.includes("app.sendMessage(") ? [part] : []));
+    expect(callers).toEqual(["components/openInT3Tab.js"]);
+  });
+});
+
+it("filters before paging and keeps private rules and numeric priority reasons out of every app", async () => {
+  seed();
+  const key = "braintrust:1";
+  const level = { id: "alpha", label: "Alpha", rate: { unit: "hour", atLeast: 876543 } };
+  expect(saveConfig(validConfigDoc({ apply: { priorityLevels: [level] } })).ok).toBe(true);
+  const { setPriorityLevel } = await import("../../lib/store/gigs.js");
+  setPriorityLevel(key, { source: "manual", levelId: level.id, reasons: ["choice 654321"] });
+  saveDraft(key, { coverText: "Hello", answers: {} });
+  recordApplication({ gigKey: key, channel: "manual", submittedAt: new Date().toISOString(), resumeUsed: null, answersUsed: null, confirmation: null });
+  let boardChart: unknown;
+  for (const name of ["open_shortlist", "open_gig", "open_draft", "open_today", "open_engagements", "open_board_health", "open_daily_report"]) {
+    const result = await callTool(name, name === "open_shortlist" ? { view: "all" } : ["open_gig", "open_draft"].includes(name) ? { key } : {});
+    const payload = structured(result);
+    expect(JSON.stringify(result), name).not.toMatch(/876543|atLeast|654321|priorityReasons|priorityAssignment/);
+    if (name === "open_board_health") boardChart = payload.chart;
+    if (name === "open_daily_report") {
+      expect(payload.applied).toMatchObject({ totals: [1, 0], levels: [{ id: "alpha", label: "Alpha", index: 0 }] });
+      expect(payload.applied).toEqual(boardChart);
+    }
+    if (name === "open_gig") expect(payload.gig).toMatchObject({ levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" });
+  }
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "alpha" })).rows)
+    .toEqual([expect.objectContaining({ key, levelLabel: "Alpha", levelIndex: 0, levelId: "alpha" })]);
+  expect(structured(await callTool("open_shortlist", { view: "all", levelId: "_none" })).total).toBe(2);
 });

@@ -4,6 +4,8 @@ import { revalidatePath } from "next/cache";
 import { actionErr, actionOk } from "@/lib/actions/result";
 import { judgeInterview } from "@/lib/episodes/interview-judge";
 import { queueLearning, updateImprovement } from "@/lib/store/interview-evaluations";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 function refresh() {
   revalidatePath("/profile");
@@ -13,6 +15,7 @@ function refresh() {
 }
 
 export async function judgeAction(episodeId: number, roundId: number) {
+  enterProfile(await renderedProfile());
   try {
     await judgeInterview(episodeId, roundId);
     return refresh();
@@ -22,6 +25,7 @@ export async function judgeAction(episodeId: number, roundId: number) {
 }
 
 export async function checklistAction(id: number, status: "new" | "closed" | "dismissed") {
+  enterProfile(await renderedProfile());
   try {
     if (!["new", "closed", "dismissed"].includes(status)) throw new Error("Invalid checklist action.");
     updateImprovement(id, status);
@@ -32,6 +36,7 @@ export async function checklistAction(id: number, status: "new" | "closed" | "di
 }
 
 export async function offloadAction(ids: number[], preview: string) {
+  enterProfile(await renderedProfile());
   try {
     if (typeof preview !== "string") throw new Error("Missing preview.");
     queueLearning(ids, {}, preview);

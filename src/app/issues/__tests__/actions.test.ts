@@ -95,6 +95,15 @@ describe("retrySourceAction", () => {
     );
   });
 
+  it("passes the full config too, because the matching rules judge stored gigs of every source", async () => {
+    const config = { ...stubbedConfig(), sources: [{ id: "braintrust", enabled: true }, { id: "other", enabled: true }] };
+    loadConfigMock.mockReturnValue(config);
+    runRadarMock.mockResolvedValue({ results: [], passed: [], errors: [], newlyInsertedKeys: [] });
+    await retrySourceAction("braintrust");
+    expect(runRadarMock.mock.calls[0]?.[0].sources).toHaveLength(1);
+    expect(runRadarMock.mock.calls[0]?.[2]).toMatchObject({ fullConfig: config });
+  });
+
   it("returns {ok:false} with the real failure message and leaves the issue open when the retry itself still fails", async () => {
     loadConfigMock.mockReturnValue(stubbedConfig());
     runRadarMock.mockResolvedValue({ results: [], passed: [], errors: [{ sourceId: "braintrust", message: "still down" }], newlyInsertedKeys: [] });

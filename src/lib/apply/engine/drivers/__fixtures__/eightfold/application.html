@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Apply: Senior Data Engineer | Example Observatory Careers</title>
+  <script src="https://static.vscdn.net/careers/app.js"></script>
+</head>
+<body>
+  <main id="pcs-body-container">
+    <h1>Apply for Senior Data Engineer</h1>
+    <form id="apply-form" novalidate>
+      <div class="resume-section" data-test-id="resume-section">
+        <label for="resume-upload">Resume<span>*</span></label>
+        <div class="resume-attached">
+          <span class="resume-file-name" data-test-id="resume-file-name">avery-old-resume.pdf</span>
+        </div>
+        <input type="file" id="resume-upload" name="resume" accept=".pdf,.doc,.docx" required>
+      </div>
+      <label for="first-name">First name<span>*</span></label>
+      <input id="first-name" name="firstname" type="text" required>
+      <label for="email">Email<span>*</span></label>
+      <input id="email" name="email" type="email" required>
+      <fieldset>
+        <legend>Are you legally authorized to work in the United States?<span>*</span></legend>
+        <label><input type="radio" id="auth-no" name="authorized" value="no" required>No</label>
+        <label><input type="radio" id="auth-yes" name="authorized" value="yes" required>Yes</label>
+      </fieldset>
+      <button type="submit" id="submit-application">Submit application</button>
+    </form>
+  </main>
+</body>
+</html>

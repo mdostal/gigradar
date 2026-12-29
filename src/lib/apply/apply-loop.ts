@@ -1,4 +1,6 @@
+import { postingHold } from "../forensics/screen.js";
 import { evaluateCompanyCap } from "./company-caps.js";
+import { recordEmployerHold } from "../store/company-slots.js";
 import { activeCompanyHolds, deferForCompany } from "../store/company-policies.js";
 // The apply loop: the queue, the engine and the stores wired together.
 //
@@ -27,9 +29,10 @@ import { normalizeTopic, recallAnswers, rememberAnswer, type ApplicantAnswer } f
 import { answerQuestionKey } from "./answer-question.js";
 import { checkApplicationResearchGate, ensureApplicationResearch, type ResearchGateResult } from "../research/public-info.js";
 import { evaluateAutoFire } from "./autofire.js";
+import { sweepResumeCopies, writeResumeCopy, type ResumeCopy } from "./resume-copies.js";
 import { chooseResume, tailorsResumePerApplication } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
-import { resumeHeaderFromConfig, tailorResume, tailoredResumeFile, type ResumeHeader } from "../documents/tailored-resume.js";
+import { resumeHeaderFromConfig, tailoredResumeFile, tailorResume, tailoringFallbackReason, type ResumeHeader } from "../documents/tailored-resume.js";
 import { loadBaseResume } from "../documents/base-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
 import { applyTargetUrl, splitJobUrls } from "./job-url.js";
@@ -41,15 +44,19 @@ import {
   type ApplyKnowledge,
   type ApplyResult,
   type FormActuator,
+  type OpenPage,
 } from "./engine/index.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { configuredAsk, postedAsk, privatePayPriority } from "./pay.js";
-import { nextApplyItem, platformDailyCap, platformForUrl, recordApplyResult, remainingToday } from "./queue.js";
+import { computeSlotBudget, type ApplyPolicyConfig } from "./pacing.js";
+import { effectivePlatformLimit, nextApplyItem, platformForUrl, recordApplyResult, remainingToday, type EffectivePlatformLimit } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
 import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
 import { careerGraphRequirements } from "../career-graph/requirements.js";
+import { listStuckApplications, stuckMessage, type StuckItem } from "./stuck.js";
+import { signedOutBoards } from "./signed-out.js";
 import {
   applyTally,
   enqueueApplication,
@@ -59,6 +66,7 @@ import {
   getApplyItem,
   getGig,
   getPlatformHold,
+  gigsWithRecordedApplication,
   markApplyItemSent,
   requeueApplyItem,
   listApplicantAnswers,
@@ -78,7 +86,10 @@ import {
   type StoredNeedsAnswer,
 } from "../store/index.js";
 import { getResumeOverride } from "../store/resume-overrides.js";
-import type { Config, Gig } from "../types.js";
+import { buildApplicationSnapshot, resolveResumeEvidence, resumeEvidence, type ResumeEvidence } from "../store/application-snapshot.js";
+import { platformLimitsByPlatform, type PlatformLimits } from "../store/platform-limits.js";
+import { readResumeAttachment } from "../submit/adapter.js";
+import type { Config, Gig, ResumeRecord } from "../types.js";
 
 export interface ApplyLoopOptions extends DbOption {
   platform: string;
@@ -247,6 +258,9 @@ function enqueueKnownGig(gigKey: string, opts: EnqueueOptions) {
     { db: opts.db, now: opts.now },
   );
   if (cap.nextAvailableAt) {
+    if (cap.capReason && !cap.activeHold) {
+      recordEmployerHold(opts.db ?? getDb(), cap.companyKey, gigKey, opts.now ?? new Date().toISOString(), "employer-cap", cap.capReason);
+    }
     deferForCompany(result.item.id, cap.nextAvailableAt, opts);
     result.item = getApplyItem(result.item.id, opts)!;
   }
@@ -273,6 +287,7 @@ export function recordApplyQuestion(
 export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyLoopStep> {
   const { platform, lane, db } = opts;
   const config = typeof opts.config === "function" ? opts.config() : opts.config;
+  sweepResumeCopies({ db });
   if (config.autoFire?.killSwitch === true) {
     return { ran: false, reason: "kill-switch", detail: "kill switch enabled: nothing is claimed, opened or sent", availableAt: null };
   }
@@ -293,6 +308,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     tailoredResumeId: null,
     reason: null,
   };
+  let upload: ResumeUpload | undefined;
+  /** The page this run leaves open, if any. */
+  let openPage: OpenPage | undefined;
   const finish = async (reported: ApplyResult, duplicateOf?: number | null): Promise<ApplyLoopStep> => {
     // The submit control was clicked and no confirmation was seen: the
     // application may or may not have gone through. Retrying could send it
@@ -302,6 +320,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     const flagged: ApplyResult = outcomeUnknown
       ? { ...reported, status: reported.status === "rate-limited" ? "rate-limited" : "needs-human", reasons: ["submit was clicked but no confirmation was seen: check the site before this is retried", ...reported.reasons] }
       : reported;
+    // A page left open for a person still reads the file when it is sent by hand.
+    if (openPage && (flagged.status === "filled" || flagged.status === "needs-human")) upload?.keepFor(openPage, item.id);
+    else upload?.remove();
     // The form offered to sign in to the ATS to reuse a saved profile: say
     // so, and whether the accounts list has that account. Appended, so the
     // note (the first reason) stays the outcome.
@@ -339,6 +360,16 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       },
       { db, now: nowIso(opts) },
     ).catch(() => undefined);
+  const raiseNeedsYouIssue = (reason: string): Promise<unknown> =>
+    raiseIssue(
+      {
+        severity: "warning",
+        source: `apply:${item.gigKey}`,
+        title: "Application needs you",
+        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${reason}. Open ${item.url} to finish it.`,
+      },
+      { db, now: nowIso(opts) },
+    ).catch(() => undefined);
   const stopped = (status: ApplyResult["status"], reason: string): ApplyResult => ({
     status,
     driverId: driver?.id,
@@ -362,6 +393,8 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   // unattended fill that nobody is watching helps no one, so nothing opens.
   const gig = getGig(item.gigKey, { db });
   if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  const hold = postingHold(gig, config, { db });
+  if (hold) return finish(stopped("blocked", hold));
   if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));
   if (opts.policyRetryAt) {
     const decision = evaluateAutoFire(item.gigKey, config, { db, now: nowIso(opts), channel: "agent" });
@@ -399,7 +432,15 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   }
   const resumeChoice = chooseResume(gig, config.applyProfile, override);
   const stored = storedResumes.find((record) => record.id === resumeChoice.resumeId);
-  const resume = tailored ?? (stored ? { id: stored.id, fileRef: stored.path } : undefined);
+  if (!tailored && stored) {
+    const made = resumeUpload(stored);
+    if ("problem" in made) {
+      await raiseNeedsYouIssue(made.problem);
+      return finish(stopped("needs-human", made.problem));
+    }
+    upload = made;
+  }
+  const resume = tailored ?? (stored && upload ? { id: stored.id, fileRef: upload.fileRef } : undefined);
   if (storedResumes.length > 0 && !resume) {
     await raiseIssue(
       {
@@ -412,6 +453,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     ).catch(() => undefined);
     return finish(stopped("needs-human", `resume check failed: ${resumeChoice.reason}`));
   }
+  const chosenEvidence = upload?.evidence ?? resolveResumeEvidence(resume?.id, config.applyProfile, { db });
   let duplicateQueueId: number | null = null;
   let actuator: FormActuator;
   try {
@@ -419,6 +461,9 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   } catch (e) {
     return finish(stopped("failed", `could not open a browser for this item: ${e instanceof Error ? e.message : String(e)}`));
   }
+  const usedTab = actuator.leavesOpen?.kind === "tab" ? actuator.leavesOpen.tabId : undefined;
+  if (usedTab) sweepResumeCopies({ db, reusedTabId: usedTab });
+  let handedOff = false;
 
   let result: ApplyResult;
   try {
@@ -437,7 +482,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
       actuator,
       knowledge: applyKnowledgeFromConfig(config, { db, gigKey: item.gigKey }),
       settle: opts.settle,
-      ...(opts.handOff ? { handOff: (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => opts.handOff!(item, verification, live) } : {}),
+      ...(opts.handOff ? { handOff: async (_: unknown, verification: NonNullable<ApplyResult["humanVerification"]>, live: FormActuator) => (handedOff = (await opts.handOff!(item, verification, live)) === true) } : {}),
       findDuplicate: (_: unknown, landedUrl?: string) => {
         // The same job reached through another channel counts too: matched on the item's, the gig's and the landed URL's job identities (#367).
         const urls = [item.url, gig.url, landedUrl];
@@ -472,9 +517,12 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // the page may have been touched. Recorded as a failed attempt rather
     // than left running.
     await actuator.close().catch(() => undefined);
+    openPage = actuator.leavesOpen;
     // Where it stopped is unknown, so it is treated as possibly sent.
     return finish({ ...stopped("failed", `the apply run stopped unexpectedly: ${e instanceof Error ? e.message : String(e)}`), submitAttempted: true });
   }
+
+  openPage = actuator.leavesOpen ?? (handedOff ? { kind: "page" } : undefined);
 
   if (result.status === "filled" && opts.policyRetryAt) {
     return finish({ ...result, status: "blocked" });
@@ -482,12 +530,16 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
   if (result.status === "submitted") {
     try {
       const coverLetter = result.answersUsed?.find(({ source }) => source.startsWith("cover-letter:"));
+      const resumeUsed = result.resumeUsed ?? resume?.id ?? null;
+      const evidence = resumeUsed === (resume?.id ?? null) ? chosenEvidence : resolveResumeEvidence(resumeUsed, config.applyProfile, { db });
+      if (evidence.warning) result.reasons.push(evidence.warning);
       recordApplication(
-        { gigKey: item.gigKey, channel: platform, resumeUsed: result.resumeUsed ?? resume?.id ?? null,
+        { gigKey: item.gigKey, channel: platform, resumeUsed,
           coverLetterUsed: coverLetter?.source.slice("cover-letter:".length), answersUsed: null, confirmation: result.confirmation ?? null, submittedAt: nowIso(opts), sentFrom: sentFromAddress(config, gig.sourceId),
           // The ATS job and the board listing, so a later check finds this application from either (#367).
           ...splitJobUrls(result.landedUrl, item.url, gig.url) },
-        { db, allowInFlight: true, learnedFrom: "apply-engine" },
+        { db, allowInFlight: true, learnedFrom: "apply-engine", timeZone: config.profile?.timezone || "UTC",
+          snapshot: buildApplicationSnapshot(gig, { resume: evidence.resume, now: nowIso(opts) }) },
       );
     } catch (e) {
       result.reasons.push(`submitted, but the application record could not be written: ${e instanceof Error ? e.message : String(e)}`);
@@ -498,23 +550,40 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
     // click: the item stays parked and the issue opens the co-pilot on it.
     await raiseHumanVerificationIssue(item, result.humanVerification, result.submitAttempted, { db, now: nowIso(opts) });
   } else if (result.status === "needs-human" && !result.submitAttempted) {
-    await raiseIssue(
-      {
-        severity: "warning",
-        source: `apply:${item.gigKey}`,
-        title: "Application needs you",
-        message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${result.reasons[0] ?? "human verification"}. Open ${item.url} to finish it.`,
-      },
-      { db, now: nowIso(opts) },
-    ).catch(() => undefined);
+    await raiseNeedsYouIssue(result.reasons[0] ?? "human verification");
   }
   return finish(result, result.status === "duplicate" ? duplicateQueueId : undefined);
+}
+
+type ResumeUpload = ResumeCopy & { evidence: ResumeEvidence };
+
+/**
+ * A stored resume as the page uploads it (#689): a private, readable copy
+ * of the encrypted file, hashed from the same bytes. The browser reads the
+ * file only when the form is filled or sent, so replacing the stored resume
+ * meanwhile must not change what goes out. Without a copy there is nothing
+ * to upload: the encrypted file itself is never handed over.
+ */
+function resumeUpload(stored: ResumeRecord): ResumeUpload | { problem: string } {
+  let file: ReturnType<typeof readResumeAttachment>;
+  try {
+    file = readResumeAttachment(stored);
+  } catch {
+    // The errors name paths, so they are not passed on.
+    return { problem: "the stored resume could not be read, so nothing was opened or sent" };
+  }
+  try {
+    return { ...writeResumeCopy(file), evidence: resumeEvidence(stored.id, file.data) };
+  } catch {
+    return { problem: "a readable copy of the resume could not be made, so nothing was opened or sent: check free space and access to the data folder" };
+  }
 }
 
 /**
  * The tailored resume file to upload for this gig (PANT-2813), or why the
  * stored resume choice is used instead: the description is too short to
- * tailor to, or the resume did not pass the grounding gate or the richness
+ * tailor to or names nothing the career graph backs (PANT-3062), or the
+ * resume did not pass the grounding gate or the richness
  * gate (`sparse`, PANT-2816). The stored resume the rules choose gives each
  * employer's bullets first. A failure to tailor never stops the
  * application.
@@ -527,6 +596,8 @@ async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "descr
   if ((gig.description ?? "").trim().length < (tailoring?.minDescriptionChars ?? 200)) return useStored("the listing's description is too short to tailor to");
   try {
     const db = opts.db ?? getDb();
+    const thin = tailoringFallbackReason(gig, { db });
+    if (thin) return useStored(thin);
     const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
     const baseResume = await loadBaseResume(gig, config.applyProfile);
     const { record } = tailorResume(gigKey, { db, header, template: tailoring?.template, now: nowIso(opts), baseResume });
@@ -609,13 +680,19 @@ export function resumeAfterHumanVerification(
 /**
  * Runs queued applications for one platform until there is nothing more to
  * do right now: the queue is empty, the daily cap is reached, the platform
- * said to stop for the day, or `max` items ran.
+ * said to stop for the day, `maxSubmitted` applications were submitted, or
+ * `max` items ran.
  */
 export async function drainApplyQueue(
-  opts: ApplyLoopOptions & { max?: number; /** Called after each item, so a caller can report progress as it happens. */ onStep?(step: Extract<ApplyLoopStep, { ran: true }>): void },
+  opts: ApplyLoopOptions & { max?: number; maxSubmitted?: number; /** Called after each item, so a caller can report progress as it happens. */ onStep?(step: Extract<ApplyLoopStep, { ran: true }>): void },
 ): Promise<{ steps: Extract<ApplyLoopStep, { ran: true }>[]; stopped: { reason: string; detail: string; availableAt: string | null } }> {
   const steps: Extract<ApplyLoopStep, { ran: true }>[] = [];
   const max = opts.max ?? 50;
+  const maxSubmitted = opts.maxSubmitted;
+  if (maxSubmitted !== undefined && maxSubmitted <= 0) {
+    return { steps, stopped: { reason: "slot-budget", detail: "slot submission budget is 0", availableAt: null } };
+  }
+  let submitted = 0;
   while (steps.length < max) {
     const step = await runNextApplication(opts);
     if (!step.ran) return { steps, stopped: { reason: step.reason, detail: step.detail, availableAt: step.availableAt } };
@@ -623,6 +700,12 @@ export async function drainApplyQueue(
     opts.onStep?.(step);
     if (step.result.status === "rate-limited") {
       return { steps, stopped: { reason: "rate-limited", detail: step.result.reasons[0] ?? "the platform said to stop for today", availableAt: step.deferredUntil } };
+    }
+    if (!step.ignored && step.result.status === "submitted") {
+      submitted += 1;
+      if (maxSubmitted !== undefined && submitted >= maxSubmitted) {
+        return { steps, stopped: { reason: "slot-budget", detail: `submitted ${submitted} of ${maxSubmitted} slot budget`, availableAt: null } };
+      }
     }
   }
   return { steps, stopped: { reason: "max", detail: `ran ${max} items`, availableAt: null } };
@@ -733,14 +816,59 @@ export interface ApplyPlatformOverview {
   parked: number;
   deferred: number;
   done: number;
-  /** Applications allowed per rolling day, or null for no cap. */
+  /** Effective automated applications allowed per day window (after reserve buffer), the lower of config and a learned limit (PANT-3121), or null for no day cap. */
   dailyCap: number | null;
-  /** Left under the cap right now, or null for no cap. */
+  /** Configured hard daily cap before reserve buffer, or null for no cap. */
+  hardDailyCap: number | null;
+  /** Safety reserve slots kept back from `hardDailyCap`, or null for no cap. */
+  reserveBuffer: number | null;
+  /** Cap counting window (`rolling-24h` or `utc-day`), or null for no cap. */
+  resetWindow: "rolling-24h" | "utc-day" | null;
+  /** Configured daily apply runs for pacing. */
+  runsPerDay: number;
+  /** Current 1-based local daily slot index (`1..runsPerDay`). */
+  slotIndex: number;
+  /** Cumulative automated target through the current slot, or null for no cap. */
+  cumulativeTarget: number | null;
+  /** Recommended applications for the current slot (including unused carryover), or null for no cap. */
+  slotBudget: number | null;
+  /** Left under the effective daily cap right now, or null for no cap. */
   remainingToday: number | null;
   /** The platform told us to stop until this time, if it did. */
   holdUntil: string | null;
+  /** #670: a browser run found the board signed out at this time and the owner was asked; null while signed in. */
+  signedOutSince: string | null;
   reserveSlots: number | null;
   reserveObservedAt: string | null;
+  /** PANT-3120: the newest browser-seen limits in force, as evidence. */
+  limits: PlatformLimits;
+  /**
+   * PANT-3121: the budget the claim enforces: the lower of the owner's
+   * setting and the newest valid day observation (source, and any learned
+   * value above the owner's shown as `learnedHigherIgnored`), the week and
+   * month windows, and `closedUntil` while an observed hit keeps the
+   * platform closed. Null when nothing limits the platform.
+   */
+  effectiveLimit: EffectivePlatformLimit | null;
+}
+
+/**
+ * One application waiting on the owner: a stuck episode from
+ * listStuckApplications(), or a gig an open question is holding. `item` is
+ * its parked queue row when there is one, so the dashboard can requeue it.
+ */
+export interface NeedsHumanItem {
+  gigKey: string;
+  platform: string;
+  reason: StuckItem["reason"];
+  /** The core's own words for the reason, never page text. */
+  message: string;
+  since: string;
+  episodeStartedAt: string;
+  discoveryBoard?: string;
+  title: string;
+  url: string | null;
+  item: StoredApplyQueueItem | null;
 }
 
 /**
@@ -761,13 +889,17 @@ function careerGraphContext(question: string, opts: DbOption) {
 }
 
 /** Everything the dashboard and the MCP overview show: the queue by platform, what waits on the owner, and the tally. */
-export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, opts: DbOption & { now?: string; sinceIso?: string } = {}) {
+export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "applyProfile">>, opts: DbOption & { now?: string; sinceIso?: string; timezone?: string } = {}) {
   const now = opts.now ?? new Date().toISOString();
   const queue = listApplyQueue({}, { db: opts.db });
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
-  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys()])) {
+  const limits = platformLimitsByPlatform({ db: opts.db, now });
+  const signedOut = signedOutBoards({ db: opts.db, now });
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys(), ...signedOut.keys()])) {
     const signal = signals.get(platform);
+    const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
+    const effectiveLimit = effectivePlatformLimit(platform, config, { db: opts.db, now });
     platforms.set(platform, {
       platform,
       queued: 0,
@@ -775,15 +907,26 @@ export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, op
       parked: 0,
       deferred: 0,
       done: 0,
-      dailyCap: platformDailyCap(platform, config),
+      dailyCap: effectiveLimit?.effectivePerDay ?? null,
+      hardDailyCap: budget.hardDailyCap,
+      reserveBuffer: budget.reserveBuffer,
+      resetWindow: budget.resetWindow,
+      runsPerDay: budget.runsPerDay,
+      slotIndex: budget.slotIndex,
+      cumulativeTarget: budget.cumulativeTarget,
+      slotBudget: budget.slotBudget,
       remainingToday: remainingToday(platform, config, { db: opts.db, now }),
       holdUntil: getPlatformHold(platform, { db: opts.db, now }),
+      signedOutSince: signedOut.get(platform)?.since ?? null,
       reserveSlots: signal?.reserveSlots ?? null,
       reserveObservedAt: signal?.observedAt ?? null,
+      limits: limits.get(platform) ?? {},
+      effectiveLimit,
     });
   }
   for (const item of queue) platforms.get(item.platform)![item.state] += 1;
   const parked = queue.filter((i) => i.state === "parked");
+  const recorded = gigsWithRecordedApplication(parked.map((i) => i.gigKey), { db: opts.db });
   const queueByPosting = new Map(queue.map((item) => [`${item.gigKey}\u0000${item.platform}`, item]));
   const needsAnswer = listNeedsAnswer({ status: "open" }, { db: opts.db }).map((question) => ({
     ...question,
@@ -796,23 +939,48 @@ export function applyOverview(config: Pick<Config, "apply" | "applyProfile">, op
       return { ...link, url: gig?.url ?? null, title: gig?.title ?? link.gigKey };
     }),
   }));
-  const openQuestionGigs = new Set(needsAnswer.flatMap((n) => n.gigs.map((g) => `${g.gigKey}\u0000${g.platform}`)));
+  // PANT-3136: the same source as the stuck detector, so the overview, Today
+  // and the boards view count the same applications. An open question can
+  // hold a gig the detector has no evidence for yet; it waits on the owner too.
+  const stuck = listStuckApplications(now, config, { db: opts.db });
+  const needsHuman = new Map<string, NeedsHumanItem>();
+  const postingFor = (gigKey: string, platform: string) => {
+    const posting = queueByPosting.get(`${gigKey}\u0000${platform}`) ?? queue.find((i) => i.gigKey === gigKey && i.state === "parked") ?? null;
+    if (posting) return { title: posting.role, url: posting.url, item: posting.state === "parked" ? posting : null };
+    const gig = getGig(gigKey, { db: opts.db });
+    return { title: gig?.title ?? gigKey, url: gig?.url ?? null, item: null };
+  };
+  for (const episode of stuck) {
+    needsHuman.set(episode.gigKey, {
+      gigKey: episode.gigKey, platform: episode.platformId, reason: episode.reason, message: stuckMessage(episode.reason),
+      since: episode.since, episodeStartedAt: episode.episodeStartedAt,
+      ...(episode.discoveryBoard ? { discoveryBoard: episode.discoveryBoard } : {}),
+      ...postingFor(episode.gigKey, episode.platformId),
+    });
+  }
+  for (const question of needsAnswer) {
+    for (const link of question.gigs) {
+      if (needsHuman.has(link.gigKey)) continue;
+      needsHuman.set(link.gigKey, {
+        gigKey: link.gigKey, platform: link.platform, reason: "needs-answer", message: stuckMessage("needs-answer"),
+        since: question.createdAt, episodeStartedAt: question.createdAt, ...postingFor(link.gigKey, link.platform),
+      });
+    }
+  }
   return {
     companyHolds: activeCompanyHolds(opts),
     platforms: [...platforms.values()].sort((a, b) => a.platform.localeCompare(b.platform)),
     needsAnswer,
-    needsHuman: parked.filter((i) => i.lastStatus === "needs-human"),
-    awaitingSend: parked.filter((i) => i.lastStatus === "filled"),
-    // Everything else that is parked, so nothing waits unseen: blocked or
-    // failed items, a duplicate waiting on its twin, and an application
-    // parked on a question that is no longer open (dismissed, or answered in
-    // a way the form did not accept).
-    blocked: parked.filter(
-      (i) =>
-        i.lastStatus !== "needs-human" &&
-        i.lastStatus !== "filled" &&
-        !(i.lastStatus === "needs-answer" && openQuestionGigs.has(`${i.gigKey}\u0000${i.platform}`)),
-    ),
+    /** Stuck applications right now: the count Today and the boards view show for the same moment. */
+    stuckCount: stuck.length,
+    /** Every stuck application plus every gig an open question holds, newest first. */
+    needsHuman: [...needsHuman.values()].sort((a, b) => b.since.localeCompare(a.since)),
+    // PANT-3180: a gig whose application is recorded is never waiting to be sent.
+    awaitingSend: parked.filter((i) => i.lastStatus === "filled" && !recorded.has(i.gigKey)),
+    // Everything else that is parked, so nothing waits unseen: failed items,
+    // a duplicate waiting on its twin, and a parked item the stuck detector
+    // holds no current evidence for.
+    blocked: parked.filter((i) => i.lastStatus !== "filled" && !needsHuman.has(i.gigKey)),
     /** Whether each application is to go out with a resume tailored to its listing. */
     tailorResumePerApplication: tailorsResumePerApplication(config),
     /** Applications sent this UTC day, on any platform, however they were recorded. */

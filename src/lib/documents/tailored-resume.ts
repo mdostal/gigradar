@@ -544,6 +544,25 @@ export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string
 }
 
 /**
+ * Why `listing` gives a tailored resume nothing to tailor to, or null
+ * (PANT-3062): it has no description, or its description names nothing the
+ * career graph backs directly or by an owner-confirmed transfer. Tailoring
+ * such a listing only yields a skeleton (titles without bullets, skills off
+ * the target), so the caller sends the stored resume the rules choose for
+ * the role instead. The title alone is not enough: it says what the role is
+ * called, not what it asks for.
+ */
+export function tailoringFallbackReason(listing: { description?: string | null }, opts: DbOption = {}): string | null {
+  const description = listing.description?.trim() ?? "";
+  if (!description) return "the listing has no description to tailor to";
+  const requirements = careerGraphRequirements([description], opts);
+  if (!requirements.some((r) => r.direct.length > 0 || r.crossKnowledge.some((c) => c.ownerConfirmed))) {
+    return "the listing's description names no requirement the career graph backs";
+  }
+  return null;
+}
+
+/**
  * Generates, gates and stores a resume tailored to the stored gig `gigKey`.
  * A resume that fails the grounding review is still stored (as `blocked`,
  * with the warnings) so the owner can see why, but it can never be attached

@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const writeSecretViaPortunusMock = vi.fn();
 const readSecretViaPortunusMock = vi.fn();
 vi.mock("../session-backend.js", () => ({
+  portunusAccountFor: () => "gigradar",
   writeSecretViaPortunus: (...args: unknown[]) => writeSecretViaPortunusMock(...args),
   readSecretViaPortunus: (...args: unknown[]) => readSecretViaPortunusMock(...args),
 }));
@@ -34,6 +35,7 @@ import {
   type OAuthProvider,
   type OAuthTokenSet,
 } from "../oauth2.js";
+import { activeProfileId, runInProfile } from "../../store/profile-context.js";
 
 const FAKE_PROVIDER: OAuthProvider = {
   id: "gmail",
@@ -101,6 +103,22 @@ describe("buildAuthorizationUrl / exchangeCodeForTokens: happy path", () => {
     expect(body).toContain("code=auth-code-xyz");
     // The real code_verifier (not the challenge) must be sent at exchange time.
     expect(body).toMatch(/code_verifier=[\w-]+/);
+  });
+});
+
+describe("buildAuthorizationUrl / exchangeCodeForTokens: search profiles (#660)", () => {
+  it("resolves credentials for, and returns, the profile that started the sign-in", async () => {
+    const { state } = runInProfile("kim-fixture", () => buildAuthorizationUrl(FAKE_PROVIDER, "gmail-primary", "client-id-123"));
+    mockTokenEndpoint({ access_token: "at-1", refresh_token: "rt-1", expires_in: 3600, scope: FAKE_PROVIDER.scope });
+    const resolvedFor: string[] = [];
+
+    const { profileId } = await exchangeCodeForTokens(FAKE_PROVIDER, "auth-code-xyz", state, () => {
+      resolvedFor.push(activeProfileId());
+      return { clientId: "client-id-123", clientSecret: "client-secret-456" };
+    });
+
+    expect(profileId).toBe("kim-fixture");
+    expect(resolvedFor).toEqual(["kim-fixture"]);
   });
 });
 

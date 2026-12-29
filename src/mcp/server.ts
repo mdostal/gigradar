@@ -1,3 +1,4 @@
+import { registerAvenueTools } from "./tools/avenues.js";
 import { registerContentTools } from "./tools/content.js";
 // gigradar's MCP server: `npm run mcp` runs this file over stdio, so any
 // MCP client (T3 Code, Claude Code, Claude Desktop, another agent) can do
@@ -37,17 +38,25 @@ import { registerApps } from "./apps/register.js";
 import { registerAccountTools } from "./tools/accounts.js";
 import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
+import { registerPacingTools } from "./tools/pacing.js";
 import { registerConfigTools } from "./tools/config.js";
+import { registerStuckTools } from "./tools/stuck.js";
+import { registerGuidedTools } from "./tools/guided.js";
 import { registerDraftTools } from "./tools/drafts.js";
 import { registerGigTools } from "./tools/gigs.js";
 import { registerInterviewTools } from "./tools/interviews.js";
 import { registerSchedulingTools } from "./tools/scheduling.js";
+import { registerOutreachTools } from "./tools/outreach.js";
 import { registerCalendarPlaceholderTools } from "./tools/calendar-placeholders.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
+import { registerBoardHealthTools } from "./tools/board-health.js";
+import { registerBoardCareTools } from "./tools/board-care.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
+import { registerHiringPostTools } from "./tools/hiring-posts.js";
+import { registerInboxTools } from "./tools/inbox.js";
 import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
 import { registerCareerGraphTools } from "./tools/career-graph.js";
@@ -58,7 +67,11 @@ import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 import { registerForensicsTools } from "./tools/forensics.js";
 import { registerAnalyticsTools } from "./tools/analytics.js";
-import { registerCurrentProcess } from "../lib/status/code-freshness.js";
+import { registerOfferTools } from "./tools/offers.js";
+import { registerSearchProfileTools } from "./tools/search-profiles.js";
+import { scopeToolsToSearchProfile } from "./profile-scope.js";
+import { registerReferralTools } from "./tools/referrals.js";
+import { setCurrentClientName, startProcessHeartbeat } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
 // runRadar() only ever looks sources up by id (getSource()), so without
@@ -104,22 +117,33 @@ const SERVER_VERSION = "1.0.0";
  */
 export function createServer(): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
+  // Before any tool registers: every tool takes an optional searchProfile (#660).
+  scopeToolsToSearchProfile(server);
   registerGigTools(server);
   registerDraftTools(server);
+  registerStuckTools(server);
+  registerGuidedTools(server);
   registerContentTools(server);
+  registerAvenueTools(server);
   registerApplicationTools(server);
   registerApplyTools(server);
+  registerPacingTools(server);
   registerResearchTools(server);
+  registerHiringPostTools(server);
   registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);
+  registerOutreachTools(server);
   registerCalendarPlaceholderTools(server);
   registerOpsTools(server);
+  registerBoardHealthTools(server);
+  registerBoardCareTools(server);
   registerConfigTools(server);
   registerAccountTools(server);
   registerMemoryTools(server);
   registerPeopleTools(server);
   registerNetworkingTools(server);
+  registerInboxTools(server);
   registerWarmLeadTools(server);
   registerProfileTools(server);
   registerCareerGraphTools(server);
@@ -129,13 +153,17 @@ export function createServer(): McpServer {
   registerTailoredResumeTools(server);
   registerForensicsTools(server);
   registerAnalyticsTools(server);
+  registerOfferTools(server);
+  registerSearchProfileTools(server);
+  registerReferralTools(server);
   registerApps(server);
   return server;
 }
 
 async function main(): Promise<void> {
-  registerCurrentProcess("mcp");
+  startProcessHeartbeat("mcp");
   const server = createServer();
+  server.server.oninitialized = () => setCurrentClientName(server.server.getClientVersion()?.name);
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

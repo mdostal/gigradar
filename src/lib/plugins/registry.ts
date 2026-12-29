@@ -4,6 +4,10 @@
  * Powers the GigRadar Assistants Dock and plugin health tiles without
  * hardcoding user-specific endpoints or credentials in OSS core.
  */
+import { peekRawConfig } from "../config/save.js";
+import { currentApproval } from "../outreach/marker.js";
+import type { DbOption } from "../store/gigs.js";
+import { votumHealth } from "../votum/client.js";
 
 export type PluginId = "cardea" | "recordings" | "mnemosyne" | "votum" | "janus";
 
@@ -18,6 +22,8 @@ export interface PluginSlotDescriptor {
   untrustedBoundary: boolean;
   capabilities: string[];
   health: PluginHealth;
+  /** Shown in place of `health`. */
+  healthLabel?: string;
   statusDetail: string;
 }
 
@@ -28,10 +34,52 @@ export interface PluginRegistrySnapshot {
   checkedAt: string;
 }
 
-export function getPluginRegistrySnapshot(env: Record<string, string | undefined> = process.env): PluginRegistrySnapshot {
+const HEALTH_KEPT_MS = 10_000;
+const HEALTH_WAIT_MS = 200;
+type Health = Awaited<ReturnType<typeof votumHealth>>;
+const healthSeen = new Map<string, { at: number; answer: Promise<Health>; last?: Health }>();
+
+/** Every page asks this. So the answer is kept for some seconds, and a Votum that hangs holds a page up only for a moment. */
+async function quickHealth(socket: string): Promise<Health> {
+  let seen = healthSeen.get(socket);
+  if (!seen || Date.now() - seen.at > HEALTH_KEPT_MS) {
+    const asked: { at: number; answer: Promise<Health>; last?: Health } = { at: Date.now(), answer: votumHealth(socket) };
+    void asked.answer.then((health) => { asked.last = health; });
+    healthSeen.set(socket, seen = asked);
+  }
+  if (seen.last) return seen.last;
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<Health>((done) => { timer = setTimeout(() => done({ ok: false, why: "Votum has not answered yet." }), HEALTH_WAIT_MS); });
+  return Promise.race([seen.answer, late]).finally(() => clearTimeout(timer));
+}
+
+/** Off, on, lost, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
+export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig, opts: DbOption = {}):
+  Promise<Pick<PluginSlotDescriptor, "health" | "healthLabel" | "statusDetail">> {
+  let raw: Record<string, unknown>;
+  try {
+    raw = readConfig();
+  } catch {
+    return { health: "fail_closed", healthLabel: "unknown", statusDetail: "The config can't be read, so it is not known whether Votum is on." };
+  }
+  let approval: ReturnType<typeof currentApproval>;
+  try {
+    approval = currentApproval(opts, raw);
+  } catch (e) {
+    return { health: "fail_closed", healthLabel: "needs repair", statusDetail: (e as Error).message };
+  }
+  if (!approval.on) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
+  const health = await quickHealth(approval.setting!.socket);
+  return health.ok
+    ? { health: "connected", healthLabel: "on", statusDetail: "On, and Votum answers. Outreach goes out only after the owner approved that text with a passkey." }
+    : { health: "fail_closed", healthLabel: "can't be reached", statusDetail: `On, but nothing is sent. ${health.why}` };
+}
+
+export async function getPluginRegistrySnapshot(env: Record<string, string | undefined> = process.env,
+  readConfig?: () => Record<string, unknown>): Promise<PluginRegistrySnapshot> {
   const cardeaUrl = env.CARDEA_API_URL?.trim();
   const mnemosyneUrl = env.MNEMOSYNE_URL?.trim();
-  const votumUrl = env.VOTUM_API_URL?.trim() || env.CONSUS_API_URL?.trim();
+  const votum = await votumStatus(readConfig);
   const hasCircleback = Boolean(env.CIRCLEBACK_API_KEY?.trim() || env.CIRCLEBACK_WEBHOOK_SECRET?.trim());
   const hasFathom = Boolean(env.FATHOM_API_KEY?.trim());
   const hasLoom = Boolean(env.LOOM_API_KEY?.trim());
@@ -86,16 +134,13 @@ export function getPluginRegistrySnapshot(env: Record<string, string | undefined
     },
     {
       id: "votum",
-      name: "Votum / Consus",
-      tagline: "Human-in-the-loop approval gate for contracts, emails & invoices",
+      name: "Votum",
+      tagline: "The owner's passkey approval for outreach",
       readOnly: false,
       failClosed: true,
       untrustedBoundary: false,
-      capabilities: ["contract_esign_gate", "invoice_send_gate", "outreach_gate"],
-      health: votumUrl ? "connected" : "fail_closed",
-      statusDetail: votumUrl
-        ? "Connected — high-stakes sends require explicit Votum/Consus approval."
-        : "Fail-closed local guard active: e-sign & live invoice sends require explicit local approval.",
+      capabilities: ["outreach_gate"],
+      ...votum,
     },
     {
       id: "janus",

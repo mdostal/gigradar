@@ -225,9 +225,10 @@ function loneTickQuestion(document: Document, form: Element, control: Element, c
   };
 }
 
-export function readQuestions(document: Document, form: Element, driverId = DRIVER_ID): FormQuestion[] {
+/** `skip`: controls the calling driver reads itself (a custom widget's own inputs). */
+export function readQuestions(document: Document, form: Element, driverId = DRIVER_ID, skip?: ReadonlySet<Element>): FormQuestion[] {
   const questions: FormQuestion[] = [];
-  const handled = new Set<Element>();
+  const handled = new Set<Element>(skip);
 
   for (const control of Array.from(form.querySelectorAll("input, textarea, select"))) {
     if (handled.has(control)) continue;

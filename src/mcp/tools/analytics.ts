@@ -9,7 +9,7 @@ export function registerAnalyticsTools(server: McpServer): void {
     {
       title: "Get analytics scoreboard and conversion attribution",
       description:
-        "Compute the T3-native long-term analytics scoreboard directly from gigs.db: monthly all-time and rolling daily velocity stacked by platform family, separate estimated cohort overlays from application_cohorts, channel mix shift drift alerts (last 7d vs prior 7-30d and apply_queue), response-lag adjusted (>=10d mature vs <10d in-flight) conversion attribution by resume, tailoring, role track, and channel, plus deterministic diagnostic recommendations.",
+        "Compute the T3-native long-term analytics scoreboard directly from gigs.db: monthly all-time and rolling daily velocity stacked by platform family, separate estimated cohort overlays from application_cohorts, channel mix shift drift alerts (last 7d vs prior 7-30d and apply_queue), response-lag adjusted (>=10d mature vs <10d in-flight) conversion attribution by resume, tailoring, role track, channel and approach (direct outreach, platform apply, referral, inbound; see backfill_application_approach), plus deterministic diagnostic recommendations.",
       inputSchema: {
         windowDays: z
           .number()
@@ -23,7 +23,7 @@ export function registerAnalyticsTools(server: McpServer): void {
           .optional()
           .describe("Include separate estimated unconfirmed cohorts from application_cohorts (default true)."),
         groupBy: z
-          .enum(["all", "platform", "resume", "role_track", "channel"])
+          .enum(["all", "platform", "resume", "role_track", "channel", "approach"])
           .optional()
           .describe("Which attribution breakdowns to return (default 'all')."),
       },

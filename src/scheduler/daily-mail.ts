@@ -1,3 +1,4 @@
+import { sweepPlatforms } from "./daily-platforms.js";
 // The scheduler's once-a-day mail sweep (#294): every connected mailbox is
 // read once per local day, whether or not a scan is scheduled, so replies
 // and outcomes keep arriving and a mailbox whose grant has expired is
@@ -63,4 +64,12 @@ export async function runDailyMailSweep(options: DailyMailSweepOptions): Promise
     }
   }
   return summary;
+}
+
+/** Portal-only owners also get the daily job. Both branches settle before the cron lock releases. */
+export async function runDailyInboxes(options: DailyMailSweepOptions) {
+  const [mail, portals] = await Promise.allSettled([runDailyMailSweep(options), sweepPlatforms(options)]);
+  if (mail.status === "rejected") throw mail.reason;
+  if (portals.status === "rejected") throw new Error("Daily platform sweep unavailable");
+  return portals.value;
 }

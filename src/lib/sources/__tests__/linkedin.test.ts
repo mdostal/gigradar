@@ -52,6 +52,7 @@ describe("linkedinSource", () => {
       externalId: "4417204712",
       title: "Payments Domain Expert",
       company: "Vytwo Technologies Inc.",
+      raw: expect.objectContaining({ companyPage: "https://www.linkedin.com/company/vytwo" }),
       url: "https://www.linkedin.com/jobs/view/payments-domain-expert-at-vytwo-technologies-inc-4417204712",
       postedAt: "2026-05-27",
     });

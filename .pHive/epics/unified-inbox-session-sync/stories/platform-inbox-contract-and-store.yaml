@@ -1,0 +1,22 @@
+id: platform-inbox-contract-and-store
+epic: unified-inbox-session-sync
+title: "Platform inbox adapter contract and the unified inbox store, with dedupe against notification email"
+status: planned
+epic_story_number: 4
+complexity: large
+methodology: classic
+depends_on: []
+github_issue: "#601"
+multica: PANT-3193
+
+why: |
+  `src/lib/inbox/` sweeps mail only. Portal messages, project invites and application status changes need one normalized shape and one store so the dashboard, MCP tools and Daily Brief read a single queue. A portal item that also sent a notification email must show once.
+
+acceptance_criteria:
+  - "`PlatformInboxAdapter` in `src/lib/inbox/platform-adapter.ts`: `{ platformId, fetchInbox(ctx: { page | storageState, cursor? }) -> { threads, invites, nextCursor?, authState: 'ok' | 'expired' | 'challenge' } }`, read-only by contract (no method sends, clicks submit, or edits a profile)"
+  - "`UnifiedInboxThread` / `UnifiedInboxMessage` / `PlatformInvite` types in `src/lib/types.ts`: source (`email` or platform id), account id, external thread id, sender, category (direct message, project invite, interview/scheduling, status update, board listing, FYI), urgency, unread, triage state (needs action, waiting, snoozed, done), deep link, optional `gigKey` / `applicationId` / person id"
+  - "SQLite tables `unified_inbox_threads`, `unified_inbox_messages`, `platform_inbox_cursors` with migrations; repeated sweeps of the same portal are idempotent on (platform, external thread id, external message id)"
+  - "Existing mail outcomes (`src/lib/inbox/outcomes.ts`) are projected into the same store as `source: email` threads without changing the mail sweep"
+  - "Email-vs-portal dedupe: a notification email whose sender/links map to a platform thread (deep-link id, or platform + subject + sender within a time window) is linked to that thread as its notification, not shown as a second item; the rule is pure and unit-tested with recorded fixture emails"
+  - "Triage state survives re-sweeps; a thread marked done reappears only when a newer message arrives"
+  - "No cookie, token or storageState value is ever written to these tables or returned by the store"

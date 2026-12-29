@@ -5,7 +5,7 @@
 // Why a queue: a platform stops accepting applications after some number a
 // day, so the work has to persist and be drained a day at a time, the
 // applications most worth sending first (a draft already written, then
-// highest pay). Why a result log: a run that dies mid-way must leave a
+// Why a result log: a run that dies mid-way must leave a
 // record of every posting it touched, so a restart repeats nothing.
 //
 // This file decides WHEN an item may be claimed and what a result does to
@@ -16,6 +16,7 @@
 import {
   DEFAULT_APPLY_LEASE_MS,
   claimNextApplyItem,
+  peekOrderedApplyItems,
   completeApplyItem,
   deferPlatform,
   finishApplyAttempt,
@@ -28,21 +29,44 @@ import {
   markApplyItemNeedsCheck,
   markInterruptedAttempts,
   platformSubmissionTimes,
+  recordHoldEvent,
   reconcileSubmittedApplyItems,
+  reconcileRecordedApplications,
   recoverStaleApplyItems,
   releaseStaleDuplicatePending,
+  setPlatformHold,
   startApplyAttempt,
   withTransaction,
   type ApplyAnswerUsed,
   type ApplyAttemptStatus,
   type DbOption,
+  type HoldEventInput,
   type StoredApplyAttempt,
   type StoredApplyQueueItem,
+  type StoredGig,
 } from "../store/index.js";
-import type { Config, PlatformRateLimit } from "../types.js";
-import { findDuplicateApplication, type DuplicateApplication } from "./dedupe.js";
+import { persistIssue } from "../notify/issues.js";
+import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
+import { CONFIG_SCHEMA_VERSION } from "../config/schema.js";
+import { needsPayCheck } from "../matching/comp-detection.js";
+import { isFractionalPitchCandidate, isPayUnknown } from "../matching/pay-unknown.js";
+import { evaluateCodeFreshness } from "../status/code-freshness.js";
+import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
+import {
+  DEFAULT_PLATFORM_RATE_LIMITS,
+  nextUtcDayResetIso,
+  resolvePlatformRateLimit,
+  windowStartIso,
+} from "./pacing.js";
 
-import { privatePayPriority } from "./pay.js";
+import { finishReservation, reservationPlan, sweepReservations } from "../store/apply-reservations.js";
+import { STARTED_WITHOUT_OUTCOME } from "../store/apply-started.js";
+import { listStuckApplications } from "./stuck.js";
+import { signedOutBoard } from "./signed-out.js";
+import { PAY_NOT_POSTED, queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
+export { buildRankKey } from "./queue-ranking.js";
+
+export { DEFAULT_PLATFORM_RATE_LIMITS };
 
 const DAY_MS = 86_400_000;
 
@@ -53,44 +77,381 @@ const DAY_MS = 86_400_000;
  */
 export const MAX_DUPLICATES_PER_CALL = 100;
 
-/**
- * Daily caps that apply when the config sets none for a platform. A
- * `Config.apply.rateLimits` entry replaces the default for its platform; a
- * platform with neither is uncapped.
- */
-export const DEFAULT_PLATFORM_RATE_LIMITS: Readonly<Record<string, PlatformRateLimit>> = {
-  "linkedin-easy-apply": { perDay: 40 },
-};
-
-type ApplyConfigSource = Pick<Config, "apply"> & Partial<Pick<Config, "groups" | "sources">>;
 
 function iso(value: string | undefined): string {
   return (value === undefined ? new Date() : new Date(value)).toISOString();
 }
 
-function minus24h(nowIso: string): string {
-  return new Date(Date.parse(nowIso) - DAY_MS).toISOString();
+/**
+ * The platform's effective daily cap from config alone (after any configured
+ * reserveBuffer), else the built-in default, else null (uncapped). For
+ * callers without a db; the claim uses effectivePlatformLimit(), which also
+ * reads the learned limits.
+ */
+export function platformDailyCap(platform: string, config: ApplyConfigSource): number | null {
+  return resolvePlatformRateLimit(platform, config)?.effectivePerDay ?? null;
 }
 
-/** The platform's cap per rolling 24 hours: the config's, else the built-in default, else null (uncapped). */
-export function platformDailyCap(platform: string, config: ApplyConfigSource): number | null {
-  const limits = config.apply?.rateLimits;
-  if (limits && Object.hasOwn(limits, platform)) return limits[platform]!.perDay;
-  return Object.hasOwn(DEFAULT_PLATFORM_RATE_LIMITS, platform) ? DEFAULT_PLATFORM_RATE_LIMITS[platform]!.perDay : null;
+/** How the day budget is counted: the merged pacing windows, or the platform's own reset time of day. */
+export type PlatformResetWindow = "rolling-24h" | "utc-day" | "platform-reset";
+
+/** A week or month limit a valid observation states, and the submissions in its rolling window. */
+export interface PlatformWindowLimit {
+  limit: number;
+  used: number;
+  observationId: number;
 }
 
 /**
- * How many more applications the platform's cap allows right now: the cap
- * minus the applications sent on the platform in the last 24 hours, read
- * from the result log and the recorded applications (there is no separate
- * counter; see platformSubmissionTimes() for exactly what counts). Never
- * below 0; null for an uncapped platform.
+ * A platform's budget right now (PANT-3121, design-discussion §10.4-10.5):
+ * the lower of the owner's setting and the newest valid day-window
+ * observation, plus any open hit and the week and month windows.
  */
-export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string } = {}): number | null {
-  const cap = platformDailyCap(platform, config);
-  if (cap === null) return null;
-  const used = platformSubmissionTimes(platform, minus24h(iso(opts.now)), opts).length;
-  return Math.max(0, cap - used);
+export interface EffectivePlatformLimit {
+  /**
+   * min(the owner's perDay or, only when the owner set none, the built-in
+   * default; the newest valid day-window observation). Null only when no
+   * day limit applies but a week/month window or a closure does.
+   */
+  hardPerDay: number | null;
+  /** max(0, hardPerDay - reserveBuffer), or null with hardPerDay. */
+  effectivePerDay: number | null;
+  /** From the owner's setting or the default; 0 when only a learned value applies. */
+  reserveBuffer: number;
+  resetWindow: PlatformResetWindow;
+  /** Where hardPerDay came from; null when there is no day limit. */
+  source: "config" | "learned" | "default" | null;
+  /** The observation hardPerDay came from, when source is learned. */
+  observationId?: number;
+  /** `platform-reset` only: the binding observation's reset time, whose time of day starts each day window. */
+  dayResetAt?: string;
+  /** A learned day value above the owner's setting (or the default): shown, not used. */
+  learnedHigherIgnored?: number | null;
+  week?: PlatformWindowLimit;
+  month?: PlatformWindowLimit;
+  /** An open valid hit: the platform is closed until its reset, and claimable from then. */
+  closedUntil?: string;
+  closedByObservationId?: number;
+}
+
+const WINDOW_DAYS = { week: 7, month: 30 } as const;
+
+function malformedObservation(o: PlatformLimitObservation, db: NonNullable<DbOption["db"]>, now: string): void {
+  // record_platform_limit never stores a discovered row without a value; one that has none is skipped, not guessed at.
+  persistIssue({
+    severity: "warning",
+    source: `platform-limit:${o.platform}`,
+    dedupeKey: `platform-limit-malformed:${o.id}`,
+    title: "Platform limit observation skipped",
+    message: `Observation ${o.id} for ${o.platform} has no value and was not used for the budget.`,
+    context: { observationId: o.id, platform: o.platform },
+  }, { db, now });
+}
+
+/**
+ * The platform's budget from the owner's config and the valid learned
+ * limits (never rejected, cleared or expired rows, and only browser-fed
+ * rows exist in the ledger). A learned value only ever lowers a budget:
+ * one above the owner's setting is reported in `learnedHigherIgnored` and
+ * not used. The built-in default counts only when the owner set no value.
+ * Null when nothing limits the platform. With no valid observations this
+ * is the config/default cap of resolvePlatformRateLimit().
+ */
+export function effectivePlatformLimit(
+  platform: string,
+  config: ApplyConfigSource,
+  opts: DbOption & { now?: string; readOnly?: boolean } = {},
+): EffectivePlatformLimit | null {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const observations = listPlatformLimitObservations({ platform }, { db, now });
+  return resolveObservedLimit(platform, config, observations, { db, now, readOnly: opts.readOnly });
+}
+
+export function resolveObservedLimit(platform: string, config: ApplyConfigSource,
+  observations: PlatformLimitObservation[],
+  opts: { db: NonNullable<DbOption["db"]>; now: string; readOnly?: boolean; through?: string },
+): EffectivePlatformLimit | null {
+  const { db, now } = opts;
+  const rateLimits = config.apply?.rateLimits;
+  const ownerSet = Boolean(rateLimits && Object.hasOwn(rateLimits, platform));
+  const base = resolvePlatformRateLimit(platform, config);
+  const valued = (window: "day" | "week" | "month") => {
+    for (const o of observations) {
+      if (o.window !== window) continue;
+      if (o.value !== null) return o;
+      if (!opts.readOnly && o.kind === "discovered") malformedObservation(o, db, now);
+    }
+    return undefined;
+  };
+
+  const day = valued("day");
+  let out: EffectivePlatformLimit | null = base
+    ? {
+        hardPerDay: base.perDay,
+        effectivePerDay: base.effectivePerDay,
+        reserveBuffer: base.reserveBuffer,
+        resetWindow: base.resetWindow,
+        source: ownerSet ? "config" : "default",
+      }
+    : null;
+  if (day) {
+    const value = day.value!;
+    if (!base || value < base.perDay) {
+      const reserveBuffer = base?.reserveBuffer ?? 0;
+      out = {
+        hardPerDay: value,
+        effectivePerDay: Math.max(0, value - reserveBuffer),
+        reserveBuffer,
+        resetWindow: day.resetAt ? "platform-reset" : (base?.resetWindow ?? "rolling-24h"),
+        source: "learned",
+        observationId: day.id,
+        ...(day.resetAt ? { dayResetAt: day.resetAt } : {}),
+        learnedHigherIgnored: null,
+      };
+    } else {
+      out = { ...out!, learnedHigherIgnored: value > base.perDay ? value : null };
+    }
+  }
+
+  const windows: Partial<Record<"week" | "month", PlatformWindowLimit>> = {};
+  for (const window of ["week", "month"] as const) {
+    const o = valued(window);
+    if (!o) continue;
+    const since = new Date(Date.parse(now) - WINDOW_DAYS[window] * DAY_MS).toISOString();
+    windows[window] = { limit: o.value!, used: platformSubmissionTimes(platform, since, opts).length, observationId: o.id };
+  }
+  const hit = observations.find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
+
+  if (!out && !windows.week && !windows.month && !hit) return null;
+  out ??= { hardPerDay: null, effectivePerDay: null, reserveBuffer: 0, resetWindow: "rolling-24h", source: null };
+  return {
+    ...out,
+    ...windows,
+    ...(hit ? { closedUntil: hit.resetAt!, closedByObservationId: hit.id } : {}),
+  };
+}
+
+/**
+ * The day window the budget counts submissions in: `since` for
+ * platformSubmissionTimes() (strict `>`), and the next boundary when the
+ * window is a fixed day (null for rolling-24h).
+ */
+export function platformDayWindow(now: string, limit: Pick<EffectivePlatformLimit, "resetWindow" | "dayResetAt">): { since: string; start: string | null; nextReset: string | null } {
+  if (limit.resetWindow === "platform-reset" && limit.dayResetAt) {
+    const nowMs = Date.parse(now);
+    const offset = ((Date.parse(limit.dayResetAt) % DAY_MS) + DAY_MS) % DAY_MS;
+    let start = nowMs - (((nowMs % DAY_MS) + DAY_MS) % DAY_MS) + offset;
+    if (start > nowMs) start -= DAY_MS;
+    return { since: new Date(start - 1).toISOString(), start: new Date(start).toISOString(), nextReset: new Date(start + DAY_MS).toISOString() };
+  }
+  if (limit.resetWindow === "utc-day") {
+    const since = windowStartIso(now, "utc-day");
+    return { since, start: new Date(Date.parse(since) + 1).toISOString(), nextReset: nextUtcDayResetIso(now) };
+  }
+  return { since: windowStartIso(now, "rolling-24h"), start: null, nextReset: null };
+}
+
+/**
+ * How many more applications the platform's budget allows right now: the
+ * least left under the effective day cap (counted on its clock) and any
+ * week or month window, 0 while an observed hit keeps the platform closed.
+ * Read from the result log and the recorded applications. Never below 0;
+ * null for an uncapped platform.
+ */
+export function remainingToday(platform: string, config: ApplyConfigSource, opts: DbOption & { now?: string; readOnly?: boolean } = {}): number | null {
+  const now = iso(opts.now);
+  const limit = effectivePlatformLimit(platform, config, { ...opts, now });
+  return remainingForLimit(platform, limit, now, opts);
+}
+
+function remainingForLimit(platform: string, limit: EffectivePlatformLimit | null, now: string, opts: DbOption) {
+  if (!limit) return null;
+  if (limit.closedUntil) return 0;
+  const left: number[] = [];
+  if (limit.effectivePerDay !== null) {
+    left.push(limit.effectivePerDay - platformSubmissionTimes(platform, platformDayWindow(now, limit).since, opts).length);
+  }
+  for (const w of [limit.week, limit.month]) if (w) left.push(w.limit - w.used);
+  return left.length > 0 ? Math.max(0, Math.min(...left)) : null;
+}
+
+/** Writes a refusal to the hold event log. A failed write is logged without detail and never blocks the claim. */
+function logHold(input: HoldEventInput, db: NonNullable<DbOption["db"]>, now: string): void {
+  try {
+    recordHoldEvent(input, { db, now });
+  } catch {
+    console.warn(`apply queue: could not record a ${input.limitType} hold event for ${input.platform ?? "a platform"}`);
+  }
+}
+
+/**
+ * Closes the platform until a valid observed hit's reset, exactly (a
+ * longer hold is shortened: the platform's stated reset is when it opens
+ * again), and raises one warning issue naming the evidence. A second
+ * report of the same hit (same platform and reset) raises no second issue
+ * while the first is open. Returns how many items wait behind the hold.
+ */
+export function closePlatformUntilReset(
+  platform: string,
+  hit: Pick<PlatformLimitObservation, "id" | "resetAt" | "window" | "value" | "foundAt">,
+  opts: DbOption & { now?: string } = {},
+): number {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  if (!hit.resetAt) throw new Error("closePlatformUntilReset needs a hit with a reset time.");
+  return withTransaction(db, () => {
+    const waiting = setPlatformHold(platform, hit.resetAt!, { db, now });
+    persistIssue({
+      severity: "warning",
+      source: `platform-limit:${platform}`,
+      dedupeKey: `platform-limit-hit:${platform}:${hit.resetAt}`,
+      title: `Closed until ${hit.resetAt} by an observed limit`,
+      message: `${platform} said its limit was reached (observation ${hit.id}). Nothing is applied there until ${hit.resetAt}. ` +
+        `If the notice was misread, clear the observation with clear_platform_limit and lift the hold.`,
+      context: { observationId: hit.id, platform, window: hit.window, value: hit.value, foundAt: hit.foundAt, resetAt: hit.resetAt },
+    }, { db, now });
+    return waiting;
+  });
+}
+
+/** The newest valid hit on the platform whose reset is still ahead, if any. */
+function openHit(platform: string, now: string, db: NonNullable<DbOption["db"]>): PlatformLimitObservation | undefined {
+  return listPlatformLimitObservations({ platform }, { db, now }).find((o) => o.kind === "hit" && o.resetAt !== null && o.resetAt > now);
+}
+
+/** Which build answers. Only the answering program is judged: an unrelated old client does not stop a run. */
+function answeringCore(db: NonNullable<DbOption["db"]>) {
+  const { current, processes } = evaluateCodeFreshness({ db, includeRemote: false });
+  const self = processes.find((proc) => proc.self);
+  // What runs, not what is on disk now.
+  const { version, commit } = self ?? current;
+  return { version, commit, configSchema: CONFIG_SCHEMA_VERSION, stale: self?.stale ?? false,
+    ...(self?.restartStep && { restartStep: self.restartStep }) };
+}
+
+/** The most skipped rows a batch names. `skippedSummary` counts them all. */
+const MAX_SKIPPED_ROWS = 50;
+
+/** `skippedSummary`: gigs in a level that wait only because the batch is full. */
+const BEHIND_LIMIT = "behind the batch limit";
+
+/** How sure the pay of a batch item is. Never a figure, nor how it compares with the owner's floors. */
+function payState(gig: StoredGig | undefined): "posted" | "check-pay" | "not-posted" {
+  if (needsPayCheck(gig)) return "check-pay";
+  return !gig || isPayUnknown(gig) ? "not-posted" : "posted";
+}
+
+export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
+  const db = opts.db ?? getDb();
+  const now = iso(opts.now);
+  const core = answeringCore(db);
+  // Keep budget, queue and stuck evidence consistent across concurrent lanes.
+  if (db.isTransaction) return { core, ...previewBatch(config, input, { db, now }) };
+  db.exec("BEGIN");
+  try {
+    return { core, ...previewBatch(config, input, { db, now }) };
+  } finally {
+    db.exec("ROLLBACK");
+  }
+}
+
+function previewBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number },
+  { db, now }: { db: NonNullable<DbOption["db"]>; now: string }) {
+  const snapshot = { db, now, readOnly: true };
+  const queue = listApplyQueue({ platform: input.platform }, { db });
+  const plan = config.apply?.pacing?.dailyTarget ? reservationPlan(config, db, now) : null;
+  const platforms = new Set(input.platform ? [input.platform] : queue.map(q => q.platform));
+  const budgets = Array.from(platforms, platform => {
+    const limit = effectivePlatformLimit(platform, config, snapshot);
+    const left = remainingForLimit(platform, limit, now, snapshot);
+    const running = queue.filter(q => q.platform === platform && q.state === "running" && !plan?.live.has(q.gigKey)).length
+      + (plan?.platformLive(platform) ?? 0);
+    const holdUntil = [getPlatformHold(platform, snapshot), limit?.closedUntil].filter(Boolean).sort().at(-1) ?? null;
+    return { platform, remaining: left === null ? null : Math.max(0, left - running),
+      cap: limit?.effectivePerDay ?? null, holdUntil, signedOutSince: signedOutBoard(platform, { db, now })?.since ?? null };
+  });
+  const byPlatform = new Map(budgets.map(b => [b.platform, b]));
+  const { items: candidates, skipped } = peekOrderedApplyItems({
+    config, now, platform: input.platform, ...queueRanking(config, snapshot),
+    skipReason(item, counted) {
+      const budget = byPlatform.get(item.platform)!;
+      if (budget.holdUntil) return "platform hold";
+      // #670: the owner was asked to sign in once; later slots skip the board instead of asking again.
+      if (budget.signedOutSince) return "signed out";
+      if (budget.remaining === 0 && (!counted || budget.cap === 0)) return "platform cap reached";
+      return null;
+    },
+  }, { db });
+
+  // Simulate the in-flight counts of successive claims without reserving any slots.
+  const taken = new Map<string, number>();
+  const employers = new Map<string, number>();
+  const selected = new Set<string>();
+  const selectedRoles: StoredApplyQueueItem[] = [];
+  const items = [];
+  const behind = new Set<string>();
+  for (const { item, levelId, slot, countedCheck, companyKey, remaining } of candidates) {
+    const { gigKey, platform, role: title, company, url } = item;
+    if (items.length >= (input.limit ?? 20)) {
+      if (levelId) behind.add(gigKey);
+      continue;
+    }
+    const used = taken.get(platform) ?? 0;
+    const slots = employers.get(companyKey) ?? 0;
+    const left = byPlatform.get(platform)!.remaining;
+    const refusal = plan?.refusal(gigKey, left === null ? null : left - used);
+    const reason = refusal ? refusal.reason : left !== null && used >= left && !countedCheck ? "platform cap reached"
+      : remaining !== null && slots >= remaining ? "company cap reached"
+      : selected.has(gigKey) || selectedRoles.some(other => sameCompanyRole(item, other))
+        || findDuplicateApplication({ gigKey, company, role: title, queueId: item.id }, snapshot)
+        ? "duplicate application" : null;
+    if (reason) {
+      skipped.push({ gigKey, reason });
+      continue;
+    }
+    const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
+    const gig = getGig(gigKey, snapshot);
+    const pay = payState(gig);
+    // The rank key stays inside: its score and floor step would reveal a private floor.
+    items.push({ gigKey, platform, title, company, url, levelId, levelLabel,
+      order: { place: items.length + 1, levelId, levelLabel: slot === PAY_NOT_POSTED ? "Pay not posted" : levelLabel, pay },
+      ...(slot === PAY_NOT_POSTED && { position: PAY_NOT_POSTED as typeof PAY_NOT_POSTED }),
+      // "check-pay" is a posted figure to verify; "unknown" (#657) means the listing posts none.
+      ...(pay === "check-pay" && { pay }),
+      ...(pay === "not-posted" && { pay: "unknown" as const }),
+      ...(gig && isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }),
+      ...(item.needsCheck && { check: STARTED_WITHOUT_OUTCOME }) });
+    plan?.take(gigKey, platform);
+    selected.add(gigKey);
+    selectedRoles.push(item);
+    taken.set(platform, used + 1);
+    employers.set(companyKey, slots + 1);
+  }
+  const reported = new Set([...selected, ...skipped.map(s => s.gigKey)]);
+  const episodes = new Map<string, string>();
+  for (const stuck of listStuckApplications(now, config, { db })) {
+    episodes.set(stuck.gigKey, stuck.episodeStartedAt);
+    if ((!input.platform || input.platform === stuck.platformId) && !reported.has(stuck.gigKey)) {
+      skipped.push({ gigKey: stuck.gigKey, reason: stuck.reason });
+      reported.add(stuck.gigKey);
+    }
+  }
+  const waiting = [...behind].filter(gigKey => !reported.has(gigKey)).length;
+  const skippedSummary: Record<string, number> = {};
+  for (const { reason, group = reason } of skipped) skippedSummary[group] = (skippedSummary[group] ?? 0) + 1;
+  if (waiting) skippedSummary[BEHIND_LIMIT] = waiting;
+  // Rows of closed gigs can be many and never change, so they are the first to be left out.
+  // A gig that may have been sent needs the run to act, so it comes first.
+  const unsettled = ({ reason }: { reason: string }) => reason === STARTED_WITHOUT_OUTCOME;
+  const closed = ({ reason }: { reason: string }) => reason.startsWith("gig is ") || reason === "listing unavailable";
+  const named = [...skipped.filter(unsettled), ...skipped.filter(s => !unsettled(s) && !closed(s)), ...skipped.filter(closed)]
+    .slice(0, MAX_SKIPPED_ROWS).map(({ gigKey, reason }) => {
+      // Missing while another run may still be at work on it: nothing to resume yet.
+      const episodeId = reason === STARTED_WITHOUT_OUTCOME ? episodes.get(gigKey) : undefined;
+      return { gigKey, reason, ...(episodeId && { episodeId }) };
+    });
+  return { items, budgets, skipped: named, skippedSummary, target: plan?.summary ?? null };
 }
 
 export interface NextApplyItemInput {
@@ -142,6 +503,20 @@ export type NextApplyItemResult =
       duplicates: SkippedDuplicate[];
     };
 
+/** Recover abandoned work before a read-only peek can rule out an entire platform. */
+export function reconcileApplyQueue(config: ApplyConfigSource, { db, now }: Required<DbOption> & { now: string },
+  leaseMs = DEFAULT_APPLY_LEASE_MS) {
+  return withTransaction(db, () => {
+    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
+    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
+    markInterruptedAttempts(now, leaseMs, { db, detached: true });
+    reconcileSubmittedApplyItems(now, { db });
+    reconcileRecordedApplications(now, { db });
+    releaseStaleDuplicatePending(now, { db });
+    return recovered;
+  });
+}
+
 /**
  * The next item a lane should apply to on a platform, or why there is
  * none. In one transaction: takes back items whose lease expired (marking
@@ -178,53 +553,108 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
   const now = iso(input.now);
   const { platform, config } = input;
   return withTransaction(db, () => {
-    const recovered = recoverStaleApplyItems(now, { db, maxAttempts: config.apply?.maxAttempts });
-    markInterruptedAttempts(now, 0, { db, queueIds: recovered.map((i) => i.id) });
-    markInterruptedAttempts(now, input.leaseMs ?? DEFAULT_APPLY_LEASE_MS, { db, detached: true });
-    reconcileSubmittedApplyItems(now, { db });
-    releaseStaleDuplicatePending(now, { db });
+    if (config.apply?.pacing?.dailyTarget) sweepReservations(db, now);
+    const recovered = reconcileApplyQueue(config, { db, now }, input.leaseMs);
 
+    const limit = effectivePlatformLimit(platform, config, { db, now });
     const hold = getPlatformHold(platform, { db, now });
-    if (hold) {
-      return { item: null, reason: "deferred" as const, detail: `${platform}: on hold until ${hold} after a rate limit`, availableAt: hold, recovered, duplicates: [] };
+    if (hold || limit?.closedUntil) {
+      // An observed hit closes the platform until its reset even when no hold row was written (record_platform_limit).
+      const until = hold && (!limit?.closedUntil || hold > limit.closedUntil) ? hold : limit!.closedUntil!;
+      const byHit = until === limit?.closedUntil;
+      const detail = byHit
+        ? `${platform}: closed until ${until} by an observed limit (observation ${limit!.closedByObservationId})`
+        : `${platform}: on hold until ${until} after a rate limit`;
+      logHold({
+        limitType: "platform-hit", clock: byHit ? "platform-reset" : "flat-24h", reasonCode: byHit ? "closed-until-reset" : "rate-limited-hold",
+        platform, windowStart: until, detail,
+      }, db, now);
+      return { item: null, reason: "deferred" as const, detail, availableAt: until, recovered, duplicates: [] };
     }
 
-    const cap = platformDailyCap(platform, config);
     let capReached: Extract<NextApplyItemResult, { item: null }> | null = null;
-    if (cap !== null) {
-      const times = platformSubmissionTimes(platform, minus24h(now), { db });
+    const reached: { hold: HoldEventInput; detail: string; availableAt: string | null; off: boolean }[] = [];
+    if (limit) {
       const inFlight = listApplyQueue({ platform, state: "running" }, { db }).length;
-      if (times.length + inFlight >= cap) {
-        // A slot frees when enough of the oldest submissions have aged out of the window.
-        const freeing = cap > 0 ? times[times.length - cap] : undefined;
+      const nowMs = Date.parse(now);
+      const fallbackWindow = now.slice(0, 10);
+      if (limit.effectivePerDay !== null) {
+        const cap = limit.effectivePerDay;
+        const window = platformDayWindow(now, limit);
+        const times = platformSubmissionTimes(platform, window.since, { db });
+        if (times.length + inFlight >= cap) {
+          const freeing = cap > 0 ? times[times.length - cap] : undefined;
+          const availableAt = cap <= 0 ? null : window.nextReset ?? (freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null);
+          const windowLabel = limit.resetWindow === "utc-day" ? "today (UTC)"
+            : limit.resetWindow === "platform-reset" ? `since the platform's reset at ${window.start}` : "in the last 24 hours";
+          const bufferNote = limit.reserveBuffer > 0 ? ` (${limit.reserveBuffer} held in safety reserve out of ${limit.hardPerDay})` : "";
+          const sourceNote = limit.source === "learned" ? ` (limit from observation ${limit.observationId})` : "";
+          const detail =
+            `${platform}: ${times.length} of ${cap} applications submitted (or interrupted and not yet verified) ${windowLabel}${bufferNote}${sourceNote}` +
+            (inFlight > 0 ? `, ${inFlight} in progress` : "");
+          reached.push({
+            detail, availableAt, off: cap <= 0,
+            hold: {
+              limitType: "platform-day", clock: limit.resetWindow, reasonCode: cap <= 0 ? "automation-off" : "cap-reached", platform,
+              windowStart: window.start ?? freeing ?? fallbackWindow, detail,
+            },
+          });
+        }
+      }
+      for (const name of ["week", "month"] as const) {
+        const w = limit[name];
+        if (!w) continue;
+        const span = WINDOW_DAYS[name] * DAY_MS;
+        const times = platformSubmissionTimes(platform, new Date(nowMs - span).toISOString(), { db });
+        if (times.length + inFlight < w.limit) continue;
+        // The slot frees when enough of the counted submissions age out; in-flight ones have no time yet.
+        const freeing = times[Math.max(0, times.length + inFlight - w.limit)];
+        const detail = `${platform}: ${times.length} of ${w.limit} applications in the last ${WINDOW_DAYS[name]} days (limit from observation ${w.observationId})` +
+          (inFlight > 0 ? `, ${inFlight} in progress` : "");
+        reached.push({
+          detail, off: false,
+          availableAt: freeing ? new Date(Date.parse(freeing) + span).toISOString() : null,
+          hold: {
+            limitType: name === "week" ? "platform-week" : "platform-month", clock: `rolling-${WINDOW_DAYS[name]}d`, reasonCode: "cap-reached",
+            platform, windowStart: freeing ?? fallbackWindow, detail,
+          },
+        });
+      }
+      if (reached.length > 0) {
+        // Every reached limit has to free up before the next claim.
+        const availableAt = reached.some((r) => r.availableAt === null) ? null : reached.map((r) => r.availableAt!).sort().at(-1)!;
         capReached = {
-          item: null,
-          reason: "cap-reached" as const,
-          detail:
-            `${platform}: ${times.length} of ${cap} applications submitted (or interrupted and not yet verified) in the last 24 hours` +
-            (inFlight > 0 ? `, ${inFlight} in progress` : ""),
-          availableAt: freeing ? new Date(Date.parse(freeing) + DAY_MS).toISOString() : null,
-          recovered,
-          duplicates: [],
+          item: null, reason: "cap-reached" as const, detail: reached.map((r) => r.detail).join("; "), availableAt, recovered, duplicates: [],
         };
-        // perDay 0 switches the platform off altogether.
-        if (cap <= 0) return capReached;
+        // perDay 0 (or reserveBuffer >= perDay) switches automated applies off altogether.
+        if (reached.some((r) => r.off)) {
+          for (const r of reached) logHold(r.hold, db, now);
+          return capReached;
+        }
       }
     }
 
-    const priority = config.groups?.some((group) => group.needs.engagementProfiles.some((profile) => profile.privateFloor !== undefined))
-      ? (gigKey: string, needsCheck: boolean) => {
-          const gig = getGig(gigKey, { db });
-          return needsCheck || !gig ? 0 : privatePayPriority(gig, config);
-        }
-      : undefined;
+    const plan = config.apply?.pacing?.dailyTarget ? reservationPlan(config, db, now) : null;
+    const left = plan?.budget(platform) ?? null;
+    let pacingHold: string | undefined;
+    const skipReason = plan ? (item: StoredApplyQueueItem) => {
+      const refusal = plan.refusal(item.gigKey, left);
+      if (!refusal) return null;
+      pacingHold = refusal.reason;
+      plan.hold(platform, refusal);
+      return refusal.reason;
+    } : undefined;
+    const ranking = queueRanking(config, { db, now });
     const duplicates: SkippedDuplicate[] = [];
     while (duplicates.length < MAX_DUPLICATES_PER_CALL) {
       // With the cap used up, only an item that may already have been sent is handed out, to be verified.
-      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, priority }, { db });
+      const item = claimNextApplyItem({ config, platform, lane: input.lane, leaseMs: input.leaseMs, now, needsCheckOnly: capReached !== null, skipReason, ...ranking }, { db });
       if (!item) break;
       const duplicateOf = findDuplicateApplication({ gigKey: item.gigKey, company: item.company, role: item.role, queueId: item.id }, { db, now });
-      if (!duplicateOf) return { item, reason: null, recovered, duplicates };
+      if (!duplicateOf) {
+        plan?.insert(item.gigKey, platform, input.lane ?? "core");
+        return { item, reason: null, recovered, duplicates };
+      }
 
       const attemptId = startApplyAttempt({ queueId: item.id, gigKey: item.gigKey, platform, lane: input.lane, claimSeq: item.claimSeq }, { db, now });
       const activity = duplicateOf.inFlight ? "An application is in progress" : "An application was already recorded";
@@ -251,9 +681,18 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         duplicates,
       };
     }
-    if (capReached) return { ...capReached, duplicates };
+    if (capReached) {
+      for (const r of reached) logHold(r.hold, db, now);
+      return { ...capReached, duplicates };
+    }
 
-    const waiting = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
+    if (pacingHold) return { item: null, reason: "cap-reached" as const, detail: pacingHold, availableAt: null, recovered, duplicates };
+    const queued = listApplyQueue({ platform, state: ["queued", "deferred"] }, { db });
+    // A claim passes these over for good, so they are not waiting for a time or another platform.
+    const waiting = queued.filter((i) => {
+      const gig = i.needsCheck ? undefined : getGig(i.gigKey, { db });
+      return !gig || (gig.status === "new" && gig.unavailableSince === null);
+    });
     const ready = waiting.filter((i) => i.notBefore === null || i.notBefore <= now);
     if (ready.length > 0) {
       // Ready but not claimed: the gig is running on another platform (one running row per gig).
@@ -277,7 +716,8 @@ export function nextApplyItem(input: NextApplyItemInput, opts: DbOption = {}): N
         duplicates,
       };
     }
-    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue`, availableAt: null, recovered, duplicates };
+    const closed = queued.length > 0 ? ` (${queued.length} passed over: the gig is closed or its listing is gone)` : "";
+    return { item: null, reason: "empty" as const, detail: `${platform}: nothing waiting in the apply queue${closed}`, availableAt: null, recovered, duplicates };
   });
 }
 
@@ -333,7 +773,7 @@ export interface RecordApplyResultOutcome {
   reason: string | null;
   /** Items parked as duplicates of this one that went back to the queue because it ended without a submission. */
   released: StoredApplyQueueItem[];
-  /** Set when the result was `rate-limited`: the platform is on hold until then. */
+  /** Set when the result was `rate-limited`: the platform is on hold until then (an observed hit's reset, else a day). */
   deferredUntil: string | null;
   /** How many items are waiting behind that hold, this one included. */
   deferredCount: number;
@@ -353,9 +793,11 @@ export interface RecordApplyResultOutcome {
  * says `ignored`. Two unnamed lanes, or two processes sharing a lane name,
  * are told apart by the token. `submitted` is applied whoever reports it.
  *
- * On `rate-limited` the platform is put on hold until the same time next
- * day (24 hours from now), which stops that platform's drain, including
- * for items enqueued later. Pass `config` so `Config.apply.maxAttempts` is
+ * On `rate-limited` the platform is put on hold until the reset of the
+ * newest valid observed hit still ahead (PANT-3121; see
+ * closePlatformUntilReset()), else until the same time next day (24 hours
+ * from now). Either stops that platform's drain, including for items
+ * enqueued later. Pass `config` so `Config.apply.maxAttempts` is
  * honoured.
  *
  * This writes the queue and the result log only. Recording the
@@ -380,7 +822,9 @@ export function recordApplyResult(
     if (!before) throw new Error(`apply queue: no apply_queue item with id ${queueId}`);
 
     const rateLimited = result.status === "rate-limited";
-    const deferredUntil = rateLimited ? new Date(Date.parse(now) + DAY_MS).toISOString() : null;
+    // A valid observed hit closes the platform until its reset; without one the hold is a flat day.
+    const hit = rateLimited ? openHit(before.platform, now, db) : undefined;
+    const deferredUntil = rateLimited ? hit?.resetAt ?? new Date(Date.parse(now) + DAY_MS).toISOString() : null;
     // An attempt already marked interrupted means the item was taken back from its lane.
     const writtenOff = started.status === "interrupted" && result.status !== "submitted";
     const unknown = result.outcomeUnknown === true && result.status !== "submitted";
@@ -420,52 +864,15 @@ export function recordApplyResult(
       },
       { db, now },
     );
+    if (!outcome.ignored || result.status === "submitted") {
+      finishReservation(db, before.gigKey, result.status === "submitted" ? "consumed" : "released");
+    }
     // A rate limit is a fact about the platform, whoever saw it.
-    const deferredCount = deferredUntil ? deferPlatform(before.platform, deferredUntil, { db, now }) : 0;
+    const deferredCount = !deferredUntil ? 0
+      : hit ? closePlatformUntilReset(before.platform, hit, { db, now })
+        : deferPlatform(before.platform, deferredUntil, { db, now });
     return { attempt, ...outcome, deferredUntil, deferredCount };
   });
 }
 
-/** Hosts whose every posting goes through one known application flow. */
-const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
-  ["greenhouse.io", "greenhouse"],
-  ["lever.co", "lever"],
-  ["ashbyhq.com", "ashby"],
-  ["apply.workable.com", "workable"],
-  ["smartrecruiters.com", "smartrecruiters"],
-  ["theladders.com", "ladders"],
-  // PANT-1963: a board-hosted application (Indeed Apply, ZipRecruiter
-  // 1-Click) is rate-limited per board, whatever its regional host.
-  ["indeed.com", "indeed"],
-  ["ziprecruiter.com", "ziprecruiter"],
-  ["dice.com", "dice"],
-  ["glassdoor.com", "glassdoor"],
-];
-
-/**
- * The platform id an application url belongs to, used as the queue's
- * `platform` and the rate-limit key: the known applicant-tracking hosts
- * (boards.greenhouse.io and job-boards.greenhouse.io -> "greenhouse",
- * jobs.lever.co -> "lever", jobs.ashbyhq.com -> "ashby",
- * apply.workable.com -> "workable", jobs.smartrecruiters.com ->
- * "smartrecruiters"), linkedin.com/jobs -> "linkedin-easy-apply", and
- * otherwise the hostname without "www.". "unknown" for something that is
- * not a url.
- */
-export function platformForUrl(url: string): string {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return "unknown";
-  }
-  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  if (!host) return "unknown";
-  for (const [suffix, platform] of PLATFORM_HOSTS) {
-    if (host === suffix || host.endsWith(`.${suffix}`)) return platform;
-  }
-  if ((host === "linkedin.com" || host.endsWith(".linkedin.com")) && /^\/jobs(\/|$)/.test(parsed.pathname)) {
-    return "linkedin-easy-apply";
-  }
-  return host;
-}
+export { platformForUrl } from "./platform-url.js";

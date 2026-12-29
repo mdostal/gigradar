@@ -1,4 +1,5 @@
-import type { EngagementProfile, EngagementType, Gig, Needs, Profile, MatchResult, RoleAreaConfig } from "../types.js";
+import { TITLE_ONLY_ASSESSMENT_REASON, type EngagementProfile, type EngagementType, type Gig, type Needs, type Profile, type MatchResult, type RoleAreaConfig } from "../types.js";
+import { inferEngagementType } from "./engagement-type.js";
 import { tier } from "./tiering.js";
 
 /**
@@ -62,15 +63,16 @@ export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAr
  * structured view can never disagree with the real verdict.
  *
  * `id` is stable per rule kind (`engagement-type`, `profile:<profile id>`,
- * `fresh-stage`, `remote`, `role-fit`, `role-area`); `label` is the
+ * `fresh-stage`, `remote`, `location`, `role-fit`, `role-area`); `label` is the
  * user-facing rule name, taken from the user's own config where one exists
  * (an engagement profile's own label). Which rules appear at all is driven
  * by the config passed in: one row per configured engagement profile (never
  * a hardcoded list), fresh-stage/remote only when that Needs flag is on,
+ * location only when Needs.locations lists a region,
  * role-area only when a RoleAreaConfig was passed.
  *
  * `blocking` is true when this rule's `fail` alone decides the gate verdict
- * (engagement-type, fresh-stage, remote, role-fit, and -- only when NO
+ * (engagement-type, fresh-stage, remote, location, role-fit, and -- only when NO
  * profile cleared -- each applicable profile row). It is false for a
  * profile row that failed while another profile cleared, and for the
  * role-area tier (a classification shown next to the gate, never part of
@@ -102,6 +104,10 @@ export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?:
       reason: [flag.status, change, flag.reason, flag.evidenceQuote].filter(Boolean).join(" · "),
     });
   }
+  // A label, not a check (PANT-3103): the verdict above is unchanged.
+  if (gig.assessment === "title-only") {
+    rules.push({ id: "title-only", label: "Assessment", outcome: "info", blocking: false, reason: TITLE_ONLY_ASSESSMENT_REASON });
+  }
   return { pass, rules };
 }
 
@@ -120,7 +126,7 @@ function evaluateGate(
     rules.push({ id, label, outcome, reason, blocking });
 
   // ---- engagement type + rate + hours (per-profile) ----
-  const { matched, applicable, profileReasons, profileOutcomes } = matchProfiles(gig, needs.engagementProfiles);
+  const { matched, applicable, guess, profileReasons, profileOutcomes } = matchProfiles(gig, needs.engagementProfiles);
   reasons.push(...profileReasons);
   const type = effectiveEngagementType(gig);
   const acceptedTypes = [...new Set(needs.engagementProfiles.flatMap((p) => p.types))];
@@ -142,11 +148,11 @@ function evaluateGate(
       );
     } else {
       fail("did not clear any applicable profile's rate/hours threshold");
-      rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable), false);
+      rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable, guess), false);
     }
   } else {
     ok(`matched profile${matched.length > 1 ? "s" : ""}: ${matched.map((m) => m.profile.label).join(", ")}`);
-    rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable), false);
+    rule("engagement-type", "Engagement type", "pass", engagementTypePassReason(type, applicable, guess), false);
   }
   const anyCleared = matched.length > 0;
   for (const p of needs.engagementProfiles) {
@@ -200,6 +206,14 @@ function evaluateGate(
     rule("remote", "Remote only", "pass", gig.remote === true ? "listing is remote" : "remote not stated — not rejected", false);
   }
 
+  // ---- location ----
+  const allowedLocations = (needs.locations ?? []).map((l) => l.trim()).filter(Boolean);
+  if (allowedLocations.length > 0) {
+    const verdict = locationVerdict(gig.location, allowedLocations);
+    if (verdict.outcome === "fail") fail(`location "${gig.location}" not in ${allowedLocations.join("/")}`);
+    rule("location", "Location", verdict.outcome, verdict.reason, verdict.outcome === "fail");
+  }
+
   // ---- fit ----
   const { score: fit, hits } = fitMatch(gig, profile);
   const roleAreaTier = roleArea ? tier(gig, roleArea) : undefined;
@@ -245,7 +259,12 @@ function money(n: number, p: EngagementProfile): string {
   return `$${n.toLocaleString("en-US")}${p.rateUnit === "hour" ? "/hr" : "/yr"}`;
 }
 
-function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[]): string {
+function engagementTypePassReason(type: EngagementType | undefined, applicable: EngagementProfile[], guess?: ProfileGuess): string {
+  if (guess) {
+    const known = applicable.filter((p) => !guess.profiles.includes(p));
+    return `${known.length ? `${engagementTypePassReason(type, known)}; ` : ""}type inferred from ${guess.from} as ${guess.type}, ` +
+      `${known.length ? "also " : ""}checked against: ${guess.profiles.map((p) => p.label).join(", ")}`;
+  }
   const labels = applicable.map((p) => p.label).join(", ");
   if (!type && applicable.some(p => p.rateUnit === "year")) return `Pay unit unverified — checked against ${labels}`;
   return type ? `${type} is accepted by: ${labels}` : `engagement type not stated — checked against your hourly profiles: ${labels}`;
@@ -272,7 +291,7 @@ function notApplicableReason(p: EngagementProfile, type: EngagementType | undefi
  *    matchProfiles() (falls back to hourly profiles, matching this
  *    project's pre-existing behavior for the common unlabeled case).
  */
-export function effectiveEngagementType(gig: Gig): EngagementType | undefined {
+export function effectiveEngagementType(gig: Pick<Gig, "contractToHire" | "employmentType" | "compAnomaly" | "rate">): EngagementType | undefined {
   if (gig.contractToHire === true) return "contract-to-hire";
   if (gig.employmentType) return gig.employmentType;
   if (gig.compAnomaly?.status !== "flagged-unverified" && gig.rate?.unit === "year") return "full-time";
@@ -291,10 +310,32 @@ export interface ProfileMatch {
   rate: number | null;
 }
 
+/** Profiles tried only because of a guessed engagement type, and what the guess came from. */
+export interface ProfileGuess {
+  type: EngagementType;
+  from: "title" | "pay unit";
+  profiles: EngagementProfile[];
+}
+
+/**
+ * The profiles outside `known` that accept a type guessed from the title or
+ * an hourly unit. A guess only ever adds profiles. One that cannot compare
+ * the posted pay stays out, because it would pass a low rate as "not published".
+ */
+function guessedProfiles(gig: Gig, profiles: EngagementProfile[], known: EngagementProfile[]): ProfileGuess | undefined {
+  const { type, basis } = inferEngagementType(gig);
+  if (!type || (basis !== "title" && basis !== "hourly-unit")) return undefined;
+  const payPosted = (gig.rate?.min ?? gig.rate?.max) != null;
+  const added = profiles.filter((p) =>
+    !known.includes(p) && p.types.includes(type) && (!payPosted || normalizeRate(gig, p.rateUnit) !== null));
+  return added.length ? { type, from: basis === "title" ? "title" : "pay unit", profiles: added } : undefined;
+}
+
 /**
  * Checks `gig` against every profile it's applicable to (its effective
  * engagement type is in `profile.types`, OR the type is undetermined and
- * the profile is hourly-denominated — see effectiveEngagementType() case 4)
+ * the profile is hourly-denominated — see effectiveEngagementType() case 4,
+ * OR guessedProfiles() adds it; added profiles are tried last)
  * and returns which of those applicable profiles it actually cleared
  * (rate + hours), plus one human-readable reason line per applicable
  * profile tried (pass or fail) for the caller to fold into MatchResult.reasons.
@@ -302,10 +343,12 @@ export interface ProfileMatch {
 export function matchProfiles(
   gig: Gig,
   profiles: EngagementProfile[],
-): { matched: ProfileMatch[]; applicable: EngagementProfile[]; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
+): { matched: ProfileMatch[]; applicable: EngagementProfile[]; guess?: ProfileGuess; profileReasons: string[]; profileOutcomes: ProfileOutcome[] } {
   const type = effectiveEngagementType(gig);
-  const applicable = profiles.filter((p) => type ? p.types.includes(type)
+  const known = profiles.filter((p) => type ? p.types.includes(type)
     : gig.compAnomaly?.status === "flagged-unverified" || p.rateUnit === "hour");
+  const guess = guessedProfiles(gig, profiles, known);
+  const applicable = guess ? [...known, ...guess.profiles] : known;
 
   const matched: ProfileMatch[] = [];
   const profileReasons: string[] = [];
@@ -354,7 +397,7 @@ export function matchProfiles(
     profileOutcomes.push({ profile: p, kind: "cleared", rate, cap });
   }
 
-  return { matched, applicable, profileReasons, profileOutcomes };
+  return { matched, applicable, guess, profileReasons, profileOutcomes };
 }
 
 /**
@@ -456,4 +499,72 @@ function scoreOf(gig: Gig, matched: ProfileMatch[], fit: number): number {
     best.rateUnit === "hour" && gig.weeklyHours ? Math.max(0, 1 - gig.weeklyHours / best.maxHoursAtHighRate!) : 0.5;
   const freshScore = gig.stage === "fresh" ? 1 : 0.6;
   return Number((0.45 * rateScore + 0.25 * fit + 0.2 * hoursScore + 0.1 * freshScore).toFixed(3));
+}
+
+/**
+ * Words a location string uses that name no place: "Remote", "Anywhere",
+ * "Hybrid", "only", and a board's count of places ("7 Locations",
+ * "Multiple Locations"), which says there are several without naming one.
+ */
+const PLACELESS_LOCATION_WORDS =
+  /\b(?:remote|anywhere|worldwide|global(?:ly)?|hybrid|on-?site|in-?office|flexible|fully|only|work|from|locations?|multiple|various|several|tbd|n\/a|\d+)\b/gi;
+
+/** Names an owner may use for the United States in `Needs.locations`. */
+const US_NAMES = /^(?:us|u\.s\.?|usa|u\.s\.a\.?|united states(?: of america)?)$/i;
+/** The states and DC by name: "Tallahassee, Florida" is in the United States. */
+const US_STATE_NAMES = [
+  "Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware", "District of Columbia",
+  "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas", "Kentucky", "Louisiana", "Maine",
+  "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi", "Missouri", "Montana", "Nebraska", "Nevada",
+  "New Hampshire", "New Jersey", "New Mexico", "New York", "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon",
+  "Pennsylvania", "Rhode Island", "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia",
+  "Washington", "West Virginia", "Wisconsin", "Wyoming",
+];
+/**
+ * Two-letter state codes, matched only in the "City, ST" position (after a
+ * comma, at the end or before a comma or bracket), so "IN" or "OR"
+ * in running text is not read as a state.
+ */
+const US_STATE_CODE = new RegExp(
+  `,\\s*(?:${"AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split(" ").join("|")})\\s*(?:$|[,()\\]])`,
+);
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** `term` as a whole word or phrase of `text`, case-insensitive: "US" never matches inside "Australia". */
+const namesWord = (text: string, term: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}(?![\\p{L}\\p{N}])`, "iu").test(text);
+
+/**
+ * The region of `allowed` that `stated` names, if any. An allowed US name
+ * ("USA", "United States", "US") also covers the US spellings of the others,
+ * every state by name, and a "City, ST" state code.
+ */
+function allowedRegionNamed(stated: string, allowed: string[]): string | undefined {
+  const direct = allowed.find((region) => namesWord(stated, region));
+  if (direct) return direct;
+  const us = allowed.find((region) => US_NAMES.test(region.trim()));
+  if (!us) return undefined;
+  const namesUs =
+    ["US", "U.S.", "USA", "U.S.A.", "United States"].some((name) => namesWord(stated, name)) ||
+    US_STATE_NAMES.some((state) => namesWord(stated, state)) ||
+    US_STATE_CODE.test(stated);
+  return namesUs ? us : undefined;
+}
+
+/**
+ * The location rule of the gate (PANT-3060). Pure. A stated location passes
+ * when it names one of `allowed` (whole words, case-insensitive; a US name
+ * also covers US states, see `allowedRegionNamed()`) or names no place at
+ * all ("Remote", "Anywhere", "3 Locations"); a location that names some
+ * other place fails. No stated location passes: the board did not say.
+ */
+export function locationVerdict(location: string | undefined, allowed: string[]): { outcome: "pass" | "fail"; reason: string } {
+  const stated = location?.trim();
+  if (!stated) return { outcome: "pass", reason: "location not stated — not rejected" };
+  const hit = allowedRegionNamed(stated, allowed);
+  if (hit) return { outcome: "pass", reason: `"${stated}" is in ${hit}` };
+  if (stated.replace(PLACELESS_LOCATION_WORDS, "").replace(/[^\p{L}\p{N}]+/gu, "") === "") {
+    return { outcome: "pass", reason: `"${stated}" names no region — not rejected` };
+  }
+  return { outcome: "fail", reason: `"${stated}" is outside ${allowed.join(", ")}` };
 }

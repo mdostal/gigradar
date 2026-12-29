@@ -1,0 +1,21 @@
+id: portal-inbox-adapters-first-wave
+epic: unified-inbox-session-sync
+title: "Read-only inbox adapters for BTG, Catalant and LinkedIn messaging, then Braintrust, GoFractional, Operators, micro1, Contra and Wellfound"
+status: planned
+epic_story_number: 5
+complexity: large
+methodology: classic
+depends_on: [platform-descriptors-fractional-tier, platform-inbox-contract-and-store]
+github_issue: "#604"
+multica: PANT-3196
+
+why: |
+  These portals keep invites, recruiter messages and status changes inside the signed-in web app and often send late or no email.
+
+acceptance_criteria:
+  - "Adapters implement `PlatformInboxAdapter` and are read-only: BTG (`/projects` open matches, `/projects/applications`, messages/invitations), Catalant (Opportunities, My Inbox, Messages/invitations), LinkedIn messaging (recruiter and exec-search InMails/DMs, with a high-signal filter that drops promotional and spam threads)"
+  - "Second batch in the same story or split by platform as each lands: Braintrust, GoFractional, Operators, micro1, Contra, Wellfound (messages, proposals, interview requests, curated match invites)"
+  - "Each adapter has fixture-HTML/JSON tests with invented content, and returns `authState: 'expired' | 'challenge'` instead of throwing when the session is gone"
+  - "Each adapter's live check is recorded (date, what was read) or the adapter is marked `unverified` in its descriptor; no adapter is called done from fixtures alone"
+  - "A generic DOM extractor is the fallback for a portal without an adapter or one whose layout drifted: it hands off to the visible browser (T3 preview or real Chrome) for the owner instead of guessing"
+  - "Per-platform rate limit and jitter; LinkedIn reads go through the real-Chrome tier only, at low frequency"
