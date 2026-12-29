@@ -4695,17 +4695,21 @@ MCP tools in `src/mcp/tools/guided.ts` drive it.
   through `recordApplication()` (channel `guided`), which closes the stuck
   episode. Skipped, and blocked after `HUMAN_CHECK_REFUSAL_LIMIT` (2) refused
   human checks on one form, abandon the episode, so it does not come up
-  again. Parked leaves it open.
+  again. Parked leaves it open, and it comes back the next time guided mode
+  starts. A refusal counts only after the owner marked the check done.
 - The agent pressing Submit asks the submit policy (`checkSubmit`, route
   `browser`) first; when it says no, the owner presses Submit and marks the
   step. No mode is made unreachable.
 - After a failed submit, `checkAfterFailedSubmit()` compares the snapshot
   with the answers the run filled, plans the restore through the driver and
-  returns labels only.
+  returns labels only (MCP `audit_guided_form`, read-only).
 - `overlay.ts` draws the panel (closed shadow root, text only) and the
   highlight, and draws it again on every page load, so it comes back after a
   reload. `voice.ts` speaks the current step and parses short replies for a
-  voice adapter (`GuidedVoicePort`). See [guided-mode.md](guided-mode.md).
+  voice adapter (`GuidedVoicePort`); `voice-turn.ts` (`guided_voice_turn`)
+  applies one utterance to the stored session. The start/get tools return
+  the panel as `panelScript`. `by: "owner"` is the caller's word, not proof
+  a person acted. See [guided-mode.md](guided-mode.md).
 
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 

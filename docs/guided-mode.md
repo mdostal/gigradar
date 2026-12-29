@@ -30,30 +30,46 @@ consistent.
   says what failed in plain words.
 - `src/lib/apply/guided/overlay.ts`: the panel and highlight as one
   self-contained script (shadow DOM, `textContent` only, no page text as
-  markup). `attachGuidedOverlay(page)` installs it with Playwright's
-  `addInitScript`, so the panel comes back after a reload; the
-  `ensurePanel()` port re-injects it when a driver has no init script.
+  markup). `guidedPanelScript(view)` returns it; `start_guided_session` and
+  `get_guided_session` return it as `panelScript`, and the agent's browser
+  runs it after every page load. The script also re-draws itself on `load`,
+  so the panel comes back after a reload. `set_guided_highlight` stores the
+  CSS selector of the current step's control.
 - `src/lib/apply/guided/voice.ts`: the same steps by voice. `speakStep()`
   says the current step; `parseVoiceReply()` turns what the owner says into
   done / back / repeat / skip / park, or a question for the agent. The voice
   program's adapter (Cardea) plugs in through `GuidedVoicePort`; the panel
-  stays the base and works without voice.
+  stays the base and works without voice. `voice-turn.ts` handles one
+  utterance against the stored session (`guided_voice_turn`), and
+  `runGuidedVoice()` is the loop over a `GuidedVoicePort`.
 - `src/lib/store/guided.ts` + table `guided_sessions`: the session's state
   as JSON (field identifiers and labels only, never answer values) so a
   reload or a restarted agent picks up the same application and step.
 - `src/lib/apply/guided/service.ts`: builds the waiting list from stuck
   applications and the gigs table, persists the session, and records
-  outcomes: `sent` through `recordStuckSubmission` (channel `guided`),
-  `parked` leaves the episode open, `skipped`/`blocked` abandon the episode
-  with a reason.
+  outcomes: `sent` through `recordApplication()` (channel `guided`), which
+  closes the stuck episode; `parked` leaves the episode open and it comes
+  back when guided mode is started again; `skipped`/`blocked` abandon the
+  episode with a reason.
 - MCP tools `start_guided_session`, `get_guided_session`,
-  `mark_guided_step`, `report_guided_submit`, `finish_guided_application`.
+  `set_guided_highlight`, `mark_guided_step`, `audit_guided_form` (read-only:
+  what a failed submit dropped and how to put it back),
+  `report_guided_submit`, `finish_guided_application`, `guided_voice_turn`.
+
+### Limits
+
+- `by: "owner"` is what the caller says. Over MCP the agent reports the
+  owner's steps for them, so "the agent never marks an owner step" holds
+  for the agent's own marks; the session cannot prove a person pressed the
+  button. A human-check refusal counts only when the owner marked the check
+  done first.
+- The resume link in the panel opens the dashboard settings, not the file.
 
 ## Acceptance criteria
 
 1. Three waiting applications are finished in a row without choosing a tab
-   or reading a separate list (test: `guided-session.test.ts` "three in a
-   row").
+   or reading a separate list (test: `session.test.ts` and `service.test.ts`
+   "three in a row").
 2. A posting with an extra step cannot reach the submit step until that
    step is marked done (test: "extra-step gate").
 3. Tests cover the order, the reload, a failed submit that drops the resume

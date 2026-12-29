@@ -165,6 +165,8 @@ const EXPECTED = {
   set_guided_highlight: WRITE,
   report_guided_submit: WRITE,
   finish_guided_application: WRITE,
+  audit_guided_form: READ_ONLY,
+  guided_voice_turn: WRITE,
   backfill_application_tags: WRITE_IDEMPOTENT,
   backfill_application_approach: WRITE_IDEMPOTENT,
   set_application_approach: WRITE_IDEMPOTENT,

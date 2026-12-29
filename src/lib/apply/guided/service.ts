@@ -21,7 +21,7 @@ import { transition } from "../../store/stuck-work.js";
 import { listStuckApplications, type StuckItem } from "../stuck.js";
 import { findExtraSteps } from "./extra-steps.js";
 import {
-  GuidedError, addWaiting, guidedView, markStep, reportSubmit, resolveCurrent, setTarget, startGuided,
+  GuidedError, addWaiting, episodeKey, guidedView, markStep, reportSubmit, resolveCurrent, setTarget, startGuided,
   type GuidedApplication, type GuidedReason, type GuidedState, type GuidedView, type OutcomeRecord, type StepWho,
   type SubmitReport,
 } from "./session.js";
@@ -123,9 +123,10 @@ export function startGuidedSession(opts: GuidedOptions = {}): GuidedResult {
 
 function startFresh(before: GuidedState | undefined, apps: GuidedApplication[], now: string): GuidedState {
   if (!before) return startGuided(apps, now);
-  // A finished session starts over, never re-offering what it already finished.
-  const done = new Set(before.outcomes.map(o => o.gigKey + "\u0000" + o.episodeId));
-  const fresh = apps.filter(a => !done.has(a.gigKey + "\u0000" + a.episodeId));
+  // A finished session starts over, never re-offering what it sent, skipped
+  // or blocked. A parked application is still waiting, so it comes back.
+  const done = new Set(before.outcomes.filter(o => o.outcome !== "parked").map(episodeKey));
+  const fresh = apps.filter(a => !done.has(episodeKey(a)));
   const started = startGuided(fresh, now);
   return fresh.length ? { ...started, revision: before.revision + 1 } : before;
 }
@@ -201,7 +202,7 @@ export function reportGuidedSubmit(gigKey: string, report: SubmitReport, opts: G
           : `confirmation email ${evidence.messageId}`.slice(0, 500),
         submittedAt: now,
         ...(postingUrl && /^https?:\/\//.test(postingUrl) ? { atsUrl: postingUrl } : {}),
-      }, { db, learnedFrom: "manual" });
+      }, { db, learnedFrom: "manual", allowInFlight: true });
     } else if (finished?.outcome === "blocked") {
       abandon(finished, "guided: " + (finished.reason ?? "blocked"), { ...opts, db });
     }

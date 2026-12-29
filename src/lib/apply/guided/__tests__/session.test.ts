@@ -141,3 +141,34 @@ describe("human checks and evidence", () => {
     expect(s.current!.failedSubmits).toBe(1);
   });
 });
+
+describe("review fixes", () => {
+  it("brings a parked application back, but never a sent, skipped or blocked episode", () => {
+    let s = startGuided([app(1), app(2)], now);
+    s = resolveCurrent(s, "board:1", "parked", now);
+    s = addWaiting(s, [app(1), app(2)], now);
+    expect(s.waiting.map(a => a.gigKey)).toEqual(["board:1"]);
+    s = resolveCurrent(s, "board:2", "skipped", now, "no");
+    expect(guidedView(s).application?.gigKey).toBe("board:1");
+    // A new episode of the skipped gig is a new wait and is offered.
+    s = addWaiting(s, [app(2), { ...app(2), episodeId: "2026-03-01T00:00:00.000Z" }], now);
+    expect(s.waiting.map(a => a.episodeId)).toEqual(["2026-03-01T00:00:00.000Z"]);
+  });
+
+  it("counts a refusal only for a human check the owner completed", () => {
+    let s = startGuided([app(1, { reason: "captcha" })], now);
+    s = markStep(s, "board:1", "fill", "agent");
+    s = reportSubmit(s, "board:1", { kind: "human-check-refused" }, now);
+    s = reportSubmit(s, "board:1", { kind: "human-check-refused" }, now);
+    expect(s.outcomes).toHaveLength(0);
+    expect(s.current!.humanCheckRefusals).toBe(0);
+    expect(guidedView(s).message).toMatch(/asks for a human check/);
+  });
+
+  it("keeps answered questions and extra steps done after a refused check", () => {
+    let s = walk(startGuided([app(1, { reason: "captcha", questions: ["Why us?"], extraSteps: findExtraSteps("Before applying, run `x` in your terminal.") })], now));
+    s = reportSubmit(s, "board:1", { kind: "human-check-refused" }, now);
+    const open = guidedView(s).steps.filter(st => !st.done).map(st => st.id);
+    expect(open).toEqual(["human-check", "review", "submit"]);
+  });
+});

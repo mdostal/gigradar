@@ -161,6 +161,9 @@ export function startGuided(apps: GuidedApplication[], now: string): GuidedState
   return { version: 1, revision: 1, startedAt: now, current: first ? open(first, now) : null, waiting: rest, outcomes: [] };
 }
 
+/** One stuck episode: the gig and when it started waiting. */
+export const episodeKey = (a: { gigKey: string; episodeId: string }) => `${a.gigKey}\u0000${a.episodeId}`;
+
 function dedupe(apps: GuidedApplication[], known: Set<string>): GuidedApplication[] {
   const out: GuidedApplication[] = [];
   for (const app of apps) {
@@ -173,15 +176,18 @@ function dedupe(apps: GuidedApplication[], known: Set<string>): GuidedApplicatio
 
 /**
  * Add applications that started waiting since the session began. One already
- * in the session, finished in it, or blocked is not added again.
+ * in the session, or whose episode was sent, skipped or blocked in it, is not
+ * added again; a parked one comes back at the end.
  */
 export function addWaiting(state: GuidedState, apps: GuidedApplication[], now: string): GuidedState {
-  const known = new Set<string>([
+  const inSession = new Set<string>([
     ...(state.current ? [state.current.app.gigKey] : []),
     ...state.waiting.map(a => a.gigKey),
-    ...state.outcomes.map(o => o.gigKey),
   ]);
-  const fresh = dedupe(apps, known);
+  // A finished episode is not offered again; a parked one is (it is still
+  // waiting), and so is a new episode of a gig finished earlier.
+  const finished = new Set(state.outcomes.filter(o => o.outcome !== "parked").map(o => episodeKey(o)));
+  const fresh = dedupe(apps.filter(a => !finished.has(episodeKey(a))), inSession);
   if (!fresh.length) return state;
   if (!state.current) {
     const [first, ...rest] = fresh;
@@ -262,9 +268,9 @@ function finish(state: GuidedState, current: CurrentApplication, record: Omit<Ou
   });
 }
 
-function reopenFrom(steps: GuidedStep[], fromId: string): GuidedStep[] {
-  const index = steps.findIndex(s => s.id === fromId);
-  return steps.map((s, i) => (i >= index ? { ...s, done: false, doneBy: undefined } : s));
+/** Reopen the named steps; steps the owner finished otherwise stay done. */
+function reopen(steps: GuidedStep[], ids: string[]): GuidedStep[] {
+  return steps.map(s => (ids.includes(s.id) ? { ...s, done: false, doneBy: undefined } : s));
 }
 
 const isSent = (report: SubmitReport): report is SentEvidence =>
@@ -284,7 +290,10 @@ export function reportSubmit(state: GuidedState, gigKey: string, report: SubmitR
     return finish(state, current, { outcome: "sent", at: now, evidence: report }, now);
   }
   if (report.kind === "human-check-refused") {
-    const refusals = current.humanCheckRefusals + 1;
+    // Only a refusal of a check the owner completed counts toward blocking.
+    const check = current.steps.find(s => s.kind === "human-check");
+    const completed = check?.done === true && check.doneBy === "owner";
+    const refusals = current.humanCheckRefusals + (completed ? 1 : 0);
     if (refusals >= HUMAN_CHECK_REFUSAL_LIMIT) {
       return finish(state, current, {
         outcome: "blocked", at: now,
@@ -299,8 +308,10 @@ export function reportSubmit(state: GuidedState, gigKey: string, report: SubmitR
     }
     return bump(state, {
       current: {
-        ...current, humanCheckRefusals: refusals, steps: reopenFrom(steps, "human-check"),
-        message: "The site did not accept the human check. Do it once more. If it refuses again, this application stops and is recorded as blocked.",
+        ...current, humanCheckRefusals: refusals, steps: reopen(steps, ["human-check", "review", "submit"]),
+        message: completed
+          ? "The site did not accept the human check. Do it once more. If it refuses again, this application stops and is recorded as blocked."
+          : "The site asks for a human check. Do it, then mark it done.",
       },
     });
   }
@@ -314,7 +325,7 @@ export function reportSubmit(state: GuidedState, gigKey: string, report: SubmitR
   if (notBack.length) parts.push(`Still missing: ${notBack.join(", ")}.`);
   return bump(state, {
     current: {
-      ...current, failedSubmits: current.failedSubmits + 1, steps: reopenFrom(current.steps, "review"),
+      ...current, failedSubmits: current.failedSubmits + 1, steps: reopen(current.steps, ["review", "submit"]),
       message: parts.join(" "),
     },
   });

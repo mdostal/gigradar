@@ -89,6 +89,9 @@ it("records nothing on a failed submit, and blocks after two refused human check
   walk("board:1");
   reportGuidedSubmit("board:1", { kind: "failed", lost: ["resume"] }, { now });
   expect(getDb().prepare("SELECT COUNT(*) AS n FROM applications").get()).toEqual({ n: 0 });
+  // The first refusal adds a human check the owner has not done yet: not counted.
+  walk("board:1");
+  expect(reportGuidedSubmit("board:1", { kind: "human-check-refused" }, { now }).finished).toBeUndefined();
   walk("board:1");
   reportGuidedSubmit("board:1", { kind: "human-check-refused" }, { now });
   walk("board:1");
@@ -109,4 +112,13 @@ it("keeps a parked application waiting, survives a reread, and refuses a stale r
 
   const state = loadGuidedState()!;
   expect(() => saveGuidedState({ ...state, revision: state.revision + 1 }, state.revision - 1)).toThrow(StaleGuidedSession);
+});
+
+it("offers a parked application again when guided mode is started again", () => {
+  startGuidedSession({ now, describe });
+  finishGuidedApplication("board:1", "parked", undefined, { now });
+  finishGuidedApplication("board:2", "skipped", "no", { now });
+  finishGuidedApplication("board:3", "skipped", "no", { now });
+  expect(getGuidedSession()!.view.finished).toBe(true);
+  expect(startGuidedSession({ now, describe }).view.application?.gigKey).toBe("board:1");
 });
