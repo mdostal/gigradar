@@ -5,6 +5,7 @@
 // changes and needs a second, explicit click.
 import { useState, useTransition } from "react";
 import type { UpdateOverview } from "@/lib/update/overview";
+import { breakingSummary, confirmBreakingLabel } from "@/lib/update/plan-text";
 import { requestRestoreAction, requestUpdateAction } from "./update-actions";
 
 const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1.5 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
@@ -64,7 +65,7 @@ export function UpdateCard({ overview }: { overview: UpdateOverview }) {
         <div className="flex flex-col gap-2">
           {plan.kind === "breaking" && (
             <div className="rounded-md border border-theme-err-border bg-theme-err-bg p-3 text-sm text-theme-err-fg">
-              <p className="font-medium">Updating to {plan.target} is breaking. A snapshot is taken first, and you can restore it.</p>
+              <p className="font-medium">{breakingSummary(plan.target)}</p>
               <ul className="mt-1 list-disc pl-5">
                 {plan.reasons.map((reason) => (
                   <li key={reason}>{reason}</li>
@@ -84,7 +85,7 @@ export function UpdateCard({ overview }: { overview: UpdateOverview }) {
                 disabled={isPending}
                 onClick={() => run(`The update to ${plan.target}`, () => requestUpdateAction({ target: plan.target, confirmBreaking: plan.kind === "breaking" }))}
               >
-                {plan.kind === "breaking" ? `I have read this, update to ${plan.target}` : `Update to ${plan.target}`}
+                {plan.kind === "breaking" ? confirmBreakingLabel(plan.target) : `Update to ${plan.target}`}
               </button>
             )}
           </div>
