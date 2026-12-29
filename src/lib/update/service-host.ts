@@ -22,7 +22,7 @@ import { listProcessInstances } from "../store/process-runtime.js";
 import { findBusyWork } from "./busy.js";
 import { fetchFeed, readReleaseKey } from "./feed.js";
 import { checkDashboard, checkMcpTools, checkStore, guardedSettingsFingerprint } from "./health.js";
-import { ReleaseManifestSchema, type FetchedRelease, type UpdatePlan } from "./manifest.js";
+import { type FetchedRelease, type UpdatePlan } from "./manifest.js";
 import type { PreparedRelease, UpdateHost } from "./runner.js";
 import { createSnapshot, pruneSnapshots, restoreSnapshot, type SnapshotListing, type SnapshotLocation } from "./snapshot.js";
 
@@ -157,9 +157,7 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
     },
 
     async snapshot(plan: UpdatePlan): Promise<SnapshotListing> {
-      const target = releases.find((release) => release.version === plan.target);
-      const parsed = ReleaseManifestSchema.safeParse(target?.manifest);
-      expectedSchema = parsed.success ? parsed.data.schemaVersion : 0;
+      expectedSchema = plan.schemaVersion ?? 0;
       return createSnapshot(layout.location, { fromVersion: plan.current, toVersion: plan.target, retentionDays: layout.retentionDays, now: now() });
     },
 

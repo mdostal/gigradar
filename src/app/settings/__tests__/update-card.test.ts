@@ -29,13 +29,13 @@ describe("UpdateCard", () => {
   });
 
   it("offers an easy update with one button", () => {
-    const html = render({ plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [] } });
+    const html = render({ plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [], schemaVersion: 2 } });
     expect(html).toContain("Update to 0.2.0");
   });
 
   it("warns about a breaking update and asks for a review first", () => {
     const html = render({
-      plan: { current: "0.1.0", target: "0.3.0", kind: "breaking", steps: [], dataReversible: false, reasons: ["0.2.0 is a breaking release: Drops a tool."] },
+      plan: { current: "0.1.0", target: "0.3.0", kind: "breaking", steps: [], dataReversible: false, reasons: ["0.2.0 is a breaking release: Drops a tool."], schemaVersion: 2 },
     });
     expect(html).toContain("0.3.0 (breaking)");
     expect(html).toContain("0.2.0 is a breaking release: Drops a tool.");
@@ -55,13 +55,13 @@ describe("UpdateCard", () => {
   });
 
   it("explains the manual route on an install that is not a service and offers no buttons", () => {
-    const html = render({ canUpdate: false, plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [] } });
+    const html = render({ canUpdate: false, plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [], schemaVersion: 2 } });
     expect(html).toContain("updates by hand");
     expect(html).not.toContain("<button");
   });
 
   it("shows a queued request instead of the buttons", () => {
-    const html = render({ pending: true, plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [] } });
+    const html = render({ pending: true, plan: { current: "0.1.0", target: "0.2.0", kind: "compatible", steps: [], dataReversible: true, reasons: [], schemaVersion: 2 } });
     expect(html).toContain("is queued");
     expect(html).not.toContain("<button");
   });

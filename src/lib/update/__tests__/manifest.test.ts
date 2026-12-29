@@ -57,6 +57,13 @@ describe("planUpdate", () => {
     expect(plan?.reasons).toEqual(["0.3.0 is a breaking release: Drops a tool."]);
   });
 
+  it("carries the target's schema and treats a schema that goes down as breaking", () => {
+    expect(planUpdate("0.1.0", [release("0.2.0", { schemaVersion: 3 }), release("0.3.0", { schemaVersion: 4 })])?.schemaVersion).toBe(4);
+    const plan = planUpdate("0.1.0", [release("0.2.0", { schemaVersion: 3 }), release("0.3.0", { schemaVersion: 2 })]);
+    expect(plan).toMatchObject({ kind: "breaking", dataReversible: false, schemaVersion: 2 });
+    expect(plan?.reasons).toEqual(["0.3.0 records store schema 2, below the 3 of an earlier release."]);
+  });
+
   it("stops at a chosen target and ignores later breaking releases", () => {
     const plan = planUpdate("0.1.0", [release("0.2.0"), release("0.3.0", { kind: "breaking" })], "0.2.0");
     expect(plan).toMatchObject({ target: "0.2.0", kind: "compatible" });

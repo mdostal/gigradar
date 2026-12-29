@@ -62,6 +62,8 @@ export interface UpdatePlan {
   dataReversible: boolean;
   /** Reasons the plan is breaking, one line each, for the confirmation dialog. */
   reasons: string[];
+  /** The store schema the target writes; the health check expects at least this. Null when its manifest cannot be read. */
+  schemaVersion: number | null;
 }
 
 /** Semver order. A leading `v` and `+build` metadata are ignored; a prerelease sorts before its release. */
@@ -183,6 +185,24 @@ export function planUpdate(current: string, releases: FetchedRelease[], target?:
     .filter((release) => compareVersions(release.version, current) > 0 && compareVersions(release.version, newest) <= 0)
     .sort((a, b) => compareVersions(a.version, b.version))
     .map((release) => toStep(current, release));
+  // The schema only goes up. A release that records a lower one than an
+  // earlier release has a wrong manifest, and the health check would expect
+  // the wrong number.
+  const schemaOf = (version: string) => {
+    const parsed = ReleaseManifestSchema.safeParse(releases.find((release) => sameVersion(release.version, version))?.manifest);
+    return parsed.success ? parsed.data.schemaVersion : null;
+  };
+  let highest = -1;
+  for (const step of steps) {
+    const schema = schemaOf(step.version);
+    if (schema === null) continue;
+    if (schema < highest) {
+      step.problems.push(`records store schema ${schema}, below the ${highest} of an earlier release`);
+      step.kind = "breaking";
+      step.dataReversible = false;
+    }
+    highest = Math.max(highest, schema);
+  }
   const reasons = steps.flatMap((step) => [
     ...step.problems.map((problem) => `${step.version} ${problem}.`),
     ...(step.kind === "breaking" && step.problems.length === 0 ? [`${step.version} is a breaking release: ${step.notes}`] : []),
@@ -194,5 +214,6 @@ export function planUpdate(current: string, releases: FetchedRelease[], target?:
     steps,
     dataReversible: steps.every((step) => step.dataReversible),
     reasons,
+    schemaVersion: schemaOf(newest),
   };
 }

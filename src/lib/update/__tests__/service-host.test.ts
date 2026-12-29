@@ -140,7 +140,7 @@ describe("service host", () => {
     db.prepare("INSERT INTO fixture_rows VALUES (?)").run("Interim CFO, Example Ltd");
     db.close();
     const host = createServiceHost(layout, { now: () => NOW });
-    const plan = { current: "0.1.0", target: "0.2.0", kind: "compatible" as const, steps: [], dataReversible: true, reasons: [] };
+    const plan = { current: "0.1.0", target: "0.2.0", kind: "compatible" as const, steps: [], dataReversible: true, reasons: [], schemaVersion: 2 };
     const snapshot = await host.snapshot(plan);
 
     const after = openIsolatedDb(layout.location.dbPath);
