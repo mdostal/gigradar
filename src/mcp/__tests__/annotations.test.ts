@@ -101,6 +101,16 @@ const EXPECTED = {
   record_networking_opportunity: WRITE_IDEMPOTENT,
   update_networking_opportunity: WRITE_IDEMPOTENT,
   reserve_networking_suggestions: WRITE_IDEMPOTENT,
+  list_in_person_events: READ_ONLY,
+  add_in_person_event: WRITE_IDEMPOTENT,
+  update_in_person_event: WRITE_IDEMPOTENT,
+  set_in_person_stage: WRITE_IDEMPOTENT,
+  record_people_met: WRITE_IDEMPOTENT,
+  remove_person_from_event: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_networking_groups: READ_ONLY,
+  save_networking_group: WRITE_IDEMPOTENT,
+  delete_networking_group: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  get_in_person_results: READ_ONLY,
   list_unified_inbox: READ_ONLY,
   get_inbox_thread: READ_ONLY,
   triage_inbox_item: WRITE_IDEMPOTENT,
@@ -234,8 +244,8 @@ const EXPECTED = {
   get_analytics_scoreboard: READ_ONLY,
 } as const;
 
-/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post"]);
+/** Tools that discard data: the gig merge, deleting a stored resume (PANT-1558), and removing In person links and groups (#727). */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "remove_person_from_event", "delete_networking_group"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

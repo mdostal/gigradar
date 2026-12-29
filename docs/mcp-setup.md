@@ -130,6 +130,16 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
 | `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
 | `reserve_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
+| `list_in_person_events` | read-only | The In person tab: Next up, Coming up (with clashes), After, Check this, Elsewhere, past events and this month's count. Pass `id` for one event with its people, aliases and stage history. |
+| `add_in_person_event` | write, idempotent | Add a local event from a link or by hand. The same event from another source (same link, or close date and title) stays one row and only fills empty details. Paid events are marked, never booked. |
+| `update_in_person_event` | write, idempotent | Change an event's title, time, place, organizer, cost, sign-up link, group or notes. |
+| `set_in_person_stage` | write, idempotent | Move an event through Found, Going, Went, Followed up, or Passed (needs a reason). Each change is recorded. Signs up for nothing. |
+| `record_people_met` | write, idempotent | Save who was met at an event as people records, with a note and what was promised, and set the follow-up date that shows in the daily brief. Sends nothing. |
+| `remove_person_from_event` | write, idempotent, destructive | Take one person off an event, with their note for it. The people record stays. |
+| `list_networking_groups` | read-only | Groups with their usual schedule, the last event attended and the next one coming up. |
+| `save_networking_group` | write, idempotent | Add or edit a group (name, link, usual schedule, notes). |
+| `delete_networking_group` | write, idempotent, destructive | Remove a group. Its events stay. |
+| `get_in_person_results` | read-only | Events attended, people met, follow-ups done and due, events passed, and the calls, gigs or clients that came from an event. |
 | `detect_warm_leads` | write, idempotent | Find the hiring team and 1st/2nd/3rd-degree connections behind open applications and save each as a warm lead, with the questions to ask the owner about anyone not described yet. Sends nothing. |
 | `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
 | `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |

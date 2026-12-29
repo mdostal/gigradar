@@ -13,7 +13,7 @@ import { withTransaction } from "./db.js";
 import { canonicalEventUrl } from "./event-match.js";
 import type { DbOption } from "./gigs.js";
 import {
-  networkingDb, NETWORKING_OUTCOMES, recordNetworkingOpportunity, recordStageChange,
+  networkingDb, NETWORKING_OUTCOMES, recordNetworkingOpportunity, recordStageChange, stageFromStatus,
   type EventDetails, type StageActor,
 } from "./networking.js";
 import { upsertPerson } from "./people.js";
@@ -89,11 +89,7 @@ const selectEvents = `SELECT id, source_ref AS sourceRef, platform, title, date,
   FROM networking_opportunities WHERE kind = 'event'`;
 
 /** The stage of a row recorded before #727, read from the status and outcome the older tools wrote. */
-export function deriveStage(row: { status: string; outcome: string | null }): InPersonStage {
-  if (row.status === "dismissed") return "passed";
-  if (row.status === "done") return row.outcome && row.outcome !== "met" ? "followed-up" : "went";
-  return "found";
-}
+export const deriveStage: (row: { status: string; outcome: string | null }) => InPersonStage = stageFromStatus;
 
 export function checkReason(row: { dateKnown: boolean; venue: string | null; address: string | null }): string | null {
   const place = !!(row.venue || row.address);

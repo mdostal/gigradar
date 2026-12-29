@@ -192,6 +192,13 @@ function fillEmpty(db: ReturnType<typeof open>, id: number, values: ReturnType<t
   }
 }
 
+/** An event's stage read from the status and outcome the older tools write (#727). */
+export function stageFromStatus(row: { status: string; outcome: string | null }): "found" | "went" | "followed-up" | "passed" {
+  if (row.status === "dismissed") return "passed";
+  if (row.status === "done") return row.outcome && row.outcome !== "met" ? "followed-up" : "went";
+  return "found";
+}
+
 export function recordStageChange(db: ReturnType<typeof open>, id: number, stage: string, by: StageActor, note: string | null, at = new Date().toISOString()) {
   db.prepare("INSERT INTO networking_stage_history (opportunity_id, stage, at, by, note) VALUES (?, ?, ?, ?, ?)").run(id, stage, at, by, note);
 }
@@ -264,6 +271,14 @@ export function updateNetworkingOpportunity(
     const gigKey = input.gigKey === undefined ? row.gigKey : input.gigKey;
     db.prepare("UPDATE networking_opportunities SET status = ?, outcome = ?, gig_key = ?, follow_up_at = ? WHERE id = ?")
       .run(status, outcome, gigKey, followUpAt, id);
+    // An event's stage follows a status this tool set, unless the two still agree (#727).
+    const { stage } = db.prepare("SELECT stage FROM networking_opportunities WHERE id = ?").get(id) as { stage: string | null };
+    const derived = stageFromStatus({ status, outcome });
+    if (row.kind === "event" && stage && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
+      db.prepare("UPDATE networking_opportunities SET stage = ?, pass_reason = CASE WHEN ? = 'passed' THEN pass_reason END WHERE id = ?")
+        .run(derived, derived, id);
+      recordStageChange(db, id, derived, "agent", `Status set to ${status}`);
+    }
     return withPeople(db, { ...row, status, outcome, gigKey, followUpAt });
   });
 }

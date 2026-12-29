@@ -7,7 +7,7 @@ import {
   addInPersonEvent, deriveStage, getInPersonEvent, inPersonResults, listInPersonEvents, listNetworkingGroups,
   recordPeopleMet, saveNetworkingGroup, setInPersonStage, updateInPersonEvent,
 } from "../in-person.js";
-import { listNetworkingOpportunities, recordNetworkingOpportunity } from "../networking.js";
+import { listNetworkingOpportunities, recordNetworkingOpportunity, updateNetworkingOpportunity } from "../networking.js";
 import { listPeople } from "../people.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
@@ -126,6 +126,20 @@ describe("In person events", () => {
     opts.db.prepare("UPDATE networking_opportunities SET stage = NULL, status = 'done', outcome = 'lead' WHERE id = ?").run(old.id);
     expect(getInPersonEvent(old.id, opts)).toMatchObject({ stage: "followed-up", stageDerived: true, outcome: "lead" });
     expect(inPersonResults(opts).leads).toMatchObject([{ id: old.id, outcome: "lead" }]);
+  });
+
+  it("keeps the stage in step when the older networking tool changes status", () => {
+    const opts = { db: temp.db() };
+    const { event } = addInPersonEvent({ title: "Ops Meetup", startsAt: at(DAY), venue: "Depot" }, opts);
+    setInPersonStage(event.id, "going", {}, opts);
+    updateNetworkingOpportunity(event.id, { followUpAt: at(2 * DAY) }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "going" });
+    updateNetworkingOpportunity(event.id, { status: "done", outcome: "lead" }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "followed-up", stageDerived: false });
+    updateNetworkingOpportunity(event.id, { status: "dismissed" }, opts);
+    const passed = getInPersonEvent(event.id, opts)!;
+    expect(passed.stage).toBe("passed");
+    expect(passed.history.map((h) => [h.stage, h.by])).toEqual([["found", "owner"], ["going", "owner"], ["followed-up", "agent"], ["passed", "agent"]]);
   });
 
   it("flags clashes with another Going event and lists groups with the last event attended", () => {
