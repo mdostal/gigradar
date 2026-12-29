@@ -116,6 +116,17 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **One recipient for every message (PANT-3743, #750).** The scam check, the
+  owner's approval and the sending now read a recipient with the same code,
+  and anything that isn't exactly one address is refused. Before, a sender
+  with two addresses was checked on the first and answered on the last, also
+  by automatic replies. A name with a comma and no quotes
+  (`Doe, Jane <jane@example.com>`) no longer gets an automatic reply. Scam
+  marks also find `+tag` addresses, Gmail's spellings and look-alike letters.
+  With outreach approval on, drafts with more kinds of disguised links are
+  refused, and the request lists every link that only a mail's formatted
+  version has.
+
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on

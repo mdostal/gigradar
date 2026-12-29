@@ -4623,6 +4623,11 @@ before the owner approved that exact text with a passkey in Votum; see
   approval refuse to load. `replyHold()` keeps a reply that has a row in
   `outreach_messages` from going out while the setting is off, until the
   owner's choice is in `owner_choice`.
+- **Recipients** (`outbound/recipient.ts`): `mailboxAddress()` is the only
+  code that decides which address a mail goes to. The scam check, the request
+  and `gmailMime()` all use it, and use only what it returns. It gives nothing
+  unless there is exactly one address. Which spellings are the same person for
+  a scam mark is in `forensics/same-person.ts`.
 - **Drafts of agents** (`outreach/drafts.ts`, `src/mcp/tools/outreach.ts`):
   filed and released here, sent by the agent under `guard/send_guard.py`.
 - **Contracts** (`outreach/contracts.ts`): the DocuSeal provider refuses to

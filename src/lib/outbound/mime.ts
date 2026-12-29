@@ -1,3 +1,4 @@
+import { mailboxAddress } from "./recipient.js";
 import { requireSafeOutbound, verifyOutboundDraft } from "./sanitize.js";
 
 // Fold encoded words without splitting a multibyte character.
@@ -21,14 +22,16 @@ export function gmailMime(input: {
   from: string; recipient: string; subject: string; body: string;
   asciiOnlyDomains?: string[]; threadHeaders?: string[];
 }) {
-  const checked = verifyOutboundDraft(input);
+  const [from, recipient] = [mailboxAddress(input.from), mailboxAddress(input.recipient)];
+  if (!from || !recipient) throw new Error("Outbound verification failed: a mail needs exactly one sender and one recipient address");
+  const checked = verifyOutboundDraft({ ...input, recipient });
   requireSafeOutbound(checked.warnings);
   const strict = checked.profile === "ascii-strict";
   const subject = strict ? checked.subject : encodeUtf8Subject(checked.subject);
   const body = strict ? checked.body.replace(/\r\n?|\n/g, "\r\n")
     : Buffer.from(checked.body).toString("base64").match(/.{1,76}/g)?.join("\r\n") ?? "";
   const mime = [
-    `From: ${input.from}`, `To: ${input.recipient}`, `Subject: ${subject}`,
+    `From: ${from}`, `To: ${recipient}`, `Subject: ${subject}`,
     ...(input.threadHeaders ?? []),
     "MIME-Version: 1.0", `Content-Type: text/plain; charset="${checked.charset}"`,
     `Content-Transfer-Encoding: ${checked.transferEncoding}`, "", body,

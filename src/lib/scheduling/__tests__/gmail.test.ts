@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getValidAccessToken, loadTokenSet } from "../../auth/oauth2.js";
 import { resolveOAuthClientCredentials } from "../../auth/oauth-credentials.js";
 import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER, GMAIL_SEND_SCOPE } from "../../auth/oauth-providers/gmail.js";
+import { gmailMime } from "../../outbound/mime.js";
 import { prepareGmailDelivery, readGmailSchedulingThread } from "../gmail.js";
 import type { SchedulingRequest } from "../requests.js";
 
@@ -105,4 +106,37 @@ it.each(["{{name}}", "â€”", "�", "a\u200bb", "café"])("blocks %j before 
   await expect(prepareGmailDelivery(source, { ...request, sender, draft }, { id: "first", payload: { headers } },
     AbortSignal.timeout(1000))).rejects.toThrow("Outbound verification failed");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+describe("the one address a reply goes to", () => {
+  const prepare = (from: string[], sender = from[0]!) => prepareGmailDelivery(source, { ...request, sender },
+    { id: "first", payload: { headers: [...from.map((value) => ({ name: "From", value })), { name: "Message-ID", value: "<first@example.test>" }] } }, AbortSignal.timeout(1000));
+
+  it.each([
+    ["Kim <kim@example.com> <priya@example.com>"], ["kim@example.com, priya@example.com"], ["Kim <kim@example.com>, Priya <priya@example.com>"],
+    ["Team: kim@example.com;"], ["kim@example.com\r\nBcc: priya@example.com"], ["Kim\r\nBcc: priya@example.com\r\nX: <kim@example.com>"],
+    ["kim@example.com", "priya@example.com"],
+  ])("refuses %j before Gmail access", async (...from) => {
+    vi.stubGlobal("fetch", vi.fn());
+    await expect(prepare(from)).rejects.toThrow("headers required to reply");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("sends to the address alone, without the name", async () => {
+    vi.mocked(loadTokenSet).mockResolvedValue({ accessToken: "token", refreshToken: "refresh", expiresAt: 1, scope: GMAIL_SEND_SCOPE });
+    vi.mocked(resolveOAuthClientCredentials).mockReturnValue({ clientId: "client", clientSecret: "invented" });
+    vi.mocked(getValidAccessToken).mockResolvedValue("token");
+    const fetch = vi.fn().mockResolvedValueOnce(Response.json({ email: request.account, verified_email: true })).mockResolvedValueOnce(Response.json({ id: "sent" }));
+    vi.stubGlobal("fetch", fetch);
+    await (await prepare(['"Doe, Jane" <jane@example.com>']))();
+    expect(Buffer.from(JSON.parse(fetch.mock.calls[1]![1].body).raw, "base64url").toString()).toMatch(/\r\nTo: jane@example\.com\r\n/);
+  });
+
+  it("builds no mail for more than one recipient", () => {
+    const mail = { from: "owner@example.test", subject: "Hi", body: "Hi" };
+    for (const recipient of ["kim@example.com, priya@example.com", "kim@example.com\r\nBcc: priya@example.com", "Kim <kim@example.com> <priya@example.com>", ""]) {
+      expect(() => gmailMime({ ...mail, recipient }), recipient).toThrow("exactly one");
+    }
+    expect(() => gmailMime({ ...mail, from: "owner@example.test\r\nBcc: priya@example.com", recipient: "kim@example.com" })).toThrow("exactly one");
+  });
 });

@@ -2,11 +2,13 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { readHtmlMail, sameWords } from "./links.js";
+import { addressesIn, readHtmlMail, sameWords, type MailLink } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
 const MAX_FROM = 320;
+/** How much of a message may be notes about its links. */
+const MAX_LINK_NOTES = 10_000;
 const CUT = "\n[GigRadar cut this message here. Open the thread to read the rest.]";
 
 type Entry = Conversation["messages"][number];
@@ -36,17 +38,30 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
 
 const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().slice(0, MAX_FROM) || "unknown";
 
+/** One line for each link, the misleading ones first. Never leaves one out without saying so. */
+function linkNotes(links: MailLink[]): string[] {
+  const lines = [...new Set([...links.filter((link) => link.misleading), ...links.filter((link) => !link.misleading)]
+    .map(({ label, shown }) => `In the formatted version, ${label ? `the link "${label}"` : "a link"} opens ${shown}`))];
+  let room = MAX_LINK_NOTES;
+  const fit = lines.findIndex((line) => (room -= line.length) < 0);
+  if (fit < 0) return lines;
+  return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted version are not listed here. Open the thread to see them.`];
+}
+
 /** The mail as the owner reads it. Mail programs show the formatted version, so what only that one says or opens is told first. */
 function mailText(payload: GmailMessage["payload"]): string {
-  const { plain, html } = gmailMessageBodies(payload);
-  if (html === undefined) return plain ?? "";
+  const { plain, html, unreadHtml } = gmailMessageBodies(payload);
+  const unread = unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : [];
+  const noted = (notes: string[], text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
+  if (html === undefined) return noted(unread, plain ?? "");
   const mail = readHtmlMail(html);
-  if (plain === undefined) return mail.text;
-  const notes = [
+  if (plain === undefined) return noted(unread, mail.text);
+  const inText = addressesIn(plain);
+  return noted([
+    ...unread,
     ...(sameWords(plain, mail.words) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
-    ...mail.misleading.slice(0, 10).map((link) => `In the formatted version, the link ${link}`),
-  ];
-  return [...notes.map((note) => `[GigRadar: ${note}]`), plain].join("\n");
+    ...linkNotes(mail.links.filter((link) => link.misleading || !inText.has(link.key))),
+  ], plain);
 }
 
 /** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */

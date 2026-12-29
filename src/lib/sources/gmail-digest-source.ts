@@ -260,14 +260,18 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 }
 
 /** A message's own text, plain text first, and whether it is still HTML. */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string } {
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; unreadHtml: boolean } {
   const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
-  const all = parts(payload).filter((part) => part.body?.data && !part.filename);
-  const read = (mimeType: string) => {
-    const found = all.find((part) => part.mimeType === mimeType);
-    return found && Buffer.from(found.body!.data!, "base64url").toString("utf8");
+  const all = parts(payload).filter((part) => !part.filename);
+  const read = (mimeType: string) => all.filter((part) => part.mimeType === mimeType && part.body?.data)
+    .map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
+  const html = read("text/html");
+  return {
+    plain: read("text/plain")[0],
+    // Mail programs show every formatted part, one below the other.
+    html: html.length ? html.join("\n") : undefined,
+    unreadHtml: all.some((part) => part.mimeType === "text/html" && !part.body?.data && Boolean(part.body?.attachmentId)),
   };
-  return { plain: read("text/plain"), html: read("text/html") };
 }
 
 /**

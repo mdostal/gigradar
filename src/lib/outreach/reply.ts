@@ -4,7 +4,7 @@ import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
 import type { GmailMessage } from "../sources/gmail-digest-source.js";
 import type { GmailReplyTarget } from "../scheduling/gmail.js";
-import { mailboxAddress } from "../scheduling/gmail.js";
+import { mailboxAddress } from "../outbound/recipient.js";
 import type { OutgoingMessage } from "../votum/client.js";
 import { finishOutreach, releaseApproval, requestApproval, type OutreachRow, type OutreachSource } from "./approval.js";
 import { gmailConversation, outgoing } from "./conversation.js";

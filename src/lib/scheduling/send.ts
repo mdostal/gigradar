@@ -7,7 +7,8 @@ import type { Config } from "../types.js";
 import { replyHold, shouldResume, wasRefused, type OutreachRow } from "../outreach/approval.js";
 import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
-import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread } from "./gmail.js";
+import { mailboxAddress } from "../outbound/recipient.js";
+import { prepareGmailDelivery, readGmailSchedulingThread } from "./gmail.js";
 import { getSchedulingRequest, hasSchedulingReply, listSchedulingRequests, markSchedulingAnswered, prepareSchedulingRequests } from "./requests.js";
 
 /** `resume` goes on with a reply that was put up for approval before, also when the conversation changed since. */
@@ -24,6 +25,9 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   const config = opts.getConfig ?? loadConfig;
   const request = getSchedulingRequest(id, { db });
   if (!request || request.state !== "drafted" || !request.draft || request.channel !== "mail") return "unavailable";
+  // Without exactly one address nobody can say who would get the reply. The owner answers by hand.
+  const sender = mailboxAddress(request.sender ?? "");
+  if (!sender) return "unavailable";
   if (intent.mode === "on-approval" && intent.approvedDraft !== request.draft) return "draft-changed";
   const source = config().sources.find((s) => s.id === request.sourceId && s.enabled && s.kind === "gmail-digest");
   if (!source) return "unavailable";
@@ -31,7 +35,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   const needsOwner = approvalOn(config(), { db });
   const hold = () => replyHold(needsOwner, "scheduling", String(id), { db });
   const allowed = () => {
-    if (blockedReply({ db }, request.sender ?? "", request.gigKey, request)) return false;
+    if (blockedReply({ db }, sender, request.gigKey, request)) return false;
     const latest = config();
     if (!approvalStill(needsOwner, latest, { db }) || hold()) return false;
     if (latest.autoFire?.killSwitch || !latest.sources.some((s) => s.id === source.id && s.enabled && s.kind === source.kind)) return false;
@@ -39,8 +43,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
     if (intent.mode === "on-approval") return policy?.mode !== "manual";
     if (policy?.mode !== "auto" || !request.gigKey) return false;
     const application = db.prepare("SELECT stage FROM applications WHERE gig_key = ?").get(request.gigKey);
-    const sender = mailboxAddress(request.sender);
-    return Boolean((sender && policy.autoSenders?.some((value) => value.toLowerCase() === sender)) ||
+    return Boolean(policy.autoSenders?.some((value) => value.toLowerCase() === sender) ||
       (typeof application?.stage === "string" && policy.autoStages?.includes(application.stage)));
   };
   const held = hold();
@@ -61,7 +64,7 @@ export async function sendSchedulingReply(id: number, intent: SendIntent, opts: 
   if (needsOwner) {
     approval = await replyApproval(config(), {
       source: "scheduling", ref: String(id), mode: intent.mode,
-      why: `${mailboxAddress(request.sender) ?? "Somebody"} asked for a time to talk. This is the reply GigRadar drafted.`,
+      why: `${sender} asked for a time to talk. This is the reply GigRadar drafted.`,
     }, request, thread, { db, again: intent.mode === "on-approval" && !intent.resume });
     if (approval.state !== "approved") return approval.state;
   }
