@@ -86,6 +86,25 @@ All notable changes to this project are documented in this file.
   `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
   `get_offer_look_back` and `delete_offer` tools.
 
+- **Release manifests and the release-contract guard (#667).** Groundwork
+  for updating service installs. `planUpdate()` reads each release's
+  manifest (kind, notes, oldest supported version, whether data can go
+  back, checks passed) and makes an update breaking when any release it
+  skips is breaking or unverifiable. The store now records a schema
+  version and refuses data a newer version marked unreadable for it. A test
+  fails when a change removes a config key or MCP tool, or writes a schema
+  the last release cannot open, without marking the release breaking in
+  `release/pending.json`. Service installs get an Updates card on
+  `/settings` (running and newest version, last result, Restore): an easy
+  update is one click, a breaking one lists what changes and asks again.
+  The updater (`gigradar-update@.path`/`.service`) builds beside the
+  running copy, waits for scans, apply runs, mail sweeps and recorded
+  interviews, takes a checked snapshot (secrets stay references, expiry
+  via `GIGRADAR_SNAPSHOT_RETENTION_DAYS`), moves dashboard, scheduler and
+  new MCP sessions together, checks health and rolls back on failure. No
+  update is offered until releases publish a signed feed. See
+  `docs/updates.md`.
+
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out

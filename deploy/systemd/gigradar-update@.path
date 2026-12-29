@@ -1,0 +1,10 @@
+[Unit]
+Description=Run a GigRadar update or restore the dashboard asked for (%i)
+RequiresMountsFor=/pantheon/state/gigradar
+
+[Path]
+PathExists=/pantheon/state/gigradar/update-request.json
+Unit=gigradar-update@%i.service
+
+[Install]
+WantedBy=multi-user.target
