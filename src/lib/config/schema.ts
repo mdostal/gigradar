@@ -314,6 +314,7 @@ export const AutoFireConfigSchema = z.object({
 });
 
 const SubmitModeSchema = z.enum(["manual", "on-approval", "graduated", "auto"]);
+const MissingInfoSettingSchema = z.enum(["block", "allow"]);
 
 /** Mirrors `SubmitPolicyConfig` in src/lib/types.ts. `submitPolicy` itself stays `.optional()` on ConfigSchema: omitted means "graduated" everywhere. */
 export const SubmitPolicySchema = z
@@ -341,6 +342,15 @@ export const SubmitPolicySchema = z
     dryRun: z.boolean().optional(),
     eligibleLevels: z
       .object({ graduated: z.array(z.string().min(1)).optional(), auto: z.array(z.string().min(1)).optional() })
+      .strict()
+      .optional(),
+    missingInfo: z
+      .object({
+        tier: MissingInfoSettingSchema.optional(),
+        fitScore: MissingInfoSettingSchema.optional(),
+        draft: MissingInfoSettingSchema.optional(),
+        pay: MissingInfoSettingSchema.optional(),
+      })
       .strict()
       .optional(),
   })

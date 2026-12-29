@@ -24,6 +24,15 @@ import { APPLY_QUEUE_STATES, listApplyAttempts, listApplyQueue, listConsents, li
 import type { Config } from "../../lib/types.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, listCursorSchema, listLimitSchema, paginateList, runTool, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD } from "../tool-kit.js";
 import { researchSummary } from "./research.js";
+import { getGig } from "../../lib/store/gigs.js";
+import { payMarkers } from "../../lib/matching/pay-unknown.js";
+import type { StoredApplyQueueItem } from "../../lib/store/types.js";
+
+/** A queue item with the gig's unknown-pay markers (#657); unchanged when pay is known or the gig is gone. */
+function withPayMarkers(item: StoredApplyQueueItem): StoredApplyQueueItem & ReturnType<typeof payMarkers> {
+  const gig = getGig(item.gigKey);
+  return gig ? { ...item, ...payMarkers(gig) } : item;
+}
 
 /** Only the queue's own limits, the timezone, the resume tailoring setting and the research gate are read, straight from the raw document: nothing here resolves a secret. */
 function applyConfig(): Pick<Config, "apply" | "applyProfile" | "researchGate"> & Partial<Pick<Config, "profile">> {
@@ -79,7 +88,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("list_apply_batch", {
     title: "Preview the next applications",
-    description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. `core` says which build answers: when it is missing or `core.stale` is true, stop the run and follow `core.restartStep`. Each item's `order` has its `place`, its level and whether the pay is `posted`, `check-pay` or `not-posted`. `position: \"pay-not-posted\"` marks a good gig in no level because its pay is unknown. `skippedSummary` counts every skipped row by reason, and the gigs in a level behind the limit; `skipped` names at most 50. The reason \"started without an outcome\" (or `check` on an item) means an application may already exist: look for proof on the site's applications page or in the confirmation mail before any new attempt, then record it, or clear the row with its `episodeId` through resume_stuck_application. For an item with `check` only the owner can say it was not sent, on the Apply page. Reserves nothing.",
+    description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. `core` says which build answers: when it is missing or `core.stale` is true, stop the run and follow `core.restartStep`. Each item's `order` has its `place`, its level and whether the pay is `posted`, `check-pay` or `not-posted`. `position: \"pay-not-posted\"` marks a good gig in no level because its pay is unknown. `pay: \"check-pay\"` marks a posted figure to verify, `pay: \"unknown\"` a listing that posts no figure, and `fractionalPitch: true` a full-time role with unknown pay (a candidate to pitch as fractional; nothing is sent). `skippedSummary` counts every skipped row by reason, and the gigs in a level behind the limit; `skipped` names at most 50. The reason \"started without an outcome\" (or `check` on an item) means an application may already exist: look for proof on the site's applications page or in the confirmation mail before any new attempt, then record it, or clear the row with its `episodeId` through resume_stuck_application. For an item with `check` only the owner can say it was not sent, on the Apply page. Reserves nothing.",
     inputSchema: {
       platform: z.string().trim().min(1).optional(),
       limit: z.number().int().min(1).max(100).default(20),
@@ -100,7 +109,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("list_apply_queue", {
     title: "List the apply queue",
-    description: "Queue state and last result for each application. Eligible applications run in configured priority level order, then by pacing score. Use list_apply_batch to see what goes next.",
+    description: "Queue state and last result for each application. Eligible applications run in configured priority level order, then by pacing score. Use list_apply_batch to see what goes next. `payUnknown: true` marks an item whose listing posts no pay figure and `fractionalPitch: true` a full-time one of those.",
     inputSchema: {
       state: z.enum(APPLY_QUEUE_STATES).optional().describe("Only items in this state."),
       platform: z.string().trim().min(1).optional().describe('Only this platform, e.g. "greenhouse".'),
@@ -108,7 +117,7 @@ export function registerApplyTools(server: McpServer): void {
       limit,
     },
     annotations: READ_ONLY,
-  }, ({ state, platform, gigKey, limit: max }) => runTool(() => listApplyQueue({ state, platform, gigKey, limit: max ?? 100 })));
+  }, ({ state, platform, gigKey, limit: max }) => runTool(() => listApplyQueue({ state, platform, gigKey, limit: max ?? 100 }).map(withPayMarkers)));
 
   server.registerTool("enqueue_application", {
     title: "Queue a gig for applying",

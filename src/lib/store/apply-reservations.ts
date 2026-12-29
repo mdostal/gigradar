@@ -5,6 +5,7 @@ import { remainingToday } from "../apply/queue.js";
 import { getPlatformHold } from "./apply-queue.js";
 import { recordHoldEvent } from "./apply-hold-events.js";
 import { getDb, withTransaction } from "./db.js";
+export { finishReservation } from "./reservation-state.js";
 
 export const DEFAULT_RESERVATION_MS = 30 * 60_000;
 type Settings = Pick<Config, "apply"> & Partial<Pick<Config, "profile">>;
@@ -22,10 +23,6 @@ export function closedGigReason(db: DatabaseSync, gigKey: string): string | unde
   if (!gig) return undefined;
   if (gig.status !== "new") return `gig is ${gig.status}`;
   return gig.unavailable_since === null ? undefined : "listing unavailable";
-}
-
-export function finishReservation(db: DatabaseSync, key: string, state: "consumed" | "released") {
-  db.prepare("UPDATE apply_reservations SET state=? WHERE gig_key=? AND state='live'").run(state, key);
 }
 
 export function sweepReservations(db: DatabaseSync, now: string) {

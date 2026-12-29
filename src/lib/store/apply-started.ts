@@ -21,7 +21,3 @@ export function startedWithoutOutcome(db: DatabaseSync, gigKey?: string): Map<st
     GROUP BY gig_key HAVING started > COALESCE(ended, '')`).all({ gigKey: gigKey ?? null });
   return new Map(rows.map((row) => [String(row.gig_key), String(row.started)]));
 }
-
-export function hasLiveReservation(db: DatabaseSync, gigKey: string, now: string): boolean {
-  return db.prepare("SELECT 1 FROM apply_reservations WHERE gig_key=? AND state='live' AND expires_at>?").get(gigKey, now) !== undefined;
-}

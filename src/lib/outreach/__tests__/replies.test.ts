@@ -86,6 +86,9 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     expect(await flow.approve()).toBe("waiting");
     expect(await flow.approve()).toBe("waiting");
     expect(votum.only().message).toMatchObject({ channel: "email", account, to: ["robin@northwind.example"], subject: "Platform Lead", body: flow.row().draft });
+    // Votum shows and logs this id, so no mail key is in it.
+    const { subjectId } = JSON.parse(String(temp.db().prepare("SELECT opening FROM outreach_messages").get()!.opening));
+    expect(subjectId).toMatch(name === "scheduling" ? /^gigradar:scheduling:\d+$/ : /^gigradar:assessment:[0-9a-f]{24}$/);
     await flow.review();
     expect(deliver).not.toHaveBeenCalled();
 

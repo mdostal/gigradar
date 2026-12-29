@@ -49,6 +49,7 @@ import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
 import { CONFIG_SCHEMA_VERSION } from "../config/schema.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
+import { isFractionalPitchCandidate, isPayUnknown } from "../matching/pay-unknown.js";
 import { evaluateCodeFreshness } from "../status/code-freshness.js";
 import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
@@ -337,7 +338,7 @@ const BEHIND_LIMIT = "behind the batch limit";
 /** How sure the pay of a batch item is. Never a figure, nor how it compares with the owner's floors. */
 function payState(gig: StoredGig | undefined): "posted" | "check-pay" | "not-posted" {
   if (needsPayCheck(gig)) return "check-pay";
-  return gig?.rate?.min == null && gig?.rate?.max == null ? "not-posted" : "posted";
+  return !gig || isPayUnknown(gig) ? "not-posted" : "posted";
 }
 
 export function listApplyBatch(config: ApplyConfigSource, input: { platform?: string; limit?: number } = {}, opts: RankingOptions = {}) {
@@ -407,12 +408,16 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       continue;
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
-    const pay = payState(getGig(gigKey, snapshot));
+    const gig = getGig(gigKey, snapshot);
+    const pay = payState(gig);
     // The rank key stays inside: its score and floor step would reveal a private floor.
     items.push({ gigKey, platform, title, company, url, levelId, levelLabel,
       order: { place: items.length + 1, levelId, levelLabel: slot === PAY_NOT_POSTED ? "Pay not posted" : levelLabel, pay },
       ...(slot === PAY_NOT_POSTED && { position: PAY_NOT_POSTED as typeof PAY_NOT_POSTED }),
+      // "check-pay" is a posted figure to verify; "unknown" (#657) means the listing posts none.
       ...(pay === "check-pay" && { pay }),
+      ...(pay === "not-posted" && { pay: "unknown" as const }),
+      ...(gig && isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }),
       ...(item.needsCheck && { check: STARTED_WITHOUT_OUTCOME }) });
     plan?.take(gigKey, platform);
     selected.add(gigKey);

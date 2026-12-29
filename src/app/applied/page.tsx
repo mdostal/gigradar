@@ -63,6 +63,9 @@ export default function AppliedPage() {
             <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-[auto_1fr]">
               <dt>Sent</dt><dd>{timestamp(application.submittedAt)}</dd>
               <dt>Channel</dt><dd>{application.channel}</dd>
+              {application.payUnknown && (
+                <><dt>Pay</dt><dd>Not posted{application.fractionalPitch && " (full-time: a fractional pitch candidate)"}</dd></>
+              )}
               <dt>Resume used</dt><dd>{application.resumeUsed ?? "Not recorded"}</dd>
               <dt>Cover letter used</dt><dd>{application.coverLetterUsed === false ? "None" : application.coverLetterUsed ?? "Not recorded"}</dd>
               <dt>Answer set used</dt><dd>{application.answerSetUsed ?? "Not recorded"}</dd>

@@ -29,7 +29,8 @@ import { deferForCompany } from "./company-policies.js";
 // which joins a transaction the caller already opened, so the policy layer
 // can compose several of these into one.
 import type { DatabaseSync } from "node:sqlite";
-import { hasLiveReservation, startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "./apply-started.js";
+import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "./apply-started.js";
+import { hasLiveReservation } from "./reservation-state.js";
 import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
 import { getDraft } from "./drafts.js";
