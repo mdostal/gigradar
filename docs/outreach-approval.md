@@ -42,10 +42,18 @@ In a mail you got, the request shows the real address after each link whose labe
 plain part of the mail. If a mail also has a formatted version or an AMP version (which Gmail shows for some senders), the request lists every link address that only
 one of them has, and says so if the words differ. A text part GigRadar did not read, such as an attached text or HTML file or a part Gmail keeps apart, is counted in a
 note at the top. An attached mail is counted there too. The formatted text is read with a parser that follows the HTML standard, and a mail that is broken
-or too large to read in full gets its own note, and so does one with words inside `<svg>`, `<math>`, `<select>` or `<template>`, which browsers may read in another way. Text that only Outlook shows (`<!--[if mso]>`) and pictures' descriptions are not shown. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
+or too large to read in full gets its own note, and so does one with words inside `<svg>`, `<math>`, `<select>` or `<template>`, which browsers may read in another way. A part of unknown type (none, `foo/bar`, RTF, or a `.txt` file sent as bytes) counts as a part not read; pictures, PDFs and other files don't.
+Text that only Outlook shows (`<!--[if mso]>…<![endif]-->`) is shown as `[Only Outlook shows: …]`, a picture's description as `[image: …]` and a short icon name as `[icons: …]`; a longer icon title still gets the note.
+The title in the head of a mail (`<title>`) is not shown, because mail programs don't show it either. Comparing the two versions counts amounts (`$.50` is not `$50`),
+signs between numbers (`5 - 6` is not `5 + 6`), emoji and the order of addresses; a shortened link label (`news.example/2026/…`) or a `[LinkedIn Profile]` picture label is
+not a difference. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
 
-**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
-decode them into another address than the one the scam check saw.
+Known limits: a newsletter whose plain version leaves out words still gets a note, so read the formatted version in Gmail. Some honest drafts are refused because a name
+stands right before a site (`jane.doe@good.example/+49 30 123`, `At 9.15:jane@good.example`, `deploy.prod@host.example.com:22`); put a space or a word between them.
+Allowing them would let through forms that browsers open as another site.
+
+**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds another address, a full-width `@` or a bracket, are refused: a mail program could
+decode them into another address than the one the scam check saw. An encoded name that is just the mail's own address is read.
 
 ## What it promises
 
