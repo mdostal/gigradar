@@ -8,7 +8,7 @@
     "dev": "npm run sync && astro dev",
     "build": "npm run sync && astro build && node scripts/assemble.mjs",
     "preview": "astro preview",
-    "test": "node --test test/"
+    "test": "node --test test/*.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.4",

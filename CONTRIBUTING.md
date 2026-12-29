@@ -35,6 +35,15 @@ Both must pass — `npm test` runs the vitest suite (no live network calls),
 `npm run typecheck` runs `tsc --noEmit`. For UI changes, run `npm run dev`
 and actually exercise the feature in a browser before calling it done.
 
+## Docs
+
+Docs are markdown in `docs/` (plus `README.md` and `CHANGELOG.md`), published
+to [mdostal.github.io/gigradar/docs](https://mdostal.github.io/gigradar/docs/)
+by the site in `site/`. Adding a `docs/*.md`? List it in
+`site/scripts/manifest.mjs` (`PAGES` to publish it, `EXCLUDED` with a reason
+to keep it off), or `npm test` in `site/` fails. Preview with
+`npm run docs:dev`; see `site/README.md`.
+
 ## Secret handling
 
 Never log, return, or serialize a resolved secret value, anywhere.

@@ -46,3 +46,38 @@ for (const file of fs.readdirSync(path.join(REPO, "docs"))) {
 // Plain static hosting, no Jekyll pass over the built files.
 fs.writeFileSync(path.join(OUT, ".nojekyll"), "");
 console.log(`assemble: _site ready (landing page + docs site + ${redirects} legacy redirects)`);
+
+// Internal link check: every /gigradar/... href or src in the artifact must
+// resolve to a file in it. Fails the build, so a renamed doc or a bad
+// rewrite never ships a dead link.
+const files = [];
+(function walk(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const abs = path.join(dir, e.name);
+    if (e.isDirectory()) walk(abs);
+    else if (e.name.endsWith(".html")) files.push(abs);
+  }
+})(OUT);
+const resolves = (urlPath) => {
+  let rel = decodeURIComponent(urlPath.replace(/^\/gigradar\/?/, ""));
+  const target = path.join(OUT, rel);
+  if (rel === "" || rel.endsWith("/")) return fs.existsSync(path.join(target, "index.html"));
+  return fs.existsSync(target) || fs.existsSync(path.join(target, "index.html"));
+};
+const broken = [];
+for (const file of files) {
+  const html = fs.readFileSync(file, "utf8");
+  for (const m of html.matchAll(/(?:href|src)="(\/gigradar\/[^"#?]*)/g)) {
+    if (!resolves(m[1])) broken.push(`${path.relative(OUT, file)} -> ${m[1]}`);
+  }
+}
+// The landing page links into the docs site with relative URLs.
+const landing = fs.readFileSync(path.join(OUT, "index.html"), "utf8");
+for (const m of landing.matchAll(/href="(docs\/[^"#?]*)"/g)) {
+  if (!resolves(`/gigradar/${m[1]}`)) broken.push(`index.html -> ${m[1]}`);
+}
+if (broken.length) {
+  console.error(`assemble: ${broken.length} broken internal link(s):\n  ${[...new Set(broken)].slice(0, 50).join("\n  ")}`);
+  process.exit(1);
+}
+console.log(`assemble: internal links OK across ${files.length} HTML files`);
