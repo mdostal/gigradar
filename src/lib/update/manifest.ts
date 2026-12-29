@@ -1,0 +1,161 @@
+// Release manifests and the update plan built from them (#667).
+//
+// Every release carries a manifest that says whether moving to it is safe.
+// The planner looks at every release between the running version and the
+// target, because a skipped breaking release still breaks the install that
+// skips it. Anything it cannot read or verify counts as breaking: a wrong
+// "compatible" restarts in place over data the new code may not open, a
+// wrong "breaking" only costs a question and a snapshot.
+import { z } from "zod";
+
+export const UPDATE_KINDS = ["compatible", "breaking"] as const;
+export type UpdateKind = (typeof UPDATE_KINDS)[number];
+
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+export const ReleaseManifestSchema = z.strictObject({
+  version: z.string().regex(VERSION),
+  kind: z.enum(UPDATE_KINDS),
+  /** Plain-language notes: what changes and, for a breaking release, what stops working. */
+  notes: z.string().trim().min(1),
+  /** The oldest version that may update straight to this one. */
+  minFromVersion: z.string().regex(VERSION),
+  /** Whether the data this release writes can still be opened by the version before it. */
+  dataReversible: z.boolean(),
+  /** The store schema version this release writes (`STORE_SCHEMA` in src/lib/store/schema-version.ts). */
+  schemaVersion: z.number().int().nonnegative(),
+  /** The checks this exact build passed in CI. A release missing one is never offered. */
+  checks: z.strictObject({
+    test: z.boolean(),
+    typecheck: z.boolean(),
+    evalApply: z.boolean(),
+  }),
+});
+
+export type ReleaseManifest = z.infer<typeof ReleaseManifestSchema>;
+
+/** A release as fetched: the raw manifest, if any, and whether its signature checked out. */
+export interface FetchedRelease {
+  version: string;
+  manifest: unknown;
+  /** True only when the fetcher verified the manifest against the release signing key. */
+  verified: boolean;
+}
+
+export interface ReleaseStep {
+  version: string;
+  kind: UpdateKind;
+  notes: string;
+  /** Why this step counts as breaking even though its manifest may say otherwise. */
+  problems: string[];
+  dataReversible: boolean;
+}
+
+export interface UpdatePlan {
+  current: string;
+  target: string;
+  /** Breaking when any step in the range is breaking or unverifiable. */
+  kind: UpdateKind;
+  /** Every release between current (exclusive) and target (inclusive), oldest first. */
+  steps: ReleaseStep[];
+  /** False when any step's data cannot go back, so a restore must use the snapshot. */
+  dataReversible: boolean;
+  /** Reasons the plan is breaking, one line each, for the confirmation dialog. */
+  reasons: string[];
+}
+
+export function compareVersions(a: string, b: string): number {
+  const [coreA, preA] = splitVersion(a);
+  const [coreB, preB] = splitVersion(b);
+  for (let i = 0; i < 3; i++) {
+    const diff = (coreA[i] ?? 0) - (coreB[i] ?? 0);
+    if (diff !== 0) return Math.sign(diff);
+  }
+  // A prerelease sorts before its release: 1.2.0-dev.3 < 1.2.0.
+  if (preA === preB) return 0;
+  if (preA === null) return 1;
+  if (preB === null) return -1;
+  return preA.localeCompare(preB, "en", { numeric: true }) < 0 ? -1 : 1;
+}
+
+function splitVersion(version: string): [number[], string | null] {
+  const clean = version.trim().replace(/^v/, "");
+  const dash = clean.indexOf("-");
+  const core = dash === -1 ? clean : clean.slice(0, dash);
+  return [core.split(".").map((part) => Number.parseInt(part, 10) || 0), dash === -1 ? null : clean.slice(dash + 1)];
+}
+
+function passedChecks(manifest: ReleaseManifest): boolean {
+  return manifest.checks.test && manifest.checks.typecheck && manifest.checks.evalApply;
+}
+
+/**
+ * The versions worth offering as a target: newer than `current`, with a
+ * manifest that records all three checks passing. Releases that fail this
+ * still count as steps when an update skips over them.
+ */
+export function offerableVersions(current: string, releases: FetchedRelease[]): string[] {
+  return releases
+    .filter((release) => compareVersions(release.version, current) > 0)
+    .filter((release) => {
+      const parsed = ReleaseManifestSchema.safeParse(release.manifest);
+      return parsed.success && parsed.data.version === release.version && passedChecks(parsed.data);
+    })
+    .map((release) => release.version)
+    .sort(compareVersions);
+}
+
+function toStep(current: string, release: FetchedRelease): ReleaseStep {
+  const parsed = ReleaseManifestSchema.safeParse(release.manifest);
+  if (!parsed.success) {
+    return {
+      version: release.version,
+      kind: "breaking",
+      notes: "",
+      problems: [release.manifest == null ? "has no release manifest" : "has a release manifest that cannot be read"],
+      dataReversible: false,
+    };
+  }
+  const manifest = parsed.data;
+  const problems: string[] = [];
+  if (!release.verified) problems.push("has a release manifest whose signature could not be verified");
+  if (manifest.version !== release.version) problems.push(`has a manifest for ${manifest.version}, not ${release.version}`);
+  // A skipped release that failed its checks is not installed itself, but
+  // its changes ship in the target, so its notes and kind still apply.
+  if (compareVersions(current, manifest.minFromVersion) < 0) {
+    problems.push(`does not support updating from ${current} (oldest supported: ${manifest.minFromVersion})`);
+  }
+  return {
+    version: release.version,
+    kind: problems.length > 0 ? "breaking" : manifest.kind,
+    notes: manifest.notes,
+    problems,
+    dataReversible: problems.length === 0 && manifest.dataReversible,
+  };
+}
+
+/**
+ * Plans the update from `current` to `target` (default: the newest
+ * offerable release). Returns null when there is nothing newer to offer.
+ */
+export function planUpdate(current: string, releases: FetchedRelease[], target?: string): UpdatePlan | null {
+  const offered = offerableVersions(current, releases);
+  const newest = target ?? offered.at(-1);
+  if (!newest || !offered.includes(newest)) return null;
+  const steps = releases
+    .filter((release) => compareVersions(release.version, current) > 0 && compareVersions(release.version, newest) <= 0)
+    .sort((a, b) => compareVersions(a.version, b.version))
+    .map((release) => toStep(current, release));
+  const reasons = steps.flatMap((step) => [
+    ...step.problems.map((problem) => `${step.version} ${problem}.`),
+    ...(step.kind === "breaking" && step.problems.length === 0 ? [`${step.version} is a breaking release: ${step.notes}`] : []),
+  ]);
+  return {
+    current,
+    target: newest,
+    kind: steps.some((step) => step.kind === "breaking") ? "breaking" : "compatible",
+    steps,
+    dataReversible: steps.every((step) => step.dataReversible),
+    reasons,
+  };
+}
