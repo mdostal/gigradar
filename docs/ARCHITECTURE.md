@@ -2500,7 +2500,7 @@ cycle; if that reload fails the cycle is skipped.
   The defaults keep earlier behavior: tier `block`, fit score `allow`,
   draft `block`, pay `allow`. Tier, fit score and pay are judged in
   `graduated` and `auto`. `graduated` always needs a tier, because its rule
-  is picked by tier. A missing draft can be allowed only on the draft
+  is picked by tier, so `tier: allow` has no effect there. A missing draft can be allowed only on the draft
   route, for `channel: "agent"`, outside `on-approval`. That channel is an
   agent filling the form itself, and also gigradar's own apply loop
   (`apply-loop.ts`), which fills the form from answer memory. A submit
@@ -2508,12 +2508,26 @@ cycle; if that reload fails the cycle is skipped.
   for missing information carries `missing: <kind>`. An allowed kind adds
   the note "allowed with missing information: ... (submitPolicy.missingInfo.X
   = allow)" to the `autofire_decisions` row. `check_submit` returns
-  `blocking` (kill switch, caps, already applied, mode, rejected draft)
-  apart from `missingInfo`. It takes `posting` (pay, description,
-  engagement type, location) that the agent has read, saves it on the
-  stored gig, and scores the gig again before it decides. A gig held as a
-  possible scam keeps its stored text and pay: an agent's reading never lifts
-  that hold.
+  `blocking` (kill switch, caps, already applied, mode, rejected draft, and
+  missing information no setting can allow: a tier in `graduated`, a draft
+  for a submit adapter) apart from `missingInfo`. It takes `posting` (pay,
+  description, engagement type, location) that the agent has read, saves it
+  on the stored gig, and scores the gig again before it decides. Pay given
+  this way goes through the same pay check as a scanned figure ("check
+  pay"), and a minimum above the maximum is refused. A gig held as a
+  possible scam keeps its stored text and pay, stored or not: an agent's
+  reading never lifts that hold. Only its engagement type and location are
+  saved, so a description that sets off the screen keeps a stored job held
+  until the next scan refreshes its text.
+- **Score first** (#749). `evaluateAutoFire()` and the apply loop score a
+  stored job that was never scored (`scoreUnscoredGig()`) before they judge
+  it, so `tier: allow` never passes a job whose title has a red keyword. A
+  posted pay below every private floor is refused (rule `pay-floor`) on
+  every route in every mode but `manual`.
+- **Rolling back** (#749). The config schema is strict: a build refuses the
+  whole config when it meets a key it does not know. Before going back to a
+  build older than `submitPolicy.missingInfo` (or `apply.unknownPay`),
+  remove that key from `config.json`, or the older build loads no config.
 - **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
   listing posts no figure is marked `payUnknown`. That marker is separate
   from the match band (where a gig with no rate counts as in-band) and from
@@ -2523,11 +2537,14 @@ cycle; if that reload fails the cycle is skipped.
   `fractionalPitch`; that is only a flag, and nothing is sent because of
   it. The marker comes from the stored rate, so it clears as soon as pay is
   saved (`check_submit` posting, `resolve_comp_anomaly`), and the gig is
-  scored again. Unknown pay does not lower a job in the queue ranking
-  (`scoreQueueCandidate`). The job is ranked on the rest of its fit, and
-  under a private floor it ranks with the jobs that clear it. A right-fit
-  role with no posted pay therefore ranks ahead of the same role at a known
-  low rate.
+  scored again. By default (`apply.unknownPay: "neutral"`) unknown pay does
+  not lower a job in the queue ranking (`scoreQueueCandidate`, and the
+  floor-only ranking in `queueRanking`). The job is ranked on the rest of its
+  fit, and under a private floor it ranks with the jobs that clear it. A
+  right-fit role with no posted pay therefore ranks ahead of the same role
+  at a known low rate. `apply.unknownPay: "lowest"` keeps the ranking from
+  before #657: unknown pay counts as zero pay, below the jobs that clear a
+  floor.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
   a slot under the cap, in one transaction) → the resume check (see

@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Unknown pay ranks on the rest of a job's fit, with a setting
+  (#657, #749).** A queued job whose listing posts no pay is no longer
+  ranked as if it paid nothing: its pay is left out of the score, and under
+  a private floor it ranks with the jobs that clear it. The new setting
+  `apply.unknownPay` picks this (`neutral`, the default) or the earlier
+  ranking (`lowest`). `CONFIG_SCHEMA_VERSION` is 4.
+- **Rolling back after `submitPolicy.missingInfo` or `apply.unknownPay`
+  (#749).** The config schema is strict, so a build older than these keys
+  refuses the whole config. Remove them from `config.json` before going
+  back to such a build.
+
 - **Search profiles (#660).** One install can run separate job searches
   for more than one person. Each profile has its own needs, rates,
   location, sources, resumes, answers, sign-ins, submit policy, daily cap,
@@ -202,6 +213,24 @@ All notable changes to this project are documented in this file.
   the posting details an agent passed in place of the stored text, which is
   what the scam check reads. A clean description could release a job held as
   a possible scam. A held job now keeps its stored text and pay.
+- **A never-scored job is scored before a submit decision (#749).** With
+  `submitPolicy.missingInfo.tier: allow`, a job with no tier passed even when
+  its title had a red keyword or its posted pay was under the private floor.
+  `evaluateAutoFire()` and the apply loop now score such a job first, and a
+  posted pay below every private floor is refused on every route (rule
+  `pay-floor`), in every mode but `manual`.
+- **Pay an agent gives goes through the pay check (#749).** Pay passed in
+  `check_submit`'s `posting` cleared an automatic "check pay" flag without
+  being checked; it is now checked like a scanned figure. A minimum above
+  the maximum is refused.
+- **A scam hold from missing details holds for a job that is not stored
+  (#749).** `check_submit` judged a transient job with the agent's text and
+  pay, which could lift a hold. A held job, stored or not, is judged on its
+  own text and pay; only its engagement type and location are used, and on
+  a stored job saved.
+- **`blocking` names missing information no setting can allow (#749).** In
+  `graduated` mode (which always needs a tier) and for a draft a submit
+  adapter needs, the refused job came back with an empty `blocking` list.
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on
