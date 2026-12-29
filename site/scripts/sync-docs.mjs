@@ -80,8 +80,10 @@ for (const page of allPages) {
   const linked = rewriteLinks(body, page.src, published, mirrored, isDir);
   const { text, problems: found } = privacyScrub(linked, page.src);
   problems.push(...found);
+  const scrubbedTitle = privacyScrub(page.title || ownTitle || path.basename(page.src, ".md"), `${page.src} (title)`);
+  problems.push(...scrubbedTitle.problems);
   const fm = {
-    title: page.title || ownTitle || path.basename(page.src, ".md"),
+    title: scrubbedTitle.text,
     sidebar: page.order ? { order: page.order } : undefined,
   };
   const source = `\n\n---\n\n<small>Source: [\`${page.src}\`](https://github.com/mdostal/gigradar/blob/main/${page.src})</small>\n`;

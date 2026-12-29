@@ -47,9 +47,10 @@ for (const file of fs.readdirSync(path.join(REPO, "docs"))) {
 fs.writeFileSync(path.join(OUT, ".nojekyll"), "");
 console.log(`assemble: _site ready (landing page + docs site + ${redirects} legacy redirects)`);
 
-// Internal link check: every /gigradar/... href or src in the artifact must
-// resolve to a file in it. Fails the build, so a renamed doc or a bad
-// rewrite never ships a dead link.
+// Internal link check: every same-site href or src in the artifact, absolute
+// (/gigradar/...) or relative (resolved against the page's own URL), must
+// resolve to a file in it. Fails the build, so a renamed doc or a link the
+// sync step failed to rewrite never ships as a dead link.
 const files = [];
 (function walk(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -58,8 +59,9 @@ const files = [];
     else if (e.name.endsWith(".html")) files.push(abs);
   }
 })(OUT);
+const ORIGIN = "https://site.invalid";
 const resolves = (urlPath) => {
-  let rel = decodeURIComponent(urlPath.replace(/^\/gigradar\/?/, ""));
+  const rel = decodeURIComponent(urlPath.replace(/^\/gigradar\/?/, ""));
   const target = path.join(OUT, rel);
   if (rel === "" || rel.endsWith("/")) return fs.existsSync(path.join(target, "index.html"));
   return fs.existsSync(target) || fs.existsSync(path.join(target, "index.html"));
@@ -67,14 +69,19 @@ const resolves = (urlPath) => {
 const broken = [];
 for (const file of files) {
   const html = fs.readFileSync(file, "utf8");
-  for (const m of html.matchAll(/(?:href|src)="(\/gigradar\/[^"#?]*)/g)) {
-    if (!resolves(m[1])) broken.push(`${path.relative(OUT, file)} -> ${m[1]}`);
+  const rel = path.relative(OUT, file).split(path.sep).join("/");
+  const pageUrl = new URL(`/gigradar/${rel.replace(/(^|\/)index\.html$/, "$1")}`, ORIGIN);
+  for (const m of html.matchAll(/(?:href|src)="([^"]*)"/g)) {
+    const raw = m[1].replace(/&amp;/g, "&");
+    if (raw === "" || /^(#|[a-z][a-z0-9+.-]*:|\/\/)/i.test(raw)) continue; // anchors, schemes, protocol-relative
+    const url = new URL(raw, pageUrl);
+    if (url.origin !== ORIGIN) continue;
+    if (!url.pathname.startsWith("/gigradar/") && url.pathname !== "/gigradar") {
+      broken.push(`${rel} -> ${raw} (outside /gigradar/)`);
+      continue;
+    }
+    if (!resolves(url.pathname)) broken.push(`${rel} -> ${raw}`);
   }
-}
-// The landing page links into the docs site with relative URLs.
-const landing = fs.readFileSync(path.join(OUT, "index.html"), "utf8");
-for (const m of landing.matchAll(/href="(docs\/[^"#?]*)"/g)) {
-  if (!resolves(`/gigradar/${m[1]}`)) broken.push(`index.html -> ${m[1]}`);
 }
 if (broken.length) {
   console.error(`assemble: ${broken.length} broken internal link(s):\n  ${[...new Set(broken)].slice(0, 50).join("\n  ")}`);

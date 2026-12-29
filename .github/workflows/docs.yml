@@ -18,6 +18,7 @@ on:
   pull_request:
     paths:
       - "site/**"
+      - "public/icons/**"
       - "docs/**"
       - ".pHive/brand/**"
       - ".pHive/epics/*/epic.yaml"
@@ -34,7 +35,8 @@ permissions:
 
 concurrency:
   group: docs-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # PR builds cancel each other; a deploy from main is never cut off mid-run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

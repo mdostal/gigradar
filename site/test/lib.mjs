@@ -39,6 +39,17 @@ test("rewriteLinks sends mirrored assets to /repo and other files to GitHub", ()
   );
 });
 
+test("rewriteLinks rewrites links whose text is a code span", () => {
+  const out = rewriteLinks("See [`docs/mcp-setup.md`](./mcp-setup.md) and `[z](./mcp-setup.md)`.", "docs/a.md", published, mirrored);
+  assert.equal(out, `See [\`docs/mcp-setup.md\`](${BASE}/setup/mcp/) and \`[z](./mcp-setup.md)\`.`);
+});
+
+test("privacyScrub masks ssh-style user@host but keeps npm tags and emails", () => {
+  const { text, problems } = privacyScrub("ssh someone@boxname then `npx tool@latest`, mail a@example.com", "f.md");
+  assert.equal(text, "ssh <user>@<host> then `npx tool@latest`, mail a@example.com");
+  assert.deepEqual(problems, []);
+});
+
 test("rewriteLinks leaves absolute URLs, anchors, code spans and fences alone", () => {
   const src = "[x](https://example.com/a.md) [y](#top) `[z](./mcp-setup.md)`\n```\n[w](./mcp-setup.md)\n```";
   assert.equal(rewriteLinks(src, "docs/a.md", published, mirrored), src);

@@ -59,6 +59,8 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 // Public sender addresses of the job boards the docs explain how to filter.
 const PUBLIC_EMAIL_DOMAINS = new Set(["indeed.com", "linkedin.com"]);
 
+const NPM_TAGS = new Set(["latest", "next", "beta", "alpha", "canary", "rc", "dev", "stable", "lts", "experimental", "nightly", "main"]);
+
 function emailAllowed(email) {
   const [local, domain] = email.toLowerCase().split("@");
   if (!domain) return true;
@@ -74,7 +76,13 @@ function emailAllowed(email) {
  * Returns { text, problems[] }; the caller fails the build on any problem.
  */
 export function privacyScrub(text, label) {
-  const scrubbed = text.replace(/\/(?:Users|home)\/[A-Za-z0-9_.-]+(?=\/|\b)/g, "~");
+  const scrubbed = text
+    .replace(/\/(?:Users|home)\/[A-Za-z0-9_.-]+(?=\/|\b)/g, "~")
+    // SSH-style user@host (no TLD) names a person's login and a private
+    // machine. npm dist-tags (pkg@latest) and scoped packages are left alone.
+    .replace(/(^|[^\w@/.:-])([A-Za-z][\w.-]*)@([A-Za-z][\w-]*)\b(?![.@\w-])/g, (m, pre, _user, host) =>
+      NPM_TAGS.has(host.toLowerCase()) ? m : `${pre}<user>@<host>`,
+    );
   const problems = [];
   const lines = scrubbed.split("\n");
   lines.forEach((line, i) => {
@@ -135,18 +143,14 @@ export function rewriteLinks(markdown, srcPath, published, isMirroredAsset, isDi
       out.push(line);
       continue;
     }
-    // Skip inline code spans so `[a](b)` written as code stays verbatim.
-    const parts = line.split(/(`[^`]*`)/);
+    // One left-to-right scan: a bare code span is kept verbatim (so `[a](b)`
+    // written as code stays as is), while a link whose text holds a code span
+    // ([`docs/x.md`](./x.md)) is matched whole and rewritten.
     out.push(
-      parts
-        .map((part) =>
-          part.startsWith("`")
-            ? part
-            : part.replace(/(!?\[[^\]]*\])\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g, (_m, text, target, title = "") =>
-                `${text}(${rewriteTarget(target)}${title})`,
-              ),
-        )
-        .join(""),
+      line.replace(
+        /(`[^`]*`)|(!?\[(?:`[^`]*`|[^\]`])*\])\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g,
+        (m, code, text, target, title = "") => (code ? m : `${text}(${rewriteTarget(target)}${title})`),
+      ),
     );
   }
   return out.join("\n");
