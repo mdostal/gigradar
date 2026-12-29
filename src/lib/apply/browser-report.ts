@@ -23,7 +23,7 @@ import {
 } from "../store/platform-limits.js";
 
 import { OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
-import { signedOutBoard } from "./signed-out.js";
+import { signInReportStanding } from "./signed-out.js";
 export { BLOCKED_REASONS, type BlockedReason } from "./blockers.js";
 
 const DAY_MS = 86_400_000;
@@ -107,12 +107,12 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
     if (previous) {
       const reason = previous.status === "needs-answer" ? "needs-answer"
         : previous.status === "blocked" ? previous.reason : null;
-      const board = reason === "sign-in" ? signedOutBoard(previous.platform, { db }) : null;
-      const repeat = !!board && board.reportId !== input.reportId && board.since <= previous.observed_at;
+      const standing = reason === "sign-in" ? signInReportStanding(input.reportId, { db }) : null;
+      const repeat = !!standing?.alreadyReported;
       const action = reason && previous.gig_key && !repeat
         ? ownerActionFor(previous.gig_key, previous.observed_at, reason, previous.platform, previous.detail, db)
         : {};
-      const signedOut = board && board.since <= previous.observed_at ? { signedOut: { since: board.since, alreadyReported: repeat } } : {};
+      const signedOut = standing ? { signedOut: standing } : {};
       return { queueId: previous.queue_id, replayed: true, ...action, ...signedOut };
     }
 
@@ -188,9 +188,8 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       blocked?.reason ?? null, blocked?.detail ?? null, blocked?.checkpoint ? null : blocked?.tabUrl ?? null,
     );
     // #670: a sign-in block inside a stretch an earlier report opened was already put to the owner.
-    const board = blocked?.reason === "sign-in" ? signedOutBoard(input.platform, { db }) : null;
-    const stretch = board && board.since <= observed ? board : null;
-    const repeat = !!stretch && stretch.reportId !== input.reportId;
+    const standing = blocked?.reason === "sign-in" ? signInReportStanding(input.reportId, { db }) : null;
+    const repeat = !!standing?.alreadyReported;
     const action = (input.status === "blocked" && !repeat) || input.status === "needs-answer"
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
@@ -224,7 +223,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
         } else if (cp) throw new Error("Cannot park a stale browser observation");
       }
     }
-    const signedOut = stretch ? { signedOut: { since: stretch.since, alreadyReported: repeat } } : {};
+    const signedOut = standing ? { signedOut: standing } : {};
     return { queueId, replayed: false, ...action, ...(limitObservation ? { limitObservation } : {}), ...signedOut };
   });
 }

@@ -5,6 +5,8 @@ import { closeDb, enqueueApplication, getDb } from "../../store/index.js";
 import { applyOverview } from "../apply-loop.js";
 import { reportBrowserApply } from "../browser-report.js";
 import { listApplyBatch } from "../queue.js";
+import { listIssues } from "../../notify/issues.js";
+import { listStuckApplications } from "../stuck.js";
 import { signedOutBoard, signedOutBoards } from "../signed-out.js";
 
 vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn() }));
@@ -42,25 +44,65 @@ it("asks the owner on the first sign-in block only, then again after the board w
   expect(replay.ownerAction).toBeUndefined();
 
   reportBrowserApply({ reportId: "back", observedAt: at(200), platform, status: "signed-in" }, { now: at(200) });
-  expect(signedOutBoard(platform)).toBeNull();
+  expect(signedOutBoard(platform, { now: at(300) })).toBeNull();
   const third = signIn("slot-3", "c", 240);
   expect(third.ownerAction?.reason).toBe("sign-in");
   expect(third.signedOut).toEqual({ since: at(240), alreadyReported: false });
+
+  // Retries after the board came back still answer as they did when first stored.
+  expect(signIn("slot-1", "a", 0).signedOut).toEqual({ since: at(0), alreadyReported: false });
+  expect(signIn("slot-2", "b", 120).ownerAction).toBeUndefined();
+});
+
+it("raises one stuck notification per signed-out stretch, while every blocked gig stays listed", () => {
+  signIn("s1", "a", 0);
+  signIn("s2", "b", 30);
+  signIn("s3", "c", 60);
+  const open = listIssues({ open: true }).filter((i) => i.dedupeKey?.startsWith("stuck:"));
+  expect(open.map((i) => i.context?.gigKey)).toEqual(["board:a"]);
+  expect(listStuckApplications(at(60)).filter((i) => i.reason === "sign-in").map((i) => i.gigKey).sort())
+    .toEqual(["board:a", "board:b", "board:c"]);
+});
+
+it("keeps the first block received as the one that asked when a block observed earlier arrives late", () => {
+  signIn("first", "a", 30);
+  const late = signIn("late", "b", 10);
+  expect(late.ownerAction).toBeUndefined();
+  expect(late.signedOut).toEqual({ since: at(30), alreadyReported: true });
+  expect(signIn("first", "a", 30).signedOut).toEqual({ since: at(30), alreadyReported: false });
+  expect(signedOutBoard(platform, { now: at(60) })?.reportId).toBe("first");
+});
+
+it("orders a block and a signed-in report observed at the same instant by arrival", () => {
+  signIn("s1", "a", 0);
+  reportBrowserApply({ reportId: "back", observedAt: at(0), platform, status: "signed-in" }, { now: at(0) });
+  expect(signedOutBoard(platform, { now: at(1) })).toBeNull();
+});
+
+it("lapses after a day: the batch stops skipping and the next block asks again", () => {
+  signIn("s1", "a", 0);
+  expect(signedOutBoard(platform, { now: at(23 * 60) })?.reportId).toBe("s1");
+  expect(signedOutBoard(platform, { now: at(24 * 60) })).toBeNull();
+  expect(listApplyBatch({}, { platform }, { now: at(24 * 60) }).skipped.some((s) => s.reason === "signed out")).toBe(false);
+  const again = reportBrowserApply({ reportId: "s2", observedAt: at(25 * 60), platform, gigKey: "board:b", status: "blocked", reason: "sign-in" },
+    { now: at(25 * 60) });
+  expect(again.ownerAction?.reason).toBe("sign-in");
+  expect(again.signedOut).toEqual({ since: at(25 * 60), alreadyReported: false });
 });
 
 it("ends the stretch on a started, filled or needs-answer report on the same platform only", () => {
   signIn("s1", "a", 0);
   reportBrowserApply({ reportId: "other", observedAt: at(10), platform: "other-board", gigKey: "board:d", status: "started" }, { now: at(10) });
-  expect(signedOutBoard(platform)?.reportId).toBe("s1");
+  expect(signedOutBoard(platform, { now: at(60) })?.reportId).toBe("s1");
   reportBrowserApply({ reportId: "open", observedAt: at(20), platform, gigKey: "board:b", status: "started" }, { now: at(20) });
-  expect(signedOutBoard(platform)).toBeNull();
+  expect(signedOutBoard(platform, { now: at(300) })).toBeNull();
 });
 
 it("leaves an old sign-in block observed before the board was signed in out of the stretch", () => {
   reportBrowserApply({ reportId: "open", observedAt: at(30), platform, gigKey: "board:b", status: "started" }, { now: at(30) });
   const stale = signIn("old", "a", 10);
   expect(stale.signedOut).toBeUndefined();
-  expect(signedOutBoards().size).toBe(0);
+  expect(signedOutBoards({ now: at(60) }).size).toBe(0);
 });
 
 it("shows the signed-out board in the overview and skips its gigs in the next batch", () => {

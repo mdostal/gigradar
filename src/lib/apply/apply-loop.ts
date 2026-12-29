@@ -895,7 +895,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
   const limits = platformLimitsByPlatform({ db: opts.db, now });
-  const signedOut = signedOutBoards({ db: opts.db });
+  const signedOut = signedOutBoards({ db: opts.db, now });
   for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys(), ...signedOut.keys()])) {
     const signal = signals.get(platform);
     const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });

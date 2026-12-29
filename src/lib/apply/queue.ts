@@ -342,7 +342,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       + (plan?.platformLive(platform) ?? 0);
     const holdUntil = [getPlatformHold(platform, snapshot), limit?.closedUntil].filter(Boolean).sort().at(-1) ?? null;
     return { platform, remaining: left === null ? null : Math.max(0, left - running),
-      cap: limit?.effectivePerDay ?? null, holdUntil, signedOutSince: signedOutBoard(platform, { db })?.since ?? null };
+      cap: limit?.effectivePerDay ?? null, holdUntil, signedOutSince: signedOutBoard(platform, { db, now })?.since ?? null };
   });
   const byPlatform = new Map(budgets.map(b => [b.platform, b]));
   const { items: candidates, skipped } = peekOrderedApplyItems({
