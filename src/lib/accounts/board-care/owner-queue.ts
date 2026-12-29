@@ -16,6 +16,8 @@ export interface OwnerTask {
   minutes: number;
   why: string;
   url?: string;
+  /** "setup": raised from the board's setup steps, so a check that reads them can see it gone. */
+  source?: "setup";
 }
 
 const DEFAULTS: Record<OwnerTaskKind, { minutes: number; why: string }> = {
@@ -36,13 +38,14 @@ export function ownerTaskKind(step: string): OwnerTaskKind | undefined {
   return undefined;
 }
 
-export function ownerTask(accountId: string, kind: OwnerTaskKind, title: string, extra: { minutes?: number; why?: string; url?: string } = {}): OwnerTask {
+export function ownerTask(accountId: string, kind: OwnerTaskKind, title: string, extra: { minutes?: number; why?: string; url?: string; source?: "setup" } = {}): OwnerTask {
   return {
     id: careItemId(["owner", accountId, kind, title]),
     accountId, kind, title,
     minutes: extra.minutes ?? DEFAULTS[kind].minutes,
     why: extra.why ?? DEFAULTS[kind].why,
     ...(extra.url ? { url: extra.url } : {}),
+    ...(extra.source ? { source: extra.source } : {}),
   };
 }
 

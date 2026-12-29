@@ -7,8 +7,8 @@
 // in a signed-in browser, or the stored snapshots) records the check, and
 // whoever applies a fix marks it applied.
 //
-// Reads work on the raw config (never a resolved secret). `readBoardCare()`
-// writes nothing; `refreshBoardCareRota()` stores new accounts' days and
+// Nothing here serializes the config it is given; the MCP tools pass the
+// raw config (never a resolved secret). `readBoardCare()` writes nothing; `refreshBoardCareRota()` stores new accounts' days and
 // `recordBoardCareCheck()` stores a check.
 import { localDayStartMs, previousDay } from "../../daily/settings.js";
 import {
@@ -55,16 +55,16 @@ function plan(raw: Record<string, unknown>, opts: BoardCareOptions) {
 
 /**
  * Items read under the current settings: a stored mode follows a policy
- * change, paid fixes vanish under free only, and an open fact fix whose
- * fact the owner has since changed is dropped (the next check raises the
- * new one).
+ * change, paid fixes vanish under free only, and an open or approved
+ * fact fix whose fact the owner has since changed is dropped (the next
+ * check raises the new one).
  */
 function currentItems(items: CareItem[], policy: FixPolicy, facts: OwnerFacts): CareItem[] {
   return items.flatMap((i): CareItem[] => {
     if (i.kind !== "fix") return [i];
     if (i.item.paid && policy.freeOnly) return [];
     const field = i.item.field;
-    if (i.status === "open" && i.item.kind === "fact" && (field === "location" || field === "availability") && i.item.text !== facts[field]) return [];
+    if ((i.status === "open" || i.status === "approved") && i.item.kind === "fact" && (field === "location" || field === "availability") && i.item.text !== facts[field]) return [];
     return [{ ...i, item: { ...i.item, mode: fixMode(i.item, policy) } }];
   });
 }
@@ -102,8 +102,8 @@ export function refreshBoardCareRota(raw: Record<string, unknown>, opts: BoardCa
   return changed.map((a) => a.accountId);
 }
 
-/** Words that mark a board feature as paid. A feature the reader did not flag is tested against them too. */
-export const PAID = /\b(premium|pro|plus|upgrade|paid|subscription|subscribe|membership|member[- ]only|boost(?:s|ed)?|featured|spotlight|promoted|sponsored|credits?|connects|tokens?|bids? pack)\b/i;
+/** Words that mark a board feature as paid, for a feature the reader did not flag either way. */
+export const PAID = /\b(premium|pro plan|plus plan|pro membership|upgrade|paid|subscription|subscribe|membership|members[- ]only|boost(?:s|ed)?|promoted (?:listing|profile)|featured (?:listing|profile)|sponsored|connects|bid credits)\b/i;
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** The facts the owner confirmed: `boardCare.facts` first, then the home base city and the stored resumes. */
@@ -176,8 +176,8 @@ export async function recordBoardCareCheck(raw: Record<string, unknown>, account
   if (!account) throw new Error(`no account with id "${accountId}"`);
   const stored = await storedObservations(raw, accountId, opts);
   const merged: SiteObservations = { ...stored, ...observed };
-  // Whatever the reader said, a feature named like a paid one counts as paid.
-  if (merged.newFeatures) merged.newFeatures = merged.newFeatures.map((f) => ({ ...f, paid: f.paid === true || PAID.test(f.title) }));
+  // A feature the reader did not flag counts as paid when it is named like a paid one.
+  if (merged.newFeatures) merged.newFeatures = merged.newFeatures.map((f) => ({ ...f, paid: f.paid ?? PAID.test(f.title) }));
   const check = checkSite({
     accountId,
     checkedAt: now.toISOString(),

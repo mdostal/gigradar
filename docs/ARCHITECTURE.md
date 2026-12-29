@@ -4435,7 +4435,8 @@ A staggered weekly check of every account in the registry, on unless
   gets mode `apply`, and only under `boardCare.fixPolicy.confirmedFacts:
   "apply"`. Claims, rates, headlines, deletions, messages, joins and terms
   always wait for approval. A feature is paid when the reader says so or
-  its title reads like a paid plan (`PAID` in `index.ts`); with
+  leaves it unflagged and its title reads like a paid plan (`PAID` in
+  `index.ts`); with
   `boardCare.freeOnly` it is dropped from the fixes and the notes and only
   counted in `suppressed`. Stored items are read under the current policy,
   so a policy change applies at once, and an open location or
@@ -4453,9 +4454,11 @@ A staggered weekly check of every account in the registry, on unless
   `board_care_checks` (each check's result) and `board_care_items` (fixes
   and owner tasks). A fix can be marked `applied`, `approved` or
   `dismissed`, an owner task `done` or `dismissed`. A later check that read
-  an item's area and no longer raised it marks it `resolved`; raised again,
-  it opens again. Approved fixes stay on the brief's ready list until
-  applied.
+  an item's area and no longer raised it marks an open or approved item
+  `resolved`; raised again, a resolved or applied item opens again.
+  Reader-reported owner tasks and new-feature fixes are never resolved
+  this way (nothing shows them gone); they stay until marked. Approved
+  fixes stay on the brief's ready list until applied.
 - **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
   `recordBoardCareCheck()` merges what the caller read with the stored
   snapshots (editor or preview, public or client), the profile audit and

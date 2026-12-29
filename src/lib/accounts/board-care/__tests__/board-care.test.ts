@@ -101,11 +101,34 @@ describe("board care", () => {
     expect(brief.needsOwner.ready.map((f) => f.kind)).toEqual(["deletion"]);
   });
 
-  it("treats a feature named like a paid one as paid under free only", async () => {
+  it("treats an unflagged feature named like a paid one as paid under free only, and trusts the reader's flag", async () => {
     const free = { ...raw, boardCare: { freeOnly: true } };
-    const check = await recordBoardCareCheck(free, "epsilon", { newFeatures: [{ title: "Premium membership" }, { title: "Portfolio section" }] }, { db, now: monday });
-    expect(check.fixes.map((f) => f.text)).toEqual(["Start using Portfolio section."]);
+    const check = await recordBoardCareCheck(free, "epsilon", {
+      newFeatures: [{ title: "Premium membership" }, { title: "Portfolio section" }, { title: "Featured work", paid: false }],
+    }, { db, now: monday });
+    expect(check.fixes.map((f) => f.text)).toEqual(["Start using Portfolio section.", "Start using Featured work."]);
     expect(check.suppressed).toBe(1);
+  });
+
+  it("keeps reader-reported tasks and unused features, resolves an approved fix that is gone, and reopens one still there", async () => {
+    const editor = { location: "Springfield", completenessHints: [] };
+    const first = await recordBoardCareCheck(raw, "zeta", {
+      editor, resume: { title: "Resume 2019" }, newFeatures: [{ title: "Portfolio section" }],
+      ownerTasks: [{ kind: "interview", title: "Book the vetting call" }],
+    }, { db, now: at("2026-12-21T09:00:00Z") });
+    const deletion = first.fixes.find((f) => f.kind === "deletion")!;
+    setCareItemStatus(deletion.id, "approved", "2026-12-21T10:00:00Z", { db });
+    // The owner swapped the resume by hand; the reader listed no tasks and the watch saw a different feature.
+    await recordBoardCareCheck(raw, "zeta", { editor, resume: { title: "Resume 2026.pdf" }, newFeatures: [{ title: "Rate card" }] }, { db, now: monday });
+    const status = (pred: (i: ReturnType<typeof listCareItems>[number]) => boolean) => listCareItems({}, { db }).find(pred)?.status;
+    expect(status((i) => i.item.id === deletion.id)).toBe("resolved");
+    expect(status((i) => i.kind === "owner")).toBe("open");
+    expect(status((i) => i.kind === "fix" && i.item.text === "Start using Portfolio section.")).toBe("open");
+
+    const rateCard = listCareItems({}, { db }).find((i) => i.kind === "fix" && i.item.text === "Start using Rate card.")!;
+    setCareItemStatus(rateCard.item.id, "applied", "2026-12-28T09:00:00Z", { db });
+    await recordBoardCareCheck(raw, "zeta", { editor, newFeatures: [{ title: "Rate card" }] }, { db, now: at("2026-12-28T10:00:00Z") });
+    expect(status((i) => i.item.id === rateCard.item.id)).toBe("open");
   });
 
   it("refuses an account that is not in the registry", async () => {

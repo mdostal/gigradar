@@ -197,7 +197,7 @@ export function checkSite(input: {
     for (const step of steps) {
       find("setup", `Setup step open: ${step}.`);
       const kind = ownerTaskKind(step);
-      if (kind) tasks.push(ownerTask(accountId, kind, step, { url: editUrl }));
+      if (kind) tasks.push(ownerTask(accountId, kind, step, { url: editUrl, source: "setup" }));
     }
   }
 
@@ -225,7 +225,7 @@ export function checkSite(input: {
     if (o.matches && o.matches.open > 0) find("inbox", `${o.matches.open} open match${o.matches.open === 1 ? "" : "es"}.`);
   }
 
-  for (const t of o.ownerTasks ?? []) tasks.push(ownerTask(accountId, t.kind, t.title, t));
+  for (const t of o.ownerTasks ?? []) tasks.push(ownerTask(accountId, t.kind, t.title, { minutes: t.minutes, why: t.why, url: t.url }));
 
   const { planned, suppressed } = planFixes(accountId, fixes, input.policy);
   // A paid feature under free only is not an action; drop its note too.
