@@ -157,7 +157,21 @@ describe("a person's history across channels", () => {
       msg("email", "2026-11-02T10:00:00Z", false, "Hi Sam,\n\n> Are you available in January?\nYes, from the 5th.\n> What rate?\n150 an hour."),
     ])]);
     expect(history.messages.at(-1)!.text).toBe("Hi Sam,\n\nYes, from the 5th.\n150 an hour.");
-    expect(assessReply(history).verdict).toBe("reply");
+    expect(assessReply(history).verdict).toBe("reply");    const below = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T10:00:00Z", true, "Are you available in January? What rate?"),
+      msg("email", "2026-11-02T10:00:00Z", false, "Thanks! See below.\n\nOn Mon, Nov 1, 2026 at 10:00 Owner <owner@example.com>\nwrote:\n> Are you available in January?\nYes, from the 5th.\n> What rate?\n150 an hour."),
+    ])]);
+    expect(below.messages.at(-1)!.text).toBe("Thanks! See below.\n\nYes, from the 5th.\n150 an hour.");
+    expect(assessReply(below).verdict).toBe("reply");
+  });
+
+  it("counts mail from another of the owner's mailboxes as the owner's", () => {
+    const history = buildPersonHistory([
+      read("email", "owner@example.com", [msg("email", "2026-11-01T10:00:00Z", false, "Could we talk on Monday?")]),
+      read("email", "owner@work.example", [msg("email", "2026-11-01T12:00:00Z", false, "Monday at ten works for me.", { account: "owner@work.example", from: "Owner <owner@work.example>" })]),
+    ], [], ["robin@example.org"]);
+    expect(history.lastSpoke).toMatchObject({ who: "owner", account: "owner@work.example" });
+    expect(assessReply(history).verdict).toBe("wait");
   });
 
   it("lets mail from someone else in copy speak for nobody", () => {

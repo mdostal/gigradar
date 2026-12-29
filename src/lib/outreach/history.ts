@@ -66,9 +66,10 @@ const sameKey = (a: ChannelKey, b: ChannelKey) =>
 const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
 /** What the message itself says: quoted earlier mail and a signature are cut, so they can't speak for the sender. */
 export function ownWords(text: string): string {
-  const head = text.split(/(?:^|\n)\s*(?:On .{0,250}wrote:|[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n)/i)[0] ?? "";
-  // Quoted lines go, the answers between them stay.
-  const own = head.split(/\r?\n/).filter((line) => !/^\s*>/.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const head = text.split(/(?:^|\n)\s*(?:[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n)/i)[0] ?? "";
+  // Quoted lines and their "On … wrote:" line go, the answers between them stay.
+  const own = head.replace(/(?:^|\n)\s*On [^\n]{0,250}?\n?[^\n]{0,250}?wrote:[ \t]*(?=\r?\n|$)/gi, "\n")
+    .split(/\r?\n/).filter((line) => !/^\s*>/.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return own || text;
 }
 
@@ -99,6 +100,8 @@ function timeline(channels: HistoryMessage[][]): HistoryMessage[] {
  */
 export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] = [], addresses: string[] = []): PersonHistory {
   const theirs = new Set(addresses.map((address) => address.toLowerCase()));
+  // Mail the owner sent from another of their mailboxes has no SENT label where it arrives.
+  const owners = new Set(reads.flatMap(({ account }) => (account?.includes("@") ? [account.toLowerCase()] : [])));
   const ok = reads.filter((read): read is Extract<ChannelRead, { messages: HistoryMessage[] }> => "messages" in read);
   const read: ChannelKey[] = [];
   for (const { channel, account } of ok) if (!read.some((key) => sameKey(key, { channel, account }))) read.push({ channel, account });
@@ -112,9 +115,10 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
   const clip = (message: HistoryMessage): HistoryMessage => {
     const text = ownWords(message.text);
     const sender = message.mine ? undefined : senderAddress(message.from);
+    const mine = message.mine || (sender !== undefined && owners.has(sender) && !theirs.has(sender));
     return {
-      ...message, text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[cut]` : text,
-      ...(sender && theirs.size > 0 && !theirs.has(sender) ? { thirdParty: true } : {}),
+      ...message, mine, text: text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}\n[cut]` : text,
+      ...(!mine && sender && theirs.size > 0 && !theirs.has(sender) ? { thirdParty: true } : {}),
     };
   };
   const channels = ok.map((r) => r.messages.map((message) => clip({ ...message, channel: message.channel || r.channel, account: message.account ?? r.account })));
