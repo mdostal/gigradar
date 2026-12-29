@@ -494,6 +494,30 @@ CREATE TABLE IF NOT EXISTS weekly_review_actions (
   status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
   action TEXT NOT NULL
 );
+-- #661 board care: the weekday each account is checked on, every check
+-- (its result as JSON), and each fix or owner task with its status. Item
+-- ids are stable hashes, so a finding seen again keeps its status.
+CREATE TABLE IF NOT EXISTS board_care_rota (
+  account_id TEXT PRIMARY KEY,
+  weekday TEXT NOT NULL,
+  assigned_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_care_checks (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_board_care_checks_account ON board_care_checks(account_id, checked_at);
+CREATE TABLE IF NOT EXISTS board_care_items (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('fix', 'owner')),
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'applied', 'approved', 'done', 'dismissed', 'resolved')),
+  updated_at TEXT NOT NULL,
+  item TEXT NOT NULL
+);
 
 ${PROFILE_SNAPSHOTS_SQL}
 
