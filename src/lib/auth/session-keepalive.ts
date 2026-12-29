@@ -36,6 +36,7 @@
 // A keepalive failure is treated exactly like a normal scan's own
 // session failure -- logged, not silently swallowed -- so this is honestly
 // diagnosable either way, matching this epic's own standing discipline.
+import { portunusSwitchedOn } from "../plugins/manager.js";
 import type { Page } from "playwright";
 import type { SourceConfig } from "../types.js";
 import { withBrowserSession, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
@@ -130,7 +131,7 @@ export async function storedSource(sourceId: string, configured?: SourceConfig):
   if (configured?.settings?.sessionBackend === "local") return;
   // Imported vault entries may predate any scan configuration.
   const vault = { id: sourceId, enabled: true, settings: { ...configured?.settings, sessionBackend: "portunus" } };
-  if (await isPortunusAvailable() && (probedVaultSession(sourceId) || (await inspectSession(vault)).readiness === "connected")) return vault;
+  if (portunusSwitchedOn() && await isPortunusAvailable() && (probedVaultSession(sourceId) || (await inspectSession(vault)).readiness === "connected")) return vault;
 }
 
 export async function probeSession(target: KeepAliveTarget, cfg: SourceConfig) {

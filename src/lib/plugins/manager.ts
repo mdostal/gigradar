@@ -112,6 +112,15 @@ export function pluginEnabled(id: string, raw: Record<string, unknown>): boolean
   return record(record(raw.plugins)[id]).enabled !== false;
 }
 
+/** Whether the owner left the Portunus plugin on (an unreadable config counts as on, as before plugins existed). */
+export function portunusSwitchedOn(readConfig: () => Record<string, unknown> = peekRawConfig): boolean {
+  try {
+    return pluginEnabled("plugin.portunus", readConfig());
+  } catch {
+    return true;
+  }
+}
+
 /** Drops user:password from an address before it is shown or logged. */
 function withoutCredentials(url: string): string {
   try {

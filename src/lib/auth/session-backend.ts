@@ -100,6 +100,11 @@ export function isPortunusAvailable(): Promise<boolean> {
   return cachedAvailability;
 }
 
+/** Drops the cached answer, so the next isPortunusAvailable() checks again (Settings → Plugins' "Check again", PANT-3931). */
+export function forgetPortunusAvailability(): void {
+  cachedAvailability = undefined;
+}
+
 /** Resolves `cfg.settings.sessionBackend` — `"local"` (the default, when absent) or a configured vault. Throws for any other value rather than silently treating an unrecognized setting as "local". */
 export function sessionBackendFrom(cfg: SourceConfig): SessionBackendId {
   const value = cfg.settings?.sessionBackend;
