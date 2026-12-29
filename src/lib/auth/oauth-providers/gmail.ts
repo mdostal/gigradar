@@ -6,7 +6,10 @@ import type { OAuthProvider } from "../oauth2.js";
 import type { SourceConfig } from "../../types.js";
 
 export const GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
-/** Create and edit drafts (#490): replies are drafted in the mailbox, never sent by this grant's owner path. */
+/**
+ * Create and edit drafts (#490). Google also lets this scope send (and send drafts) through the API: "no send" comes
+ * from gigradar sending only via GMAIL_SEND_PROVIDER, the MCP launcher leaving out send tools, and guard/send_guard.py.
+ */
 export const GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose";
 export const CALENDAR_READONLY_SCOPE = "https://www.googleapis.com/auth/calendar.readonly";
 /** Lets gigradar label and archive mail (it also covers reading). Asked for only by `gmailScopesFor` when filing is on. */

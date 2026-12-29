@@ -82,20 +82,83 @@ export function workspaceMcpCredential(tokens: OAuthTokenSet, client: WorkspaceM
   };
 }
 
+const SEED_PREFIX = "gigradar-workspace-mcp-";
+const OWNER_FILE = "owner.pid";
+
 /**
  * Writes the one credential file into a new 0700 temp dir and returns the
- * dir and a cleanup that removes it. Only the path is ever reported.
+ * dir and a cleanup that removes it. The dir also records the launcher's
+ * pid, so a later start can sweep it if that launcher died without
+ * cleaning up. A failed write leaves nothing behind. Only the path is ever
+ * reported.
  */
 export function seedWorkspaceMcpCredentials(
   email: string,
   tokens: OAuthTokenSet,
   client: WorkspaceMcpClient,
   tmpRoot: string = os.tmpdir(),
+  pid: number = process.pid,
 ): { dir: string; cleanup: () => void } {
-  const dir = fs.mkdtempSync(path.join(tmpRoot, "gigradar-workspace-mcp-"));
-  fs.chmodSync(dir, 0o700);
-  fs.writeFileSync(path.join(dir, credentialFileName(email)), JSON.stringify(workspaceMcpCredential(tokens, client)), { mode: 0o600 });
-  return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  const dir = fs.mkdtempSync(path.join(tmpRoot, SEED_PREFIX));
+  const cleanup = () => fs.rmSync(dir, { recursive: true, force: true });
+  try {
+    fs.chmodSync(dir, 0o700);
+    fs.writeFileSync(path.join(dir, OWNER_FILE), String(pid), { mode: 0o600 });
+    fs.writeFileSync(path.join(dir, credentialFileName(email)), JSON.stringify(workspaceMcpCredential(tokens, client)), { mode: 0o600 });
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+  return { dir, cleanup };
+}
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * Removes seeded dirs left by launchers that are no longer running (killed
+ * with SIGKILL, say). A dir whose launcher is still alive, such as another
+ * agent session's MCP, is kept. Returns how many were removed.
+ */
+export function sweepStaleWorkspaceMcpDirs(
+  tmpRoot: string = os.tmpdir(),
+  isAlive: (pid: number) => boolean = alive,
+  now: number = Date.now(),
+): number {
+  let removed = 0;
+  let names: string[];
+  try {
+    names = fs.readdirSync(tmpRoot);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    if (!name.startsWith(SEED_PREFIX)) continue;
+    const dir = path.join(tmpRoot, name);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(dir);
+    } catch {
+      continue;
+    }
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.()) continue;
+    try {
+      const pid = Number.parseInt(fs.readFileSync(path.join(dir, OWNER_FILE), "utf8"), 10);
+      if (Number.isInteger(pid) && pid > 0 && isAlive(pid)) continue;
+    } catch {
+      // No owner file: a seed that died before writing it, or one being written right now.
+      if (now - stat.mtimeMs < 60_000) continue;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+    removed += 1;
+  }
+  return removed;
 }
 
 /** Why a stored grant can't be handed to the MCP as is, or null when it can. Scope names only. */

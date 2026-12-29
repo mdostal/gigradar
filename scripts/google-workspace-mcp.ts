@@ -20,6 +20,7 @@ import { loadTokenSet, type OAuthTokenSet } from "../src/lib/auth/oauth2.js";
 import { sessionBackendFrom } from "../src/lib/auth/session-backend.js";
 import {
   seedWorkspaceMcpCredentials,
+  sweepStaleWorkspaceMcpDirs,
   workspaceMcpArgs,
   workspaceMcpEnv,
   workspaceMcpGrantProblem,
@@ -39,8 +40,12 @@ export function parseLaunchArgs(argv: string[]): LaunchArgs {
   const args: LaunchArgs = { seed: true, dryRun: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--source") args.source = argv[++i];
-    else if (arg === "--email") args.email = argv[++i];
+    if (arg === "--source" || arg === "--email") {
+      const value = argv[++i];
+      if (!value || value.startsWith("--")) throw new Error(`gigradar google-workspace-mcp: ${arg} needs a value`);
+      if (arg === "--source") args.source = value;
+      else args.email = value;
+    }
     else if (arg === "--no-seed") args.seed = false;
     else if (arg === "--dry-run") args.dryRun = true;
     else throw new Error(`gigradar google-workspace-mcp: unknown option ${arg}`);
@@ -79,6 +84,7 @@ async function main(): Promise<number> {
   }
 
   const client = resolveOAuthClientCredentials(source.id, GMAIL_PROVIDER);
+  sweepStaleWorkspaceMcpDirs();
   let seeded: { dir: string; cleanup: () => void } | undefined;
   let email = args.email;
   if (args.seed) {
@@ -94,14 +100,16 @@ async function main(): Promise<number> {
     else if (!email) say("gigradar google-workspace-mcp: not sharing the sign-in: the mailbox address is unknown until its first read; pass --email.");
     else seeded = seedWorkspaceMcpCredentials(email, tokens!, client);
   }
+  // However this process ends short of SIGKILL, the seeded dir goes with it; a SIGKILLed
+  // launcher's dir is swept by the next start (sweepStaleWorkspaceMcpDirs above).
+  if (seeded) process.on("exit", seeded.cleanup);
 
   const child = spawn("uvx", workspaceMcpArgs(source, { singleUser: !!seeded }), {
     stdio: "inherit",
     env: workspaceMcpEnv(process.env, client, { credentialsDir: seeded?.dir, email }),
   });
   const forward = (signal: NodeJS.Signals) => child.kill(signal);
-  process.on("SIGINT", forward);
-  process.on("SIGTERM", forward);
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, forward);
   return new Promise((resolve) => {
     const done = (code: number) => {
       seeded?.cleanup();

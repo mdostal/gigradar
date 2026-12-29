@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   credentialFileName,
   seedWorkspaceMcpCredentials,
+  sweepStaleWorkspaceMcpDirs,
   workspaceMcpArgs,
   workspaceMcpCredential,
   workspaceMcpEnv,
@@ -61,6 +62,7 @@ describe("google-workspace MCP launch (#490)", () => {
       expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
       expect(fs.statSync(file).mode & 0o777).toBe(0o600);
       expect(JSON.parse(fs.readFileSync(file, "utf8")).refresh_token).toBe("fake-refresh");
+      expect(fs.readFileSync(path.join(dir, "owner.pid"), "utf8")).toBe(String(process.pid));
       cleanup();
       expect(fs.existsSync(dir)).toBe(false);
     } finally {
@@ -76,5 +78,33 @@ describe("google-workspace MCP launch (#490)", () => {
     expect(old).not.toMatch(/fake-/);
     expect(workspaceMcpGrantProblem({ settings: {} }, tokens)).toBeNull();
     expect(workspaceMcpGrantProblem({ settings: { fileReceipts: true } }, tokens)).toMatch(/gmail\.modify/);
+  });
+
+  it("leaves nothing behind when the seed write fails", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gwmcp-test-"));
+    try {
+      // A file name past the file system limit makes the credential write fail after mkdtemp.
+      expect(() => seedWorkspaceMcpCredentials(`${"a".repeat(300)}@example.test`, tokens, client, root)).toThrow();
+      expect(fs.readdirSync(root)).toEqual([]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sweeps dirs of launchers that died, keeps live ones and fresh half-written ones", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gwmcp-test-"));
+    try {
+      const dead = seedWorkspaceMcpCredentials("owner@example.test", tokens, client, root, 111).dir;
+      const live = seedWorkspaceMcpCredentials("owner@example.test", tokens, client, root, 222).dir;
+      const fresh = fs.mkdtempSync(path.join(root, "gigradar-workspace-mcp-"));
+      const old = fs.mkdtempSync(path.join(root, "gigradar-workspace-mcp-"));
+      const ago = new Date(Date.now() - 3600_000);
+      fs.utimesSync(old, ago, ago);
+      const unrelated = fs.mkdtempSync(path.join(root, "other-"));
+      expect(sweepStaleWorkspaceMcpDirs(root, (pid) => pid === 222)).toBe(2);
+      expect([dead, live, fresh, old, unrelated].map((d) => fs.existsSync(d))).toEqual([false, true, true, false, true]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

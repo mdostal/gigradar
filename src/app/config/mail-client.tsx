@@ -117,10 +117,6 @@ export function MailClient({ setup }: { setup: MailSetup }) {
     });
   }
 
-  // #490: back to Google's consent screen in this same, visible tab, asking for the full scope set,
-  // so a read-only grant gains drafts and calendar without removing the mailbox.
-  const regrantGoogle = connectGoogle;
-
   function connectGoogleSend(sourceId: string) {
     startTransition(async () => {
       const result = await startGmailSendOAuthAction(sourceId);
@@ -282,12 +278,15 @@ export function MailClient({ setup }: { setup: MailSetup }) {
               <button type="button" className={BUTTON} disabled={isPending} onClick={() => verify(m.sourceId)}>Verify</button>
               {m.kind === "gmail-digest" ? (
                 <>
-                  <button type="button" className={BUTTON} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
-                    {m.state === "connected" ? "Reconnect to Google" : "Connect to Google"}
-                  </button>
-                  {(setup.grants?.[m.sourceId]?.missing.length ?? 0) > 0 && (
-                    <button type="button" className={PRIMARY} disabled={isPending} onClick={() => regrantGoogle(m.sourceId)}>
+                  {/* #490: a grant short of scopes gets Re-grant in place of Reconnect: the same trip to Google's
+                      consent screen in this visible tab, for the full scope set, keeping the mailbox. */}
+                  {(setup.grants?.[m.sourceId]?.missing.length ?? 0) > 0 ? (
+                    <button type="button" className={PRIMARY} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
                       Re-grant: add {setup.grants![m.sourceId]!.missing.map(scopeLabel).join(", ")}
+                    </button>
+                  ) : (
+                    <button type="button" className={BUTTON} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
+                      {m.state === "connected" ? "Reconnect to Google" : "Connect to Google"}
                     </button>
                   )}
                   <button type="button" className={BUTTON} disabled={isPending || m.state !== "connected"} onClick={() => connectGoogleSend(m.sourceId)}>

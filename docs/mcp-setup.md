@@ -536,7 +536,7 @@ to check status).
 ## Google Workspace MCP on gigradar's Gmail sign-in
 
 To run the google-workspace MCP next to gigradar on the same Google OAuth
-client and sign-in (read mail, drafts, read calendar; no send), register
+client and sign-in (read mail, drafts, read calendar; no send tools), register
 `npm run --silent mcp:google-workspace` as its command. See
 [`gmail-oauth-setup.md`](gmail-oauth-setup.md#one-sign-in-for-the-google-workspace-mcp).
 

@@ -13,6 +13,8 @@ describe("google-workspace-mcp script (#490)", () => {
       source: "work", email: "me@example.test", seed: false, dryRun: true,
     });
     expect(() => parseLaunchArgs(["--send"])).toThrow(/unknown option/);
+    expect(() => parseLaunchArgs(["--source"])).toThrow(/needs a value/);
+    expect(() => parseLaunchArgs(["--email", "--no-seed"])).toThrow(/needs a value/);
   });
 
   it("picks the named or only Gmail mailbox, skipping digest readers", () => {
