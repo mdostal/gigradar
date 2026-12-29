@@ -2,6 +2,7 @@ import { ensureIntroSchema, saveIntro, reconcileIntro } from "./intro-evidence.j
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import { ensurePeopleSchema, upsertPerson, type UpsertPersonInput } from "./people.js";
+import { sameEvent } from "./event-match.js";
 
 export const NETWORKING_KINDS = ["intro", "event", "community-post", "panel", "podcast-call"] as const;
 export const NETWORKING_STATUSES = ["open", "done", "dismissed"] as const;
@@ -21,6 +22,29 @@ export interface NetworkingInput {
   url?: string;
   people?: UpsertPersonInput[];
   followUpAt?: string | null;
+  /** In person details (#727); only read for kind "event". */
+  event?: EventDetails;
+  /** Who recorded it, for the stage history. Default "source". */
+  by?: StageActor;
+}
+
+export const STAGE_ACTORS = ["owner", "agent", "source"] as const;
+export type StageActor = (typeof STAGE_ACTORS)[number];
+
+export interface EventDetails {
+  endsAt?: string | null;
+  timeZone?: string | null;
+  venue?: string | null;
+  address?: string | null;
+  organizer?: string | null;
+  cost?: string | null;
+  paid?: boolean | null;
+  groupName?: string | null;
+  notes?: string | null;
+  /** The date is the event's own start, not when a mail arrived. Default true. */
+  dateKnown?: boolean;
+  /** It came from a calendar invite or feed, so it is already in a calendar. */
+  fromCalendar?: boolean;
 }
 
 export interface NetworkingOpportunity {
@@ -65,8 +89,43 @@ function open(opts: DbOption) {
     );
   `);
   ensureIntroSchema(db);
+  ensureEventSchema(db);
   initialized.add(db);
   return db;
+}
+
+// In person events (#727): extra columns on the same table, added in place so
+// old rows keep every column they had. NULL means "not known" for all of them.
+const EVENT_COLUMNS: ReadonlyArray<[string, string]> = [
+  ["stage", "TEXT"], ["pass_reason", "TEXT"], ["ends_at", "TEXT"], ["time_zone", "TEXT"],
+  ["venue", "TEXT"], ["address", "TEXT"], ["organizer", "TEXT"], ["cost", "TEXT"], ["paid", "INTEGER"],
+  ["group_name", "TEXT"], ["notes", "TEXT"], ["date_known", "INTEGER"], ["from_calendar", "INTEGER"],
+];
+
+function ensureEventSchema(db: ReturnType<typeof getDb>) {
+  const addColumns = (table: string, columns: ReadonlyArray<[string, string]>) => {
+    const have = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+    for (const [name, type] of columns) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+  };
+  addColumns("networking_opportunities", EVENT_COLUMNS);
+  addColumns("networking_people", [["note", "TEXT"], ["promised", "TEXT"]]);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS networking_stage_history (
+      id INTEGER PRIMARY KEY,
+      opportunity_id INTEGER NOT NULL REFERENCES networking_opportunities(id) ON DELETE CASCADE,
+      stage TEXT NOT NULL, at TEXT NOT NULL, by TEXT NOT NULL, note TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_networking_stage_history ON networking_stage_history(opportunity_id, id);
+    CREATE TABLE IF NOT EXISTS networking_aliases (
+      source_ref TEXT PRIMARY KEY,
+      opportunity_id INTEGER NOT NULL REFERENCES networking_opportunities(id) ON DELETE CASCADE,
+      at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS networking_groups (
+      id INTEGER PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+      url TEXT, schedule TEXT, notes TEXT
+    );
+  `);
 }
 
 const select = `SELECT id, source_ref AS sourceRef, kind, platform, title, date, url, status, outcome,
@@ -90,7 +149,54 @@ export function listNetworkingOpportunities(opts: DbOption = {}) {
   return rows.map((row) => review(db, row, Date.now()));
 }
 
-export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity {
+function eventValues(event: EventDetails | undefined) {
+  const text = (value: string | null | undefined) => value?.trim() ? value.trim().slice(0, 500) : null;
+  return {
+    ends_at: event?.endsAt ? new Date(event.endsAt).toISOString() : null,
+    time_zone: text(event?.timeZone),
+    venue: text(event?.venue),
+    address: text(event?.address),
+    organizer: text(event?.organizer),
+    cost: text(event?.cost),
+    paid: event?.paid == null ? null : event.paid ? 1 : 0,
+    group_name: text(event?.groupName),
+    notes: event?.notes?.trim() ? event.notes.trim().slice(0, 4000) : null,
+    date_known: event?.dateKnown === false ? 0 : 1,
+    from_calendar: event?.fromCalendar ? 1 : null,
+  };
+}
+
+/** The row this source ref was recorded as, directly or as a matched alias. */
+function rowForRef(db: ReturnType<typeof open>, sourceRef: string) {
+  return (db.prepare(`${select} WHERE source_ref = ?`).get(sourceRef)
+    ?? db.prepare(`${select} WHERE id = (SELECT opportunity_id FROM networking_aliases WHERE source_ref = ?)`).get(sourceRef)) as
+    unknown as Omit<NetworkingOpportunity, "people"> | undefined;
+}
+
+/** A known event that is the same as this one (event-match.ts), most recently added first. */
+function matchingEvent(db: ReturnType<typeof open>, input: { url: string | null; title: string; date: string; dateKnown: boolean }) {
+  const rows = db.prepare(`SELECT id, url, title, date, coalesce(date_known, 0) AS dateKnown FROM networking_opportunities
+    WHERE kind = 'event' ORDER BY id DESC`).all() as Array<{ id: number; url: string | null; title: string; date: string; dateKnown: number }>;
+  return rows.find((row) => sameEvent(input, { ...row, dateKnown: row.dateKnown === 1 }))?.id;
+}
+
+/** Fill the event columns that are still empty. What the owner typed is never overwritten. */
+function fillEmpty(db: ReturnType<typeof open>, id: number, values: ReturnType<typeof eventValues>, url: string | null, date: string) {
+  const sets = Object.keys(values).filter((key) => key !== "date_known" && values[key as keyof typeof values] !== null)
+    .map((key) => `${key} = coalesce(${key}, :${key})`);
+  db.prepare(`UPDATE networking_opportunities SET ${[...sets, "url = coalesce(url, :url)"].join(", ")} WHERE id = :id`)
+    .run({ ...Object.fromEntries(Object.entries(values).filter(([key, v]) => key !== "date_known" && v !== null)), url, id });
+  // A known start date replaces a mail's arrival date.
+  if (values.date_known) {
+    db.prepare("UPDATE networking_opportunities SET date = ?, date_known = 1 WHERE id = ? AND coalesce(date_known, 0) = 0").run(date, id);
+  }
+}
+
+export function recordStageChange(db: ReturnType<typeof open>, id: number, stage: string, by: StageActor, note: string | null, at = new Date().toISOString()) {
+  db.prepare("INSERT INTO networking_stage_history (opportunity_id, stage, at, by, note) VALUES (?, ?, ?, ?, ?)").run(id, stage, at, by, note);
+}
+
+export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity & { merged?: boolean } {
   const date = new Date(input.date).toISOString();
   const defaultFollowUp = input.kind === "intro" ? date
     : input.kind === "event" && input.people?.length ? new Date(Date.parse(date) + DAY).toISOString() : null;
@@ -102,6 +208,28 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
   }
   const db = open(opts);
   return withTransaction(db, () => {
+    const isEvent = input.kind === "event";
+    const values = eventValues(input.event);
+    const link = db.prepare("INSERT OR IGNORE INTO networking_people (opportunity_id, person_id) VALUES (?, ?)");
+    const linkPeople = (id: number) => {
+      for (const person of input.people ?? []) link.run(id, upsertPerson(person, { db, skipNameMatch: input.kind === "intro" && !!person.handles?.length }).id);
+    };
+    if (isEvent) {
+      const known = rowForRef(db, input.sourceRef);
+      const matched = known ? undefined
+        : matchingEvent(db, { url: url?.href ?? null, title: input.title, date, dateKnown: values.date_known === 1 });
+      if (known || matched) {
+        const id = known?.id ?? matched!;
+        if (matched) {
+          db.prepare("INSERT OR IGNORE INTO networking_aliases (source_ref, opportunity_id, at) VALUES (?, ?, ?)")
+            .run(input.sourceRef, id, new Date().toISOString());
+          linkPeople(id);
+        }
+        fillEmpty(db, id, values, url?.href ?? null, date);
+        const row = db.prepare(`${select} WHERE id = ?`).get(id) as unknown as Omit<NetworkingOpportunity, "people">;
+        return { ...withPeople(db, row), ...(matched ? { merged: true } : {}) };
+      }
+    }
     const inserted = db.prepare(`INSERT INTO networking_opportunities (source_ref, kind, platform, title, date, url, follow_up_at)
       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_ref) DO NOTHING`).run(
       input.sourceRef, input.kind, input.platform, input.title, date, url?.href ?? null, followUpAt,
@@ -109,8 +237,12 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
     const row = db.prepare(`${select} WHERE source_ref = ?`).get(input.sourceRef) as unknown as Omit<NetworkingOpportunity, "people">;
     if (row.kind === "intro" && input.kind === "intro") saveIntro(db, row.id, input.platformLabel, input.people);
     if (inserted.changes) {
-      const link = db.prepare("INSERT OR IGNORE INTO networking_people (opportunity_id, person_id) VALUES (?, ?)");
-      for (const person of input.people ?? []) link.run(row.id, upsertPerson(person, { db, skipNameMatch: input.kind === "intro" && !!person.handles?.length }).id);
+      linkPeople(row.id);
+      if (isEvent) {
+        db.prepare(`UPDATE networking_opportunities SET ${Object.keys(values).map((key) => `${key} = :${key}`).join(", ")} WHERE id = :id`)
+          .run({ ...values, id: row.id });
+        recordStageChange(db, row.id, "found", input.by ?? "source", null);
+      }
     }
     return withPeople(db, row);
   });
