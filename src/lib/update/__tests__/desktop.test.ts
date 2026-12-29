@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../../store/db.js";
 import type { BusyWork } from "../busy.js";
 import {
+  DESKTOP_FAILED_FILE,
   DESKTOP_PENDING_FILE,
   finishDesktopUpdate,
   planDesktopUpdate,
@@ -176,6 +177,17 @@ describe("desktop updates", () => {
     expect(rolledBack.status).toBe("rolled-back");
     expect(titles(location.dbPath)).toEqual(["Fractional CTO, Example Co"]);
     expect(readUpdateState(location.dataDir, NOW)).toMatchObject({ status: "rolled-back", snapshotId });
+
+    // Back on 0.59.0, Tauri offers 0.60.0 again: it is asked about this time.
+    const again = await prepareDesktopUpdate(deps(location, { feed }), { target: "0.60.0" });
+    expect(again).toMatchObject({
+      status: "needs-confirmation",
+      plan: { kind: "breaking", summary: breakingSummary("0.60.0"), reasons: ["0.60.0 failed its health check when it was installed on 2026-12-20."] },
+    });
+    // Confirmed and healthy this time: the mark is cleared.
+    await prepareDesktopUpdate(deps(location, { feed }), { target: "0.60.0", confirmBreaking: true });
+    expect(await finishDesktopUpdate(deps(location, { feed, current: "0.60.0" }))).toMatchObject({ status: "updated" });
+    expect(fs.existsSync(path.join(location.dataDir, DESKTOP_FAILED_FILE))).toBe(false);
   });
 
   it("fails the health check when the guarded settings changed, and reports an install that did not happen", async () => {
@@ -188,7 +200,8 @@ describe("desktop updates", () => {
       problems: ["the schedule, submit policy or kill switch changed during the update"],
     });
 
-    await prepareDesktopUpdate(deps(location, { feed }), { target: "0.60.0" });
+    // 0.60.0 failed once, so it now needs the second click.
+    await prepareDesktopUpdate(deps(location, { feed }), { target: "0.60.0", confirmBreaking: true });
     expect(await finishDesktopUpdate(deps(location, { feed }))).toEqual({ status: "not-installed", from: "0.59.0", to: "0.60.0" });
     expect(readUpdateState(location.dataDir, NOW)).toMatchObject({ status: "failed" });
   });

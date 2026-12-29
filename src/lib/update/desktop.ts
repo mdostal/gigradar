@@ -21,6 +21,8 @@ import { writeUpdateState, type UpdateState } from "./state.js";
 
 /** The record an update leaves between the install and the restart. */
 export const DESKTOP_PENDING_FILE = "desktop-update.json";
+/** The last version that failed its health check, so it is not installed again unasked. */
+export const DESKTOP_FAILED_FILE = "desktop-update-failed.json";
 
 export interface DesktopDeps {
   location: SnapshotLocation;
@@ -87,6 +89,15 @@ function writePending(deps: DesktopDeps, pending: PendingUpdate): void {
   fs.renameSync(tmp, file);
 }
 
+function readFailed(deps: DesktopDeps): { version: string; at: string } | null {
+  try {
+    const value = JSON.parse(fs.readFileSync(path.join(deps.location.dataDir, DESKTOP_FAILED_FILE), "utf8")) as { version: string; at: string };
+    return typeof value.version === "string" && typeof value.at === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 function busyMessage(busy: BusyWork[]): string {
   return `Waiting to restart: ${busy.map((work) => work.label).join(", ")}.`;
 }
@@ -106,13 +117,19 @@ export async function planDesktopUpdate(deps: DesktopDeps, target: string): Prom
   }
   const plan = planUpdateTo(deps.current, releases, target);
   if (!plan) return { status: "up-to-date", current: deps.current };
-  const reasons = feedProblem ? [feedProblem] : plan.reasons;
+  const reasons = feedProblem ? [feedProblem] : [...plan.reasons];
+  // A version that failed after its last install is asked about, not
+  // installed again on its own after the rollback.
+  const failed = readFailed(deps);
+  const failedBefore = failed !== null && compareVersions(failed.version, plan.target) === 0;
+  if (failedBefore) reasons.push(`${plan.target} failed its health check when it was installed on ${failed.at.slice(0, 10)}.`);
+  const kind = failedBefore ? "breaking" : plan.kind;
   return {
     status: "planned",
     current: plan.current,
     target: plan.target,
-    kind: plan.kind,
-    summary: plan.kind === "breaking" ? breakingSummary(plan.target) : null,
+    kind,
+    summary: kind === "breaking" ? breakingSummary(plan.target) : null,
     reasons,
     schemaVersion: plan.schemaVersion,
   };
@@ -192,10 +209,13 @@ export async function finishDesktopUpdate(deps: DesktopDeps): Promise<FinishResu
   }
   const problems = await deps.healthCheck(pending.schemaVersion ?? 0).catch((error) => [`the health check failed: ${describe(error)}`]);
   if (deps.guardedSettings() !== pending.guardedSettings) problems.push("the schedule, submit policy or kill switch changed during the update");
+  const failedFile = path.join(deps.location.dataDir, DESKTOP_FAILED_FILE);
   if (problems.length > 0) {
+    fs.writeFileSync(failedFile, `${JSON.stringify({ version: to, at: now().toISOString() })}\n`, { mode: 0o600 });
     state("failed", `${to} failed its health check: ${problems.join("; ")}. Snapshot ${snapshotId} holds the data from before.`);
     return { status: "unhealthy", from, to, snapshotId, problems };
   }
+  fs.rmSync(failedFile, { force: true });
   state("updated", `Updated from ${from} to ${to}.`);
   pruneSnapshots(deps.location, now());
   return { status: "updated", from, to };
