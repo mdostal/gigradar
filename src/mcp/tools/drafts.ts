@@ -63,7 +63,7 @@ import { getDraft, listAutoFireDecisions, listDrafts, markDraftSubmitted, saveDr
 import { ensureGig, getGig, updateGigPosting, withPosting, type GigPosting } from "../../lib/store/gigs.js";
 import { getInterviewPrep, saveInterviewPrep } from "../../lib/store/prep.js";
 import type { DraftStatus, StoredDraft, StoredGig } from "../../lib/store/types.js";
-import type { Config, MatchResult, SubmitRefusal } from "../../lib/types.js";
+import type { Config, Gig, MatchResult, SubmitRefusal } from "../../lib/types.js";
 import { getSubmitAdapter } from "../../lib/submit/adapter.js";
 import { DEFAULT_LIST_LIMIT, DRAFT_KEY_DESCRIPTION, GIG_KEY_DESCRIPTION, READ_ONLY, WRITE, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, notFound, ownerTimeZone, paginateList, runTool } from "../tool-kit.js";
 
@@ -285,7 +285,7 @@ export interface CheckSubmitResult {
   payUnknown?: true;
   /** A full-time role with unknown pay: a candidate to pitch as fractional. Only a flag; nothing is sent for it. */
   fractionalPitch?: true;
-  /** True when posting details were given and changed the stored gig, which was then ranked again. False for a gig held as a possible scam: its stored text stays. */
+  /** True when posting details were given and changed the stored gig, which was then ranked again. For a gig held as a possible scam only engagement type and location are saved: its stored text and pay stay. */
   postingSaved?: boolean;
   /** The route judged: `draft` (a stored draft is sent) or `browser` (the agent fills the form). */
   route: SubmitRoute;
@@ -355,7 +355,8 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
     }, { sources: config.sources });
     if ("transient" in resolved) {
       // Score before deciding: the posting the agent read is part of the job judged.
-      const read = posting ? withPosting(resolved.transient, posting) : resolved.transient;
+      // A job the scam screen holds as found keeps its text and pay, as a stored one does (#749).
+      const read = posting ? withPosting(resolved.transient, heldPosting(resolved.transient, posting, config)) : resolved.transient;
       const assessment = assessGig(read, config);
       const transient = assessedGig(read, assessment);
       // The policy engine reads a stored gig and logs its decision: store the
@@ -372,13 +373,19 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   const before = requireGig("check_submit", key!);
   const unscored = before.tier === undefined && before.matchScore === undefined;
   // The scam check judges the stored text and pay, so an agent's reading never replaces those of a job it holds.
-  const details = posting && !postingHold(before, config) ? posting : undefined;
+  const details = posting ? heldPosting(before, posting, config) : undefined;
   const stored = details || unscored ? updateGigPosting(key!, details ?? {}, { config, rescore: unscored }) : before;
   const postingSaved = posting ? postingChanged(before, stored) : undefined;
   const judged = judgeSubmit(stored, config, check, reasons, dryRun, route);
   const verdict = postingSaved === undefined ? judged : { ...judged, postingSaved };
   const workTogether = activeLease(key!, new Date().toISOString());
   return workTogether ? { ...verdict, workTogether } : verdict;
+}
+
+/** The posting details that may be used for `gig`: all of them, or for a job the scam screen holds only engagement type and location. */
+function heldPosting(gig: Gig, posting: GigPosting, config: Config): GigPosting {
+  if (!postingHold(gig, config)) return posting;
+  return { ...(posting.engagementType && { engagementType: posting.engagementType }), ...(posting.location && { location: posting.location }) };
 }
 
 function postingChanged(before: StoredGig, after: StoredGig): boolean {
@@ -458,7 +465,8 @@ function judgeSubmit(
     // A passing decision carries reasons ("all checks passed") but no refusals.
     refusals: allRefusals,
     // Missing information is named apart, from the fit half: it is found even when a blocking reason stopped the decision first.
-    blocking: allRefusals.filter((r) => !r.missing),
+    // One no setting can allow (configKey null: graduated with no tier, a draft a SubmitAdapter or on-approval needs) blocks (#749).
+    blocking: allRefusals.filter((r) => !r.missing || r.configKey === null),
     missingInfo: fit.missingInfo,
     ...payMarkers(gig),
     route,
@@ -621,7 +629,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Check submit policy for a gig",
       description:
-        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy. It creates nothing, no gig and no application. A URL gigradar has no gig for is judged as a transient gig (title required; key is null, and assessment says whether a description was there to judge or only the title), and nothing about it is kept; record_application stores the gig once you have applied. For a stored gig the decision goes to the submit audit log, and aliasUrls are stored as links. allowed is false when it was already applied to, and when an earlier run started it without an outcome (rule started-no-outcome): look for proof of a send first. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. Pass route browser when you fill the form yourself with no stored draft: it skips the draft checks and judges only the form fill (fresh listing, no paywall, not already applied, employer cap, daily cap, kill switch, dry run, mode, fit); route draft also checks the stored draft. Omitted, the route is draft when a draft is stored, else browser. Every refusal is listed in refusals with the rule that refused and the config key that controls it (null for a fixed check). dryRun is the saved policy's dry run, as get_submit_policy shows it. Pass posting with what the live page says (pay, description, engagementType, location): on a stored gig it is saved and the gig is ranked again before the decision (pay learned this way clears the unknown-pay marker); a transient gig is judged with it. blocking lists the refusals that stop the send (kill switch, caps, already applied, mode, a rejected draft); missingInfo lists what the gig lacks (no tier, no fit score, no draft, unknown pay) with the owner's setting for each under submitPolicy.missingInfo: block refuses, allow passes with a note in reasons. A missing draft can be allowed only for you filling the form yourself, never for a SubmitAdapter send. payUnknown marks a listing that posts no pay; fractionalPitch a full-time role with unknown pay (a flag only). If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
+        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy. It creates nothing, no gig and no application. A URL gigradar has no gig for is judged as a transient gig (title required; key is null, and assessment says whether a description was there to judge or only the title), and nothing about it is kept; record_application stores the gig once you have applied. For a stored gig the decision goes to the submit audit log, and aliasUrls are stored as links. allowed is false when it was already applied to, and when an earlier run started it without an outcome (rule started-no-outcome): look for proof of a send first. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. Pass route browser when you fill the form yourself with no stored draft: it skips the draft checks and judges only the form fill (fresh listing, no paywall, not already applied, employer cap, daily cap, kill switch, dry run, mode, fit); route draft also checks the stored draft. Omitted, the route is draft when a draft is stored, else browser. Every refusal is listed in refusals with the rule that refused and the config key that controls it (null for a fixed check). dryRun is the saved policy's dry run, as get_submit_policy shows it. Pass posting with what the live page says (pay, description, engagementType, location): on a stored gig it is saved and the gig is ranked again before the decision (pay learned this way clears the unknown-pay marker and goes through the pay check); a transient gig is judged with it. For a job the scam screen holds, its text and pay are neither saved nor used, only engagementType and location: a description that sets off the scam screen keeps a stored job held until the next scan refreshes its text. blocking lists the refusals that stop the send (kill switch, caps, already applied, mode, a rejected draft, and missing information no setting can allow); missingInfo lists what the gig lacks (no tier, no fit score, no draft, unknown pay) with the owner's setting for each under submitPolicy.missingInfo: block refuses, allow passes with a note in reasons. Graduated mode always needs a tier, so tier allow has no effect there. A missing draft can be allowed only for you filling the form yourself, never for a SubmitAdapter send. payUnknown marks a listing that posts no pay; fractionalPitch a full-time role with unknown pay (a flag only). If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
       inputSchema: {
         key: draftKeySchema.optional(),
         url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),
