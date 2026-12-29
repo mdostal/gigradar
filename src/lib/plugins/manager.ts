@@ -121,12 +121,14 @@ export function portunusSwitchedOn(readConfig: () => Record<string, unknown> = p
   }
 }
 
-/** Drops user:password from an address before it is shown or logged. */
+/** Drops user:password, the query and the fragment (either can hold a token) from an address before it is shown or logged. */
 function withoutCredentials(url: string): string {
   try {
     const u = new URL(url);
     u.username = "";
     u.password = "";
+    u.search = "";
+    u.hash = "";
     return u.toString().replace(/\/$/, "");
   } catch {
     return "(not a valid address)";
@@ -181,7 +183,15 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
   opts: { env?: Record<string, string | undefined>; probes?: PluginProbes } = {}): Promise<PluginState> {
   const enabled = pluginEnabled(entry.id, raw);
   const state = base(entry, enabled);
-  if (!enabled) return { ...state, status: "disabled", detail: "Switched off. GigRadar does not use or check it." };
+  if (!enabled) {
+    return {
+      ...state,
+      status: "disabled",
+      detail: entry.id === "plugin.portunus"
+        ? "Switched off. GigRadar does not use it for sign-in sessions and does not check it."
+        : "Switched off: GigRadar does not check it. A feature that uses it still follows its own setting.",
+    };
+  }
   const probes = opts.probes ?? realProbes;
   const env = opts.env ?? process.env;
   const probe = entry.probe;

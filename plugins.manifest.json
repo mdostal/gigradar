@@ -55,7 +55,7 @@
         "path": "/health",
         "versionCli": { "command": "cardea", "args": ["--version"] }
       },
-      "install": "curl -fsSL https://raw.githubusercontent.com/mdostal/cardea/main/scripts/install | bash -s -- --release {pinned}",
+      "install": "curl -fsSL https://raw.githubusercontent.com/mdostal/cardea/v{pinned}/scripts/install | bash -s -- --release {pinned}",
       "setup": [
         "Install the pinned release with the command below. It checks the release signature.",
         "Run `cardea setup` to make your receptionist, then `cardea start`.",

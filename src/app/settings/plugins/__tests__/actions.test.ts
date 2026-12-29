@@ -13,11 +13,26 @@ vi.mock("@/lib/config/save", () => ({
   },
 }));
 
-import { setPluginEnabledAction, setPluginUrlAction } from "../actions";
+const portunus = vi.hoisted(() => ({ available: true, moved: [] as string[] }));
+vi.mock("@/lib/auth/session-backend", async (original) => ({
+  ...await original<typeof import("@/lib/auth/session-backend")>(),
+  isPortunusAvailable: async () => portunus.available,
+}));
+vi.mock("@/lib/plugins/portunus", async (original) => ({
+  ...await original<typeof import("@/lib/plugins/portunus")>(),
+  moveSession: async (sourceId: string, to: string) => {
+    portunus.moved.push(`${sourceId}->${to}`);
+    return { ok: true, moved: true, message: "moved" };
+  },
+}));
+
+import { moveSessionAction, setPluginEnabledAction, setPluginUrlAction } from "../actions";
 
 beforeEach(() => {
   state.raw = {};
   state.saved = [];
+  portunus.available = true;
+  portunus.moved = [];
 });
 
 describe("plugin switches", () => {
@@ -47,5 +62,24 @@ describe("plugin switches", () => {
     await setPluginUrlAction("plugin.rolodex", "");
     expect(state.raw.plugins).toEqual({ "plugin.rolodex": { enabled: false } });
     expect((await setPluginUrlAction("plugin.portunus", "http://x.example.test")).ok).toBe(false);
+  });
+});
+
+describe("moving a session", () => {
+  it("refuses to move into Portunus while it is switched off or missing, but always allows moving back", async () => {
+    state.raw = { plugins: { "plugin.portunus": { enabled: false } } };
+    expect((await moveSessionAction("exampleboard", "portunus")).ok).toBe(false);
+    state.raw = {};
+    portunus.available = false;
+    expect((await moveSessionAction("exampleboard", "portunus")).ok).toBe(false);
+    expect(portunus.moved).toEqual([]);
+    expect(await moveSessionAction("exampleboard", "local")).toEqual({ ok: true, data: "moved" });
+    portunus.available = true;
+    expect(await moveSessionAction("exampleboard", "portunus")).toEqual({ ok: true, data: "moved" });
+    expect(portunus.moved).toEqual(["exampleboard->local", "exampleboard->portunus"]);
+  });
+
+  it("refuses a destination that is neither", async () => {
+    expect((await moveSessionAction("exampleboard", "elsewhere" as "local")).ok).toBe(false);
   });
 });

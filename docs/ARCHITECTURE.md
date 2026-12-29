@@ -5689,7 +5689,7 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
 ## Plugins window and manifest (`src/lib/plugins/manager.ts`, `manifest.ts`, `portunus.ts`, PANT-3931)
 
 Settings → Plugins (`src/app/settings/plugins/`) lists every companion tool
-GigRadar can use: Portunus (sessions and secrets), Mnemosyne, Cardea,
+GigRadar can use: Portunus (sign-in sessions), Mnemosyne, Cardea,
 Rolodex and the funnel slots (DealFrame built in; HubSpot and Lavender
 planned, with no adapter yet). Each card shows the role, an official or
 community badge, the pinned and installed versions, the tested range, a
@@ -5715,12 +5715,17 @@ manager reports what is installed and at which version.
   (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without
   awaiting it, and writes one `gigradar plugins: …` warning per mismatch
   or failed check, with the pin command.
-- **Off means off.** `Config.plugins[id].enabled` defaults to on (absent
+- **The switch.** `Config.plugins[id].enabled` defaults to on (absent
   entry); the window writes `enabled: false` and removes the entry again
   when switched back on, so an untouched install has no `plugins` key.
-  With Portunus off, `portunusSwitchedOn()` stops the keepalive's implicit
-  vault discovery and the config editor treats Portunus as absent.
-  GigRadar never needs a plugin to run.
+  For Portunus it is a real off: `portunusSwitchedOn()` stops the
+  keepalive's and inbox reads' implicit vault discovery (`storedSource()`)
+  and Capture Login's routing to the vault, and the config editor treats
+  Portunus as absent. For the other plugins it stops the check only; a
+  feature that uses one (Cardea for calendar placeholders, say) still
+  follows its own setting, and the card says so. The address field
+  likewise sets where the check goes. GigRadar never needs a plugin to
+  run.
 - **Portunus sessions without `.env`.** For each sign-in source the window
   offers "Move to Portunus" and "Move back". `moveSession()` reads the
   session from the current backend, writes it to the other, reads it back
@@ -5728,8 +5733,19 @@ manager reports what is installed and at which version.
   `settings.sessionBackend`. A failure at any step leaves the source where
   it was; errors are fixed sentences with no backend output, since that can
   hold cookie text. The old copy is kept, so moving back needs no new
-  sign-in. Portunus cannot be switched off while a source still reads from
-  it. Pantheon-vault sources are left alone.
+  sign-in. Move back writes `sessionBackend: "local"` out, so a vault
+  record cannot reroute the source later. Portunus cannot be switched off
+  while a source still reads from it: an explicit setting, a disabled
+  source set to Portunus, or a session the keepalive found in the vault
+  (a `session_health` row with no local file and no setting, as
+  `storedSource()` decides). Each of those is listed with a Move back; a
+  vault session for a source config does not list moves back to its
+  default local file without a config change. Moving in is offered only
+  while Portunus is connected inside its tested range. Pantheon-vault
+  sources are left alone.
+- **Secrets are out of scope here.** Config secrets stay `env:` refs;
+  resolving them from Portunus (which gates and audits each resolve) is a
+  follow-up, not part of this window.
 - The window shows install commands; it never runs them.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)

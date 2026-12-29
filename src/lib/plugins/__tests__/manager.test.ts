@@ -99,6 +99,13 @@ describe("plugin status (PANT-3931)", () => {
     expect(JSON.stringify(s)).not.toContain("hunter2");
   });
 
+  it("never shows a query or fragment token in an address", async () => {
+    const probes = fakeProbes({}, {});
+    const s = await checkPlugin(entry("plugin.rolodex"), {}, { env: { ROLODEX_URL: "http://rolodex.example.test/?token=fake-token#fake-frag" }, probes });
+    expect(s.endpoint).toBe("http://rolodex.example.test");
+    expect(JSON.stringify(s)).not.toMatch(/fake-token|fake-frag/);
+  });
+
   it("absent means on", () => {
     expect(pluginEnabled("plugin.cardea", {})).toBe(true);
     expect(pluginEnabled("plugin.cardea", { plugins: { "plugin.cardea": {} } })).toBe(true);

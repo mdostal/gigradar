@@ -71,8 +71,8 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
       </label>
       {hasAddress && enabled && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
-          <label className="flex items-center gap-2">
-            Address
+          <label className="flex items-center gap-2" title="Where this page checks the plugin's health">
+            Address to check
             <input
               className={`${INPUT} w-72 font-theme-mono`}
               value={address}

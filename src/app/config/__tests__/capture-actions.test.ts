@@ -152,6 +152,14 @@ it("guides a vault-only session back to its own platform without creating a scan
   expect(finishCaptureMock).toHaveBeenCalledWith("capture-contra", "portunus");
 });
 
+it("captures a vault-only platform locally while the Portunus plugin is switched off (PANT-3931)", async () => {
+  writeConfig({ ...validConfigBase, sources: [], plugins: { "plugin.portunus": { enabled: false } } });
+  recordSessionHealth("contra", "portunus", "expired");
+  finishCaptureMock.mockResolvedValue({ backend: "local", path: path.join(tmpDir, "contra-session.json") });
+  await finishCaptureAction("capture-contra", "contra");
+  expect(finishCaptureMock).toHaveBeenCalledWith("capture-contra", "local");
+});
+
 describe("startCaptureAction", () => {
   it("calls startCapture(sourceId, loginUrl) using SOURCE_LOGIN_URLS and returns {ok:true, data:{captureId}}", async () => {
     startCaptureMock.mockResolvedValue({ captureId: "capture-123" });

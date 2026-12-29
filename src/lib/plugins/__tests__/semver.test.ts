@@ -34,6 +34,10 @@ describe("plugin semver ranges (PANT-3931)", () => {
     expect(isValidRange(">=0.1.0 <0.2.0")).toBe(true);
     expect(isValidRange(">>1")).toBe(false);
     expect(isValidRange("")).toBe(false);
+    expect(isValidRange("<*")).toBe(false);
+    expect(isValidRange(">x")).toBe(false);
+    expect(isValidRange(">=*")).toBe(true);
+    expect(isValidRange("1.2-beta")).toBe(false);
   });
 
   it("finds the version in a tool's --version output", () => {

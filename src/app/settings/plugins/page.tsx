@@ -77,7 +77,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <dd className="font-theme-mono text-theme-text">{plugin.compatible ?? "any"}</dd>
         </div>
         <div>
-          <dt className="text-xs text-theme-text-dim">Address</dt>
+          <dt className="text-xs text-theme-text-dim">Address checked</dt>
           <dd className="truncate font-theme-mono text-theme-text">{plugin.endpoint ?? "n/a"}</dd>
         </div>
       </dl>
@@ -118,8 +118,10 @@ export default async function PluginsPage() {
   const overview = await checkPlugins({ readConfig: () => raw });
   const portunus = overview.plugins.find((p) => p.id === "plugin.portunus");
   const placements = sessionPlacements(raw);
-  const portunusReady = portunus?.enabled && (portunus.status === "connected" || portunus.status === "version-mismatch");
-  const showSessions = placements.length > 0 && (portunusReady || placements.some((p) => p.backend === "portunus"));
+  // Sessions move in only while Portunus is connected inside its tested range; a mismatch says why.
+  const portunusReady = portunus?.enabled === true && portunus.status === "connected";
+  const portunusMismatch = portunus?.enabled === true && portunus.status === "version-mismatch";
+  const showSessions = placements.length > 0 && (portunusReady || portunusMismatch || placements.some((p) => p.backend === "portunus"));
   const attention = overview.plugins.filter((p) => p.status === "version-mismatch" || p.status === "error").length;
 
   return (
@@ -161,7 +163,7 @@ export default async function PluginsPage() {
                 <span className="text-sm text-theme-text">
                   <span className="font-medium">{p.sourceId}</span>{" "}
                   <span className="text-theme-text-dim">
-                    {p.backend === "portunus" ? "in Portunus" : p.backend === "local" ? "in the local vault" : p.backend === "pantheon" ? "in the Pantheon vault" : "unrecognised backend"}
+                    {p.backend === "portunus" ? (p.implicit ? "in Portunus (found there by the keepalive)" : "in Portunus") : p.backend === "local" ? "in the local vault" : p.backend === "pantheon" ? "in the Pantheon vault" : "unrecognised backend"}
                   </span>
                 </span>
                 {p.backend === "local" && portunusReady && <SessionMoveButton sourceId={p.sourceId} to="portunus" />}
@@ -169,6 +171,11 @@ export default async function PluginsPage() {
               </li>
             ))}
           </ul>
+          {portunusMismatch && (
+            <p className="mt-2 text-sm font-medium text-theme-err-fg">
+              Install the pinned Portunus version (command on its card below) to move sessions into it.
+            </p>
+          )}
         </section>
       )}
 

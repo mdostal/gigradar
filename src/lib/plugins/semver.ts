@@ -68,9 +68,14 @@ function expand(token: string): Comparator[] {
   const op = m[1] ?? "";
   const [maj, min, pat] = [m[2], m[3], m[4]];
   const pre = m[5] ? m[5].split(".") : [];
-  if (wild(maj)) return [];
+  if (wild(maj)) {
+    // "<*" and ">*" mean nothing in npm; refuse them rather than read them as "any".
+    if (op === "" || op === "=" || op === ">=" || op === "<=" || op === "^" || op === "~") return [];
+    throw new Error(`Not a version range: "${token}"`);
+  }
   const M = Number(maj);
   if (wild(min) || wild(pat)) {
+    if (pre.length) throw new Error(`A prerelease needs a full version: "${token}"`);
     // A partial version: 1 means >=1.0.0 <2.0.0, 1.2 means >=1.2.0 <1.3.0.
     const lo = v(M, wild(min) ? 0 : Number(min), 0);
     const hi = wild(min) ? v(M + 1, 0, 0) : v(M, Number(min) + 1, 0);
