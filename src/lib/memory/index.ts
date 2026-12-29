@@ -28,6 +28,7 @@ import { getConfigPath } from "../config/load.js";
 import { readRawConfig } from "../config/save.js";
 import { raiseIssue, type RaiseIssueInput } from "../notify/issues.js";
 import { getDefaultDataDir } from "../store/path.js";
+import { isDefaultProfileActive } from "../store/profile-context.js";
 import type { MemoryConfig } from "../types.js";
 import {
   LOCAL_MEMORY_BACKEND_ID,
@@ -90,7 +91,8 @@ function resolveSettings(settings: Record<string, unknown> | undefined, backendI
   for (const [key, value] of Object.entries(settings ?? {})) {
     if (typeof value === "string" && value.startsWith(ENV_REF_PREFIX)) {
       const name = value.slice(ENV_REF_PREFIX.length);
-      const found = process.env[name] ?? readEnvVar(name);
+      // Another search profile (#660) resolves only from its own .env, never the process env.
+      const found = (isDefaultProfileActive() ? process.env[name] : undefined) ?? readEnvVar(name);
       if (found === undefined) {
         throw new Error(`memory backend "${backendId}": setting "${key}" references env var "${name}", but it is not set`);
       }

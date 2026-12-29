@@ -52,6 +52,7 @@ import path from "node:path";
 import dotenv from "dotenv";
 import { decrypt, encrypt, getOrCreateKey, isEncryptedEnvelope, VaultTamperError } from "../security/vault.js";
 import { getDefaultDataDir } from "../store/path.js";
+import { activeProfileId, isDefaultProfileActive } from "../store/profile-context.js";
 import type { Config, SourceConfig } from "../types.js";
 import { ConfigSchema } from "./schema.js";
 
@@ -470,6 +471,7 @@ export function loadConfig(): Config {
  */
 function loadDotEnvFile(): void {
   const envPath = getEnvPath();
+  if (!isDefaultProfileActive()) profileEnv.set(activeProfileId(), {});
 
   let stat: fs.Stats;
   try {
@@ -530,6 +532,15 @@ function loadDotEnvFile(): void {
 
   const parsed = dotenv.parse(dotenvText);
 
+  // Another search profile (#660) never writes into process.env: the
+  // process already carries the default profile's values, and override:false
+  // would let a friend's "env:X" resolve the owner's X. Its values stay in
+  // its own map, which resolveEnvString() reads instead.
+  if (!isDefaultProfileActive()) {
+    profileEnv.set(activeProfileId(), parsed);
+    return;
+  }
+
   // Manual override:false apply, replicating dotenv.config()'s default
   // precedence exactly: never override a value already present in
   // process.env (e.g. one the shell/CI already exported). This loop must
@@ -541,7 +552,20 @@ function loadDotEnvFile(): void {
 }
 
 /**
+ * .env values of search profiles other than the default (#660), by profile
+ * id. Filled by loadDotEnvFile(); never copied into process.env.
+ */
+const profileEnv = new Map<string, Record<string, string>>();
+
+function activeProfileEnv(): Record<string, string> {
+  const id = activeProfileId();
+  if (!profileEnv.has(id)) loadDotEnvFile();
+  return profileEnv.get(id) ?? {};
+}
+
+/**
  * Resolves a single "env:VAR_NAME"-prefixed string to `process.env.VAR_NAME`
+ * (another search profile: to its own .env only, never process.env)
  * — the one place the `env:` reference convention is implemented. Exported
  * so other modules that need to resolve a settings-style value which MAY be
  * an env: reference (e.g. src/lib/auth/browser-session.ts, resolving a
@@ -563,7 +587,7 @@ export function resolveEnvString(value: string, context: string): string {
   if (!value.startsWith(ENV_REF_PREFIX)) return value;
 
   const varName = value.slice(ENV_REF_PREFIX.length);
-  const envValue = process.env[varName];
+  const envValue = isDefaultProfileActive() ? process.env[varName] : activeProfileEnv()[varName];
   if (envValue === undefined) {
     throw new Error(
       `gigradar config: ${context} references env var "${varName}", ` +

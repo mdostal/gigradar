@@ -1,4 +1,6 @@
 import { postingHold } from "../forensics/screen.js";
+import { isProfilePaused } from "../profiles/registry.js";
+import { activeProfileId, DEFAULT_PROFILE_ID } from "../store/profile-context.js";
 import { checkApplicationResearchGate } from "../research/public-info.js";
 import { evaluateCompanyCap } from "./company-caps.js";
 import { checkCompanySlot } from "./company-slots.js";
@@ -605,6 +607,11 @@ export function evaluateAutoFire(
   // Step 0: global kill switch -- stops every mode, checked before anything else.
   if (config.autoFire?.killSwitch === true) {
     return stop([refusal("kill-switch", "autoFire.killSwitch", "kill switch enabled")]);
+  }
+  // A paused search profile (#660) stops the same way, for that person only.
+  const profileId = activeProfileId();
+  if (profileId !== DEFAULT_PROFILE_ID && isProfilePaused(profileId)) {
+    return stop([refusal("kill-switch", "profiles.status", `search profile "${profileId}" is paused`)]);
   }
 
   const db = opts.db ?? getDb();
