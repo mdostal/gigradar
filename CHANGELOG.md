@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A signed-out board is reported once (#670).** The first sign-in
+  block a browser run reports on a platform asks the owner; later ones on
+  the same platform return `signedOut.alreadyReported: true` without an
+  owner action, `list_apply_batch` skips the platform's gigs (`signed out`)
+  and `get_apply_overview` shows `signedOutSince`, until a started, filled,
+  needs-answer or new `signed-in` report. `docs/t3-integration.md` records
+  what is still missing to fill a Portunus password into the T3 tab.
+
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
   lightest day; the owner can move, pause or skip a site), missed days
