@@ -16,10 +16,11 @@ export {
   recordAutoFireDecision,
   saveDraft,
   setDraftStatus,
+  stampDraftSosia,
 } from "./drafts.js";
 export { getInterviewPrep, listInterviewPrep, saveInterviewPrep } from "./prep.js";
-export { listSosiaDifferences, recordSosiaDifferences } from "./sosia-differences.js";
-export type { StoredSosiaDifference } from "./sosia-differences.js";
+export { listSosiaAsks, listSosiaDifferences, recordSosiaComparison, recordSosiaDifferences } from "./sosia-differences.js";
+export type { StoredSosiaAsk, StoredSosiaDifference } from "./sosia-differences.js";
 export { getLastScanCycle, recordScanCycle } from "./scan-cycles.js";
 export { linkSourceRunsToCycle, listSourceRuns, recordSourceRun } from "./source-runs.js";
 export type { SourceRunErrorClass, SourceRunInput, SourceRunOutcome, StoredSourceRun } from "./source-runs.js";
