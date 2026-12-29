@@ -6,6 +6,22 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Refer out (#659).** Good gigs the owner passes on, or that score well
+  on everything except match, can be marked "refer out" and matched to
+  people in the owner's network. Each person needs a recorded yes to being
+  matched and can be removed. Matches use the same five-part score from
+  the person's side, with reasons. GigRadar drafts a note asking the
+  employer whether they accept introductions and on what terms; nothing is
+  sent, and a person's name or resume is released only after they said yes
+  to that role and the employer agreed to terms. Tracks terms,
+  introduction date, outcome and fee. Gigs the owner applied to are left
+  out by default and never shown in the shared list. Employers that refuse
+  agency or third-party submissions are marked and skipped. Contracts,
+  invoicing and recruiting-licence rules are out of scope; check them
+  before charging a fee. Adds 17 tools, from `list_refer_out` to
+  `update_referral_outcome`, and the shared five-part combiner
+  (`src/lib/matching/five-part.ts`).
+
 - **Offer comparison (#725).** Compares two or more job offers over four
   years with one formula, in three cases: no growth, expected growth and
   equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).
