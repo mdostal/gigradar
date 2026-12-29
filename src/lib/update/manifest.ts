@@ -11,7 +11,16 @@ import { z } from "zod";
 export const UPDATE_KINDS = ["compatible", "breaking"] as const;
 export type UpdateKind = (typeof UPDATE_KINDS)[number];
 
-const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+
+/**
+ * A plain release version (`0.60.0`, `0.60.0-dev.3`). The version becomes a
+ * folder name and a tag, so anything else (a path, `+build`, spaces) is
+ * refused wherever a version comes in: the feed, a request, the command line.
+ */
+export function isReleaseVersion(value: string): boolean {
+  return VERSION.test(value);
+}
 
 export const ReleaseManifestSchema = z.strictObject({
   version: z.string().regex(VERSION),
@@ -107,8 +116,9 @@ function normalizeVersion(version: string): string {
   return version.trim().replace(/^v/i, "");
 }
 
+/** Only well-formed versions are ever the same: `0.60.0/../x` must not pass for `0.60.0`. */
 function sameVersion(a: string, b: string): boolean {
-  return compareVersions(a, b) === 0;
+  return isReleaseVersion(normalizeVersion(a)) && isReleaseVersion(normalizeVersion(b)) && compareVersions(a, b) === 0;
 }
 
 function isPrerelease(version: string): boolean {
@@ -136,11 +146,12 @@ function onChannel(current: string, releases: FetchedRelease[]): FetchedRelease[
 export function offerableVersions(current: string, releases: FetchedRelease[]): string[] {
   return onChannel(current, releases)
     .filter((release) => compareVersions(release.version, current) > 0)
-    .filter((release) => {
+    .flatMap((release) => {
       const parsed = ReleaseManifestSchema.safeParse(release.manifest);
-      return release.verified && parsed.success && sameVersion(parsed.data.version, release.version) && passedChecks(parsed.data);
+      const offered = release.verified && parsed.success && sameVersion(parsed.data.version, release.version) && passedChecks(parsed.data);
+      // The signed manifest's version, never the feed's string: it becomes a folder name and a tag.
+      return offered ? [parsed.data.version] : [];
     })
-    .map((release) => release.version)
     .sort(compareVersions);
 }
 
@@ -179,8 +190,10 @@ function toStep(current: string, release: FetchedRelease): ReleaseStep {
  */
 export function planUpdate(current: string, releases: FetchedRelease[], target?: string): UpdatePlan | null {
   const offered = offerableVersions(current, releases);
-  const newest = target ?? offered.at(-1);
-  if (!newest || !offered.some((version) => sameVersion(version, newest))) return null;
+  // The target is the offered version itself, never the caller's string:
+  // it becomes a folder name and a tag.
+  const newest = target === undefined ? offered.at(-1) : offered.find((version) => sameVersion(version, target));
+  if (!newest) return null;
   const steps = onChannel(current, releases)
     .filter((release) => compareVersions(release.version, current) > 0 && compareVersions(release.version, newest) <= 0)
     .sort((a, b) => compareVersions(a.version, b.version))

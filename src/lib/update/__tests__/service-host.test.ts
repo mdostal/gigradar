@@ -104,6 +104,20 @@ describe("service host", () => {
     expect(isReadyCodeDir(path.join(layout.root, "missing"), "0.1.0")).toBe(false);
   });
 
+  it("refuses a version that is not a plain version before it removes or clones anything", async () => {
+    const layout = serviceRoot();
+    const data = path.join(layout.root, "data");
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(path.join(data, "keep.txt"), "fixture");
+    const calls: string[] = [];
+    const host = createServiceHost(layout, { exec: fakeExec(calls), now: () => NOW });
+    for (const version of ["0.2.0/../../data", "../data", "0.2.0/x", ""]) {
+      await expect(host.prepare(version), version).rejects.toThrow(/not a release version/);
+    }
+    expect(fs.readFileSync(path.join(data, "keep.txt"), "utf8")).toBe("fixture");
+    expect(calls).toEqual([]);
+  });
+
   it("refuses to build when `current` is a folder, so nothing gets switched", async () => {
     const layout = serviceRoot();
     const real = fs.realpathSync(layout.current);

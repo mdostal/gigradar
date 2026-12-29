@@ -5,6 +5,7 @@
 // It runs outside the dashboard and scheduler, so stopping them does not stop it.
 import fs from "node:fs";
 import path from "node:path";
+import { isReleaseVersion } from "./manifest.js";
 import { redactUrls, runRestore, runUpdate } from "./runner.js";
 import { createServiceHost, isReadyCodeDir, serviceLayout } from "./service-host.js";
 import { listSnapshots, verifySnapshot } from "./snapshot.js";
@@ -51,6 +52,11 @@ async function main(): Promise<number> {
       return 1;
     }
     const request = taken?.request ?? fromArgs(process.argv.slice(2));
+    // A request file is checked when it is read; --target is checked here.
+    if (request.target !== undefined && !isReleaseVersion(request.target)) {
+      failed(`${JSON.stringify(request.target)} is not a release version (like 0.60.0); nothing was changed.`);
+      return 1;
+    }
     writeUpdateState(dataDir, { status: "running", from, to: request.target ?? null, at: stamp(), message: request.action === "restore" ? "Restoring a snapshot." : "Updating." });
 
     let result;
@@ -66,7 +72,7 @@ async function main(): Promise<number> {
       if (problems.length > 0) return fail(`Snapshot ${snapshot.id} failed its check, nothing was changed: ${problems.join("; ")}.`);
       // The code the snapshot was taken under: the folder the last update
       // switched away from, else that version's release folder, if it is still built.
-      const candidates = [before?.snapshotId === snapshot.id ? before.previousDir : undefined, path.join(layout.releases, snapshot.fromVersion)];
+      const candidates = [before?.snapshotId === snapshot.id ? before.previousDir : undefined, isReleaseVersion(snapshot.fromVersion) ? path.join(layout.releases, snapshot.fromVersion) : undefined];
       const codeDir = candidates.find((dir): dir is string => dir !== undefined && fs.existsSync(dir) && isReadyCodeDir(dir, snapshot.fromVersion));
       result = await runRestore(host, snapshot, { codeDir });
     } else {

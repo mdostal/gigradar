@@ -111,9 +111,20 @@ describe("planUpdate", () => {
     expect(plan).toMatchObject({ target: "0.3.0", kind: "breaking" });
   });
 
-  it("matches tag names with a leading v to their manifests", () => {
+  it("matches tag names with a leading v to their manifests, and targets the manifest's version", () => {
     const plan = planUpdate("v0.1.0", [{ version: "v0.2.0", manifest: manifest("0.2.0"), verified: true }]);
-    expect(plan).toMatchObject({ target: "v0.2.0", kind: "compatible", reasons: [] });
+    expect(plan).toMatchObject({ target: "0.2.0", kind: "compatible", reasons: [] });
+  });
+
+  it("never lets a version that carries a path pass for a signed one", () => {
+    const signed = manifest("0.60.0");
+    // A feed entry whose version is a path, with a validly signed manifest for 0.60.0.
+    expect(planUpdate("0.59.0", [{ version: "0.60.0/../../data", manifest: signed, verified: true }])).toBeNull();
+    expect(offerableVersions("0.59.0", [{ version: "0.60.0/../../data", manifest: signed, verified: true }])).toEqual([]);
+    // A requested target that carries a path does not match the offered 0.60.0, and the plan's target is never the caller's string.
+    const releases = [release("0.60.0")];
+    for (const target of ["0.60.0/../../data", "0.60.0+x/../y", "0.60.0/"]) expect(planUpdate("0.59.0", releases, target), target).toBeNull();
+    expect(planUpdate("0.59.0", releases, "v0.60.0")?.target).toBe("0.60.0");
   });
 
   it("keeps an install on a release off dev builds, whose changes the next release sums up", () => {

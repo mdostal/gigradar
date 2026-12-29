@@ -9,7 +9,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
-import type { FetchedRelease } from "./manifest.js";
+import { isReleaseVersion, type FetchedRelease } from "./manifest.js";
 
 /** The public half of the release signing key, kept in the repo. Missing until the pipeline signs releases. */
 export const RELEASE_KEY_FILE = path.join("release", "manifest-signing-key.pem");
@@ -17,7 +17,9 @@ export const RELEASE_KEY_FILE = path.join("release", "manifest-signing-key.pem")
 const FeedSchema = z.object({
   releases: z.array(
     z.object({
-      version: z.string().min(1),
+      // Not covered by the signature, and it becomes a folder name and a tag:
+      // a feed with anything but a plain version is refused as a whole.
+      version: z.string().refine(isReleaseVersion, { message: "not a release version" }),
       manifest: z.string().nullable().optional(),
       signature: z.string().nullable().optional(),
     }),

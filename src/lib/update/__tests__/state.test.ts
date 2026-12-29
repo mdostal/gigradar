@@ -45,6 +45,14 @@ describe("update requests", () => {
     expect(takeUpdateRequest(dir)).toEqual({ invalid: true });
   });
 
+  it("refuses a target that is not a plain version, on the way in and on the way out", () => {
+    const dir = root();
+    expect(() => writeUpdateRequest(dir, { ...request, target: "0.2.0/../../data" })).toThrow();
+    expect(fs.existsSync(path.join(dir, UPDATE_REQUEST_FILE))).toBe(false);
+    fs.writeFileSync(path.join(dir, UPDATE_REQUEST_FILE), JSON.stringify({ ...request, target: "0.2.0/../../data" }));
+    expect(takeUpdateRequest(dir)).toEqual({ invalid: true });
+  });
+
   it("refuses a request while an update runs, and treats a run the updater never finished as failed", () => {
     const dir = root();
     const running = { status: "running" as const, from: "0.1.0", to: "0.2.0", at: "2026-12-01T10:00:00Z", message: "Updating." };

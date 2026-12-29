@@ -22,7 +22,7 @@ import { listProcessInstances } from "../store/process-runtime.js";
 import { findBusyWork } from "./busy.js";
 import { fetchFeed, readReleaseKey } from "./feed.js";
 import { checkDashboard, checkMcpTools, checkStore, guardedSettingsFingerprint } from "./health.js";
-import { type FetchedRelease, type UpdatePlan } from "./manifest.js";
+import { isReleaseVersion, type FetchedRelease, type UpdatePlan } from "./manifest.js";
 import type { PreparedRelease, UpdateHost } from "./runner.js";
 import { createSnapshot, pruneSnapshots, restoreSnapshot, type SnapshotListing, type SnapshotLocation } from "./snapshot.js";
 
@@ -172,7 +172,12 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       if (!fs.lstatSync(layout.current).isSymbolicLink()) {
         throw new Error(`${layout.current} is a folder, not a link. Move the checkout and link it (docs/updates.md).`);
       }
+      // The folder is removed below, so it must be a plain version directly
+      // under releases/, the way restoreSnapshot checks snapshot ids.
       const dir = path.join(layout.releases, version);
+      if (!isReleaseVersion(version) || path.dirname(path.resolve(dir)) !== path.resolve(layout.releases)) {
+        throw new Error(`not a release version: ${JSON.stringify(version)}`);
+      }
       if (fs.existsSync(path.join(dir, READY_MARK))) return { version, dir };
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(layout.releases, { recursive: true });

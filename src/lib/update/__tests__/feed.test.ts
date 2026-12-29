@@ -38,6 +38,13 @@ describe("readFeed", () => {
     expect(planUpdate("0.1.0", releases)).toBeNull();
   });
 
+  it("refuses a feed whose version carries a path, even with a validly signed manifest", () => {
+    // The signature covers the manifest text only; the entry's version becomes a folder and a tag.
+    for (const version of ["0.60.0/../../data", "0.60.0/x", "../0.60.0", "0.60.0+build", " 0.60.0", "v0.60.0"]) {
+      expect(() => readFeed({ releases: [{ ...entry("0.60.0"), version }] }, publicKey), version).toThrow();
+    }
+  });
+
   it("throws on a document that is not a feed", () => {
     expect(() => readFeed({ items: [] }, publicKey)).toThrow();
   });

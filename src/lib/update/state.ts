@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { isReleaseVersion } from "./manifest.js";
 import type { UpdateResult } from "./runner.js";
 
 export const UPDATE_STATE_FILE = "update-state.json";
@@ -17,7 +18,7 @@ export const UPDATE_RUN_LIMIT_MS = 3 * 60 * 60 * 1000;
 export const UpdateRequestSchema = z.strictObject({
   action: z.enum(["update", "restore"]),
   /** Update: the version to move to. Default: the newest on offer. */
-  target: z.string().optional(),
+  target: z.string().refine(isReleaseVersion, { message: "not a release version" }).optional(),
   confirmBreaking: z.boolean().default(false),
   /** Restore: the snapshot to put back. */
   snapshotId: z.string().optional(),

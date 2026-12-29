@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
+import { isReleaseVersion } from "@/lib/update/manifest";
 import { serviceLayout } from "@/lib/update/service-host";
 import { readUpdateState, writeUpdateRequest } from "@/lib/update/state";
 
@@ -10,6 +11,7 @@ import { readUpdateState, writeUpdateRequest } from "@/lib/update/state";
 
 export async function requestUpdateAction(input: { target: string; confirmBreaking: boolean }): Promise<ActionResult<null>> {
   try {
+    if (!isReleaseVersion(input.target)) throw new Error(`${JSON.stringify(input.target)} is not a release version.`);
     const layout = serviceLayout();
     writeUpdateRequest(layout.root, {
       action: "update",
