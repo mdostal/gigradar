@@ -1,15 +1,21 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { assessReply, cardeaContext, type PersonHistory, type ReplyAssessment } from "../outreach/history.js";
 import { funnelLedger } from "../store/funnel.js";
 import { company, page, pipelineStage, plan, stakeholderMap,
-  type Batch, type CommsChannel, type Company, type FunnelRegistry } from "./adapter.js";
+  type Batch, type CommsChannel, type Company, type ContactContext, type FunnelRegistry, type Prospect } from "./adapter.js";
 
 type Review = { action: "enrich"; target: Company } | {
   action: "dispatch"; agent: string; batch: Batch; stakeholders: ReturnType<typeof stakeholderMap.parse>;
+  /** Each contact's history across channels, when it was read, and the contacts left out because of it. */
+  contexts?: ContactContext[]; skipped?: Array<{ contact: string; assessment: ReplyAssessment }>;
 };
 export type Approve = (review: Review) => Promise<boolean>;
 
-export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: string, channel: CommsChannel) {
+/** Reads one contact's history on every channel (#671). Given, it is read before the dispatch is reviewed and goes to Cardea with it. */
+export type HistoryOf = (contact: Prospect) => Promise<PersonHistory>;
+
+export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: string, channel: CommsChannel, historyOf?: HistoryOf) {
   const crm = registry.resolve(plugin);
   const ledger = funnelLedger(db, plugin);
   return {
@@ -29,12 +35,31 @@ export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: str
           throw new Error("Unapproved opportunity or missing channel");
         }
       }
+      let contexts: ContactContext[] | undefined;
+      const skipped: NonNullable<Extract<Review, { action: "dispatch" }>["skipped"]> = [];
+      if (historyOf) {
+        // Nobody is written to whose last message is still unanswered, or who needs no reply.
+        contexts = [];
+        const keep: Prospect[] = [];
+        for (const contact of draft.contacts) {
+          const history = await historyOf(structuredClone(contact));
+          const assessment = assessReply(history);
+          if (assessment.verdict !== "reply") skipped.push({ contact: contact.name, assessment });
+          else {
+            keep.push(contact);
+            contexts.push({ contact: contact.name, history: cardeaContext(history, assessment) });
+          }
+        }
+        if (keep.length === 0) return null;
+        draft.contacts = keep;
+      }
       const batch = { batchId, opportunityId, ...draft };
-      if (await approve({ action: "dispatch", agent, batch: structuredClone(batch), stakeholders }) !== true) return null;
+      const review = { action: "dispatch" as const, agent, batch: structuredClone(batch), stakeholders, ...(contexts ? { contexts: structuredClone(contexts), skipped } : {}) };
+      if (await approve(review) !== true) return null;
 
       ledger.approveDispatch(agent, batch);
       for (const contact of batch.contacts) await crm.upsertProspect(structuredClone(contact));
-      await channel.dispatchToCommsChannel(agent, batch);
+      await channel.dispatchToCommsChannel(agent, batch, contexts);
       ledger.sent(batchId);
       return batchId;
     },
