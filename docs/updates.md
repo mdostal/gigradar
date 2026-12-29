@@ -218,7 +218,9 @@ verify makes the update breaking.
   minute.
 - Just before the install it takes a checked snapshot and writes
   `desktop-update.json` to the data dir. A copy of the running `.app`
-  goes to `desktop-bundles/previous.app`.
+  goes to `desktop-bundles/previous.app`. The copy uses `/usr/bin/ditto`,
+  so it is made on macOS only. Elsewhere it logs a warning, and a failed
+  health check offers Restore instead of swapping the app back.
 - After the restart, `finish` checks the store schema, the dashboard and
   the guarded settings. When the check fails and the kept bundle is the
   version from before, the app stops the server, restores the snapshot,
