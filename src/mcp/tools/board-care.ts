@@ -10,7 +10,7 @@ import { readBoardCare, recordBoardCareCheck } from "../../lib/accounts/board-ca
 import { OWNER_TASK_KINDS } from "../../lib/accounts/board-care/owner-queue.js";
 import { ProfileFieldsSchema } from "../../lib/accounts/profile-snapshot.js";
 import { readRawConfig } from "../../lib/config/save.js";
-import { CARE_ITEM_STATUSES, setCareItemStatus } from "../../lib/store/board-care.js";
+import { CARE_ITEM_STATUSES, setCareItemStatus, type CareItemStatus } from "../../lib/store/board-care.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 import { redactSecrets } from "./config.js";
 
@@ -67,8 +67,8 @@ export function registerBoardCareTools(server: McpServer): void {
     "set_board_care_item_status",
     {
       title: "Set a board care item status",
-      description: "Mark a board care fix applied (after you applied it on the board), approved or dismissed, or an owner task done or dismissed. Applied fixes and done tasks show in the next daily brief as fixed.",
-      inputSchema: { id: z.string().min(1), status: z.enum(CARE_ITEM_STATUSES) },
+      description: "Mark a board care fix applied (after you applied it on the board), approved (it then shows as ready to apply) or dismissed, or an owner task done or dismissed. Applied fixes and done tasks show in the next daily brief as fixed. A check that no longer finds an item resolves it by itself.",
+      inputSchema: { id: z.string().min(1), status: z.enum(CARE_ITEM_STATUSES.filter((s) => s !== "resolved") as [CareItemStatus, ...CareItemStatus[]]) },
       annotations: WRITE_IDEMPOTENT,
     },
     ({ id, status }) => runTool(() => {

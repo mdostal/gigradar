@@ -81,6 +81,20 @@ describe("dueToday", () => {
     expect(wednesday.deferred.map((d) => d.accountId)).toEqual(["wed-1"]);
   });
 
+  it("counts checks already made today against the daily maximum", () => {
+    const rota = [assign("mon-1", "monday"), assign("mon-2", "monday"), assign("mon-3", "monday")];
+    const checked = new Map([["mon-1", "2026-12-28T09:00:00Z"], ["mon-2", "2026-12-28T09:10:00Z"]]);
+    expect(due(settings, rota, monday, checked)).toMatchObject({ checkedToday: 2, due: [], deferred: [{ accountId: "mon-3" }] });
+    const one = new Map([["mon-1", "2026-12-28T09:00:00Z"]]);
+    expect(due(settings, rota, monday, one).due.map((d) => d.accountId)).toEqual(["mon-2"]);
+  });
+
+  it("runs a site the owner put on a day outside the care days, and only that site", () => {
+    const rota = [assign("weekend", "saturday"), assign("mon-1", "monday")];
+    const saturday = due(settings, rota, at("2027-01-02T12:00:00Z"), new Map([["weekend", "2026-12-26T10:00:00Z"]]));
+    expect(saturday).toMatchObject({ careDay: true, due: [{ accountId: "weekend", dueDate: "2027-01-02", missed: false }], deferred: [] });
+  });
+
   it("owes one check for a week missed entirely", () => {
     const rota = [assign("a", "monday")];
     const checked = new Map([["a", "2026-12-14T10:00:00Z"]]);

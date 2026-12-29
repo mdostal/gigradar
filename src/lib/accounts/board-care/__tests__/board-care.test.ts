@@ -74,6 +74,40 @@ describe("board care", () => {
     expect(strict.fixed).toHaveLength(1);
   });
 
+  it("resolves an item a later check no longer finds, but not one in an area it did not read", async () => {
+    const first = await recordBoardCareCheck(raw, "gamma", {
+      signedIn: false, editor: { location: "Shelbyville", completenessHints: [] },
+    }, { db, now: at("2026-12-21T09:00:00Z") });
+    expect(first.fixes.map((f) => f.area)).toEqual(["location"]);
+    // Fixed by hand on the board; the session was not looked at this time.
+    await recordBoardCareCheck(raw, "gamma", { editor: { location: "Springfield", completenessHints: [] } }, { db, now: monday });
+    const items = listCareItems({}, { db });
+    expect(items.map((i) => `${i.kind}:${i.status}`).sort()).toEqual(["fix:resolved", "owner:open"]);
+    expect(readBoardCare(raw, { db, now: monday })!.brief.needsOwner.ready).toEqual([]);
+  });
+
+  it("drops an open fact fix once the owner's fact changes, and keeps approved fixes on the ready list", async () => {
+    const check = await recordBoardCareCheck(raw, "delta", {
+      editor: { location: "Shelbyville", completenessHints: [] }, resume: { title: "Resume 2019" },
+    }, { db, now: at("2026-12-27T09:00:00Z") });
+    const moved = { ...raw, profile: { ...raw.profile, homeBase: { city: "Shelbyville", lat: 0, lng: 0 } } };
+    expect(readBoardCare(moved, { db, now: monday })!.brief.needsOwner.ready).toEqual([]);
+
+    const deletion = check.fixes.find((f) => f.kind === "deletion")!;
+    expect(() => setCareItemStatus(deletion.id, "done", "2026-12-27T10:00:00Z", { db })).toThrow(/not "done"/);
+    expect(setCareItemStatus(deletion.id, "approved", "2026-12-27T10:00:00Z", { db })).toBe(true);
+    const brief = readBoardCare(moved, { db, now: monday })!.brief;
+    expect(brief.needsOwner.approvals).toEqual([]);
+    expect(brief.needsOwner.ready.map((f) => f.kind)).toEqual(["deletion"]);
+  });
+
+  it("treats a feature named like a paid one as paid under free only", async () => {
+    const free = { ...raw, boardCare: { freeOnly: true } };
+    const check = await recordBoardCareCheck(free, "epsilon", { newFeatures: [{ title: "Premium membership" }, { title: "Portfolio section" }] }, { db, now: monday });
+    expect(check.fixes.map((f) => f.text)).toEqual(["Start using Portfolio section."]);
+    expect(check.suppressed).toBe(1);
+  });
+
   it("refuses an account that is not in the registry", async () => {
     await expect(recordBoardCareCheck(raw, "nope", {}, { db, now: monday })).rejects.toThrow(/no account/);
   });

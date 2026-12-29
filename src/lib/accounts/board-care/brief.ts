@@ -21,7 +21,7 @@ export interface BoardCareBrief {
   needsOwner: {
     /** Changes waiting for approval, each with its exact text. */
     approvals: PlannedFix[];
-    /** Confirmed facts the policy allows applying now, not yet applied. */
+    /** Fixes cleared to make and not made yet: confirmed facts the policy allows, and changes the owner approved. */
     ready: PlannedFix[];
     /** At most three owner-only tasks. */
     tasks: OwnerTask[];
@@ -44,6 +44,7 @@ export function boardCareBrief(input: {
   const cutoff = new Date(input.now.getTime() - UNCHECKED_AFTER_DAYS * DAY_MS).toISOString();
   const open = input.items.filter((i) => i.status === "open");
   const fixes = open.flatMap((i) => i.kind === "fix" ? [i.item] : []);
+  const approved = input.items.flatMap((i) => i.kind === "fix" && i.status === "approved" ? [i.item] : []);
   const { offered, waiting } = offerOwnerTasks(open.flatMap((i) => i.kind === "owner" ? [i.item] : []));
   return {
     enabled: true,
@@ -56,7 +57,7 @@ export function boardCareBrief(input: {
       .map((i) => ({ accountId: i.item.accountId, text: i.kind === "fix" ? i.item.text : i.item.title })),
     needsOwner: {
       approvals: fixes.filter((f) => f.mode === "approve"),
-      ready: fixes.filter((f) => f.mode === "apply"),
+      ready: [...fixes.filter((f) => f.mode === "apply"), ...approved],
       tasks: offered,
       tasksWaiting: waiting,
     },

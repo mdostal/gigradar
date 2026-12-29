@@ -54,13 +54,13 @@ export function fixMode(fix: Pick<ProposedFix, "kind" | "confirmed">, policy: Fi
   return fix.kind === "fact" && fix.confirmed && policy.confirmedFacts === "apply" ? "apply" : "approve";
 }
 
-/** Gives each fix its id and mode; a paid fix under free only is dropped and reported in `suppressed`. */
+/** Gives each fix its id and mode; a paid fix under free only is dropped and only counted, never named. */
 export function planFixes(accountId: string, fixes: readonly ProposedFix[], policy: FixPolicy) {
   const planned: PlannedFix[] = [];
-  const suppressed: string[] = [];
+  let suppressed = 0;
   for (const fix of fixes) {
     if (fix.paid && policy.freeOnly) {
-      suppressed.push(`${fix.area}: ${fix.text} (paid; free only)`);
+      suppressed++;
       continue;
     }
     planned.push({ ...fix, id: careItemId(["fix", accountId, fix.area, fix.kind, fix.field ?? "", fix.text]), accountId, mode: fixMode(fix, policy) });

@@ -36,11 +36,18 @@ export interface SiteObservations {
   ownerTasks?: { kind: OwnerTaskKind; title: string; minutes?: number; why?: string; url?: string }[];
 }
 
+export interface CurrentResume {
+  label: string;
+  /** The file name as uploaded. */
+  file?: string;
+  uploadedAt?: string;
+}
+
 export interface OwnerFacts {
   location?: string;
   availability?: string;
-  /** Labels of the owner's current resumes. */
-  currentResumes: string[];
+  /** The owner's current resumes. */
+  currentResumes: CurrentResume[];
   /** Titles of resume versions the owner retired. */
   retiredResumes: string[];
 }
@@ -58,8 +65,8 @@ export interface SiteCheck {
   fixes: PlannedFix[];
   ownerTasks: OwnerTask[];
   peerDifferences: PeerDifference[];
-  /** Fixes left out because they need a paid plan and the owner said free only. */
-  suppressed: string[];
+  /** How many fixes were left out because they need a paid plan and the owner said free only (never named). */
+  suppressed: number;
 }
 
 const key = (text: string) => text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(" ") ?? "";
@@ -74,6 +81,16 @@ const PUBLISHED_FIELDS = ["headline", "summary", "location", "availability", "ra
 
 function shown(value: unknown): boolean {
   return value !== undefined && value !== null && !(Array.isArray(value) && value.length === 0);
+}
+
+/** Order and spacing do not make two values differ. */
+function comparable(value: unknown): string {
+  if (typeof value === "string") return key(value);
+  if (Array.isArray(value)) return JSON.stringify(value.map(comparable).sort());
+  if (typeof value === "object" && value !== null) {
+    return JSON.stringify(Object.entries(value).filter(([, v]) => shown(v)).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, comparable(v)]));
+  }
+  return JSON.stringify(value);
 }
 
 export function checkSite(input: {
@@ -108,9 +125,10 @@ export function checkSite(input: {
     const visibility = pub?.visibility ?? editor?.visibility;
     if (visibility === "hidden" || visibility === "private") find("published", `The profile is set to ${visibility}.`);
     if (o.public.reachable && pub && editor) {
+      // A field the public page does not show at all is not compared: many boards never show rate or images.
       for (const field of PUBLISHED_FIELDS) {
-        if (!shown(editor[field])) continue;
-        if (JSON.stringify(editor[field]) !== JSON.stringify(pub[field])) {
+        if (!shown(editor[field]) || !shown(pub[field])) continue;
+        if (comparable(editor[field]) !== comparable(pub[field])) {
           find("published", `A saved edit to ${field} is not on the public page.`);
         }
       }
@@ -134,16 +152,19 @@ export function checkSite(input: {
   if (o.resume === null) {
     find("resume", "No resume on file.");
     const current = facts.currentResumes[0];
-    if (current) fixes.push({ area: "resume", kind: "fact", field: "resume", text: `Upload "${current}".`,
+    if (current) fixes.push({ area: "resume", kind: "fact", field: "resume", text: `Upload "${current.label}".`,
       why: "Boards rank profiles with a resume higher.", url: editUrl, confirmed: facts.currentResumes.length === 1 });
   } else if (o.resume) {
+    // Boards show the title (often the file name) and sometimes the upload date: match the label or the file name.
     const title = fileKey(o.resume.title);
-    const isCurrent = facts.currentResumes.some((r) => fileKey(r) === title);
+    const isCurrent = facts.currentResumes.some((r) => fileKey(r.label) === title || (r.file !== undefined && fileKey(r.file) === title));
     const isRetired = facts.retiredResumes.some((r) => fileKey(r) === title);
     if (isCurrent && !isRetired) ok("resume");
     else {
-      const suggested = facts.currentResumes.length ? ` with ${facts.currentResumes.map((r) => `"${r}"`).join(" or ")}` : "";
-      find("resume", `${isRetired ? "A retired" : "An unknown"} resume is on file: "${o.resume.title}"${o.resume.uploadedAt ? `, uploaded ${o.resume.uploadedAt}` : ""}.`);
+      const suggested = facts.currentResumes.length ? ` with ${facts.currentResumes.map((r) => `"${r.label}"`).join(" or ")}` : "";
+      const newest = facts.currentResumes.map((r) => r.uploadedAt?.slice(0, 10)).filter((d): d is string => Boolean(d)).sort().at(-1);
+      const older = o.resume.uploadedAt && newest && o.resume.uploadedAt.slice(0, 10) < newest ? " (before your current resume)" : "";
+      find("resume", `${isRetired ? "A retired" : "An unknown"} resume is on file: "${o.resume.title}"${o.resume.uploadedAt ? `, uploaded ${o.resume.uploadedAt}${older}` : ""}.`);
       fixes.push({ area: "resume", kind: "deletion", field: "resume", text: `Replace "${o.resume.title}"${suggested}.`,
         why: "The board sends clients the file on record.", url: editUrl, confirmed: false });
     }
@@ -208,7 +229,7 @@ export function checkSite(input: {
 
   const { planned, suppressed } = planFixes(accountId, fixes, input.policy);
   // A paid feature under free only is not an action; drop its note too.
-  if (suppressed.length) {
+  if (suppressed) {
     const features = areas.get("features")!;
     features.notes = features.notes.filter((n) => !n.endsWith("(paid)."));
     if (!features.notes.length) features.status = "ok";

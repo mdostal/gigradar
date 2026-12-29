@@ -512,7 +512,7 @@ CREATE TABLE IF NOT EXISTS board_care_items (
   account_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK(kind IN ('fix', 'owner')),
   created_at TEXT NOT NULL,
-  status TEXT NOT NULL CHECK(status IN ('open', 'applied', 'approved', 'done', 'dismissed')),
+  status TEXT NOT NULL CHECK(status IN ('open', 'applied', 'approved', 'done', 'dismissed', 'resolved')),
   updated_at TEXT NOT NULL,
   item TEXT NOT NULL
 );

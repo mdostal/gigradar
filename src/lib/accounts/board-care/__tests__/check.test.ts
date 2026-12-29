@@ -5,7 +5,7 @@ import { careFixPolicy } from "../fixes.js";
 import { offerOwnerTasks, ownerTask } from "../owner-queue.js";
 import { comparePeers, peerMetrics } from "../peers.js";
 
-const facts: OwnerFacts = { location: "Springfield", availability: "20 hours a week", currentResumes: ["Resume 2026"], retiredResumes: ["Resume 2023"] };
+const facts: OwnerFacts = { location: "Springfield", availability: "20 hours a week", currentResumes: [{ label: "Resume 2026", file: "jdoe-resume-v7.pdf", uploadedAt: "2026-02-01T00:00:00Z" }], retiredResumes: ["Resume 2023"] };
 const approve = careFixPolicy({});
 const apply = careFixPolicy({ fixPolicy: { confirmedFacts: "apply" } });
 const run = (observed: SiteObservations, policy = approve) =>
@@ -30,6 +30,12 @@ describe("published and visible to clients", () => {
     expect(area(check, "published")).toEqual({ area: "published", status: "finding", notes: ["A saved edit to headline is not on the public page."] });
   });
 
+  it("ignores fields the public page never shows, and order or spacing", () => {
+    const full = { ...editor, rate: "$150/hour", imageCount: 3, skills: ["Ops", "Finance"] };
+    const pub = { headline: "Fractional  operator", location: "Springfield", availability: "20 hours a week", skills: ["finance", "ops"] };
+    expect(area(run({ editor: full, public: { reachable: true, fields: pub } }), "published").status).toBe("ok");
+  });
+
   it("is ok when the public page matches the editor, and unknown when nothing was read", () => {
     expect(area(run({ editor, public: { reachable: true, fields: editor } }), "published").status).toBe("ok");
     expect(run({}).areas.every((a) => a.status === "unknown")).toBe(true);
@@ -45,13 +51,14 @@ describe("fixes", () => {
 
   it("flags a retired resume as a fix now, suggests the current file, and waits for approval", () => {
     const check = run({ editor, resume: { title: "Resume 2023.pdf", uploadedAt: "2023-04-01" } }, apply);
-    expect(area(check, "resume")).toMatchObject({ status: "finding", notes: ['A retired resume is on file: "Resume 2023.pdf", uploaded 2023-04-01.'] });
+    expect(area(check, "resume")).toMatchObject({ status: "finding", notes: ['A retired resume is on file: "Resume 2023.pdf", uploaded 2023-04-01 (before your current resume).'] });
     expect(check.fixes).toMatchObject([{ area: "resume", kind: "deletion", text: 'Replace "Resume 2023.pdf" with "Resume 2026".', mode: "approve" }]);
   });
 
   it("flags an unknown resume and accepts the current one", () => {
     expect(area(run({ resume: { title: "cv-final-v9.docx" } }), "resume").notes[0]).toMatch(/^An unknown resume/);
     expect(area(run({ resume: { title: "Resume 2026.pdf" } }), "resume").status).toBe("ok");
+    expect(area(run({ resume: { title: "jdoe-resume-v7.pdf", uploadedAt: "2026-02-01" } }), "resume").status).toBe("ok");
     expect(run({ resume: null }, apply).fixes).toMatchObject([{ kind: "fact", text: 'Upload "Resume 2026".', mode: "apply" }]);
   });
 
@@ -59,7 +66,7 @@ describe("fixes", () => {
     const observed = { newFeatures: [{ title: "Boosted listing", paid: true }, { title: "Portfolio section" }] };
     const free = run(observed, careFixPolicy({ freeOnly: true }));
     expect(free.fixes.map((f) => f.text)).toEqual(["Start using Portfolio section."]);
-    expect(free.suppressed).toEqual(["features: Start using Boosted listing. (paid; free only)"]);
+    expect(free.suppressed).toBe(1);
     expect(JSON.stringify(area(free, "features"))).not.toContain("Boosted");
     expect(run(observed).fixes.map((f) => f.mode)).toEqual(["approve", "approve"]);
   });

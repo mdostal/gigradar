@@ -137,9 +137,11 @@ export interface DueCheck {
 export interface DueToday {
   today: string;
   weekday: Weekday;
-  /** False on a day that is not a care day: nothing runs. */
+  /** False on a day that is neither a care day nor a site's own day: nothing runs. */
   careDay: boolean;
-  /** At most `dailyMax`, oldest rota date first. */
+  /** Sites already checked today; they count against `dailyMax`. */
+  checkedToday: number;
+  /** At most `dailyMax` less the checks already done today, oldest rota date first. */
   due: DueCheck[];
   /** Outstanding but over today's maximum; first in line on the next care day. */
   deferred: DueCheck[];
@@ -152,7 +154,10 @@ export interface DueToday {
  * on the same date) and never more than `dailyMax` in a day, so a missed
  * day is caught up without doubling the load. A week missed entirely still
  * owes only one check. A site placed after its rota day this week waits
- * for next week, and a date the owner skipped owes nothing.
+ * for next week, and a date the owner skipped owes nothing. Checks already
+ * made today count against the maximum, so asking again after checking
+ * does not open the next batch. On a day outside the care days, only the
+ * sites the owner put on that day run.
  */
 export function dueToday(input: {
   now: Date;
@@ -165,11 +170,14 @@ export function dueToday(input: {
   const { settings, timeZone } = input;
   const today = localDate(input.now, timeZone);
   const weekday = weekdayOf(today);
-  const careDay = settings.days.includes(weekday);
-  if (!careDay) return { today, weekday, careDay, due: [], deferred: [] };
+  const ownDayOnly = !settings.days.includes(weekday);
+  const assignments = ownDayOnly ? input.assignments.filter((a) => a.day === weekday) : input.assignments;
+  const careDay = assignments.length > 0;
+  const checkedToday = [...input.lastChecked.values()].filter((at) => localDate(new Date(at), timeZone) === today).length;
+  if (!careDay) return { today, weekday, careDay, checkedToday, due: [], deferred: [] };
 
   const outstanding: (DueCheck & { last: string })[] = [];
-  for (const a of input.assignments) {
+  for (const a of assignments) {
     const dueDate = lastOccurrence(a.day, today);
     if (dueDate < localDate(new Date(a.assignedAt), timeZone)) continue;
     if (settings.sites[a.accountId]?.skip?.includes(dueDate)) continue;
@@ -179,9 +187,10 @@ export function dueToday(input: {
   }
   outstanding.sort((x, y) => x.dueDate.localeCompare(y.dueDate) || x.last.localeCompare(y.last) || x.accountId.localeCompare(y.accountId));
   const strip = ({ last: _, ...check }: DueCheck & { last: string }): DueCheck => check;
+  const room = Math.max(0, settings.dailyMax - checkedToday);
   return {
-    today, weekday, careDay,
-    due: outstanding.slice(0, settings.dailyMax).map(strip),
-    deferred: outstanding.slice(settings.dailyMax).map(strip),
+    today, weekday, careDay, checkedToday,
+    due: outstanding.slice(0, room).map(strip),
+    deferred: outstanding.slice(room).map(strip),
   };
 }

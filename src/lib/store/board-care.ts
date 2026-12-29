@@ -7,8 +7,15 @@ import type { RotaAssignment, StoredAssignment, Weekday } from "../accounts/boar
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 
-export const CARE_ITEM_STATUSES = ["open", "applied", "approved", "done", "dismissed"] as const;
+/** `resolved`: a later check no longer found it (set by the store, not by hand). */
+export const CARE_ITEM_STATUSES = ["open", "applied", "approved", "done", "dismissed", "resolved"] as const;
 export type CareItemStatus = typeof CARE_ITEM_STATUSES[number];
+
+/** The statuses each kind of item can be set to. */
+export const CARE_STATUSES_BY_KIND: Record<"fix" | "owner", readonly CareItemStatus[]> = {
+  fix: ["open", "applied", "approved", "dismissed"],
+  owner: ["open", "done", "dismissed"],
+};
 
 export type CareItem =
   | { kind: "fix"; status: CareItemStatus; createdAt: string; updatedAt: string; item: PlannedFix }
@@ -37,16 +44,34 @@ export function lastCareChecks(opts: DbOption = {}): Map<string, string> {
   return new Map(rows.map((r) => [r.account_id, r.at]));
 }
 
+/** The area an owner task comes from: a sign-in from the session, the rest from the setup steps. */
+const ownerTaskArea = (task: OwnerTask) => task.kind === "sign-in" ? "signed-in" : "setup";
+
 /**
  * Stores a check and its items. A fix in `apply` mode is still recorded
- * `open`: it becomes `applied` only when whoever applied it says so.
+ * `open`: it becomes `applied` only when whoever applied it says so. An
+ * open item of this account the check no longer raised becomes `resolved`,
+ * but only when the check read its area (an area left unknown says
+ * nothing); a resolved item raised again opens again.
  */
 export function recordCareCheck(check: SiteCheck, opts: DbOption = {}): void {
   const db = opts.db ?? getDb();
-  const insertItem = db.prepare("INSERT OR IGNORE INTO board_care_items VALUES (?, ?, ?, ?, 'open', ?, ?)");
+  const insertItem = db.prepare(`INSERT INTO board_care_items VALUES (?, ?, ?, ?, 'open', ?, ?)
+    ON CONFLICT(id) DO UPDATE SET status = 'open', updated_at = excluded.updated_at, item = excluded.item WHERE status = 'resolved'`);
+  const read = new Set(check.areas.filter((a) => a.status !== "unknown").map((a) => a.area as string));
+  const raised = new Set([...check.fixes.map((f) => f.id), ...check.ownerTasks.map((t) => t.id)]);
   withTransaction(db, () => {
     db.prepare("INSERT INTO board_care_checks (account_id, checked_at, result) VALUES (?, ?, ?)")
       .run(check.accountId, check.checkedAt, JSON.stringify(check));
+    const open = db.prepare("SELECT id, kind, item FROM board_care_items WHERE account_id = ? AND status = 'open'").all(check.accountId) as
+      { id: string; kind: "fix" | "owner"; item: string }[];
+    const resolve = db.prepare("UPDATE board_care_items SET status = 'resolved', updated_at = ? WHERE id = ?");
+    for (const row of open) {
+      if (raised.has(row.id)) continue;
+      const item = JSON.parse(row.item) as PlannedFix | OwnerTask;
+      const area = row.kind === "fix" ? (item as PlannedFix).area : ownerTaskArea(item as OwnerTask);
+      if (read.has(area)) resolve.run(check.checkedAt, row.id);
+    }
     for (const fix of check.fixes) insertItem.run(fix.id, fix.accountId, "fix", check.checkedAt, check.checkedAt, JSON.stringify(fix));
     for (const task of check.ownerTasks) insertItem.run(task.id, task.accountId, "owner", check.checkedAt, check.checkedAt, JSON.stringify(task));
   });
@@ -70,8 +95,13 @@ export function listCareItems(filter: { status?: CareItemStatus; updatedSince?: 
   return rows.map((r) => ({ kind: r.kind, status: r.status, createdAt: r.created_at, updatedAt: r.updated_at, item: JSON.parse(r.item) }) as CareItem);
 }
 
-/** Returns false for an unknown id. */
+/** Returns false for an unknown id; throws for a status the item's kind cannot take (a fix is never "done"). */
 export function setCareItemStatus(id: string, status: CareItemStatus, at: string, opts: DbOption = {}): boolean {
-  const result = (opts.db ?? getDb()).prepare("UPDATE board_care_items SET status = ?, updated_at = ? WHERE id = ?").run(status, at, id);
-  return Number(result.changes) > 0;
+  const db = opts.db ?? getDb();
+  const row = db.prepare("SELECT kind FROM board_care_items WHERE id = ?").get(id) as { kind: "fix" | "owner" } | undefined;
+  if (!row) return false;
+  const allowed = CARE_STATUSES_BY_KIND[row.kind];
+  if (!allowed.includes(status)) throw new Error(`a board care ${row.kind === "fix" ? "fix" : "owner task"} can be set to ${allowed.join(", ")}, not "${status}"`);
+  db.prepare("UPDATE board_care_items SET status = ?, updated_at = ? WHERE id = ?").run(status, at, id);
+  return true;
 }

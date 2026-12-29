@@ -1051,14 +1051,21 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         () => {
           const current = reloadConfigForCycle();
           if (stopped || !current) return;
-          const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
-          if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
+          // Board care first, so a new account's day is in the brief built next. It gets only
+          // the fields the rota reads (account ids, boardCare, the time zone): no secret field.
           try {
-            const placed = (options.refreshBoardCareFn ?? refreshBoardCareRota)(current as unknown as Record<string, unknown>, { now: new Date(nowFn()) });
+            const rotaFields = {
+              accounts: (current.accounts ?? []).map((a) => ({ id: a.id, platform: a.platform })),
+              boardCare: current.boardCare,
+              profile: { timezone: current.profile.timezone },
+            };
+            const placed = (options.refreshBoardCareFn ?? refreshBoardCareRota)(rotaFields, { now: new Date(nowFn()) });
             if (placed.length) console.log(`gigradar scheduler: board care day set for ${placed.join(", ")}`);
           } catch (error) {
             console.warn("gigradar scheduler: board care rota refresh failed:", error instanceof Error ? error.message : error);
           }
+          const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
+          if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },
       );
       activateKeepalive(config.profile.timezone);

@@ -53,11 +53,18 @@ function plan(raw: Record<string, unknown>, opts: BoardCareOptions) {
   return { now, settings, rota, lastChecked, timeZone, due: dueToday({ now, timeZone, settings, assignments: rota.assignments, lastChecked }) };
 }
 
-/** Open items read under the current policy: a stored mode follows a policy change, and paid fixes vanish under free only. */
-function currentItems(items: CareItem[], policy: FixPolicy): CareItem[] {
+/**
+ * Items read under the current settings: a stored mode follows a policy
+ * change, paid fixes vanish under free only, and an open fact fix whose
+ * fact the owner has since changed is dropped (the next check raises the
+ * new one).
+ */
+function currentItems(items: CareItem[], policy: FixPolicy, facts: OwnerFacts): CareItem[] {
   return items.flatMap((i): CareItem[] => {
     if (i.kind !== "fix") return [i];
     if (i.item.paid && policy.freeOnly) return [];
+    const field = i.item.field;
+    if (i.status === "open" && i.item.kind === "fact" && (field === "location" || field === "availability") && i.item.text !== facts[field]) return [];
     return [{ ...i, item: { ...i.item, mode: fixMode(i.item, policy) } }];
   });
 }
@@ -80,7 +87,7 @@ export function readBoardCare(raw: Record<string, unknown>, opts: BoardCareOptio
     settings: p.settings,
     rota: p.rota,
     today: p.due,
-    brief: boardCareBrief({ now: p.now, since, rota: p.rota, due: p.due, lastChecked: p.lastChecked, items: currentItems(listCareItems({}, opts), policy) }),
+    brief: boardCareBrief({ now: p.now, since, rota: p.rota, due: p.due, lastChecked: p.lastChecked, items: currentItems(listCareItems({}, opts), policy, ownerFacts(raw)) }),
     latest: latestCareChecks(opts),
   };
 }
@@ -95,7 +102,8 @@ export function refreshBoardCareRota(raw: Record<string, unknown>, opts: BoardCa
   return changed.map((a) => a.accountId);
 }
 
-const PAID = /\b(premium|pro plan|upgrade|paid|subscription|boost(?:ed)?|plus plan)\b/i;
+/** Words that mark a board feature as paid. A feature the reader did not flag is tested against them too. */
+export const PAID = /\b(premium|pro|plus|upgrade|paid|subscription|subscribe|membership|member[- ]only|boost(?:s|ed)?|featured|spotlight|promoted|sponsored|credits?|connects|tokens?|bids? pack)\b/i;
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** The facts the owner confirmed: `boardCare.facts` first, then the home base city and the stored resumes. */
@@ -109,8 +117,15 @@ export function ownerFacts(raw: Record<string, unknown>): OwnerFacts {
   return {
     location: typeof facts.location === "string" ? facts.location : city,
     ...(typeof facts.availability === "string" ? { availability: facts.availability } : {}),
+    // Only the file's base name is kept, for matching the title a board shows; never the path.
     currentResumes: Array.isArray(apply.resumes)
-      ? apply.resumes.flatMap((r) => typeof r === "object" && r !== null && typeof (r as { label?: unknown }).label === "string" ? [(r as { label: string }).label] : [])
+      ? apply.resumes.flatMap((r) => {
+        if (typeof r !== "object" || r === null) return [];
+        const { label, path, uploadedAt } = r as { label?: unknown; path?: unknown; uploadedAt?: unknown };
+        if (typeof label !== "string") return [];
+        const file = typeof path === "string" ? path.split(/[\\/]/).at(-1) : undefined;
+        return [{ label, ...(file ? { file } : {}), ...(typeof uploadedAt === "string" ? { uploadedAt } : {}) }];
+      })
       : [],
     retiredResumes: strings(care.retiredResumes),
   };
@@ -160,10 +175,13 @@ export async function recordBoardCareCheck(raw: Record<string, unknown>, account
   const account = parseAccounts(raw).accounts.find((a) => a.id === accountId);
   if (!account) throw new Error(`no account with id "${accountId}"`);
   const stored = await storedObservations(raw, accountId, opts);
+  const merged: SiteObservations = { ...stored, ...observed };
+  // Whatever the reader said, a feature named like a paid one counts as paid.
+  if (merged.newFeatures) merged.newFeatures = merged.newFeatures.map((f) => ({ ...f, paid: f.paid === true || PAID.test(f.title) }));
   const check = checkSite({
     accountId,
     checkedAt: now.toISOString(),
-    observed: { ...stored, ...observed },
+    observed: merged,
     facts: ownerFacts(raw),
     policy: careFixPolicy(raw.boardCare),
     editUrl: account.editUrl ?? account.profileUrl,
