@@ -2236,6 +2236,55 @@ read-only.
   All of these were written against invented fixtures. Confirm them
   against live pages before relying on them.
 
+## Local openings (`src/lib/sources/local-openings.ts`, `src/lib/local-openings/`, PANT-3982)
+
+The `local-openings` source reads openings from local employers' own careers
+pages. The Local / in-person focus preset turns it on. Its gigs are ordinary
+`Gig`s in the normal gig list; there is no separate tab.
+
+- **Which pages.** The owner lists them in the source's
+  `settings.pages`: `[{ "url", "category"?, "askFor"? }]`, or one page per
+  line as `url | category | ask for`. Core ships no employer list. Categories
+  are `hospitality`, `retail`, `trades`, `clinic`, `school` and
+  `small-business`.
+- **Adapters and their terms** (`local-openings/adapters.ts`). Each adapter
+  records the terms it read and the date it read them, and every gig and lead
+  it produces carries that note.
+  - `employer-page` checks robots.txt (user agent `gigradar`) before it
+    fetches a page, and fetches nothing robots.txt closes. It reads only the
+    schema.org `JobPosting` data the employer publishes for search engines.
+  - `owner-tab` reads a page the owner opened in their own browser tab and
+    handed over through the `read_local_openings_page` MCP tool
+    (`local-openings/owner-tab.ts`). gigradar makes no request of its own.
+  - Neither adapter reads Google Maps, Yelp or any other directory whose
+    terms forbid it. An official-API adapter (for example a public jobs API)
+    is a follow-up.
+- **A gig needs its own listing URL.** Postings without one, pages that
+  publish no posting data, and pages robots.txt closes go to the "check this"
+  list (`store/local-leads.ts`, table `local_leads`), never into gigs. The
+  MCP tools `list_local_leads` and `dismiss_local_lead` read and clear that
+  list.
+- **Distance.** The source keeps every opening a page states. The gate's
+  `distance` rule compares the posting's stated coordinates with the owner's
+  home base and `Needs.radiusMiles`, and records the reason.
+- **How to apply** (`local-openings/how-to-apply.ts`, `Gig.howToApply`,
+  stored in the `gigs.how_to_apply` column). Each action appears only when
+  its evidence is present:
+  - `apply-online`: the listing's URL or the apply link it names.
+  - `contact`: an email or phone number the employer published, with the
+    page it was published on. The role comes from the employer's own label,
+    never a person's name.
+  - `walk-in`: requires a stated street address on a non-remote posting,
+    and either listing text that invites applying in person or a category
+    where walk-ins are usual (`hospitality`, `retail`, `small-business`).
+    It adds a map search built from
+    the address alone, the role to ask for (the owner's `askFor` or a
+    category default such as "the store manager"), and why walking in is
+    reasonable. An off-peak window is always marked `estimate: true` and
+    gives its basis.
+  The MCP gig app's "How to apply" card and the fallback page's chips render
+  these actions and nothing else.
+
 ## Custom LLM sources (`llm-custom-sources` epic)
 
 **Workday sites skip all of this (#463).** A custom source whose `url` is
