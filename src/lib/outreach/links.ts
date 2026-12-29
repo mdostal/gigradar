@@ -404,8 +404,10 @@ export function readHtmlMail(source: string): HtmlMail {
   if (named.length) { words.push(` ${named.join(" ")} `); text.push(` [icons: ${named.join(", ")}]`); }
   if (others.length) { unclosed = true; say(` ${others.join(" ")}`); }
   // Outlook's own version of a button repeats its label. Only what the mail doesn't say anyway counts as more words.
-  const said = outlookTexts.length ? wordsOf(collapse(words)) : "";
-  for (const outlook of outlookTexts) if (!said.includes(wordsOf(outlook))) words.push(` ${outlook} `);
+  // Whole words only, so `9876` is not found inside `98765`.
+  const wordList = (text: string) => ` ${Array.from(text.toLowerCase().matchAll(WORD), ([word]) => word).join(" ")} `;
+  const said = outlookTexts.length ? wordList(collapse(words)) : "";
+  for (const outlook of outlookTexts) if (!said.includes(wordList(outlook))) words.push(` ${outlook} `);
   return { text: collapse(text) + unplaced(files), words: collapse(words), links, unclosed };
 }
 

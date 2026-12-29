@@ -49,6 +49,8 @@ describe("comparing the two versions of a mail", () => {
     ["Hi", '<p>Hi</p><img alt="Pay 5000 to account 123" src="https://cdn.example/a.png">'],
     ["Hi", "<p>Hi</p><svg><title>Wire deposit now</title><path d='M0 0'/></svg>"],
     ["Hi", "<p>Hi</p><!--[if mso]><v:rect><v:textbox><div>Wire to account 123</div></v:textbox></v:rect><![endif]-->"],
+    ["Send the deposit to account 98765 today.", "<!--[if mso]><p>to account 9876</p><![endif]--><p>Send the deposit to account 98765 today.</p>"],
+    ["Condo not paying", "<!--[if mso]><p>Do not pay</p><![endif]--><p>Condo not paying</p>"],
   ])("gives a note when %j leaves out what %j shows", (plain, formatted) => {
     expect(both(plain, formatted)).toContain(DIFFERS);
   });
