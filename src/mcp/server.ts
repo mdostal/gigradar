@@ -104,6 +104,7 @@ import "../lib/sources/fractionalfinders.js";
 import "../lib/sources/wellfound.js";
 import "../lib/sources/linkedin.js";
 import "../lib/sources/axialsearch.js";
+import "../lib/sources/local-openings.js";
 
 export { GIG_STATUS_VALUES, GIG_TIER_VALUES } from "./tool-kit.js";
 

@@ -8,6 +8,9 @@
 //                  "category": "hospitality" | "retail" | "trades" | "clinic" | "school" | "small-business",
 //                  "askFor": "the kitchen manager" } ] }
 //
+// or, as the config UI's settings editor saves it, a string with one page
+// per line: `https://<employer>/careers | hospitality | the kitchen manager`.
+//
 // For each page the `employer-page` adapter reads robots.txt first and
 // fetches the page only when it allows gigradar; then it reads the
 // schema.org JobPosting data the page publishes (local-openings/job-posting.ts).
@@ -40,9 +43,25 @@ export interface LocalOpeningsPage {
   askFor?: string;
 }
 
+/**
+ * `settings.pages` as the config UI saves it, a string: a JSON array, or one
+ * page per line as `url | category | ask for` (category and ask-for optional).
+ */
+function pagesFromText(text: string): unknown[] {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (Array.isArray(parsed)) return parsed;
+  } catch { /* not JSON: one page per line */ }
+  return text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+    const [url, category, askFor] = line.split("|").map((part) => part.trim());
+    return { url, category, askFor };
+  });
+}
+
 /** The owner's page list from the source settings. Entries without an http(s) URL are dropped. */
 export function localOpeningsPages(cfg: SourceConfig): LocalOpeningsPage[] {
-  const raw = cfg.settings?.pages;
+  const setting = cfg.settings?.pages;
+  const raw = typeof setting === "string" ? pagesFromText(setting) : setting;
   if (!Array.isArray(raw)) return [];
   const pages: LocalOpeningsPage[] = [];
   for (const entry of raw) {
