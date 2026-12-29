@@ -2817,9 +2817,26 @@ leases, reservations or queue maintenance.
 `check-pay` or `not-posted`). The rank key and its score never leave the
 process: the floor step and the score of posted pay would reveal a private
 floor. Two configs that differ only in a floor give each gig the same fields apart
-from `order.place`. `skippedSummary` counts every skipped row by reason, with employer
+from `order.place`. The order itself can still hint at a floor: a gig of a higher
+level behind one of a lower level is probably below it. `skippedSummary` counts every skipped row by reason, with employer
 holds and future dates each under one name. `skipped` names at most 50 rows, and
-rows of closed gigs are the first to be left out.
+rows of closed gigs are the first to be left out. Gigs in a level that the batch
+`limit` left out are only counted, as "behind the batch limit".
+
+**Started without an outcome.** A run can die between the send and
+`record_application`. `startedWithoutOutcome()` (`store/apply-started.ts`) finds each
+gig whose newest browser report is `started` and that has no application. Without a
+live reservation it is no new work: the batch skips it with "started without an outcome: look for
+proof of a send first" and its stuck `episodeId`, no claim takes it, and
+`evaluateAutoFire()` refuses it on every route (`started-no-outcome`). The run that
+holds the slot may send. With no daily target there are no slots, so for 30 minutes
+after the start `check_submit` only warns. Three things end the state: a recorded
+application; a later `blocked`, `needs-answer` or `filled` report, since that attempt
+stopped before its submit step; or, for as long as the lease lasts, `owner-cleared` on the stuck
+application by whoever looked and found no proof. A queue row with `needs_check` (an
+automatic attempt that died) is still handed out to be checked: its batch item has
+`check` with the same words. `check_submit` refuses it as an application in flight, adds
+those words as a warning, and only the owner clears it, on the Apply page.
 
 **Which build answers.** The batch carries
 `core: { version, commit, configSchema, stale, restartStep? }`. `stale` follows
@@ -2833,7 +2850,8 @@ an up-to-date program calls itself stale; the skill then points to that client's
 `configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
-`config/__tests__/config-keys.json` does not list, and asks for the next number. A
+`config/__tests__/config-keys.json` does not list, and asks for the next number. When
+two branches raise it, the second to merge takes the number after. A
 removed key, a new limit or another allowed value does not raise it. Raise the number
 in the skill only when a run needs the new setting. This is a notice to runs, not a
 lock: strict sections still make an older build refuse a config with an unknown key,
@@ -2846,12 +2864,14 @@ by counts, with `minLiveRows` (default 10) and `minFromCore` (default 3):
 |---|---|
 | `liveLeveledRowsAtStart` | Open gigs in a level on the queue now, plus those handed out that day, each once. Closed gigs whose row still waits do not count. |
 | `takenFromCore` | Applications sent that day whose gig has a `consumed` slot of that day. |
-| `judgedFromCore` | Gigs reserved that day, reported `started` that day, and now `ignored` with a written reason and no application. |
+| `judgedFromCore` | Gigs reserved that day, reported `started` that day, and now `ignored` with a written reason and no application. Closing it released the slot at once (`setStatus()`). |
 | `withSnapshot` | How many of `takenFromCore` have a snapshot. |
 
 The day passes with enough live rows, at least one application from core, both
 counts together at `minFromCore` or more, and a snapshot for each of those
-applications. So a run is never pushed to send a weak application. Read it on the day
+applications. So a run is never pushed to send a weak application. It judges the day,
+not one run: a later run that sent nothing still reads `passed` from an earlier one, so
+a run reports its own number first. Read it on the day
 itself: the waiting rows are those of now.
 
 **Position.** `levelPosition()` (`apply/queue-ranking.ts`) says where a gig

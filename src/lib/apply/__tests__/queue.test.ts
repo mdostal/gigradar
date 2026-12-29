@@ -45,6 +45,7 @@ import {
   remainingToday,
 } from "../queue.js";
 import { levelPosition, PAY_NOT_POSTED } from "../queue-ranking.js";
+import { STARTED_WITHOUT_OUTCOME } from "../../store/apply-started.js";
 import { CONFIG_SCHEMA_VERSION } from "../../config/schema.js";
 import { registerCurrentProcess, resetCodeFreshnessCache } from "../../status/code-freshness.js";
 
@@ -1048,5 +1049,80 @@ describe("what a batch says", () => {
     const batch = listApplyBatch(cfg({ priorityLevels, companyCaps }), {}, { db, now });
     expect(new Set(batch.skipped.map((s) => s.reason)).size).toBe(2);
     expect(batch.skippedSummary).toEqual({ "company cap reached": 2 });
+  });
+
+  it("counts the gigs in a level behind the batch limit under a reason of their own, without naming them", () => {
+    for (let i = 0; i < 25; i++) add("row" + i, "oak");
+    add("loose", null, { tier: "yellow" });
+    const batch = listApplyBatch(cfg({ priorityLevels }), {}, { db, now });
+    expect(batch.items).toHaveLength(20);
+    expect(batch.skippedSummary).toEqual({ "behind the batch limit": 5 });
+    expect(batch.skipped).toEqual([]);
+    expect(listApplyBatch(cfg({ priorityLevels }), { limit: 25 }, { db, now }).skippedSummary).toEqual({});
+  });
+
+  describe("a gig started without an outcome", () => {
+    const pacing = { dailyTarget: 5 };
+    const config = cfg({ priorityLevels, pacing });
+    const report = (id: string, minute: number, result: { status: "started" } | { status: "blocked"; reason: "other" }) =>
+      reportBrowserApply({ reportId: id + minute, platform: "greenhouse", observedAt: at(minute), gigKey: "src:" + id, ...result }, { db, now: at(minute), config });
+    const reserve = (id: string, minute: number) =>
+      reserveApplySlots({ platform: "greenhouse", gigKeys: ["src:" + id], lane: "run" }, { db, config, now: at(minute) });
+    const read = (minute: number, c = config) => listApplyBatch(c, {}, { db, now: at(minute) });
+    const row = { gigKey: "src:left", reason: STARTED_WITHOUT_OUTCOME, episodeId: at(1) };
+
+    it("does not come back as new work, the same day or later, and says to look for proof", () => {
+      add("left", "oak");
+      add("next", "ash");
+      reserve("left", 0);
+      report("left", 1, { status: "started" });
+      expect(read(2).skipped).toEqual([{ gigKey: "src:left", reason: "already reserved" }]);
+      for (const minute of [33, DAY + 33]) {
+        const batch = read(minute);
+        expect(batch.items.map((i) => i.gigKey)).toEqual(["src:next"]);
+        expect(batch.skipped).toEqual([row]);
+        expect(batch.skippedSummary).toEqual({ [STARTED_WITHOUT_OUTCOME]: 1 });
+      }
+      expect(STARTED_WITHOUT_OUTCOME).toContain("look for proof of a send first");
+      // No unattended lane takes it either.
+      const claim = nextApplyItem({ platform: "greenhouse", config, now: at(33) }, { db });
+      expect(claim.item?.gigKey).toBe("src:next");
+    });
+
+    it("holds without a daily target too, where no slot is ever held", () => {
+      add("left", "oak");
+      report("left", 1, { status: "started" });
+      const batch = read(2, cfg({ priorityLevels }));
+      expect(batch.items).toEqual([]);
+      // Another run may still be at work, so it cannot be resumed yet.
+      expect(batch.skipped).toEqual([{ gigKey: row.gigKey, reason: row.reason }]);
+    });
+
+    it("comes back when the attempt ended before the submit step, until it is started again", () => {
+      add("left", "oak");
+      report("left", 1, { status: "started" });
+      report("left", 2, { status: "blocked", reason: "other" });
+      expect(read(33).items.map((i) => i.gigKey)).toEqual(["src:left"]);
+      report("left", 40, { status: "started" });
+      expect(read(80).items).toEqual([]);
+      expect(read(80).skipped[0]).toMatchObject({ gigKey: "src:left", reason: STARTED_WITHOUT_OUTCOME });
+    });
+
+    it("names such a row before others that wait", () => {
+      for (let i = 0; i < 55; i++) add("later" + i, "oak");
+      db.prepare("UPDATE apply_queue SET not_before = ?").run(at(DAY));
+      add("left", "oak");
+      report("left", 1, { status: "started" });
+      expect(read(33).skipped[0]).toEqual(row);
+    });
+
+    it("marks an item whose earlier automatic attempt may have been sent", () => {
+      add("maybe", "oak");
+      add("next", "ash");
+      markApplyItemNeedsCheck(listApplyQueue({ gigKey: "src:maybe" }, { db })[0]!.id, { db });
+      expect(read(0).items.map((i) => [i.gigKey, "check" in i ? i.check : null])).toEqual([
+        ["src:maybe", STARTED_WITHOUT_OUTCOME], ["src:next", null],
+      ]);
+    });
   });
 });

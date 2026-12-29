@@ -9,6 +9,7 @@ import { recordApplication } from "../../store/applications.js";
 import { buildApplicationSnapshot } from "../../store/application-snapshot.js";
 import { closedGigReason, reserveApplySlots } from "../../store/apply-reservations.js";
 import { reportBrowserApply } from "../../apply/browser-report.js";
+import { evaluateCompanyCap } from "../../apply/company-caps.js";
 import { getGig, recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
 import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
 import type { UnleveledCause } from "../../matching/priority-level.js";
@@ -468,5 +469,46 @@ describe("cutover: did the day's run take its work from core", () => {
     expect(cutover().liveLeveledRowsAtStart).toBe(2);
     send("row0");
     expect(cutover().liveLeveledRowsAtStart).toBe(2);
+  });
+
+  it("gives a closed gig's slot back at once, still counts the gig, and stops at the daily target", () => {
+    const five = open({ apply: { ...open().apply, pacing: { dailyTarget: 5 } } });
+    const slot = (id: string) => reserveApplySlots({ platform: "greenhouse", gigKeys: [`src:${id}`], lane: "run" }, { db: db(), config: five, now: at(1) });
+    waiting(13);
+    for (let i = 0; i < 7; i++) {
+      expect(slot("row" + i).refused).toEqual([]);
+      opened("row" + i);
+      setStatus("src:row" + i, "ignored", { db: db(), note: "Not a fit: the work is something else" });
+    }
+    for (let i = 7; i < 12; i++) {
+      expect(slot("row" + i).refused).toEqual([]);
+      send("row" + i);
+    }
+    expect(slot("row12")).toEqual({ reserved: [], refused: [{ gigKey: "src:row12", limitType: "daily-target", reason: "daily target reached" }] });
+    expect(cutover({}, five)).toMatchObject({ takenFromCore: 5, judgedFromCore: 7, passed: true });
+  });
+
+  it("keeps the platform cap and the company cap after slots were given back", () => {
+    const capped = open({ apply: { ...open().apply, pacing: { dailyTarget: 100 }, rateLimits: { greenhouse: { perDay: 1 } }, companyCaps: { "Example Co": { maxApplications: 1, windowDays: 30 } } } });
+    const slot = (id: string) => reserveApplySlots({ platform: "greenhouse", gigKeys: [`src:${id}`], lane: "run" }, { db: db(), config: capped, now: at(1) });
+    waiting(4);
+    db().exec("UPDATE gigs SET company = 'Example Co'");
+    for (const id of ["row0", "row1"]) {
+      expect(slot(id).refused).toEqual([]);
+      setStatus("src:" + id, "ignored", { db: db(), note: "Not a fit" });
+    }
+    expect(slot("row2").refused).toEqual([]);
+    send("row2");
+    expect(slot("row3").refused).toMatchObject([{ limitType: "platform-day" }]);
+    expect(evaluateCompanyCap("Example Co", capped, { db: db(), now: at(4) }).allowed).toBe(false);
+  });
+
+  it("gives no slot back for an applied or an archived gig", () => {
+    waiting(2);
+    for (const [id, status] of [["row0", "applied"], ["row1", "archived"]] as const) {
+      reserve(id);
+      setStatus(`src:${id}`, status, { db: db() });
+      expect(db().prepare("SELECT state FROM apply_reservations WHERE gig_key = ?").get(`src:${id}`)?.state).not.toBe("released");
+    }
   });
 });

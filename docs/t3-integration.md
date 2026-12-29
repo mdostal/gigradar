@@ -216,12 +216,13 @@ once per click.
 ### Apply in core's order from a thread
 
 The `gigradar-apply` skill takes its order only from `list_apply_batch`, by
-priority level and then by core's private rank key, and reserves a slot with
-`reserve_apply_slots` before it opens a posting. A platform limit stated on a
+priority level and then by core's private rank key, asks `check_submit`, and
+reserves a slot with `reserve_apply_slots` before it opens a posting. A gig that an
+earlier run started without an outcome waits until someone looked for proof of a send. A platform limit stated on a
 page is recorded with `record_platform_limit` or `report_browser_apply` and
 lowers that platform's budget. The skill stops when the build that answers is too
-old or stale, and `cutover` in `get_level_readiness` says whether the day's run
-worked from core. See "Which build answers" and "A day from core" in
+old or stale, and `cutover` in `get_level_readiness` says whether the day's
+work came from core. See "Which build answers" and "A day from core" in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ### Work together on a stuck application

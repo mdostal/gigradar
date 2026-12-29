@@ -10,7 +10,9 @@ vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(a
 import { listIssues } from "../../lib/notify/issues.js";
 import { listConfirmedDraftAnswers } from "../../lib/content/answer-sources.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
-import { getDraft, getGig, listAutoFireDecisions, recordScan, saveDraft } from "../../lib/store/index.js";
+import { listStuckApplications } from "../../lib/apply/stuck.js";
+import { STARTED_WITHOUT_OUTCOME } from "../../lib/store/apply-started.js";
+import { enqueueApplication, getDb, getDraft, getGig, listAutoFireDecisions, markApplyItemNeedsCheck, recordScan, saveDraft } from "../../lib/store/index.js";
 import { registerSubmitAdapter } from "../../lib/submit/adapter.js";
 import type { Gig } from "../../lib/types.js";
 import { callTool, expectToolError, makeGig, parseJsonResult, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
@@ -284,6 +286,63 @@ describe("check_submit routes, priority levels and named refusals (#540)", () =>
     expect(verdict.allowed).toBe(false);
     expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "dry-run", configKey: "submitPolicy.dryRun" })]);
     expect(verdict.reasons).toContain("dry run: this would have been sent under auto. Nothing was sent. Turn off submitPolicy.dryRun to send.");
+  });
+
+  describe("a gig started without an outcome", () => {
+    const auto = { submitPolicy: { default: "auto" } };
+    const paced = { ...auto, apply: { pacing: { dailyTarget: 5 } } };
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const report = async (gigKey: string, minutes: number, result: Record<string, unknown>) =>
+      parseJsonResult(await callTool("report_browser_apply", { reportId: `r-${minutes}`, platform: "greenhouse", observedAt: ago(minutes), result: { gigKey, ...result } }));
+    const refusal = { rule: "started-no-outcome", configKey: null, reason: STARTED_WITHOUT_OUTCOME };
+
+    it("is refused until a run has looked for proof, and then goes on under the same limits", async () => {
+      const key = seedUndrafted("left", paced);
+      await report(key, 45, { status: "started" });
+      for (const route of ["browser", "draft"]) expect(await check({ key, route })).toMatchObject({ allowed: false, refusals: [refusal] });
+
+      const episode = { gigKey: key, episodeId: listStuckApplications(new Date(), {})[0]!.episodeStartedAt, holder: "thread-1" };
+      parseJsonResult(await callTool("resume_stuck_application", episode));
+      expect((await check({ key, route: "browser" })).allowed).toBe(false);
+      parseJsonResult(await callTool("set_stuck_application_state", { ...episode, state: "owner-cleared", note: "Not on the site's applications page, no confirmation mail" }));
+      expect((await check({ key, route: "browser" })).refusals).toEqual([expect.objectContaining({ rule: "parked", reason: "Reserve a slot before resuming" })]);
+      expect(parseJsonResult(await callTool("reserve_apply_slots", { platform: "greenhouse", gigKeys: [key] }))).toMatchObject({ reserved: [{ gigKey: key }] });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: true, refusals: [] });
+
+      // That run dies as well: its lease and slot run out, and the question is open again.
+      getDb().prepare("UPDATE stuck_work SET lease_until = ?").run(ago(1));
+      getDb().prepare("UPDATE apply_reservations SET expires_at = ?").run(ago(1));
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [refusal] });
+    });
+
+    it("lets the run that holds the slot send", async () => {
+      const key = seedUndrafted("own", paced);
+      parseJsonResult(await callTool("reserve_apply_slots", { platform: "greenhouse", gigKeys: [key] }));
+      await report(key, 0, { status: "started" });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: true });
+    });
+
+    it("only warns for a while when no daily target is set, since such a run holds no slot", async () => {
+      const key = seedUndrafted("free", auto);
+      await report(key, 5, { status: "started" });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: true, warnings: [expect.stringContaining(STARTED_WITHOUT_OUTCOME)] });
+      getDb().prepare("UPDATE apply_browser_reports SET observed_at = ?").run(ago(31));
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [refusal] });
+    });
+
+    it("may go on after an attempt that ended before the submit step", async () => {
+      const key = seedUndrafted("ended", paced);
+      await report(key, 45, { status: "started" });
+      await report(key, 44, { status: "blocked", reason: "page-error" });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: true });
+    });
+
+    it("refuses an earlier automatic attempt that may have been sent, and says to look for proof", async () => {
+      const key = seedUndrafted("maybe", auto);
+      const { item } = enqueueApplication({ gigKey: key, platform: "greenhouse", url: "https://example.test/j/1", company: null, role: "Fractional CTO" });
+      markApplyItemNeedsCheck(item.id);
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [{ rule: "already-applied" }], warnings: [STARTED_WITHOUT_OUTCOME] });
+    });
   });
 });
 

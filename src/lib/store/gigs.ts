@@ -9,6 +9,7 @@ import { JOB_BOARD_SOURCE_IDS, listingIdsOf as boardListingIdsOf } from "./listi
 import { resolveJobUrl } from "../apply/job-url.js";
 import { getSource } from "../sources/source.js";
 import type { DatabaseSync } from "node:sqlite";
+import { finishReservation } from "./apply-reservations.js";
 import { refreshQueuePay } from "./queue-pay.js";
 import { reviveReopenedApplyItem } from "./queue-revive.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
@@ -1084,6 +1085,8 @@ export function setStatus(key: string, status: GigStatus, opts: DbOption & Stage
     } else if (status === "archived" || status === "ignored") {
       db.prepare("UPDATE gigs SET outcome_source = ? WHERE key = ? AND outcome_source = 'scan'").run(meta.source === "mail" ? "email" : meta.source, key);
     }
+    // No application follows, so the slot is free at once. "archived" keeps it: a scan can archive a gig while its form is open.
+    if (status === "ignored") finishReservation(db, key, "released");
     if (status === "applied" || status === "interview") recordUndatedApplication(db, key, meta);
     syncStageFromGigStatus(db, key, status, meta);
   });

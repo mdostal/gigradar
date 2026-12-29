@@ -1,4 +1,5 @@
 import { activeLease } from "../../lib/store/stuck-work.js";
+import { hasLiveReservation, startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "../../lib/store/apply-started.js";
 import { platformForUrl } from "../../lib/apply/platform-url.js";
 import { reservationPlan } from "../../lib/store/apply-reservations.js";
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
@@ -364,6 +365,7 @@ function judgeSubmit(
   // An agent with no stored draft is filling the form itself.
   const route = requestedRoute ?? (getDraft(gig.key) ? "draft" : "browser");
   const refusals = priorRefusals(reasons);
+  const now = new Date().toISOString();
   const companyCap = evaluateCompanyCap(gig.company ?? check.company, config, { excludeGigKey: gig.key });
   const decision = evaluateAutoFire(gig.key, config, { channel: "agent", route });
   if (companyCap.reason && !decision.reasons.includes(companyCap.reason)) {
@@ -381,6 +383,16 @@ function judgeSubmit(
     warnings.push(
       `Scam alert (${scamGate.warning.verdict}, score ${scamGate.warning.riskScore}): ${scamGate.warning.signals.map((s) => s.label).join("; ")}`,
     );
+  }
+
+  const db = getDb();
+  if (check.priorApplications.every((p) => p.inFlight) && db.prepare("SELECT 1 FROM apply_queue WHERE gig_key = ? AND needs_check = 1").get(gig.key)) {
+    // Refused already, as an application in flight. This says what to do about it.
+    warnings.push(STARTED_WITHOUT_OUTCOME);
+  } else if (startedWithoutOutcome(db, gig.key).size > 0 && !(decision.refusals ?? []).some((r) => r.rule === "started-no-outcome") &&
+      !activeLease(gig.key, now) && !hasLiveReservation(db, gig.key, now)) {
+    // Not refused: with no daily target, the caller may be the run that started it.
+    warnings.push(`${STARTED_WITHOUT_OUTCOME}, unless this run started it`);
   }
 
   // Split the decision (#475): what failed on fit is named by evaluateSubmitFit() in the same words; everything else is policy.
@@ -567,7 +579,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       title: "Check submit policy for a gig",
       description:
-        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy. It is side-effect free for the job: it creates nothing, no gig and no application. A URL gigradar has no gig for is judged as a transient gig (title required; key is null, and assessment says whether a description was there to judge or only the title), and nothing about it is kept; record_application stores the gig once you have applied. For a stored gig the decision goes to the submit audit log, and aliasUrls are stored as links. allowed is false when it was already applied to. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. Pass route browser when you fill the form yourself with no stored draft: it skips the draft checks and judges only the form fill (fresh listing, no paywall, not already applied, employer cap, daily cap, kill switch, dry run, mode, fit); route draft also checks the stored draft. Omitted, the route is draft when a draft is stored, else browser. Every refusal is listed in refusals with the rule that refused and the config key that controls it (null for a fixed check). dryRun is the saved policy's dry run, as get_submit_policy shows it. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
+        "Call before opening any application form you fill yourself. Pass the gig key, or the job URL from any channel (a LinkedIn post or repost, a Ladders/TalentHop/Jobgether listing, a board out-link, the employer's ATS page) with the title and company the page shows. Reports any earlier application to the same job (matched on the employer ATS job, the board listing or the stored gig, at any age), or to the same employer and title within 90 days, from every channel and imported history; then asks the submit policy. It is side-effect free for the job: it creates nothing, no gig and no application. A URL gigradar has no gig for is judged as a transient gig (title required; key is null, and assessment says whether a description was there to judge or only the title), and nothing about it is kept; record_application stores the gig once you have applied. For a stored gig the decision goes to the submit audit log, and aliasUrls are stored as links. allowed is false when it was already applied to, and when an earlier run started it without an outcome (rule started-no-outcome): look for proof of a send first. The verdict comes in two halves: policy (the owner's rules: kill switch, mode, approval, caps, dry run, an earlier application) and fit (the tier and rate checks the mode applies, a sane draft, a fresh listing); allowed needs both. Pass route browser when you fill the form yourself with no stored draft: it skips the draft checks and judges only the form fill (fresh listing, no paywall, not already applied, employer cap, daily cap, kill switch, dry run, mode, fit); route draft also checks the stored draft. Omitted, the route is draft when a draft is stored, else browser. Every refusal is listed in refusals with the rule that refused and the config key that controls it (null for a fixed check). dryRun is the saved policy's dry run, as get_submit_policy shows it. If allowed, submit the form, then record it at once with record_application (or mark_draft_submitted for a staged draft), passing the ATS and board URLs. If not allowed, stop before the final submit.",
       inputSchema: {
         key: draftKeySchema.optional(),
         url: z.string().url().optional().describe("The job URL you are about to apply on, from any channel."),

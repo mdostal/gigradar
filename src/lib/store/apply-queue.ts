@@ -29,6 +29,7 @@ import { deferForCompany } from "./company-policies.js";
 // which joins a transaction the caller already opened, so the policy layer
 // can compose several of these into one.
 import type { DatabaseSync } from "node:sqlite";
+import { hasLiveReservation, startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "./apply-started.js";
 import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
 import { getDraft } from "./drafts.js";
@@ -333,13 +334,16 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
   const candidates = () => (grouped ??= listSlotCandidates({ db }));
   const config = input.config ?? {};
   const levels = config.apply?.priorityLevels ?? [];
+  const started = startedWithoutOutcome(db);
   for (const row of rows) {
     const item = toStored(row);
     const { gigKey, needsCheck } = item;
     const countedCheck = row.counted === 1;
     const levelId = levels.find(l => l.id === row.priority_level)?.id ?? null;
     const slot = levelId ? "level" : levels.length ? levelPosition(getGig(gigKey, { db, readOnly: !claiming }), config).slot : "none";
-    const reason = row.reason ?? (input.needsCheckOnly && !countedCheck ? "platform cap reached"
+    // A row that needs a check is handed out to be checked, and the batch marks it.
+    const unsettled = !needsCheck && started.has(gigKey) && !hasLiveReservation(db, gigKey, now);
+    const reason = row.reason ?? (unsettled ? STARTED_WITHOUT_OUTCOME : input.needsCheckOnly && !countedCheck ? "platform cap reached"
       : levels.length && slot === "none" && config.apply?.unleveled === "hold" ? "unleveled: held by config"
       : input.skipReason?.(item, countedCheck));
     if (reason) {
