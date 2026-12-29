@@ -409,10 +409,9 @@ describe("cutover: did the day's run take its work from core", () => {
     waiting(11);
     judge("row0");
     judge("row1");
-    judge("row2");
-    expect(cutover()).toMatchObject({ takenFromCore: 0, judgedFromCore: 3, passed: false, missing: [expect.stringMatching(/^takenFromCore/)] });
-    apply("row3");
-    expect(cutover({ minFromCore: 4 })).toMatchObject({ liveLeveledRowsAtStart: 11, takenFromCore: 1, judgedFromCore: 3, withSnapshot: 1, passed: true });
+    expect(cutover({ minFromCore: 2 })).toMatchObject({ takenFromCore: 0, judgedFromCore: 2, passed: false, missing: [expect.stringMatching(/^takenFromCore/)] });
+    apply("row2");
+    expect(cutover()).toMatchObject({ liveLeveledRowsAtStart: 11, takenFromCore: 1, judgedFromCore: 2, withSnapshot: 1, passed: true, missing: [] });
   });
 
   it("does not count a gig as judged unless it was reserved, opened and closed with a reason", () => {
