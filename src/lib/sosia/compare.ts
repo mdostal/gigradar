@@ -16,10 +16,23 @@ import type { DraftContent, SosiaConfig } from "../types.js";
 import type { KnowledgeStatus } from "../career-graph/query.js";
 
 /** What Sosia's `prove` answers about one skill. "unknown" never means no. */
-export const SOSIA_ANSWERS = ["proven", "not proven yet", "unknown", "disputed", "denied by the owner"] as const;
+export const SOSIA_ANSWERS = ["proven", "not proven yet", "unknown", "disputed", "denied by the owner", "withdrawn"] as const;
 export type SosiaAnswer = (typeof SOSIA_ANSWERS)[number];
 
-const ProofSchema = z.object({ answer: z.enum(SOSIA_ANSWERS), link: z.string().optional() });
+/**
+ * The parts of `prove`'s answer GigRadar reads. `evidence` is only read once
+ * Sosia owns the records (switch.ts); each piece says whether it `counts`
+ * toward the answer and which side it is on.
+ */
+export const ProofSchema = z.object({
+  answer: z.enum(SOSIA_ANSWERS),
+  link: z.string().optional(),
+  skill: z.string().optional(),
+  confirmed: z.boolean().optional(),
+  evidence: z
+    .array(z.object({ link: z.string(), says: z.string().optional(), stance: z.string().nullable().optional(), counts: z.boolean().optional(), setAside: z.boolean().optional() }))
+    .optional(),
+});
 export type SosiaProof = z.infer<typeof ProofSchema>;
 
 export interface SosiaClient {
@@ -62,81 +75,89 @@ export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: Readonl
 
 /** A message about Sosia being unreachable. Carries no output of Sosia's, which may hold the owner's material. */
 export class SosiaUnavailableError extends Error {
-  constructor(reason: string) {
+  /** The command's exit code, when it ran and failed. Sosia answers a command it does not know with 2 (its usage). */
+  readonly exitCode?: number;
+  constructor(reason: string, exitCode?: number) {
     super(reason);
     this.name = "SosiaUnavailableError";
+    if (exitCode !== undefined) this.exitCode = exitCode;
   }
 }
 
 /**
- * Runs `<command> prove -- <skill>` and reads the JSON it prints. The wait
- * is GigRadar's own timer: when it runs out the answer is given up at once
- * and the command (its whole process group, where the platform has one) is
- * sent SIGKILL, which it cannot ignore.
+ * Runs `<command> <args...>` and reads the JSON it prints. The wait is
+ * GigRadar's own timer: when it runs out the answer is given up at once and
+ * the command (its whole process group, where the platform has one) is sent
+ * SIGKILL, which it cannot ignore.
  */
-export function sosiaCommandClient(config: SosiaConfig): SosiaClient {
-  const [file, ...args] = config.command ?? [];
+export function runSosiaCommand(config: SosiaConfig, args: readonly string[]): Promise<unknown> {
+  const [file, ...base] = config.command ?? [];
   const timeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const env = sosiaEnvironment(config);
   const groups = process.platform !== "win32";
-  return {
-    prove: (skill) =>
-      new Promise((resolve, reject) => {
-        if (!file) return reject(new SosiaUnavailableError("no command is configured"));
-        let settled = false;
-        const settle = (outcome: () => void) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          outcome();
-        };
-        const child = spawn(file, [...args, "prove", "--", skill], { env: env as NodeJS.ProcessEnv, detached: groups, stdio: ["ignore", "pipe", "ignore"] });
-        const kill = () => {
-          try {
-            if (groups && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-            else child.kill("SIGKILL");
-          } catch {
-            // Already gone.
-          }
-          // A grandchild that left the group may still hold stdout; let go so GigRadar can exit.
-          child.stdout?.destroy();
-          child.unref();
-        };
-        const timer = setTimeout(() => {
-          kill();
-          settle(() => reject(new SosiaUnavailableError(`timed out after ${timeout} ms`)));
-        }, timeout);
-        const chunks: Buffer[] = [];
-        let size = 0;
-        child.stdout!.on("data", (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > MAX_OUTPUT_BYTES) {
-            kill();
-            return settle(() => reject(new SosiaUnavailableError("it returned an answer GigRadar could not read")));
-          }
-          chunks.push(chunk);
-        });
-        child.on("error", (error: NodeJS.ErrnoException) => {
-          settle(() => reject(new SosiaUnavailableError(error.code === "ENOENT" ? "the configured command was not found" : "the command could not be started")));
-        });
-        // A grandchild still holding stdout delays "close"; GigRadar's timer still ends the wait.
-        child.on("close", (code, signal) => {
-          settle(() => {
-            if (signal) return reject(new SosiaUnavailableError(`the command was stopped by ${signal}`));
-            if (code !== 0) return reject(new SosiaUnavailableError(`the command exited with code ${String(code ?? "unknown")}`));
-            let parsed: unknown;
-            try {
-              parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-            } catch {
-              return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
-            }
-            const proof = ProofSchema.safeParse(parsed);
-            if (!proof.success) return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
-            resolve(proof.data);
-          });
-        });
-      }),
-  };
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new SosiaUnavailableError("no command is configured"));
+    let settled = false;
+    const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      outcome();
+    };
+    const child = spawn(file, [...base, ...args], { env: env as NodeJS.ProcessEnv, detached: groups, stdio: ["ignore", "pipe", "ignore"] });
+    const kill = () => {
+      try {
+        if (groups && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch {
+        // Already gone.
+      }
+      // A grandchild that left the group may still hold stdout; let go so GigRadar can exit.
+      child.stdout?.destroy();
+      child.unref();
+    };
+    const timer = setTimeout(() => {
+      kill();
+      settle(() => reject(new SosiaUnavailableError(`timed out after ${timeout} ms`)));
+    }, timeout);
+    const chunks: Buffer[] = [];
+    let size = 0;
+    child.stdout!.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > MAX_OUTPUT_BYTES) {
+        kill();
+        return settle(() => reject(new SosiaUnavailableError("it returned an answer GigRadar could not read")));
+      }
+      chunks.push(chunk);
+    });
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      settle(() => reject(new SosiaUnavailableError(error.code === "ENOENT" ? "the configured command was not found" : "the command could not be started")));
+    });
+    // A grandchild still holding stdout delays "close"; GigRadar's timer still ends the wait.
+    child.on("close", (code, signal) => {
+      settle(() => {
+        if (signal) return reject(new SosiaUnavailableError(`the command was stopped by ${signal}`));
+        if (code !== 0) return reject(new SosiaUnavailableError(`the command exited with code ${String(code ?? "unknown")}`, code ?? undefined));
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+        } catch {
+          reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
+        }
+      });
+    });
+  });
+}
+
+/** Parses what Sosia printed, or says it could not be read (never repeating it). */
+export function readSosia<T>(schema: z.ZodType<T>, value: unknown): T {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new SosiaUnavailableError("it returned an answer GigRadar could not read");
+  return parsed.data;
+}
+
+/** Asks `<command> prove -- <skill>`. */
+export function sosiaCommandClient(config: SosiaConfig): SosiaClient {
+  return { prove: async (skill) => readSosia(ProofSchema, await runSosiaCommand(config, ["prove", "--", skill])) };
 }
 
 /** Whether GigRadar's status and Sosia's answer say the same thing. */
@@ -144,7 +165,8 @@ export function agrees(gigradar: KnowledgeStatus, sosia: SosiaAnswer): boolean {
   if (gigradar === "direct") return sosia === "proven";
   // Sosia has no transferable experience yet: on file but unproven is its nearest answer.
   if (gigradar === "cross_knowledge") return sosia === "not proven yet";
-  return sosia === "unknown";
+  // A withdrawn fact is no longer believed: not known either way, like unknown.
+  return sosia === "unknown" || sosia === "withdrawn";
 }
 
 function matters(gigradar: KnowledgeStatus, sosia: SosiaAnswer): boolean {
