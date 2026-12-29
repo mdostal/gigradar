@@ -2,7 +2,7 @@
 
 Issue #667 asks for one update path for every install: easy updates that
 restart in place, and breaking ones that warn, snapshot and can roll back.
-This page covers the parts that exist so far and what is still to come.
+This page covers how it works and what is still to come.
 
 ## Release manifest (`src/lib/update/manifest.ts`)
 
@@ -29,6 +29,9 @@ Every release carries a manifest:
   counts as breaking, and the plan says why in `reasons`.
 - `dataReversible` is false when any step's data cannot go back; a restore
   then needs the snapshot.
+- `schemaVersion` on the plan is the target's; the health check after the
+  restart expects the database at that schema or later. A release that
+  records a lower schema than an earlier one makes the update breaking.
 
 ## Release contract (`src/lib/update/contract.ts`, `release/`)
 
@@ -73,18 +76,101 @@ changes anything, so older code never runs on data it does not understand.
 `SCHEMA_SQL` and the `ensure*` helpers in `src/lib/store/db.ts` still do the
 actual upgrades; the number only describes them.
 
+## Snapshots (`src/lib/update/snapshot.ts`)
+
+Before the code is switched, `createSnapshot()` copies the store with
+SQLite's online backup (`VACUUM INTO` on Node versions without
+`backup()`), plus `config.json`, `.env`, `update-channel.json` and the
+encrypted session files, into `<dataDir>/snapshots/<id>/`. The config is
+copied as it is, so secrets stay `env:` references. `.env` and session
+files are copied only while they are vault-encrypted; one still in
+plaintext is marked `kept`, not copied, and a restore leaves it as it is.
+The vault key is never copied. Each snapshot records the
+sha256 of every file, both versions and the store schema, and is opened
+and checked (`PRAGMA integrity_check`, hashes) before the update goes on:
+a snapshot that fails its check stops the update with nothing changed.
+Snapshots expire after `GIGRADAR_SNAPSHOT_RETENTION_DAYS` (default 14)
+and are pruned after the next successful update.
+
+## Waiting for running work (`src/lib/update/busy.ts`)
+
+A scan, an apply run, a mail sweep or a recorded career interview marks
+itself in the `work_in_progress` table while it runs (rows from a program
+that died are ignored after their heartbeat goes stale). The updater waits
+up to 30 minutes for all of them to finish; if one is still running it
+restarts nothing and the card says what was running, so the owner can try
+again later.
+
+## One update, start to end (`src/lib/update/runner.ts`)
+
+`runUpdate()` plans, stops for confirmation when the plan is breaking,
+builds the target beside the running copy, waits for running work, takes
+the snapshot, then stops the dashboard and scheduler, switches the code,
+starts them again and runs the health check. A failed check switches the
+code back, restores the snapshot and starts again (`rolled-back`); if that
+also fails the card says which snapshot to restore by hand
+(`rollback-failed`). `runRestore()` is the Restore button: it puts the
+snapshot back, and the code it was taken under when that changed since.
+Neither ever sends anything or touches the submit policy.
+
+The health check (`src/lib/update/health.ts`) passes when the database
+opens and passes `quick_check` at the expected schema, `/api/health` and
+the dashboard page answer, a fresh MCP server lists its tools, and a
+fingerprint of the schedule, submit policy and kill switch is unchanged
+(only the hash is compared; the values never leave the function).
+
+## Service installs (`src/lib/update/service-host.ts`, `deploy/systemd/`)
+
+Layout under `/pantheon/state/gigradar` (`GIGRADAR_SERVICE_ROOT`):
+
+| Path | Meaning |
+| --- | --- |
+| `current` | A symlink to the code that runs. Must be a link: an install whose `current` is a plain folder is updated by hand. |
+| `releases/<version>` | Each version, cloned from the running checkout's tag `v<version>`, built with `npm ci` and `npm run build`. |
+| `update.hold` | While it exists, `run.sh` starts no dashboard, scheduler or MCP server. |
+| `update-request.json` | Written by the dashboard's buttons; its appearance starts `gigradar-update@.service`. |
+
+The dashboard never restarts itself. Its buttons write the request file;
+`gigradar-update@.path` starts the oneshot `gigradar-update@.service`
+(`run.sh update`), which runs outside the dashboard's cgroup. It writes
+the hold, stops the dashboard and scheduler (SIGTERM to the pids in
+`process_instances`; systemd's `Restart=always` brings them back, and they
+wait at the hold), swaps `current` atomically, lifts the hold and checks
+health. The result goes to `<dataDir>/update-state.json`, outside the
+database so a restore does not erase it.
+
+MCP servers are stdio processes owned by their client. New sessions wait
+at the hold and start on the new code; a session already open keeps the
+old code, and the card says how many to restart to see the new tools.
+
+The first update from a version whose `run.sh` has no hold wait leaves
+about five seconds in which systemd may restart a program on the old link;
+the health check catches a program that did.
+
+The updater can also run by hand: `run.sh update [--target X.Y.Z]
+[--confirm-breaking] [--restore <snapshot-id>]`.
+
+## Release feed (`src/lib/update/feed.ts`)
+
+The updater reads `GIGRADAR_RELEASE_FEED` (default: `release-feed.json` on
+the latest GitHub release), a list of `{version, manifest, signature}`
+where `signature` is an ed25519 signature over the manifest text, checked
+against `release/manifest-signing-key.pem` in the running checkout. A
+manifest that does not verify counts as breaking and is never offered.
+
+## Dashboard card (`/settings#updates`)
+
+Shows the running version, the newest version on offer, the last result
+and its message. An easy update is one click. A breaking one lists every
+reason, including skipped breaking releases, and needs a second click.
+While an unexpired snapshot exists, Restore puts the latest one back.
+
 ## Still to come
 
-- Publishing the manifest with each release from CI, signed, with the check
-  results filled in by the pipeline rather than by hand.
-- Verified snapshots (SQLite backup of the database plus the config, with
-  secrets kept as references), opened and checked before the update, with a
-  configurable expiry.
-- The service-install updater: build beside the running copy, wait for
-  scans, apply runs, mail sweeps and recorded interviews to finish, move the
-  dashboard, scheduler and MCP server together, run the health check and
-  restore on failure.
-- The dashboard card with running version, newest version, last result and
-  a Restore button while a snapshot exists.
-- The desktop updater (`src-tauri/src/updater.rs`) reading the same manifest
-  and snapshot.
+- CI publishing the signed feed with each release, the check results
+  filled in by the pipeline, and committing the public key at
+  `release/manifest-signing-key.pem`. Until then nothing verifies, so the
+  card offers no update.
+- The desktop updater (`src-tauri/src/updater.rs`) reading the same
+  manifest and snapshot.
+- Pruning old `releases/<version>` folders.

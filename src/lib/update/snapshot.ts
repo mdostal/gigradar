@@ -5,7 +5,10 @@
 // on a Node without it), the config files byte for byte, and a
 // `snapshot.json` that lists each file with its SHA-256. Config files stay
 // exactly as they are on disk: `env:` references stay references, and
-// encrypted files stay encrypted. The vault key is not copied; it lives
+// encrypted files stay encrypted. A `.env` or session file that is still
+// plaintext (written before the vault existed) holds secret values, so it
+// is not copied: the record marks it `kept`, and a restore leaves it as it
+// is. The vault key is not copied either; it lives
 // apart from the data on purpose (src/lib/security/key-path.ts), and a
 // restore on the same install uses the same key.
 //
@@ -17,6 +20,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { isEncryptedEnvelope } from "../security/vault.js";
 import type { StoredSchema } from "../store/schema-version.js";
 
 const nodeRequire = createRequire(import.meta.url);
@@ -42,6 +46,8 @@ export interface SnapshotFile {
   /** Null when the file did not exist when the snapshot was taken; a restore removes it. */
   sha256: string | null;
   bytes: number;
+  /** A plaintext secret file, not copied; a restore leaves it as it is. */
+  kept?: true;
 }
 
 export interface SnapshotRecord {
@@ -133,9 +139,14 @@ function checkStoreCopy(file: string): { schema: StoredSchema | null; problems: 
   }
 }
 
+/** Files that hold secret values: copied only while they are encrypted. */
+function holdsSecrets(name: string): boolean {
+  return name === ".env" || name.endsWith(SESSION_FILE_SUFFIX);
+}
+
 function checkFile(dir: string, file: SnapshotFile): string[] {
   const copy = path.join(dir, "files", file.name);
-  if (file.sha256 === null) return fs.existsSync(copy) ? [`${file.name} was absent but a copy exists`] : [];
+  if (file.sha256 === null || file.kept) return fs.existsSync(copy) ? [`${file.name} was absent but a copy exists`] : [];
   if (!fs.existsSync(copy)) return [`${file.name} is missing`];
   return sha256(copy) === file.sha256 ? [] : [`${file.name} does not match its recorded hash`];
 }
@@ -190,6 +201,7 @@ export async function createSnapshot(location: SnapshotLocation, opts: CreateSna
     const files = configFileNames(location.dataDir).map((name): SnapshotFile => {
       const source = path.join(location.dataDir, name);
       if (!fs.existsSync(source)) return { name, sha256: null, bytes: 0 };
+      if (holdsSecrets(name) && !isEncryptedEnvelope(fs.readFileSync(source, "utf8"))) return { name, sha256: null, bytes: 0, kept: true };
       const copy = path.join(dir, "files", name);
       fs.copyFileSync(source, copy);
       fs.chmodSync(copy, 0o600);
@@ -265,6 +277,7 @@ export function restoreSnapshot(location: SnapshotLocation, id: string): Snapsho
   for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${location.dbPath}${suffix}`, { force: true });
   for (const file of record.files) {
     const dest = path.join(location.dataDir, file.name);
+    if (file.kept) continue;
     if (file.sha256 === null) fs.rmSync(dest, { force: true });
     else replaceFile(path.join(dir, "files", file.name), dest);
   }

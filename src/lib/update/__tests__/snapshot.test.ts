@@ -20,7 +20,7 @@ function install() {
   db.prepare("INSERT INTO fixture_rows (title) VALUES (?)").run("Fractional CTO, Example Co");
   db.close();
   fs.writeFileSync(path.join(dataDir, "config.json"), JSON.stringify({ schedule: "0 7 * * *", llm: { apiKey: "env:EXAMPLE_KEY" } }));
-  fs.writeFileSync(path.join(dataDir, "example-session.json"), "{\"v\":1,\"ciphertext\":\"AAAA\"}");
+  fs.writeFileSync(path.join(dataDir, "example-session.json"), JSON.stringify({ v: 1, iv: "AAAA", tag: "AAAA", data: "AAAA" }));
   return { dataDir, dbPath };
 }
 
@@ -54,6 +54,20 @@ describe("update snapshots", () => {
     expect(fs.readFileSync(path.join(snapshot.dir, "files", "config.json"), "utf8")).toContain("env:EXAMPLE_KEY");
     expect(titles(path.join(snapshot.dir, "gigs.db"))).toEqual(["Fractional CTO, Example Co"]);
     expect(verifySnapshot(snapshot.dir)).toEqual([]);
+  });
+
+  it("never copies a plaintext .env or session file, and a restore leaves them alone", async () => {
+    const location = install();
+    fs.writeFileSync(path.join(location.dataDir, ".env"), "EXAMPLE_KEY=invented-plaintext\n");
+    fs.writeFileSync(path.join(location.dataDir, "example-session.json"), "{\"cookies\":[]}");
+    const snapshot = await createSnapshot(location, { fromVersion: "1.0.0", toVersion: "2.0.0" });
+    expect(snapshot.files.filter((file) => file.kept).map((file) => file.name)).toEqual([".env", "example-session.json"]);
+    expect(fs.readdirSync(path.join(snapshot.dir, "files"))).toEqual(["config.json"]);
+    expect(verifySnapshot(snapshot.dir)).toEqual([]);
+    fs.writeFileSync(path.join(location.dataDir, ".env"), "EXAMPLE_KEY=changed-later\n");
+    restoreSnapshot(location, snapshot.id);
+    expect(fs.readFileSync(path.join(location.dataDir, ".env"), "utf8")).toBe("EXAMPLE_KEY=changed-later\n");
+    expect(fs.existsSync(path.join(location.dataDir, "example-session.json"))).toBe(true);
   });
 
   it("takes the same checked copy with VACUUM INTO where Node has no backup()", async () => {
