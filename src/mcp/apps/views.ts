@@ -29,6 +29,7 @@ import { scamAlertBadge, type ScamAlertBadge } from "../../lib/forensics/scam-al
 import { getDraftView, type DraftView } from "../tools/drafts.js";
 import { gateViewFor, queryGigs, statusSummary, type GateView, type ListGigsArgs } from "../tools/gigs.js";
 import { notFound } from "../tool-kit.js";
+import { payMarkers } from "../../lib/matching/pay-unknown.js";
 
 /**
  * The Ignore strip's generic reason chips (PANT-3100). The owner's own
@@ -85,6 +86,10 @@ export interface ShortlistRow extends ReturnType<typeof levelFields> {
   /** The badge the app shows for `scamAlert` (same text and tone as the dashboard). */
   scamBadge?: ScamAlertBadge;
   rate: StoredGig["rate"] | null;
+  /** The listing posts no pay figure (#657); `band` reads in-band for such a gig, so this is the marker to show. */
+  payUnknown?: true;
+  /** A full-time role with unknown pay: a fractional pitch candidate (flag only). */
+  fractionalPitch?: true;
   weeklyHours: number | null;
   remote: boolean | null;
   firstSeen: string;
@@ -158,6 +163,7 @@ function toRow(g: StoredGig, levels: Levels, groupId: string | undefined, rankGr
     ...(g.compAnomaly ? { compAnomaly: g.compAnomaly } : {}),
     ...scamFields(g),
     rate: g.rate ?? null,
+    ...payMarkers(g),
     weeklyHours: g.weeklyHours ?? null,
     remote: g.remote ?? null,
     firstSeen: g.firstSeen,
