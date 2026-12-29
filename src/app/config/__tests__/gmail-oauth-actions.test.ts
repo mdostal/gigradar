@@ -84,19 +84,22 @@ describe("startGmailOAuthAction", () => {
     expect(buildAuthorizationUrlMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "client-id-123");
   });
 
-  // #295: the wider scope is asked for only by a mailbox that files receipts for real.
+  // #295/#490: read, drafts and calendar by default; gmail.modify only for a mailbox that files receipts for real; never gmail.send.
+  const DEFAULT = "gmail.readonly gmail.compose calendar.readonly";
   it.each([
-    ["filing off", {}, "gmail.readonly"],
-    ["a dry run", { fileReceipts: true, fileReceiptsDryRun: true }, "gmail.readonly"],
-    ["filing on", { fileReceipts: true }, "gmail.modify"],
-  ])("asks Google for the scope %s needs", async (_name, settings, scope) => {
+    ["filing off", {}, DEFAULT],
+    ["a dry run", { fileReceipts: true, fileReceiptsDryRun: true }, DEFAULT],
+    ["filing on", { fileReceipts: true }, `${DEFAULT} gmail.modify`],
+  ])("asks Google for the scopes %s needs", async (_name, settings, scopes) => {
     writeConfig({ sources: [{ id: "gmail-primary", kind: "gmail-digest", enabled: true, settings }] });
     resolveOAuthClientCredentialsMock.mockReturnValue({ clientId: "client-id-123", clientSecret: "client-secret-456" });
     buildAuthorizationUrlMock.mockReturnValue({ url: "https://accounts.google.com/o/oauth2/v2/auth", state: "s1" });
 
     await startGmailOAuthAction("gmail-primary");
 
-    expect(buildAuthorizationUrlMock.mock.calls[0]![0]).toMatchObject({ id: "gmail", scope: `https://www.googleapis.com/auth/${scope}` });
+    const expected = scopes.split(" ").map((s) => `https://www.googleapis.com/auth/${s}`).join(" ");
+    expect(buildAuthorizationUrlMock.mock.calls[0]![0]).toMatchObject({ id: "gmail", scope: expected });
+    expect(buildAuthorizationUrlMock.mock.calls[0]![0].scope).not.toContain("gmail.send");
   });
 
   it("propagates resolveOAuthClientCredentials()'s own \"not configured yet\" error verbatim", async () => {

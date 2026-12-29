@@ -2,10 +2,11 @@
 // from a letter, stored as a draft, and only counts in a comparison once the
 // owner confirms it. Editing a confirmed offer makes it a draft again.
 //
-// Like engagements.ts, this module owns its table, creates it on first use
-// and is the only place that writes SQL against it. The math lives in
-// src/lib/offers/. The letter's text is never stored, only what was read
-// from it.
+// Like engagements.ts, this module owns its table, creates it on the first
+// write (a read of a store without it finds nothing and changes nothing,
+// #751) and is the only place that writes SQL against it. The math lives in
+// src/lib/offers/. The letter's full text is never stored: what was read
+// from it is, with the sentence each figure came from (`found`).
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -42,6 +43,13 @@ function open(opts: DbOption): DatabaseSync {
   const db = opts.db ?? getDb();
   ensureOffersSchema(db);
   return db;
+}
+
+/** The store for a read, or undefined when no offer was ever saved: a read never creates the table. */
+function openForRead(opts: DbOption): DatabaseSync | undefined {
+  const db = opts.db ?? getDb();
+  if (ready.has(db)) return db;
+  return db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_offers'").get() ? db : undefined;
 }
 
 export interface StoredOffer {
@@ -105,13 +113,15 @@ export function saveOfferDraft(input: SaveOfferInput, opts: DbOption & { now?: s
 }
 
 export function getOffer(id: string, opts: DbOption = {}): StoredOffer | null {
-  const row = open(opts).prepare("SELECT * FROM job_offers WHERE id = ?").get(id) as Row | undefined;
+  const row = openForRead(opts)?.prepare("SELECT * FROM job_offers WHERE id = ?").get(id) as Row | undefined;
   return row ? fromRow(row) : null;
 }
 
 export function listOffers(opts: DbOption & { confirmedOnly?: boolean } = {}): StoredOffer[] {
   const where = opts.confirmedOnly ? "WHERE confirmed_at IS NOT NULL" : "";
-  const rows = open(opts).prepare(`SELECT * FROM job_offers ${where} ORDER BY created_at, id`).all() as Row[];
+  const db = openForRead(opts);
+  if (!db) return [];
+  const rows = db.prepare(`SELECT * FROM job_offers ${where} ORDER BY created_at, id`).all() as Row[];
   return rows.map(fromRow);
 }
 
@@ -155,5 +165,5 @@ export function confirmedOffer(id: string, opts: DbOption = {}): Offer {
 }
 
 export function deleteOffer(id: string, opts: DbOption = {}): boolean {
-  return open(opts).prepare("DELETE FROM job_offers WHERE id = ?").run(id).changes > 0;
+  return (openForRead(opts)?.prepare("DELETE FROM job_offers WHERE id = ?").run(id).changes ?? 0) > 0;
 }

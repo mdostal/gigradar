@@ -4321,9 +4321,27 @@ MCP. Registration lives in the process that loads the adapter.
 Replies to applications are read from the owner's mailboxes. A mailbox is a
 `sources` row, so each has its own id, credentials and health.
 
+- **One Google grant, shared with the google-workspace MCP (#490).** The
+  scope set lives in `src/lib/auth/oauth-providers/gmail.ts`
+  (`gmailScopesFor`, `missingGmailScopes`). Settings shows each Gmail
+  mailbox's granted scope names (`gmailGrantOverview` in
+  `mailbox-setup.ts`; never tokens) and a Re-grant button when scopes are
+  missing. `scripts/google-workspace-mcp.ts` (`npm run
+  mcp:google-workspace`, pure parts in `src/lib/auth/google-workspace-mcp.ts`)
+  starts `uvx workspace-mcp` with the same client, resolved into the
+  child's environment only, and `--permissions` matching the grant. It
+  hands the stored sign-in to the MCP through a 0700 temp dir that is
+  removed when the MCP exits (and swept on the next start if the launcher
+  died): the one copy of a token outside gigradar's token store.
+  `gmail.compose`/`gmail.modify` can also send through the API, so "no
+  send" rests on the launcher leaving out send tools and on
+  `guard/send_guard.py`. Scheduling sends keep their own `gmail-send`
+  grant.
+
 - **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
-  token (`gmail.readonly`, or `gmail.modify` for a mailbox with receipt
-  filing on); every Gmail row shares one OAuth client
+  token (`gmail.readonly`, `gmail.compose` and `calendar.readonly`,
+  plus `gmail.modify` for a mailbox with receipt filing on; never
+  `gmail.send`, #490); every Gmail row shares one OAuth client
   (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
   `kind: "imap-mailbox"` reads any provider over IMAP with TLS
   (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
@@ -4412,11 +4430,10 @@ per-mailbox setting and off unless the owner turns it on.
   and a `Message-ID` to find it by later), then `UID MOVE`, or copy, mark
   deleted and `UID EXPUNGE` on a server with `UIDPLUS` only. A server with
   neither moves nothing. Nothing is ever deleted from the mailbox.
-- **Scope only when on.** `gmailProviderFor(source)` asks Google for
-  `gmail.modify` only for a mailbox where `movesMail()` holds (filing on
-  and not a dry run); every other mailbox is connected with
-  `gmail.readonly`. A mailbox switched on after it was connected has a
-  read-only grant: filing checks the stored scope first, moves nothing and
+- **Scope only when on.** `gmailProviderFor(source)` adds
+  `gmail.modify` to the default grant only for a mailbox where
+  `movesMail()` holds (filing on and not a dry run). A mailbox switched on
+  after it was connected has no `gmail.modify`: filing checks the stored scope first, moves nothing and
   says to connect the mailbox to Google again. A dry run contacts no mail
   server.
 - **The log** (`mail_moves`, `src/lib/store/mail-moves.ts`). One row per
@@ -4687,14 +4704,17 @@ A staggered weekly check of every account in the registry, on unless
   an item's area and no longer raised it marks an open or approved item
   `resolved`; raised again, a resolved or applied item opens again.
   Reader-reported owner tasks and new-feature fixes are never resolved
-  this way (nothing shows them gone); they stay until marked. Approved
-  fixes stay on the brief's ready list until applied.
+  this way (nothing shows them gone); they stay until marked. Anyone with
+  the MCP tool can mark a fix `approved`, so the mark is not proof the
+  owner approved (#751): approved fixes are listed in the brief's
+  `markedApproved`, never in `ready`, and no step treats the mark as the
+  owner's approval.
 - **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
   `recordBoardCareCheck()` merges what the caller read with the stored
   snapshots (editor or preview, public or client), the profile audit and
   new platform watch items since the last check, then stores the check.
   The daily brief carries `boardCare` (what was fixed since yesterday,
-  approvals, ready facts, three owner tasks, today's sites and any site
+  approvals, ready facts, fixes marked approved, three owner tasks, today's sites and any site
   not checked in the last 7 days) when an account is registered. MCP:
   `get_board_care`, `record_board_care_check`,
   `set_board_care_item_status`.
@@ -5126,10 +5146,16 @@ looked up.
 - `readOfferLetter()` reads the numbers out of a letter's text with plain
   patterns and gives each one with the sentence it came from. It lists
   what is missing, such as the market price on the offer day. It calls no
-  model.
+  model. It reads at most `MAX_LETTER_LENGTH` (100,000) characters and
+  caps a written number at 20 digits and commas, so a huge paste returns
+  at once instead of holding the process (#751).
 - The store keeps an offer as a draft until the owner confirms it
   (`confirm_offer`). Only confirmed offers can be compared, and editing an
-  offer makes it a draft again. The letter text itself is never stored.
+  offer makes it a draft again. The letter's full text is never stored,
+  but the sentence each figure came from is: it is saved with the draft
+  in `found` (`found_json`) until the offer is deleted (#751). A read
+  (`list_offers`, `getOffer()`) never creates the table, and
+  `get_offer_comparison` refuses an offer listed twice.
 - `lookBackOffer()` values an old offer at the real price on each vest
   date. A vest with no price is listed, never guessed.
 

@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **One Google sign-in for gigradar and the google-workspace MCP (PANT-3930,
+  #490).** A Gmail mailbox's grant now asks for read mail, drafts
+  (`gmail.compose`) and read calendar, plus `gmail.modify` only when receipt
+  filing is on, and never `gmail.send`. Settings > Gmail shows the granted
+  scopes per mailbox and a **Re-grant** button for older read-only grants.
+  `npm run mcp:google-workspace` starts the google-workspace MCP on the same
+  OAuth client and sign-in, limited to the same scopes. See
+  `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
+  the Google Calendar API to your Google Cloud project before re-granting.
+
 - **Search profiles (#660).** One install can run separate job searches
   for more than one person. Each profile has its own needs, rates,
   location, sources, resumes, answers, sign-ins, submit policy, daily cap,
@@ -90,6 +100,13 @@ All notable changes to this project are documented in this file.
   `boardCare.freeOnly`. Similar members are compared as counts only.
   The daily brief gains a `boardCare` section. MCP: `get_board_care`,
   `record_board_care_check`, `set_board_care_item_status`.
+  A fix marked `approved` through the MCP tool is listed under
+  `markedApproved` and never counts as the owner's approval (#751).
+  **Rollback note:** a build from before board care drops the
+  `boardCare` section the next time it saves the config, so
+  `boardCare.enabled: false` (and any other board care setting) is lost
+  and board care is on again once you return to this version. After a
+  rollback, set it again (#751).
 
 - **Offer comparison (#725).** Compares two or more job offers over four
   years with one formula, in three cases: no growth, expected growth and
@@ -206,6 +223,16 @@ All notable changes to this project are documented in this file.
   saves only unconfirmed answers, and no MCP tool can confirm one.
 
 ### Fixed
+
+- **Small review findings (#751).** Receipt filing stops at a Gmail rate
+  limit without counting an attempt against any waiting message, so
+  repeated rate limits no longer leave receipts in the inbox for good. A
+  board care check no longer asks the configured model for profile
+  wording it throws away. `read_offer_letter` reads at most 100,000
+  characters and no longer stalls on a long run of digits; the docs now
+  say that the sentences carrying the figures are stored with the draft
+  (the full letter is not). `list_offers` no longer creates its table,
+  and `get_offer_comparison` refuses an offer listed twice.
 
 - **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
   The draft is saved before Sosia is asked; GigRadar's own timer gives up on
