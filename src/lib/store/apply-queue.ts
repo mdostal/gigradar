@@ -29,6 +29,8 @@ import { deferForCompany } from "./company-policies.js";
 // which joins a transaction the caller already opened, so the policy layer
 // can compose several of these into one.
 import type { DatabaseSync } from "node:sqlite";
+import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "./apply-started.js";
+import { hasLiveReservation } from "./reservation-state.js";
 import { finishApplyAttempt, startApplyAttempt } from "./apply-attempts.js";
 import { getDb, withTransaction } from "./db.js";
 import { getDraft } from "./drafts.js";
@@ -323,7 +325,8 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
     }) as unknown as (ApplyQueueRow & {
       employer: string | null; priority_level: string | null; reason: string | null; counted: number;
     })[];
-  const skipped: { gigKey: string; reason: string }[] = [];
+  // `group` counts together reasons whose words differ per employer or date.
+  const skipped: { gigKey: string; reason: string; group?: string }[] = [];
   const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null; slot: LevelPosition["slot"];
     countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
   const plans = new Map<string, CompanySlotPlan>();
@@ -332,17 +335,20 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
   const candidates = () => (grouped ??= listSlotCandidates({ db }));
   const config = input.config ?? {};
   const levels = config.apply?.priorityLevels ?? [];
+  const started = startedWithoutOutcome(db);
   for (const row of rows) {
     const item = toStored(row);
     const { gigKey, needsCheck } = item;
     const countedCheck = row.counted === 1;
     const levelId = levels.find(l => l.id === row.priority_level)?.id ?? null;
     const slot = levelId ? "level" : levels.length ? levelPosition(getGig(gigKey, { db, readOnly: !claiming }), config).slot : "none";
-    const reason = row.reason ?? (input.needsCheckOnly && !countedCheck ? "platform cap reached"
+    // A row that needs a check is handed out to be checked, and the batch marks it.
+    const unsettled = !needsCheck && started.has(gigKey) && !hasLiveReservation(db, gigKey, now);
+    const reason = row.reason ?? (unsettled ? STARTED_WITHOUT_OUTCOME : input.needsCheckOnly && !countedCheck ? "platform cap reached"
       : levels.length && slot === "none" && config.apply?.unleveled === "hold" ? "unleveled: held by config"
       : input.skipReason?.(item, countedCheck));
     if (reason) {
-      skipped.push({ gigKey, reason });
+      skipped.push({ gigKey, reason, ...(reason.startsWith("not before ") && { group: "held until a later time" }) });
       continue;
     }
     const company = row.employer ?? item.company;
@@ -352,13 +358,13 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
         if (cap.capReason && !cap.activeHold) recordEmployerHold(db, cap.companyKey, gigKey, now, "employer-cap", cap.capReason);
         deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
       }
-      skipped.push({ gigKey, reason: cap.reason! });
+      skipped.push({ gigKey, reason: cap.reason!, group: "company cap reached" });
       continue;
     }
     if (!needsCheck) {
       const companySlot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
       if (!companySlot.allowed) {
-        skipped.push({ gigKey, reason: companySlot.reason! });
+        skipped.push({ gigKey, reason: companySlot.reason!, group: "company slot kept for another role" });
         continue;
       }
     }
