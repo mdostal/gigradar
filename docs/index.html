@@ -426,9 +426,9 @@
       </div>
       <div class="tabs">
         <div class="tablist" role="tablist" aria-label="Use cases" aria-orientation="vertical">
-          <button class="tab" role="tab" id="t-uc-fractional" aria-controls="p-uc-fractional" aria-selected="true"><span class="ix">A</span>Fractional &amp; Consulting</button>
-          <button class="tab" role="tab" id="t-uc-fulltime" aria-controls="p-uc-fulltime" aria-selected="false" tabindex="-1"><span class="ix">B</span>Full-Time &amp; Major Boards</button>
-          <button class="tab" role="tab" id="t-uc-local" aria-controls="p-uc-local" aria-selected="false" tabindex="-1"><span class="ix">C</span>Local, Walk-In &amp; Career Fairs / Meetups</button>
+          <button class="tab" role="tab" id="t-uc-fractional" aria-controls="p-uc-fractional" aria-selected="true"><span class="ix" aria-hidden="true">A</span>Fractional &amp; Consulting</button>
+          <button class="tab" role="tab" id="t-uc-fulltime" aria-controls="p-uc-fulltime" aria-selected="false" tabindex="-1"><span class="ix" aria-hidden="true">B</span>Full-Time &amp; Major Boards</button>
+          <button class="tab" role="tab" id="t-uc-local" aria-controls="p-uc-local" aria-selected="false" tabindex="-1"><span class="ix" aria-hidden="true">C</span>Local, Walk-In &amp; Career Fairs / Meetups</button>
         </div>
 
         <div>
@@ -443,11 +443,12 @@
                 <li><div><b>Scam screen.</b> <span>Postings and recruiter messages are checked before you reply or apply.</span></div></li>
               </ul>
 <pre class="term" aria-label="Example: picking the fractional preset"><span class="c"># Settings › Focus, then Save</span>
-focus      <span class="k">Fractional &amp; Contract</span>
-sources    braintrust gofractional ateam
-           fractionaljobs fractionus
-           fractionalfinders axialsearch
-needs      remoteOnly <span class="s">on</span>  freshStageOnly <span class="s">on</span></pre>
+focus  <span class="k">Fractional &amp; Contract</span>
++ braintrust  gofractional
++ ateam       fractionaljobs
++ fractionus  fractionalfinders
++ axialsearch
+remote only <span class="s">on</span>  fresh only <span class="s">on</span></pre>
             </div>
           </div>
 
@@ -482,12 +483,12 @@ needs      remoteOnly <span class="s">on</span>  freshStageOnly <span class="s">
                 <li><div><b>Career fairs and meetups.</b> <span>Events from links, calendar feeds and mail, one row per event, tracked from Found to Going, Went and Followed up. Fairs link to openings at the employers attending.</span></div></li>
                 <li><div><b>Nothing is booked for you.</b> <span>gigradar never signs up for or pays for an event.</span></div></li>
               </ul>
-<pre class="term" aria-label="Example gate reasons"><span class="c"># distance rule, radius 25 mi</span>
-line cook       <span class="s">pass</span>  10 mi from Larkfield
-warehouse lead  <span class="n">fail</span>  38 mi from Larkfield
-support agent   <span class="w">info</span>  listing is remote
+<pre class="term" aria-label="Example gate reasons"><span class="c"># distance rule, 25 mi radius</span>
+line cook    <span class="s">pass</span>  10 mi
+warehouse    <span class="n">fail</span>  38 mi
+support      <span class="w">info</span>  remote
 <span class="c"># In person tab</span>
-spring career fair   <span class="k">Going</span>   6 employers</pre>
+spring fair  <span class="k">Going</span>  6 employers</pre>
             </div>
           </div>
         </div>
