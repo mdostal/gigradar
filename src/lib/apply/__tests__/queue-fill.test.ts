@@ -264,7 +264,7 @@ describe("fillApplyQueue", () => {
   it("holds no write lock while it checks for duplicates, and counts only what it really added", () => {
     for (const id of ["ok", "taken", "closed", "merged"]) add(id);
     evicted("back");
-    const other = openIsolatedDb(t.db().location()!, 50);
+    const other = openIsolatedDb(String(t.db().prepare("PRAGMA database_list").get()!.file), 50);
     meanwhile = () => {
       enqueueApplication({ gigKey: "src:taken", platform: "example.test", url: "https://example.test/taken", role: "x" }, { db: other, now });
       setStatus("src:closed", "ignored", { db: other });
