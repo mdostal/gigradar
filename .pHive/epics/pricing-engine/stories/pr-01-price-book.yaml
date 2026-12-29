@@ -1,0 +1,14 @@
+id: pr-01-price-book
+epic: pricing-engine
+title: 'A price book the engine can read'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: []
+description: 'Offers, prices, floors, credits and rules for who gets which offer, as one checked file in the owner''s data. Made-up example in the repo.'
+acceptance_criteria:
+- 'Given a book with an offer below its own floor, when loaded, then it is refused and the offer is named.'
+- 'Given a changed price, when read as of last month, then the old one is returned.'
+- 'Given the repo, when scanned, then it holds no owner price.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md
