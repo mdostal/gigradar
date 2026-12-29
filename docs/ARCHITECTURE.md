@@ -5721,7 +5721,10 @@ manager reports what is installed and at which version.
   For Portunus it is a real off: `portunusSwitchedOn()` stops the
   keepalive's and inbox reads' implicit vault discovery (`storedSource()`)
   and Capture Login's routing to the vault, and the config editor treats
-  Portunus as absent. For the other plugins it stops the check only; a
+  Portunus as absent. The shared Google connection lives only in
+  Portunus, so with the plugin off `/config` hides that block, skips the
+  Google seed for A.Team and Wellfound, and the Google capture actions
+  refuse with a fixed sentence. For the other plugins it stops the check only; a
   feature that uses one (Cardea for calendar placeholders, say) still
   follows its own setting, and the card says so. The address field
   likewise sets where the check goes. GigRadar never needs a plugin to
@@ -5738,14 +5741,17 @@ manager reports what is installed and at which version.
   while a source still reads from it: an explicit setting, a disabled
   source set to Portunus, or a session the keepalive found in the vault
   (a `session_health` row with no local file and no setting, as
-  `storedSource()` decides). Each of those is listed with a Move back; a
+  `storedSource()` decides). A vault-found session blocks the switch only
+  while Portunus is installed; otherwise the keepalive is not using it
+  either, and refusing would leave no way out. Each of those is listed with a Move back; a
   vault session for a source config does not list moves back to its
   default local file without a config change. Moving in is offered only
-  while Portunus is connected inside its tested range. Pantheon-vault
+  while Portunus is connected inside its tested range, and
+  `moveSessionAction` checks the same before it moves. Pantheon-vault
   sources are left alone.
 - **Secrets are out of scope here.** Config secrets stay `env:` refs;
-  resolving them from Portunus (which gates and audits each resolve) is a
-  follow-up, not part of this window.
+  resolving them from Portunus (which gates and audits each resolve) is
+  follow-up PANT-4036, not part of this window.
 - The window shows install commands; it never runs them.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)

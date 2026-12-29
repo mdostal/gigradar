@@ -13,18 +13,31 @@ vi.mock("@/lib/config/save", () => ({
   },
 }));
 
-const portunus = vi.hoisted(() => ({ available: true, moved: [] as string[] }));
+const portunus = vi.hoisted(() => ({
+  available: true,
+  status: "connected",
+  moved: [] as string[],
+  placements: null as { sourceId: string; backend: string; implicit?: boolean }[] | null,
+}));
 vi.mock("@/lib/auth/session-backend", async (original) => ({
   ...await original<typeof import("@/lib/auth/session-backend")>(),
   isPortunusAvailable: async () => portunus.available,
 }));
-vi.mock("@/lib/plugins/portunus", async (original) => ({
-  ...await original<typeof import("@/lib/plugins/portunus")>(),
-  moveSession: async (sourceId: string, to: string) => {
-    portunus.moved.push(`${sourceId}->${to}`);
-    return { ok: true, moved: true, message: "moved" };
-  },
+vi.mock("@/lib/plugins/manager", async (original) => ({
+  ...await original<typeof import("@/lib/plugins/manager")>(),
+  checkPlugin: async () => ({ status: portunus.status }),
 }));
+vi.mock("@/lib/plugins/portunus", async (original) => {
+  const actual = await original<typeof import("@/lib/plugins/portunus")>();
+  return {
+    ...actual,
+    sessionPlacements: (raw: Record<string, unknown>) => portunus.placements ?? actual.sessionPlacements(raw, { vaultIds: () => [], localExists: () => false }),
+    moveSession: async (sourceId: string, to: string) => {
+      portunus.moved.push(`${sourceId}->${to}`);
+      return { ok: true, moved: true, message: "moved" };
+    },
+  };
+});
 
 import { moveSessionAction, setPluginEnabledAction, setPluginUrlAction } from "../actions";
 
@@ -32,7 +45,9 @@ beforeEach(() => {
   state.raw = {};
   state.saved = [];
   portunus.available = true;
+  portunus.status = "connected";
   portunus.moved = [];
+  portunus.placements = null;
 });
 
 describe("plugin switches", () => {
@@ -49,6 +64,13 @@ describe("plugin switches", () => {
     expect(result.ok).toBe(false);
     expect(!result.ok && result.error).toContain("exampleboard");
     expect(state.saved).toEqual([]);
+  });
+
+  it("lets Portunus be switched off when the only sessions there were found by the keepalive and Portunus is gone", async () => {
+    portunus.placements = [{ sourceId: "foundboard", backend: "portunus", implicit: true }];
+    expect((await setPluginEnabledAction("plugin.portunus", false)).ok).toBe(false);
+    portunus.available = false;
+    expect(await setPluginEnabledAction("plugin.portunus", false)).toEqual({ ok: true, data: null });
   });
 
   it("refuses an unknown plugin", async () => {
@@ -70,11 +92,13 @@ describe("moving a session", () => {
     state.raw = { plugins: { "plugin.portunus": { enabled: false } } };
     expect((await moveSessionAction("exampleboard", "portunus")).ok).toBe(false);
     state.raw = {};
-    portunus.available = false;
+    portunus.status = "not-installed";
     expect((await moveSessionAction("exampleboard", "portunus")).ok).toBe(false);
+    portunus.status = "version-mismatch";
+    expect(await moveSessionAction("exampleboard", "portunus")).toMatchObject({ ok: false, error: expect.stringContaining("outside the tested range") });
     expect(portunus.moved).toEqual([]);
     expect(await moveSessionAction("exampleboard", "local")).toEqual({ ok: true, data: "moved" });
-    portunus.available = true;
+    portunus.status = "connected";
     expect(await moveSessionAction("exampleboard", "portunus")).toEqual({ ok: true, data: "moved" });
     expect(portunus.moved).toEqual(["exampleboard->local", "exampleboard->portunus"]);
   });

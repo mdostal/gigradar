@@ -7,8 +7,8 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { forgetPortunusAvailability, isPortunusAvailable } from "@/lib/auth/session-backend";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { pluginManifest } from "@/lib/plugins/manifest";
-import { pluginEnabled } from "@/lib/plugins/manager";
-import { moveSession, sourcesOnPortunus } from "@/lib/plugins/portunus";
+import { checkPlugin, pluginEnabled } from "@/lib/plugins/manager";
+import { moveSession, sessionPlacements } from "@/lib/plugins/portunus";
 
 function refresh() {
   revalidatePath("/settings/plugins");
@@ -44,7 +44,11 @@ export async function setPluginEnabledAction(id: string, enabled: boolean): Prom
     if (!knownPlugin(id)) return actionErr(new Error(`Unknown plugin "${id}".`));
     const raw = readRawConfig();
     if (!enabled && id === "plugin.portunus") {
-      const stranded = sourcesOnPortunus(raw);
+      // A session found in the vault only by the keepalive blocks the switch only while Portunus can
+      // still hand it back; when it cannot, the keepalive is not using it either, and refusing would trap the owner.
+      const onPortunus = sessionPlacements(raw).filter((p) => p.backend === "portunus");
+      const reachable = onPortunus.some((p) => p.implicit) && await isPortunusAvailable();
+      const stranded = onPortunus.filter((p) => !p.implicit || reachable).map((p) => p.sourceId);
       if (stranded.length) {
         return actionErr(new Error(
           `Portunus still holds the session for ${stranded.join(", ")}. Move ${stranded.length === 1 ? "it" : "them"} back to the local vault first.`,
@@ -78,8 +82,14 @@ export async function moveSessionAction(sourceId: string, to: "local" | "portunu
   try {
     if (to !== "local" && to !== "portunus") return actionErr(new Error("Choose the local vault or Portunus."));
     if (to === "portunus") {
-      if (!pluginEnabled("plugin.portunus", readRawConfig())) return actionErr(new Error("Switch the Portunus plugin on first."));
-      if (!(await isPortunusAvailable())) return actionErr(new Error("Portunus is not installed on this machine. Install it, then press Check again."));
+      const raw = readRawConfig();
+      if (!pluginEnabled("plugin.portunus", raw)) return actionErr(new Error("Switch the Portunus plugin on first."));
+      // Same rule as the window: moving in needs Portunus connected inside its tested range.
+      const entry = pluginManifest().plugins.find((p) => p.id === "plugin.portunus")!;
+      const { status } = await checkPlugin(entry, raw);
+      if (status === "not-installed") return actionErr(new Error("Portunus is not installed on this machine. Install it, then press Check again."));
+      if (status === "version-mismatch") return actionErr(new Error("This Portunus version is outside the tested range. Install the pinned version (command on its card), then press Check again."));
+      if (status !== "connected") return actionErr(new Error("Portunus is not answering. Check its card, then press Check again."));
     }
     const result = await moveSession(sourceId, to);
     if (!result.ok) return actionErr(new Error(result.error));
