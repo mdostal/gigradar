@@ -205,6 +205,19 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **No hidden mail parts or encoded recipients (PANT-4066, #768).** A
+  recipient with an encoded word in its address, or an encoded name that
+  holds an address, is refused. The owner now sees every plain part of a
+  mail, the links that only its AMP version has, and a note for every text
+  part GigRadar did not read. A long site name is never cut, and a draft with
+  `site:pw@other.example` or a `%` in a site without `https://` is refused.
+- **No formatted part swallowed by the one before it (PANT-3743, #768).**
+  Each formatted part of a mail is read by itself, and a broken tag that can
+  hide the text after it gets a note. An attached mail no longer counts as
+  the sender's own words. A mail with a part GigRadar did not read makes a
+  draft to that person incomplete. More disguised addresses without
+  `https://` are refused in drafts.
+
 - **One recipient for every message (PANT-3743, #750).** The scam check, the
   owner's approval and the sending now read a recipient with the same code,
   and anything that isn't exactly one address is refused. Before, a sender
@@ -215,13 +228,6 @@ All notable changes to this project are documented in this file.
   With outreach approval on, drafts with more kinds of disguised links are
   refused, and the request lists every link that only a mail's formatted
   version has.
-- **No hidden part of a mail, and no encoded recipient (PANT-3743, #768).**
-  The request for approval shows every plain part of a mail and names each
-  text part it doesn't show, and a broken tag that can hide the rest. A mail
-  with such a part in the history before a draft makes the draft incomplete.
-  A recipient with another address in encoded words is refused, also for
-  automatic replies. A long site name keeps its end, and drafts with a name
-  in front of a site are refused without `https://` too.
 
 - **Small review findings (#751).** Receipt filing stops at a Gmail rate
   limit without counting an attempt against any waiting message, so

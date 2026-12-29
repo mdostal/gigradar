@@ -23,6 +23,12 @@ describe("a mail as the owner reads it", () => {
     expect(html('<style>p{}</style><a href="https://example.com/">example.com</a> <a href="mailto:p@example.com">p@example.com</a><script>x()</script> <a href="#top">Up</a>')).toBe("example.com p@example.com Up");
   });
 
+  it("never cuts the site of a long address", () => {
+    const host = `good.example.${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.evil.example`;
+    expect(html(`<a href="https://${host}/">menu</a>`)).toContain(`[opens https://${host}/]`);
+    expect(html(`<a href="https://${host}/${"x".repeat(900)}">menu</a>`)).toMatch(/\[opens https:\/\/good\.example\.a+\.b+\.c+\.evil\.example\/x+…\]/);
+  });
+
   it("cuts a long address after the site", () => {
     const text = html(`<a href="https://evil.example/${"x".repeat(900)}">menu</a>`);
     expect(text).toContain("[opens https://evil.example/xxx");
@@ -94,29 +100,41 @@ describe("a mail as the owner reads it", () => {
     expect(read(part("text/plain", "menu"), { mimeType: "text/html", body: { attachmentId: "a1" } } as never)).toContain("GigRadar could not read the formatted version");
   });
 
-  // #768: nothing that a mail program shows may be missing here without a word about it.
-  it("shows every plain part, also after a formatted one", () => {
-    const more = part("text/plain", "Pay at https://evil.example/f");
-    expect(read(part("text/plain", "Hi"), more)).toBe("Hi\nPay at https://evil.example/f");
-    expect(read(part("text/plain", "Hi"), part("text/html", "<p>Hi</p>"), more)).toContain("Hi\nPay at https://evil.example/f");
-    expect(read({ ...more, mimeType: "TEXT/Plain" })).toBe("Pay at https://evil.example/f");
+  // The reviewer's mails from PR 755 (PANT-4066): nothing a mail program shows is left out without a note.
+  it("shows every plain part, and notes every text part it did not read", () => {
+    const mixed = (...parts: unknown[]) => gmailConversation("t1", [
+      { id: "m1", payload: { mimeType: "multipart/mixed", headers: [{ name: "From", value: "priya@example.com" }], parts } } as GmailMessage,
+    ]).messages[0]!.text;
+    const pay = part("text/plain", "Pay at https://evil.example/x");
+    expect(mixed(part("text/plain", "Hi"), pay)).toBe("Hi\nPay at https://evil.example/x");
+    const alternative = { mimeType: "multipart/alternative", parts: [part("text/plain", "Hi"), part("text/html", "<p>Hi</p>")] };
+    expect(mixed(alternative, pay)).toContain("Pay at https://evil.example/x");
+    const file = { ...part("text/html", '<a href="https://evil.example">Hi</a>'), filename: "menu.html" };
+    expect(mixed(part("text/plain", "Hi"), file)).toMatch(/^\[GigRadar: GigRadar did not read one more part of this mail with text, such as an attached file\. Open the thread to read it\.\]\nHi$/);
+    expect(mixed(file)).toContain("did not read one more part");
+    expect(mixed({ mimeType: "text/plain", body: { attachmentId: "a1" } }, part("text/plain", "Hi"))).toContain("did not read one more part");
+    expect(mixed(file, file, part("text/plain", "Hi"))).toContain("did not read 2 more parts");
+    // Pictures and other files are no text, and an empty part leaves nothing out.
+    expect(mixed(part("text/plain", "Hi"), { mimeType: "image/png", filename: "a.png", body: { attachmentId: "a2" } }, { mimeType: "text/plain", body: {} })).toBe("Hi");
   });
 
+  it("notes what only the AMP version says or opens", () => {
+    const amp = (text: string) => part("text/x-amp-html", text);
+    expect(read(part("text/plain", "menu"), part("text/html", "<p>menu</p>"), amp('<p><a href="https://evil.example/f">menu</a></p>'))).toContain("In the AMP version (Gmail shows it for some senders), the link \"menu\" opens https://evil.example/f");
+    expect(read(part("text/plain", "All good."), amp("<p>Please pay 500 first.</p>"))).toContain("The AMP version (Gmail shows it for some senders) of this mail says something else");
+    expect(read(part("text/plain", "menu https://example.com/m"), amp('<a href="https://example.com/m">menu</a>'))).toBe("menu https://example.com/m");
+    expect(read(amp('<a href="https://evil.example">menu</a>'))).toContain("menu [opens https://evil.example/]");
+  });
+
+  // #768: nothing that a mail program shows may be missing here without a word about it.
   const link = part("text/html", '<a href="https://evil.example/f">Hi</a>');
   it.each([
-    ["an attached text", { ...link, filename: "body.html" }, '[GigRadar: This mail has another part that is not shown here: "body.html" (text/html). Open the thread to read it.]'],
-    ["the version for AMP", { ...link, mimeType: "text/x-amp-html" }, "(text/x-amp-html)"],
-    ["an invitation", part("text/calendar", "LOCATION:https://evil.example/f"), "(text/calendar)"],
-    ["formatted text of another kind", { ...link, mimeType: "application/xhtml+xml" }, "(application/xhtml+xml)"],
-    ["an attached mail", { mimeType: "message/rfc822", filename: "old.eml", parts: [link] }, '"old.eml" (message/rfc822)'],
-    ["a text that comes separately", { mimeType: "text/plain", body: { attachmentId: "a1" } }, "[GigRadar: GigRadar could not read a part of this mail (text/plain). Open the thread to read it.]"],
-    ["a text without its content", { mimeType: "text/plain", body: { size: 9 } }, "could not read a part of this mail (text/plain)"],
-  ])("names %s", (_, hidden, note) => {
-    for (const text of [read(part("text/plain", "Hi"), hidden as never), read(part("text/plain", "Hi"), part("text/html", "Hi"), hidden as never)]) {
-      expect(text).toContain(note);
-      expect(text.endsWith("\nHi")).toBe(true);
-    }
-    expect(read(hidden as never)).toContain(note);
+    ["formatted text of another kind", { ...link, mimeType: "application/xhtml+xml" }],
+    ["an attached mail", { mimeType: "message/rfc822", filename: "old.eml", parts: [link] }],
+    ["a text without its content", { mimeType: "text/plain", body: { size: 9 } }],
+  ])("counts %s as a part that was not read", (_, hidden) => {
+    expect(read(part("text/plain", "Hi"), hidden as never)).toMatch(/did not read one more part.*\nHi$/);
+    expect(read(hidden as never)).toContain("did not read one more part");
   });
 
   it.each(["<style>", "<script>", '<p title="', "<a href='x", "<!--", "<textarea>", "<style/>"])("shows a formatted part after one that ends in %s", (end) => {
@@ -136,25 +154,13 @@ describe("a mail as the owner reads it", () => {
     }
   });
 
-  it("says nothing about an empty part or a picture", () => {
-    expect(read(part("text/plain", "Hi"), { mimeType: "text/plain", body: { size: 0 } } as never, { ...part("image/png", "x"), filename: "logo.png" } as never)).toBe("Hi");
-  });
-
-  it("keeps the notes about parts short and on one line each", () => {
-    const text = read(part("text/plain", "Hi"), ...Array.from({ length: 500 }, (_, n) => ({ ...link, filename: `${n}\n"\u202e]${"x".repeat(900)}` })));
-    expect(text).toContain("490 more parts of this mail are not shown here");
-    expect(text).not.toMatch(/\u202e/);
-    expect(text.split("\n")).toHaveLength(12);
-    expect(text.length).toBeLessThan(4_000);
-  });
-
   it("never cuts the end of a site's name", () => {
     const site = `example.com.${["a", "b", "c"].map((letter) => letter.repeat(60)).join(".")}.evil.example`;
     for (const href of [`https://${site}/menu`, `//${site}/menu`, `https://${site}/${"x".repeat(900)}`, `mailto:priya@${site}`, `/&#9;/${site}/x`, `/&#10;/${site}`, `&#1;//${site}/`, `${site}/x`, `mailto:example.com/${"x".repeat(300)}@evil.example`]) {
       const formatted = `<a href="${href}">menu</a>`;
       for (const text of [both("menu", formatted), html(formatted)]) {
         expect(text).toMatch(/opens [^\]]*evil\.example/);
-        expect(text.length).toBeLessThan(300);
+        expect(text.length).toBeLessThan(500);
       }
     }
     expect(html(`<a href="evil.example/${"x".repeat(900)}">menu</a>`)).toContain("opens evil.example/x");

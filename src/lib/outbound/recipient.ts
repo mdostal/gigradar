@@ -27,35 +27,27 @@ function withoutNames(value: string): string | undefined {
   return quoted || comments ? undefined : left;
 }
 
-/** The value with its encoded words (`=?utf-8?q?Jane?=`) read as a mail program does, or undefined when one can't be read. */
-function decoded(value: string): string | undefined {
-  let broken = false;
-  const text = value.replace(/\?=\s+=\?/g, "?==?").replace(/=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi, (_, charset: string, kind: string, word: string) => {
-    const bytes = kind.toLowerCase() === "b" ? Buffer.from(word, "base64")
-      : Buffer.from(word.replaceAll("_", " ").replace(/=([0-9a-f]{2})/gi, (_hex, code: string) => String.fromCharCode(parseInt(code, 16))), "latin1");
-    try {
-      return new TextDecoder(charset.replace(/\*.*/, "")).decode(bytes);
-    } catch {
-      broken = true; // A character set we don't know could hold anything.
-      return "";
-    }
+/**
+ * Whether an encoded word (RFC 2047) anywhere in the value holds an address or
+ * a bracket, also in a quoted name or a comment: a program that decodes first
+ * reads it there too (#768). UTF-7 has its own way to write an `@`.
+ */
+function hidesAddress(value: string): boolean {
+  return [...value.matchAll(/=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi)].some(([, charset, kind, text]) => {
+    const decoded = kind!.toLowerCase() === "b" ? Buffer.from(text!, "base64").toString("latin1")
+      : text!.replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    return /[<>@]/.test(decoded) || /^(?:unicode-1-1-)?utf-?7/i.test(charset!);
   });
-  return broken || text.includes("=?") ? undefined : text;
 }
-
-/** Whether a word of the text is a mail address, and not this one. */
-const namesAnother = (text: string, address: string) =>
-  text.split(/\s+/).some((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{(]+|['\]})]+$/g, "") !== address);
 
 /**
  * The address of a recipient such as `jane@example.com` or
  * `"Doe, Jane" <jane@example.com>`, in small letters. Undefined unless it
  * names exactly one: a second address, a list, a group or a line break is
- * refused, and so is what a mail server could read in another way. A quoted
- * name or a comment may hold anything, because no mail goes there, except
- * another address in encoded words: a program that decodes them first could
- * write to it (#768). Use only the returned address from here on, never the
- * value it came from.
+ * refused, and so is what a mail server could read in another way, such as
+ * an encoded word (`=?utf-8?q?...?=`) in the address. A quoted
+ * name or a comment may hold anything, because no mail goes there. Use only
+ * the returned address from here on, never the value it came from.
  */
 export function mailboxAddress(value: string): string | undefined {
   // A long header is folded into lines that go on with a space.
@@ -63,10 +55,11 @@ export function mailboxAddress(value: string): string | undefined {
   if (text === undefined || /[^\P{Cc}\t]|[,;:\\)]/u.test(text)) return undefined;
   const [, name = "", inside] = /^([^<>]*)<([^<>]*)>\s*$/.exec(text) ?? [];
   const address = (inside ?? text).trim().toLowerCase();
+  // An encoded word belongs in a name only. In the address a mail program may decode it into another one (PANT-4066).
   if (!ADDRESS.test(address) || address.includes("=?")) return undefined;
+  // Nor may a name hide an address or a bracket in an encoded word.
+  if (hidesAddress(value)) return undefined;
   // Many programs write the address as the name too. Another one there is a second recipient or a trick.
-  if (namesAnother(name, address)) return undefined;
-  if (!value.includes("=?")) return address;
-  const plain = decoded(value.replace(/<[^<>]*>\s*$/, ""));
-  return plain === undefined || namesAnother(plain, address) ? undefined : address;
+  const others = name.split(/\s+/).filter((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{]+|['\]}]+$/g, "") !== address);
+  return others.length ? undefined : address;
 }

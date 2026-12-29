@@ -41,16 +41,16 @@ export function recipients(addresses: string[], opts: DbOption = {}) {
 const header = (message: GmailMessage, name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
 function mailMessage(account: string, message: GmailMessage): HistoryMessage {
-  const { plain, html, hidden } = gmailMessageBodies(message.payload);
-  const text = (plain ?? html.map((part) => part.replace(/<[^>]*>/g, " ")).join("\n")).trim();
-  // An invitation or a version for AMP next to the text says nothing new. Anything else could be the answer itself (#768).
-  const partial = hidden.some(({ type, unread }) => !text || unread || !/^text\/(?:calendar|x-amp-html)$/.test(type));
+  const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(message.payload);
+  const text = (plain ?? (html.length ? html : amp).map((part) => part.replace(/<[^>]*>/g, " ")).join("\n")).trim();
+  // An invitation next to the text says nothing new. Anything else that was not read could be the answer itself (#768).
+  const partial = !text ? unreadHtml || hidden.length > 0 : hidden.some(({ type, empty }) => empty || type !== "text/calendar");
   const draft = Boolean(message.labelIds?.includes("DRAFT"));
   return {
     channel: "email", account,
     from: header(message, "from").replace(/[\r\n]+/g, " ").slice(0, 320) || "unknown",
     at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-    text: [...partNotes(hidden).map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
+    text: [...partNotes({ unreadHtml, hidden }).map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
     mine: draft || Boolean(message.labelIds?.includes("SENT")),
     ...(draft ? { draft } : {}), ...(partial ? { partial } : {}),
   };

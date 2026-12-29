@@ -23,7 +23,7 @@ The kill switch, the reply policy, the scam check and the send log come first, a
 
 **One recipient, read in one way.** The scam check, the request you see and the sending all use the same bare address, such as `jane@example.com` for
 `"Doe, Jane" <jane@example.com>`. A recipient that isn't exactly one address is refused before anything is asked or sent: two addresses, a list, a group, a line
-break, a name with a comma and no quotes, or another address in encoded words (`=?utf-8?q?…?=`). This also holds for automatic replies with approval off. Such a reply stays a draft, and you answer by hand.
+break, or a name with a comma and no quotes. This also holds for automatic replies with approval off. Such a reply stays a draft, and you answer by hand.
 
 **The scam check for an agent's message** runs when it is filed and again right before the release, so a mark you set after your approval still stops it. It covers:
 
@@ -36,12 +36,15 @@ or Greek letters inside a Latin word. It does **not** find these, because they c
 Greek, a subdomain of a marked domain, or another tag when the mark itself has one (`reply+a@` and `reply+b@` can be two people behind one relay).
 
 **Links that look like another one** are refused in an agent's message: HTML that links, loads or sends something, a Markdown label that names another site (also with the
-address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes, and `example.com:x@other.example` without `https://`) and sites with look-alike letters or slashes.
-In a mail you got, the request shows the real address after each link whose label says something else. If a mail has a plain and a formatted version, the request lists
-every link address that only the formatted one has, and says so if the words differ. Every plain part is shown. A text part that isn't shown, such as an attached
-text or mail, an invitation or a version for AMP, is named, and so is one that GigRadar could not read. A tag or comment
-that is never closed, and can hide the text after it, gets a note too. Other attachments are not named. All of this only works when GigRadar reads the thread itself. Pictures, frames and other
-content that a mail only loads are not listed.
+address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes, and also `example.com:pw@other.example`
+without `https://`), sites with look-alike letters or slashes, and a `%` in a site (`example.com%2flogin.other.example`).
+In a mail you got, the request shows the real address after each link whose label says something else, and never cuts a long address inside its site. It shows every
+plain part of the mail. If a mail also has a formatted version or an AMP version (which Gmail shows for some senders), the request lists every link address that only
+one of them has, and says so if the words differ. A text part GigRadar did not read, such as an attached text or HTML file or a part Gmail keeps apart, is counted in a
+note at the top. An attached mail is counted there too. A broken tag that can hide the text after it gets its own note. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
+
+**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
+decode them into another address than the one the scam check saw.
 
 ## What it promises
 
@@ -68,7 +71,7 @@ If the Gmail account is connected to GigRadar, it reads the thread itself. Other
 Before `file_outreach` asks anybody, GigRadar builds one history of the person across every channel: every connected Gmail mailbox (sent mail and drafts too), what people memory recorded from boards, the conversation passed in, and what the agent read itself in `history.read` (LinkedIn, an IMAP mailbox). The person's other addresses and profile come from people memory.
 
 - The answer says who spoke last, on which channel and when (`history.lastSpoke`), and which channels were read.
-- A mail with a part that GigRadar doesn't show, such as an attached mail or text, also makes the draft `incomplete`, and the text names the part. An invitation or a version for AMP next to a text doesn't.
+- A mail with a part that GigRadar did not read, such as an attached mail or text, also makes the draft `incomplete`. An invitation next to a text doesn't.
 - A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
 - When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
 - Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.

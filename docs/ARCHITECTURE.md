@@ -4923,7 +4923,9 @@ before the owner approved that exact text with a passkey in Votum; see
 - **Recipients** (`outbound/recipient.ts`): `mailboxAddress()` is the only
   code that decides which address a mail goes to. The scam check, the request
   and `gmailMime()` all use it, and use only what it returns. It gives nothing
-  unless there is exactly one address. Which spellings are the same person for
+  unless there is exactly one address, and nothing for an encoded word
+  (`=?...?=`) in the address or an encoded name that holds an address.
+  Which spellings are the same person for
   a scam mark is in `forensics/same-person.ts`.
 - **Drafts of agents** (`outreach/drafts.ts`, `src/mcp/tools/outreach.ts`):
   filed and released here, sent by the agent under `guard/send_guard.py`.

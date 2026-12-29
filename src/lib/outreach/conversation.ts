@@ -1,15 +1,14 @@
 // A Gmail thread as the owner sees it when they are asked to approve a reply (PANT-3743).
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
-import { gmailMessageBodies, type GmailMessage, type HiddenPart } from "../sources/gmail-digest-source.js";
+import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { addressesIn, readHtmlMail, sameWords, type MailLink } from "./links.js";
+import { addressesIn, readHtmlMail, sameWords, type HtmlMail, type MailLink } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
 const MAX_FROM = 320;
 /** How much of a message may be notes about its links. */
 const MAX_LINK_NOTES = 10_000;
-const MAX_PART_NOTES = 10;
 const CUT = "\n[GigRadar cut this message here. Open the thread to read the rest.]";
 
 type Entry = Conversation["messages"][number];
@@ -39,42 +38,67 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
 
 const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().slice(0, MAX_FROM) || "unknown";
 
+/** A link of one version of the mail: the formatted one or the AMP one. */
+type VersionLink = MailLink & { version: string };
+
 /** One line for each link, the misleading ones first. Never leaves one out without saying so. */
-function linkNotes(links: MailLink[]): string[] {
+function linkNotes(links: VersionLink[]): string[] {
   const lines = [...new Set([...links.filter((link) => link.misleading), ...links.filter((link) => !link.misleading)]
-    .map(({ label, shown }) => `In the formatted version, ${label ? `the link "${label}"` : "a link"} opens ${shown}`))];
+    .map(({ label, shown, version }) => `In the ${version}, ${label ? `the link "${label}"` : "a link"} opens ${shown}`))];
   let room = MAX_LINK_NOTES;
   const fit = lines.findIndex((line) => (room -= line.length) < 0);
   if (fit < 0) return lines;
-  return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted version are not listed here. Open the thread to see them.`];
+  return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted versions are not listed here. Open the thread to see them.`];
 }
 
-/** One line for each text part that the owner doesn't see here. */
-export function partNotes(parts: HiddenPart[]): string[] {
-  const short = (text: string) => oneLine(text.replace(/[\p{Cf}"[\]]/gu, "")).slice(0, 100);
-  const lines = parts.slice(0, MAX_PART_NOTES).map(({ type, name, unread }) =>
-    unread && type === "text/html" ? "GigRadar could not read the formatted version of this mail. Open the thread to read it."
-      : unread ? `GigRadar could not read a part of this mail (${short(type)}). Open the thread to read it.`
-        : `This mail has another part that is not shown here: ${name ? `"${short(name)}" ` : ""}(${short(type)}). Open the thread to read it.`);
-  const more = parts.length - lines.length;
-  return more > 0 ? [...lines, `${more} more parts of this mail are not shown here. Open the thread to read them.`] : lines;
+const FORMATTED = "formatted version";
+const AMP = "AMP version (Gmail shows it for some senders)";
+
+/** A note for every text part that GigRadar did not read. */
+export function partNotes({ unreadHtml, hidden }: Pick<ReturnType<typeof gmailMessageBodies>, "unreadHtml" | "hidden">): string[] {
+  const one = hidden.length === 1;
+  return [
+    ...(unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : []),
+    ...(hidden.length ? [`GigRadar did not read ${one ? "one more part" : `${hidden.length} more parts`} of this mail with text, such as an attached file. Open the thread to read ${one ? "it" : "them"}.`] : []),
+  ];
 }
 
-/** The mail as the owner reads it. Mail programs show the formatted version, so what only that one says or opens is told first. */
+/** Several formatted parts as one. Each is read by itself, so a broken tag in one can't hide the next. */
+function readParts(parts: string[]): HtmlMail {
+  const mails = parts.map(readHtmlMail);
+  return {
+    text: mails.map(({ text }) => text).join("\n"), words: mails.map(({ words }) => words).join("\n"),
+    links: mails.flatMap(({ links }) => links), unclosed: mails.some(({ unclosed }) => unclosed),
+  };
+}
+
+/**
+ * The mail as the owner reads it. Mail programs show the formatted version,
+ * so what only that one says or opens is told first. So is what only the
+ * AMP version says or opens, and every text part GigRadar did not read.
+ */
 function mailText(payload: GmailMessage["payload"]): string {
-  const { plain, html, hidden } = gmailMessageBodies(payload);
-  const unread = partNotes(hidden);
-  const mails = html.map(readHtmlMail);
-  if (mails.some((mail) => mail.unclosed)) unread.push("The formatted version of this mail has a broken tag that can hide the text after it. Open the thread to read it.");
-  const noted = (notes: string[], text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
-  if (mails.length === 0) return noted(unread, plain ?? "");
-  if (plain === undefined) return noted(unread, mails.map((mail) => mail.text).join("\n"));
-  const inText = addressesIn(plain);
-  return noted([
-    ...unread,
-    ...(sameWords(plain, mails.map((mail) => mail.words).join("\n")) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
-    ...linkNotes(mails.flatMap((mail) => mail.links).filter((link) => link.misleading || !inText.has(link.key))),
-  ], plain);
+  const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(payload);
+  const notes = partNotes({ unreadHtml, hidden });
+  const noted = (text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
+  const versions = [
+    ...(html.length === 0 ? [] : [{ version: FORMATTED, mail: readParts(html) }]),
+    ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp) }]),
+  ];
+  for (const { version, mail } of versions) {
+    if (mail.unclosed) notes.push(`The ${version} of this mail has a broken tag that can hide the text after it. Open the thread to read it.`);
+  }
+  // Without plain text, the first version is the text, with every link written out.
+  const [first, ...others] = plain === undefined ? versions : [undefined, ...versions];
+  const text = plain ?? first?.mail.text ?? "";
+  const words = plain ?? first?.mail.words ?? "";
+  const known = new Set([...addressesIn(text), ...(first?.mail.links ?? []).map(({ key }) => key)]);
+  for (const { version, mail } of others.filter((other) => other !== undefined)) {
+    if (!sameWords(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+  }
+  const links = others.flatMap((other) => other ? other.mail.links.map((link) => ({ ...link, version: other.version })) : []);
+  notes.push(...linkNotes(links.filter((link) => link.misleading || !known.has(link.key))));
+  return noted(text);
 }
 
 /** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */

@@ -259,31 +259,44 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
   return walk(payload) ?? fallback;
 }
 
-/** A text part that is in neither body: attached, of another kind, or `unread` because Gmail sent no content. */
-export interface HiddenPart { type: string; name: string; unread: boolean }
+/** The text parts GigRadar reads of a message. Every other text part is in `hidden`. */
+const READ_PARTS = ["text/plain", "text/html", "text/x-amp-html"];
 
-/** A message's own text, plain and formatted, and every other text part it has, so that none is left out silently (#768). */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html: string[]; hidden: HiddenPart[] } {
-  const texts: Record<string, string[]> = { "text/plain": [], "text/html": [] };
+/** A text part that was not read. `empty`: Gmail sent it without its text. */
+export interface HiddenPart { type: string; empty: boolean }
+
+/**
+ * A message's own text: every plain part, every formatted part and every
+ * AMP part (`text/x-amp-html`, which Gmail shows for senders it approved),
+ * in order, as mail programs show them one below the other. The formatted ones
+ * stay apart: joined, a tag left open in one would swallow the next (#768).
+ * `unreadHtml`: a formatted part that Gmail keeps apart (`attachmentId`).
+ * `hidden`: the other text parts that were not read, such as a text part with
+ * a file name, a plain part that Gmail keeps apart (PANT-4066), or an attached
+ * mail, whose text is not what this sender wrote.
+ */
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html: string[]; amp: string[]; unreadHtml: boolean; hidden: HiddenPart[] } {
+  const texts: Record<string, string[]> = Object.fromEntries(READ_PARTS.map((type) => [type, []]));
   const hidden: HiddenPart[] = [];
+  let unreadHtml = false;
   const walk = (part: GmailMessagePart) => {
-    const type = (part.mimeType || "text/plain").toLowerCase();
+    const type = part.mimeType?.toLowerCase() ?? "";
     const { data, attachmentId, size } = part.body ?? {};
-    const name = part.filename ?? "";
     if (type.startsWith("message/")) {
-      hidden.push({ type, name, unread: false }); // Another mail. Its text is not what this sender wrote.
+      hidden.push({ type, empty: false });
       return;
     }
+    // An empty part has nothing to leave out.
     if (/^text\/|^application\/xhtml/.test(type) && (data || attachmentId || size)) {
-      if (data && !name && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
-      else hidden.push({ type, name, unread: !data && !name });
+      if (data && !part.filename && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
+      else if (!data && !part.filename && type !== "text/plain" && texts[type]) unreadHtml = true;
+      else hidden.push({ type, empty: !data });
     }
     part.parts?.forEach(walk);
   };
   if (payload) walk(payload);
-  // Mail programs show every part, one below the other. The formatted ones stay apart: joined, a tag left open in one would swallow the next.
-  const [plain, html] = [texts["text/plain"]!, texts["text/html"]!];
-  return { plain: plain.length ? plain.join("\n") : undefined, html, hidden };
+  const [plain, html, amp] = READ_PARTS.map((type) => texts[type]!) as [string[], string[], string[]];
+  return { plain: plain.length ? plain.join("\n") : undefined, html, amp, unreadHtml, hidden };
 }
 
 /**

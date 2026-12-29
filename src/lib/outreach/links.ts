@@ -43,20 +43,10 @@ const FAKE_SLASH = /[a-z0-9-]\.[a-z]{2,}[\u1735\u2044\u2215\u2216\u2571\u2572\u2
 const HTML_TAG = /<\/?(?:a|applet|area|audio|base|button|embed|form|frame|iframe|image|img|input|link|map|math|meta|object|picture|script|source|style|svg|template|textarea|title|track|video)(?![\w@.:-])/i;
 const HTML_ATTRIBUTE = /\bhref\s*=|<[a-z][^<]*[\s"'/](?:action|background|cite|data|formaction|ping|poster|src|srcset|style|xlink:href|on[a-z]+)\s*=/i;
 
-const START = String.raw`(?<![^\s(<["'*_])`;
-const SITE = String.raw`(?:(?:[\p{L}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|\p{L}{2,})\.?|\d{1,3}(?:\.\d{1,3}){3})`;
-/**
- * A name in front of the site without `https://`, which mail programs link too
- * (#768): `good.example:x@evil.example`, `www.good.example@evil.example`,
- * `good.example@evil.example/login` and `good.example%2f.evil.example`. A mail
- * address alone, also after `mailto:`, is none.
- */
-const BARE_NAME = new RegExp([
-  String.raw`(?<![\p{L}\p{N}.-])${SITE}:[^\s@/\\?#]*@`,
-  String.raw`${START}www\.[^\s@/\\?#(<["'*_]*@`,
-  String.raw`${START}(?!mailto:)[^\s@/\\?#(<["'*_]+@${SITE}(?::\d|[/\\]|[?#][\p{L}\p{N}])`,
-  String.raw`${START}${SITE}(?::\d+)?%[0-9a-f]{2}`,
-].join("|"), "iu");
+/** A site, also with an `xn--` ending or as numbers, and a colon after it. */
+const NAMED_BEFORE = /[a-z0-9-]\.(?:xn--[a-z0-9-]+|[a-z]{2,}|\d{1,3})\.?:/i;
+/** `good.example@evil.example/login`: a site as the name, and a path or a port after the real one. */
+const SITE_WITH_NAME = /^[^@/\\?#]*[a-z0-9-]\.(?:xn--[a-z0-9-]+|[a-z]{2,})\.?@[^@/\\?#:]+\.[^@/\\?#:]+(?::\d|[/\\][^\s]|[?#][a-z0-9])/i;
 
 /** Every pair of brackets that belong together, as the places of `[` and `]`. */
 function brackets(text: string): [number, number][] {
@@ -100,11 +90,22 @@ function markdownLinks(text: string): { label: string; address: string }[] {
 export function requireHonestLinks(text: string): void {
   const refuse = (why: string) => { throw new Error(`Outbound verification failed: ${why}. Write the plain address instead.`); };
   if (HTML_TAG.test(text) || HTML_ATTRIBUTE.test(text)) refuse("an HTML link, form, picture or other active HTML");
-  const [read] = withoutEntities([text]); // `&#64;` is an `@` where the text is shown as HTML.
-  if (BARE_NAME.test(text) || BARE_NAME.test(read!) || [...read!.matchAll(AUTHORITY)].some(([, authority]) => authority!.includes("@"))) refuse("an address with a name in front of the site");
   for (const [, authority] of text.matchAll(AUTHORITY)) {
     if (authority!.includes("@")) refuse("an address with a name in front of the site");
     if (/[^\x00-\x7f]|%/.test(authority!.replace(SENTENCE_END, ""))) refuse("an address whose site is not written in plain letters");
+  }
+  // The same without `https://`: a mail program may still make a link of it (PANT-4066).
+  const [decoded] = withoutEntities([text]); // `&#64;` is an `@` where the text is shown as HTML.
+  if ([...decoded!.matchAll(AUTHORITY)].some(([, authority]) => authority!.includes("@"))) refuse("an address with a name in front of the site");
+  for (const [word] of `${text}\n${decoded}`.matchAll(/[^\s<>()[\]{}"'`]+/g)) {
+    const bare = word.replace(/^[a-z][a-z0-9+-]*:[/\\]*/i, "");
+    const site = bare.split(/[/\\?#]/)[0]!.replace(SENTENCE_END, "");
+    const named = /[a-z0-9-]\.[a-z]{2,}/i;
+    const before = site.slice(0, site.lastIndexOf("@"));
+    if (site.includes("@") && (NAMED_BEFORE.test(before) || /^www\./i.test(before))) refuse("an address with a name in front of the site");
+    // A mail address alone is fine. With a path or a port it is a site with a name in front.
+    if (!/^mailto:/i.test(word) && SITE_WITH_NAME.test(bare)) refuse("an address with a name in front of the site");
+    if (site.includes("%") && named.test(site)) refuse("an address whose site is not written in plain letters");
   }
   if (FAKE_SLASH.test(text)) refuse("an address with a sign that only looks like a slash");
   for (const { label, address } of markdownLinks(text)) {
@@ -176,16 +177,33 @@ export interface HtmlMail {
 
 const cut = (text: string) => text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
 
-/** Cut like `cut()`, but never at the end of the site: that part says who it belongs to. */
-function cutAddress(address: string): string {
-  const site = (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2,}[^/\\?#]*/i.exec(address) ?? /^[^?]*@[^?]*/.exec(address) ?? /^[^/\\?#]*/.exec(address)!)[0];
-  if (site.length <= MAX_SHOWN) return cut(address);
-  return `…${site.slice(-MAX_SHOWN)}${address.length > site.length ? "…" : ""}`;
+/**
+ * An address as `shown()` writes it, cut to a readable length but never
+ * inside its site: a long site name must still end with the real site
+ * (PANT-4066). For a mail address the domain is kept.
+ */
+function cutAddress(href: string, address: string): string {
+  if (address.length <= MAX_SHOWN) return address;
+  if (!URL.canParse(href)) {
+    const site = /^[/\\]*[^/\\?#]*/.exec(address)![0]; // Without a scheme, such as `//site/x` or `site/x`.
+    return site + cut(address.slice(site.length));
+  }
+  const url = new URL(href);
+  if (url.protocol === "mailto:") {
+    const at = url.pathname.lastIndexOf("@");
+    const local = url.pathname.slice(0, Math.max(at, 0));
+    return `${local.length > MAX_SHOWN ? `${local.slice(0, MAX_SHOWN)}…` : local}${url.pathname.slice(Math.max(at, 0))}${cut(address.slice(url.pathname.length))}`;
+  }
+  const origin = url.host ? `${url.protocol}//${url.host}` : "";
+  if (!origin || !address.startsWith(origin)) return cut(address);
+  const rest = address.slice(origin.length);
+  const room = Math.max(MAX_SHOWN - origin.length, 20);
+  return `${origin}${rest.length > room ? `${rest.slice(0, room)}…` : rest}`;
 }
 
 function mailLink(label: string, href: string): MailLink {
   const address = shown(href);
-  return { label: cut(label), shown: cutAddress(address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
+  return { label: cut(label), shown: cutAddress(href, address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
 }
 
 const LINK_ATTRIBUTES = ["href", "xlink:href", "action", "formaction"];
