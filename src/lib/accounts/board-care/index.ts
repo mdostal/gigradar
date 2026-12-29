@@ -55,7 +55,7 @@ function plan(raw: Record<string, unknown>, opts: BoardCareOptions) {
 
 /** Open items read under the current policy: a stored mode follows a policy change, and paid fixes vanish under free only. */
 function currentItems(items: CareItem[], policy: FixPolicy): CareItem[] {
-  return items.flatMap((i) => {
+  return items.flatMap((i): CareItem[] => {
     if (i.kind !== "fix") return [i];
     if (i.item.paid && policy.freeOnly) return [];
     return [{ ...i, item: { ...i.item, mode: fixMode(i.item, policy) } }];
@@ -130,7 +130,7 @@ export async function storedObservations(raw: Record<string, unknown>, accountId
   const since = lastCareChecks(opts).get(accountId) ?? "";
   const added = listWatchCaptures(account, -1, opts)
     .filter((c) => c.takenAt > since)
-    .flatMap((c) => c.changes.filter((ch) => ch.item.kind !== "notification").map((ch) => ({ item: ch.item, url: ch.item.url ?? c.url })));
+    .flatMap((c) => c.changes.filter((ch) => !ch.previous && ch.item.kind !== "notification").map((ch) => ({ item: ch.item, url: ch.item.url ?? c.url })));
   const joined = new Set((account.programs ?? []).map((p) => normalize(p.name)));
   const audit = await auditProfiles({ ...opts, raw });
   const observed: SiteObservations = {
@@ -145,7 +145,7 @@ export async function storedObservations(raw: Record<string, unknown>, accountId
     .filter(({ item }) => !joined.has(normalize(item.title)))
     .map(({ item, url }) => [normalize(item.title), {
       title: item.title, url,
-      paid: PAID.test([item.title, "terms" in item ? item.terms : ""].join(" ")),
+      paid: PAID.test([item.title, item.terms ?? ""].join(" ")),
     }])).values()];
   if (features.length) observed.newFeatures = features;
   return observed;

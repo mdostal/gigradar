@@ -634,6 +634,21 @@ export const ConfigObjectSchema = z.object({
     time: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/, "Use 24-hour HH:MM"),
     cdpUrl: z.string().min(1).optional(),
   }).optional(),
+  // #661: see types.ts's Config.boardCare doc comment.
+  boardCare: z.strictObject({
+    enabled: z.boolean().optional(),
+    days: z.array(z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"])).min(1).optional(),
+    dailyMax: z.number().int().positive().max(50).optional(),
+    sites: z.record(z.string().min(1), z.strictObject({
+      day: z.enum(["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]).optional(),
+      paused: z.boolean().optional(),
+      skip: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Use YYYY-MM-DD")).optional(),
+    })).optional(),
+    fixPolicy: z.strictObject({ confirmedFacts: z.enum(["apply", "approve"]).optional() }).optional(),
+    freeOnly: z.boolean().optional(),
+    facts: z.strictObject({ location: z.string().min(1).optional(), availability: z.string().min(1).optional() }).optional(),
+    retiredResumes: z.array(z.string().min(1)).optional(),
+  }).optional(),
   applyProfile: ApplyProfileConfigSchema.optional(),
   content: ContentConfigSchema.optional(),
   applicationTerms: z.object({
