@@ -51,6 +51,17 @@ else. If a mail has a plain and a formatted version that differ, the request say
 
 If the Gmail account is connected to GigRadar, it reads the thread itself. Otherwise it has to believe what the agent read.
 
+### The history before a draft
+
+Before `file_outreach` asks anybody, GigRadar builds one history of the person across every channel: every connected Gmail mailbox (sent mail and drafts too), what people memory recorded from boards, the conversation passed in, and what the agent read itself in `history.read` (LinkedIn, an IMAP mailbox). The person's other addresses and profile come from people memory.
+
+- The answer says who spoke last, on which channel and when (`history.lastSpoke`), and which channels were read.
+- A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
+- When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
+- Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.
+
+The Cardea dispatch of the outreach funnel gets the same history for each contact (`contexts`), when the workflow is given a way to read it. Contacts nobody should write to now are left out of the batch and listed in the review as `skipped`.
+
 ## Contracts
 
 While approval is on, `send_contract_for_signature` with DocuSeal is refused before anything reaches it. Drafting, the PDF and the `manual` provider, which only

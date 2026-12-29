@@ -206,7 +206,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `list_scheduling_send_log` | read-only | Delivery attempts and their results for the given request ID. |
 | `review_scheduling_requests` | write, open-world | Check for replies and prepare drafts. Can send if an explicit auto rule and mailbox grant apply. |
 | `approve_scheduling_reply` | write, open-world | Send the exact approved draft through the separate Gmail send grant and policy. While [outreach approval](outreach-approval.md) is on, it only asks the owner in Votum. |
-| `file_outreach` | write, open-world | Ask the owner to approve one Gmail or LinkedIn message with a passkey ([outreach approval](outreach-approval.md)). The same draft gives the same request. Sends nothing. |
+| `file_outreach` | write, open-world | Ask the owner to approve one Gmail or LinkedIn message with a passkey ([outreach approval](outreach-approval.md)). The same draft gives the same request. Reads the person's history on every channel first: no draft when the owner spoke last or no reply is needed (unless `ownerAsked`), and `status: "incomplete"` when a channel couldn't be read. Sends nothing. |
 | `check_outreach` | write, idempotent | A filed message's state, with the owner's reason when it was refused. |
 | `release_outreach` | write, open-world | Take the permission to send an approved message, once. Ends the approval if the conversation changed. |
 | `record_outreach_result` | write, idempotent | Record `sent`, `failed` or `unknown` for a released message. |
