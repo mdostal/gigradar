@@ -1,0 +1,107 @@
+// #490: one Google OAuth path for gigradar's Gmail sources and the
+// self-hosted google-workspace MCP (taylorwilsdon/google_workspace_mcp,
+// run as `uvx workspace-mcp`). The MCP is started with the same OAuth
+// client gigradar's mailbox setup uses (the `env:` refs on the Gmail
+// source, resolved into the child's environment only) and is limited to
+// the same scopes as the mailbox grant: read mail, drafts, read calendar,
+// plus label-and-file when the mailbox files receipts. Never send.
+//
+// So a mailbox signs in once, the launcher can seed the MCP's credentials
+// directory from gigradar's stored token set. That directory is a fresh
+// 0700 temp dir holding one 0600 file, removed when the MCP exits; it is
+// the one place a resolved token is written outside gigradar's own token
+// store, because the MCP reads credentials only from files. Nothing here
+// logs or returns a resolved value.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import type { SourceConfig } from "../types.js";
+import type { OAuthTokenSet } from "./oauth2.js";
+import { GMAIL_PROVIDER, grantedScopes, missingGmailScopes, movesMail } from "./oauth-providers/gmail.js";
+
+export const WORKSPACE_MCP_PACKAGE = "workspace-mcp";
+
+/**
+ * The MCP's `--permissions` entries for a mailbox. `+` joins grant only the
+ * named levels' scopes: `readonly+drafts` is gmail.readonly + gmail.compose,
+ * `organize` adds gmail.modify. `send` and `full` are never asked for.
+ */
+export function workspaceMcpPermissions(source: Pick<SourceConfig, "settings">): string[] {
+  return [movesMail(source) ? "gmail:readonly+drafts+organize" : "gmail:readonly+drafts", "calendar:readonly"];
+}
+
+/** Arguments for `uvx`. `--single-user` makes the MCP use the one seeded credential file. */
+export function workspaceMcpArgs(source: Pick<SourceConfig, "settings">, opts: { singleUser: boolean }): string[] {
+  return [WORKSPACE_MCP_PACKAGE, "--permissions", ...workspaceMcpPermissions(source), ...(opts.singleUser ? ["--single-user"] : [])];
+}
+
+export interface WorkspaceMcpClient {
+  clientId: string;
+  clientSecret: string;
+}
+
+/**
+ * The child's environment: the parent's, plus the shared OAuth client and,
+ * when given, the credentials directory and mailbox address. Never print it.
+ */
+export function workspaceMcpEnv(
+  base: NodeJS.ProcessEnv,
+  client: WorkspaceMcpClient,
+  opts: { credentialsDir?: string; email?: string } = {},
+): NodeJS.ProcessEnv {
+  return {
+    ...base,
+    GOOGLE_OAUTH_CLIENT_ID: client.clientId,
+    GOOGLE_OAUTH_CLIENT_SECRET: client.clientSecret,
+    ...(opts.credentialsDir ? { WORKSPACE_MCP_CREDENTIALS_DIR: opts.credentialsDir } : {}),
+    ...(opts.email ? { USER_GOOGLE_EMAIL: opts.email } : {}),
+  };
+}
+
+/** The MCP's file name for a user: Python's `quote(email, safe="@._-")` plus `.json`. */
+export function credentialFileName(email: string): string {
+  const safe = /[A-Za-z0-9_.\-~@]/;
+  let out = "";
+  for (const ch of email) {
+    out += safe.test(ch) ? ch : Array.from(Buffer.from(ch, "utf8"), (b) => `%${b.toString(16).toUpperCase().padStart(2, "0")}`).join("");
+  }
+  return `${out}.json`;
+}
+
+/** The MCP's credential file body for one token set (expiry as naive UTC, as google-auth expects). */
+export function workspaceMcpCredential(tokens: OAuthTokenSet, client: WorkspaceMcpClient) {
+  return {
+    token: tokens.accessToken,
+    refresh_token: tokens.refreshToken,
+    token_uri: GMAIL_PROVIDER.tokenUrl,
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    scopes: grantedScopes(tokens.scope),
+    expiry: tokens.expiresAt > 0 ? new Date(tokens.expiresAt).toISOString().replace(/Z$/, "") : null,
+  };
+}
+
+/**
+ * Writes the one credential file into a new 0700 temp dir and returns the
+ * dir and a cleanup that removes it. Only the path is ever reported.
+ */
+export function seedWorkspaceMcpCredentials(
+  email: string,
+  tokens: OAuthTokenSet,
+  client: WorkspaceMcpClient,
+  tmpRoot: string = os.tmpdir(),
+): { dir: string; cleanup: () => void } {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, "gigradar-workspace-mcp-"));
+  fs.chmodSync(dir, 0o700);
+  fs.writeFileSync(path.join(dir, credentialFileName(email)), JSON.stringify(workspaceMcpCredential(tokens, client)), { mode: 0o600 });
+  return { dir, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+/** Why a stored grant can't be handed to the MCP as is, or null when it can. Scope names only. */
+export function workspaceMcpGrantProblem(source: Pick<SourceConfig, "settings">, tokens: OAuthTokenSet | undefined): string | null {
+  if (!tokens?.refreshToken) return "this mailbox is not signed in to Google yet; connect it under Settings > Gmail first";
+  const missing = missingGmailScopes(source, tokens.scope);
+  if (missing.length > 0) return `this mailbox's grant lacks ${missing.join(", ")}; press Re-grant under Settings > Gmail`;
+  return null;
+}
