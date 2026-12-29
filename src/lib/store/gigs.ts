@@ -1295,9 +1295,10 @@ export function withPosting<T extends Gig>(gig: T, posting: GigPosting): T {
  * gig again, so a submit check decides on what the page says. Pay learned
  * this way clears the unknown-pay marker. A pay figure the owner already
  * judged (a manual pay flag) is kept: resolve_comp_anomaly decides that one.
- * Returns the stored gig after the update; unchanged when nothing is new.
+ * Returns the stored gig after the update; unchanged when nothing is new,
+ * unless `rescore` asks to rank it again anyway.
  */
-export function updateGigPosting(key: string, posting: GigPosting, opts: DbOption & { config: Config }): StoredGig {
+export function updateGigPosting(key: string, posting: GigPosting, opts: DbOption & { config: Config; rescore?: boolean }): StoredGig {
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const gig = getGig(key, { db });
@@ -1306,6 +1307,11 @@ export function updateGigPosting(key: string, posting: GigPosting, opts: DbOptio
     const next = withPosting(gig, keepPay ? { ...posting, pay: undefined } : posting);
     const samePay = JSON.stringify(next.rate ?? null) === JSON.stringify(gig.rate ?? null);
     if (samePay && next.description === gig.description && next.employmentType === gig.employmentType && next.location === gig.location) {
+      // Nothing new on the page; `rescore` still ranks a gig that was never scored.
+      if (opts.rescore) {
+        rescoreStoredGig(gig, opts.config, db);
+        return getGig(key, { db })!;
+      }
       return gig;
     }
     db.prepare("UPDATE gigs SET rate_min=?, rate_max=?, rate_unit=?, description=?, employment_type=?, location=?, assessment=? WHERE key=?").run(

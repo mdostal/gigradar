@@ -604,12 +604,17 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     const decision = evaluateAutoFire(gigKey, config, { db, now: "2026-01-02T00:00:00.000Z" });
 
     expect(decision.fired).toBe(true);
-    expect(decision.reasons).toEqual(["all checks passed"]);
+    // The fixture has no fit score and no pay: both allowed by default, and said so (#657).
+    expect(decision.reasons).toEqual([
+      "all checks passed",
+      "allowed with missing information: no fit score (submitPolicy.missingInfo.fitScore = allow)",
+      "allowed with missing information: pay unknown, the listing posts no figure (submitPolicy.missingInfo.pay = allow)",
+    ]);
     expect(decision.ruleSnapshot).toEqual(rule);
     expect(decision.mode).toBe("graduated");
     const persisted = listAutoFireDecisions(gigKey, { db });
     // `mode` is returned to the caller but has no column of its own.
-    expect(persisted[0]).toEqual({ ...decision, mode: undefined, refusals: undefined, allowed: false, dailyCap: null });
+    expect(persisted[0]).toEqual({ ...decision, mode: undefined, refusals: undefined, missingInfo: undefined, allowed: false, dailyCap: null });
   });
 
   it("research gate (PANT-2754): required holds without public research, advisory fires with a warning", () => {
