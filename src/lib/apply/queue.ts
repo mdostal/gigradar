@@ -58,6 +58,7 @@ import {
 
 import { finishReservation, reservationPlan, sweepReservations } from "../store/apply-reservations.js";
 import { listStuckApplications } from "./stuck.js";
+import { signedOutBoard } from "./signed-out.js";
 import { PAY_NOT_POSTED, queueRanking, type ApplyConfigSource, type RankingOptions } from "./queue-ranking.js";
 export { buildRankKey } from "./queue-ranking.js";
 
@@ -341,7 +342,7 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       + (plan?.platformLive(platform) ?? 0);
     const holdUntil = [getPlatformHold(platform, snapshot), limit?.closedUntil].filter(Boolean).sort().at(-1) ?? null;
     return { platform, remaining: left === null ? null : Math.max(0, left - running),
-      cap: limit?.effectivePerDay ?? null, holdUntil };
+      cap: limit?.effectivePerDay ?? null, holdUntil, signedOutSince: signedOutBoard(platform, { db })?.since ?? null };
   });
   const byPlatform = new Map(budgets.map(b => [b.platform, b]));
   const { items: candidates, skipped } = peekOrderedApplyItems({
@@ -349,6 +350,8 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
     skipReason(item, counted) {
       const budget = byPlatform.get(item.platform)!;
       if (budget.holdUntil) return "platform hold";
+      // #670: the owner was asked to sign in once; later slots skip the board instead of asking again.
+      if (budget.signedOutSince) return "signed out";
       if (budget.remaining === 0 && (!counted || budget.cap === 0)) return "platform cap reached";
       return null;
     },
