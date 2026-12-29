@@ -93,7 +93,8 @@ export function requireHonestLinks(text: string): void {
   for (const [word] of text.matchAll(/[^\s<>()[\]{}"'`]+/g)) {
     const site = word.replace(/^[a-z][a-z0-9+-]*:[/\\]*/i, "").split(/[/\\?#]/)[0]!.replace(SENTENCE_END, "");
     const named = /[a-z0-9-]\.[a-z]{2,}/i;
-    if (site.includes("@") && /[a-z0-9-]\.[a-z]{2,}:/i.test(site.slice(0, site.lastIndexOf("@")))) refuse("an address with a name in front of the site");
+    const before = site.slice(0, site.lastIndexOf("@"));
+    if (site.includes("@") && (/[a-z0-9-]\.[a-z]{2,}\.?:/i.test(before) || /^www\./i.test(before))) refuse("an address with a name in front of the site");
     if (site.includes("%") && named.test(site)) refuse("an address whose site is not written in plain letters");
   }
   if (FAKE_SLASH.test(text)) refuse("an address with a sign that only looks like a slash");

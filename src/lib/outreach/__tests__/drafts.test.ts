@@ -273,6 +273,7 @@ describe("outreach drafts", () => {
     "https://example.com%2f.evil.example", "www.example.com\u2215login.evil.example",
     // Without https:// (PANT-4066).
     "good.example:pw@evil.example/login", "www.good.example:pw@evil.example", "(good.example:x@evil.example)", "good.example%2flogin.evil.example", "good.example%2flogin.evil.example/x",
+    "good.example.:pw@evil.example/login", "www.good.example@evil.example/login",
   ])("refuses an address whose slashes or signs hide the site: %s", async (body) => {
     await expect(file({ body: `See ${body} for the menu.` })).rejects.toThrow("Write the plain address instead");
     expect(votum.calls).toEqual([]);
