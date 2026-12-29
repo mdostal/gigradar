@@ -280,6 +280,16 @@ describe("outreach drafts", () => {
   });
 
   it.each([
+    "example.com:pw@evil.example/login", "example.com:pw@evil.example", "example.com:@evil.example", "www.example.com@evil.example", "example.com@evil.example/login", "example.com@evil.example:443", "example.com@evil.example?a=1",
+    "example.com%2flogin.evil.example", "example.com%40evil.example", "(example.com:pw@evil.example)", "[menu](example.com:pw@evil.example)", "[menu](example.com@evil.example/login)", "menu:example.com:pw@evil.example",
+    "example.com@evil.xn--p1ai/login", "example.xn--p1ai:pw@evil.example", "example.com@203.0.113.5/login", "203.0.113.5:pw@evil.example", "example.com@evil.example./login", "example.com.:pw@evil.example",
+    "example.com&#64;evil.example/login", "example.com&#58;pw@evil.example", "https://example.com&#64;evil.example/", "https://example.com&commat;evil.example/",
+  ])("refuses a name in front of a site without https: %s", async (body) => {
+    await expect(file({ body: `See ${body} for the menu.` })).rejects.toThrow("Write the plain address instead");
+    expect(votum.calls).toEqual([]);
+  });
+
+  it.each([
     "See [https://example.com][1].\n\n[1]: https://evil.example/x", "[1]: <https://evil.example/x> \"Menu\"\nSee [example.com][1].", "See [example.com][].\n\n[Example.com]: https://evil.example",
     "See [example.com].\n\n[example.com]:\n  https://evil.example", "See [example.com] [Our  Menu].\n\n> [our menu]: https://evil.example", "See [example.com][1].\n\n[1]: //evil.example",
     "[the example.com [menu]][1]\n\n[1]: https://evil.example", "[[example.com] menu](https://evil.example)", "[example\\.com](https://evil.example)", "[exam**ple**.com](https://evil.example)",
@@ -300,6 +310,8 @@ describe("outreach drafts", () => {
     const body = [
       "(https://example.com), https://example.com/@priya, <https://example.com/a> and \u201chttps://example.com\u201d. Mail me@example.com or <me@example.com>.",
       "A List<string>, 3 < 4 and 5 > 2, 9:30/me@example.com, https: later. \u4f60\u597d https://example.com\u3002",
+      "Shall I write to jane.doe@example.com? Mail:jane.doe@example.com / Tel: 1, mailto:jane@example.com?subject=Hi, jane@example.com: yes. git@example.com:me/menu.git, @priya@example.com.",
+      "https://example.com/a%20b.pdf, example.com/a%20b, https://example.com/a@b.example/c, example.com/@priya, 100% of example.com, www.example.com: me@example.com.",
       "The menu [1], our page [example.com][2] and [the plan][2].", "", "[1]: https://example.com/menu", "[2]: https://www.example.com/b",
     ].join("\n");
     expect(await file({ body })).toMatchObject({ state: "waiting", message: { body } });

@@ -92,7 +92,7 @@ export interface GmailMessagePart {
   headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
   /** `data` is inline base64url; a part stored as an attachment has only `attachmentId`. */
-  body?: { data?: string; attachmentId?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   filename?: string;
   parts?: GmailMessagePart[];
 }
@@ -259,35 +259,44 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
   return walk(payload) ?? fallback;
 }
 
-/** The text parts GigRadar reads of a message. Every other text part is counted in `leftOut`. */
+/** The text parts GigRadar reads of a message. Every other text part is in `hidden`. */
 const READ_PARTS = ["text/plain", "text/html", "text/x-amp-html"];
+
+/** A text part that was not read. */
+export interface HiddenPart { type: string }
 
 /**
  * A message's own text: every plain part, every formatted part and every
  * AMP part (`text/x-amp-html`, which Gmail shows for senders it approved),
- * each joined in order, as mail programs show them one below the other.
+ * in order, as mail programs show them one below the other. The formatted ones
+ * stay apart: joined, a tag left open in one would swallow the next (#768).
  * `unreadHtml`: a formatted part that Gmail keeps apart (`attachmentId`).
- * `leftOut`: how many other text parts were not read, such as a text part
- * with a file name or a plain part that Gmail keeps apart (PANT-4066).
+ * `hidden`: the other text parts that were not read, such as a text part with
+ * a file name, a plain part that Gmail keeps apart (PANT-4066), or an attached
+ * mail, whose text is not what this sender wrote.
  */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; amp?: string; unreadHtml: boolean; leftOut: number } {
-  const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
-  const text = parts(payload).filter((part) => part.mimeType?.toLowerCase().startsWith("text/"));
-  const type = (part: GmailMessagePart) => part.mimeType!.toLowerCase();
-  const readable = (part: GmailMessagePart) => !part.filename && Boolean(part.body?.data) && READ_PARTS.includes(type(part));
-  const read = (mimeType: string) => {
-    const found = text.filter((part) => readable(part) && type(part) === mimeType).map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
-    return found.length ? found.join("\n") : undefined;
-  };
-  const apartHtml = (part: GmailMessagePart) => !part.filename && !part.body?.data && Boolean(part.body?.attachmentId) && type(part) !== "text/plain" && READ_PARTS.includes(type(part));
-  return {
-    plain: read("text/plain"),
-    html: read("text/html"),
-    amp: read("text/x-amp-html"),
-    unreadHtml: text.some(apartHtml),
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html: string[]; amp: string[]; unreadHtml: boolean; hidden: HiddenPart[] } {
+  const texts: Record<string, string[]> = Object.fromEntries(READ_PARTS.map((type) => [type, []]));
+  const hidden: HiddenPart[] = [];
+  let unreadHtml = false;
+  const walk = (part: GmailMessagePart) => {
+    const type = part.mimeType?.toLowerCase() ?? "";
+    const { data, attachmentId, size } = part.body ?? {};
+    if (type.startsWith("message/")) {
+      hidden.push({ type });
+      return;
+    }
     // An empty part has nothing to leave out.
-    leftOut: text.filter((part) => !readable(part) && !apartHtml(part) && (part.body?.data || part.body?.attachmentId)).length,
+    if (/^text\/|^application\/xhtml/.test(type) && (data || attachmentId || size)) {
+      if (data && !part.filename && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
+      else if (!data && !part.filename && type !== "text/plain" && texts[type]) unreadHtml = true;
+      else hidden.push({ type });
+    }
+    part.parts?.forEach(walk);
   };
+  if (payload) walk(payload);
+  const [plain, html, amp] = READ_PARTS.map((type) => texts[type]!) as [string[], string[], string[]];
+  return { plain: plain.length ? plain.join("\n") : undefined, html, amp, unreadHtml, hidden };
 }
 
 /**

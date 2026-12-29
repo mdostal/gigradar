@@ -2,7 +2,7 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { addressesIn, readHtmlMail, sameWords, type MailLink } from "./links.js";
+import { addressesIn, notIn, readHtmlMail, saysTheSame, type HtmlMail, type MailLink } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
@@ -51,8 +51,35 @@ function linkNotes(links: VersionLink[]): string[] {
   return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted versions are not listed here. Open the thread to see them.`];
 }
 
+/** One line with the texts of attributes that the shown text lacks. */
+export function extraNotes(version: string, extras: string[]): string[] {
+  if (extras.length === 0) return [];
+  let room = MAX_LINK_NOTES;
+  const fit = extras.findIndex((extra) => (room -= extra.length + 4) < 0);
+  const listed = extras.slice(0, fit < 0 ? undefined : fit).map((extra) => `"${extra}"`).join(", ");
+  return [`In the ${version}, pictures, fields or hints also say: ${listed}${fit < 0 ? "" : ` and ${extras.length - fit} more. Open the thread to read them.`}`];
+}
+
 const FORMATTED = "formatted version";
 const AMP = "AMP version (Gmail shows it for some senders)";
+
+/** A note for every text part that GigRadar did not read. */
+export function partNotes({ unreadHtml, hidden }: Pick<ReturnType<typeof gmailMessageBodies>, "unreadHtml" | "hidden">): string[] {
+  const one = hidden.length === 1;
+  return [
+    ...(unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : []),
+    ...(hidden.length ? [`GigRadar did not read ${one ? "one more part" : `${hidden.length} more parts`} of this mail with text, such as an attached file. Open the thread to read ${one ? "it" : "them"}.`] : []),
+  ];
+}
+
+/** Several formatted parts as one. Each is read by itself, so a broken tag in one can't hide the next. */
+function readParts(parts: string[]): HtmlMail {
+  const mails = parts.map(readHtmlMail);
+  return {
+    text: mails.map(({ text }) => text).join("\n"), words: mails.map(({ words }) => words).join("\n"),
+    extras: [...new Set(mails.flatMap(({ extras }) => extras))], links: mails.flatMap(({ links }) => links), unclosed: mails.some(({ unclosed }) => unclosed),
+  };
+}
 
 /**
  * The mail as the owner reads it. Mail programs show the formatted version,
@@ -60,23 +87,24 @@ const AMP = "AMP version (Gmail shows it for some senders)";
  * AMP version says or opens, and every text part GigRadar did not read.
  */
 function mailText(payload: GmailMessage["payload"]): string {
-  const { plain, html, amp, unreadHtml, leftOut } = gmailMessageBodies(payload);
-  const notes = [
-    ...(unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : []),
-    ...(leftOut ? [`GigRadar did not read ${leftOut === 1 ? "one more part" : `${leftOut} more parts`} of this mail with text, such as an attached file. Open the thread to read ${leftOut === 1 ? "it" : "them"}.`] : []),
-  ];
+  const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(payload);
+  const notes = partNotes({ unreadHtml, hidden });
   const noted = (text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
   const versions = [
-    ...(html === undefined ? [] : [{ version: FORMATTED, mail: readHtmlMail(html) }]),
-    ...(amp === undefined ? [] : [{ version: AMP, mail: readHtmlMail(amp) }]),
+    ...(html.length === 0 ? [] : [{ version: FORMATTED, mail: readParts(html) }]),
+    ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp) }]),
   ];
+  for (const { version, mail } of versions) {
+    if (mail.unclosed) notes.push(`The ${version} of this mail is broken, unusual or too large, so some of its text may be missing here. Open the thread to read it.`);
+  }
   // Without plain text, the first version is the text, with every link written out.
   const [first, ...others] = plain === undefined ? versions : [undefined, ...versions];
   const text = plain ?? first?.mail.text ?? "";
   const words = plain ?? first?.mail.words ?? "";
   const known = new Set([...addressesIn(text), ...(first?.mail.links ?? []).map(({ key }) => key)]);
   for (const { version, mail } of others.filter((other) => other !== undefined)) {
-    if (!sameWords(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+    if (!saysTheSame(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+    notes.push(...extraNotes(version, notIn(text, mail.extras)));
   }
   const links = others.flatMap((other) => other ? other.mail.links.map((link) => ({ ...link, version: other.version })) : []);
   notes.push(...linkNotes(links.filter((link) => link.misleading || !known.has(link.key))));

@@ -27,15 +27,16 @@ function withoutNames(value: string): string | undefined {
   return quoted || comments ? undefined : left;
 }
 
-/** Encoded words (RFC 2047) of a name, decoded byte by byte. Enough to see an address or a bracket in them. */
-function decodedWords(name: string): string {
-  return name.replace(/=\?[^?\s]+\?([bq])\?([^?\s]*)\?=/gi, (word, kind: string, text: string) => {
-    if (kind.toLowerCase() === "q") return text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-    try {
-      return atob(text);
-    } catch {
-      return word;
-    }
+/**
+ * Whether an encoded word (RFC 2047) anywhere in the value holds an address or
+ * a bracket, also in a quoted name or a comment: a program that decodes first
+ * reads it there too (#768). UTF-7 has its own way to write an `@`.
+ */
+function hidesAddress(value: string): boolean {
+  return [...value.matchAll(/=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi)].some(([, charset, kind, text]) => {
+    const decoded = kind!.toLowerCase() === "b" ? Buffer.from(text!, "base64").toString("latin1")
+      : text!.replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    return /[<>@]/.test(decoded) || /^(?:unicode-1-1-)?utf-?7/i.test(charset!);
   });
 }
 
@@ -57,8 +58,7 @@ export function mailboxAddress(value: string): string | undefined {
   // An encoded word belongs in a name only. In the address a mail program may decode it into another one (PANT-4066).
   if (!ADDRESS.test(address) || address.includes("=?")) return undefined;
   // Nor may a name hide an address or a bracket in an encoded word.
-  const decoded = decodedWords(name);
-  if (decoded !== name && /[<>@]/.test(decoded)) return undefined;
+  if (hidesAddress(value)) return undefined;
   // Many programs write the address as the name too. Another one there is a second recipient or a trick.
   const others = name.split(/\s+/).filter((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{]+|['\]}]+$/g, "") !== address);
   return others.length ? undefined : address;
