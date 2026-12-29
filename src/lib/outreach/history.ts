@@ -1,0 +1,233 @@
+// One conversation history per person across every channel: LinkedIn, every
+// mailbox, sent mail and unsent drafts (#671). It is built before any draft to
+// that person, so that a reply is never written from one thread alone, and it
+// goes to Cardea with the draft as context. The pure part says who spoke last,
+// which channels could not be read, and whether a reply is wanted at all.
+import { hasNewsletterFooter, isAutomatedSender } from "../inbox/automated-sender.js";
+
+export interface HistoryMessage {
+  /** "email", "linkedin", or where a recorded message came from, such as "tracker:contra". */
+  channel: string;
+  /** The owner's mailbox or profile it was read from, when there is one. */
+  account: string | null;
+  from: string;
+  /** As read. Pages write "yesterday", which is kept as it is and has no place on the timeline. */
+  at: string;
+  text: string;
+  /** The owner wrote it. */
+  mine: boolean;
+  /** An unsent draft of the owner's. It never counts as said. */
+  draft?: boolean;
+  /** Only a summary from people memory, not the words. */
+  recorded?: boolean;
+}
+
+/** One channel as it was read, or why it could not be. */
+export type ChannelRead =
+  | { channel: string; account: string | null; messages: HistoryMessage[] }
+  | { channel: string; account: string | null; error: string };
+
+export interface ChannelKey {
+  channel: string;
+  account: string | null;
+}
+
+export interface LastSpoke {
+  who: "owner" | "them";
+  channel: string;
+  account: string | null;
+  at: string;
+  from: string;
+}
+
+export interface PersonHistory {
+  /** Said messages, oldest first. Messages without a readable time keep their place within their channel. */
+  messages: HistoryMessage[];
+  /** The owner's unsent drafts to this person, anywhere. */
+  drafts: HistoryMessage[];
+  lastSpoke: LastSpoke | null;
+  read: ChannelKey[];
+  unread: Array<ChannelKey & { reason: string }>;
+  /** Every channel was read and the order is known. A draft from an incomplete history is never ready. */
+  complete: boolean;
+  /** Why the history is not complete, in plain words. */
+  gaps: string[];
+}
+
+const MAX_TEXT = 4_000;
+const MAX_MESSAGES = 200;
+
+const sameKey = (a: ChannelKey, b: ChannelKey) =>
+  a.channel === b.channel && (a.account ?? "").toLowerCase() === (b.account ?? "").toLowerCase();
+const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
+const time = (at: string) => {
+  const ms = /\d{4}-\d{2}-\d{2}/.test(at) ? Date.parse(at) : NaN;
+  return Number.isNaN(ms) ? null : ms;
+};
+
+/** Puts the messages of several channels on one timeline. Messages with no readable time stay behind the last timed one before them. */
+function timeline(channels: HistoryMessage[][]): HistoryMessage[] {
+  const keyed = channels.flatMap((messages) => {
+    let last = -Infinity;
+    return messages.map((message, index) => {
+      const at = time(message.at);
+      if (at !== null) last = at;
+      return { message, at: at ?? last, index };
+    });
+  });
+  return keyed.sort((a, b) => a.at - b.at || a.index - b.index).map(({ message }) => message);
+}
+
+/**
+ * The history from what was read. `expected` names every channel that should
+ * have been read: one that has neither a read nor an error is unread too.
+ */
+export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] = []): PersonHistory {
+  const ok = reads.filter((read): read is Extract<ChannelRead, { messages: HistoryMessage[] }> => "messages" in read);
+  const read: ChannelKey[] = [];
+  for (const { channel, account } of ok) if (!read.some((key) => sameKey(key, { channel, account }))) read.push({ channel, account });
+  const unread: PersonHistory["unread"] = [];
+  const miss = (key: ChannelKey, reason: string) => {
+    if (!read.some((done) => sameKey(done, key)) && !unread.some((gap) => sameKey(gap, key))) unread.push({ ...key, reason });
+  };
+  for (const failed of reads) if ("error" in failed) miss(failed, failed.error);
+  for (const key of expected) miss(key, "Nobody read this channel.");
+
+  const clip = (message: HistoryMessage): HistoryMessage =>
+    ({ ...message, text: message.text.length > MAX_TEXT ? `${message.text.slice(0, MAX_TEXT)}\n[cut]` : message.text });
+  const channels = ok.map((r) => r.messages.map((message) => clip({ ...message, channel: message.channel || r.channel, account: message.account ?? r.account })));
+  const said = channels.map((messages) => messages.filter((message) => !message.draft)).filter((messages) => messages.length > 0);
+  const messages = timeline(said).slice(-MAX_MESSAGES);
+  const drafts = timeline(channels.map((messages) => messages.filter((message) => message.draft)));
+
+  const gaps = unread.map((gap) => `Could not read ${label(gap)}: ${gap.reason}`);
+  // Who spoke last is only known when the last message of every channel but one has a time.
+  const untimed = said.filter((messages) => time(messages.at(-1)!.at) === null);
+  if (said.length > 1 && untimed.length > 0) {
+    gaps.push(`The times on ${[...new Set(untimed.map((messages) => label(messages.at(-1)!)))].join(", ")} can't be read, so who spoke last across channels is a guess.`);
+  }
+  const last = messages.at(-1);
+  return {
+    messages, drafts, read, unread, gaps, complete: gaps.length === 0,
+    lastSpoke: last ? { who: last.mine ? "owner" : "them", channel: last.channel, account: last.account, at: last.at, from: last.from } : null,
+  };
+}
+
+/**
+ * Should anyone write now?
+ * - `reply`: yes. `ready` only when the history is complete.
+ * - `wait`: the owner's message is the last one and nobody answered.
+ * - `no-reply-needed`: a greeting already returned, or an automated or sales sequence.
+ */
+export type ReplyVerdict = "reply" | "wait" | "no-reply-needed";
+
+export type ReplyCheck = "company-and-sender";
+
+export interface ReplyAssessment {
+  verdict: ReplyVerdict;
+  /** What a draft is marked: ready, incomplete (some channel unread), or none at all. */
+  status: "ready" | "incomplete" | "no-draft";
+  reasons: string[];
+  checks: Array<{ check: ReplyCheck; reason: string }>;
+}
+
+const FOLLOW_UP = /\b(?:following up|follow(?:ing)?[- ]up on|circling back|circle back|bump(?:ing)? (?:this|it)|floating this|just checking in|haven'?t heard back|closing the loop|last (?:email|note|try|attempt)|in case (?:you missed|this got buried)|any thoughts on my)\b/i;
+const PLEASANTRY = /^(?:hi|hello|hey|dear|thanks?|thank|thx|nice|great|good|glad|pleasure|likewise|cheers|welcome|congrat\w*|happy|meet|meeting|connect\w*|best|regards|talk|soon|wishes|new|year|holidays?)$/i;
+const FILLER = /^(?:to|too|you|your|as|well|very|much|again|and|for|the|a|it|all|same|here|back|so|of|with|me|i|i'm|im|be|is|was|in|touch)$/i;
+
+/** A message that only greets or thanks: short, no question, little else. */
+export function isPleasantry(text: string): boolean {
+  const body = text.replace(/\s+/g, " ").trim();
+  if (!body || body.length > 160 || body.includes("?")) return false;
+  const words = body.split(/[\s,.!;:()-]+/).filter(Boolean);
+  const kind = words.filter((word) => PLEASANTRY.test(word)).length;
+  // A name and a sign-off fit; anything more is saying something.
+  return kind > 0 && words.filter((word) => !PLEASANTRY.test(word) && !FILLER.test(word)).length <= 2;
+}
+
+/** The other side's messages look like an automated or sales sequence, not a person writing to the owner. */
+export function isSequence(history: PersonHistory): string | undefined {
+  const theirs = history.messages.filter((message) => !message.mine && !message.recorded);
+  if (theirs.length === 0) return undefined;
+  if (theirs.some((message) => isAutomatedSender(message.from))) return "The sender's address belongs to an automated or bulk mailer.";
+  if (theirs.some((message) => hasNewsletterFooter(message.text))) return "Their mail carries an unsubscribe or newsletter footer.";
+  const ownerWrote = history.messages.some((message) => message.mine);
+  let streak = 0;
+  for (const message of [...history.messages].reverse()) {
+    if (message.mine) break;
+    streak++;
+  }
+  if (!ownerWrote && streak >= 2 && theirs.slice(1).some((message) => FOLLOW_UP.test(message.text))) {
+    return "They sent several messages with \"following up\" style nudges and the owner never wrote: a sales sequence.";
+  }
+  return undefined;
+}
+
+/** Cold outreach (they wrote first) that calls the job a "mandate": check the company and the sender before anything else. */
+function mandateCheck(history: PersonHistory): string | undefined {
+  const first = history.messages.find((message) => !message.recorded);
+  if (!first || first.mine) return undefined;
+  const said = history.messages.find((message) => !message.mine && /\bmandates?\b/i.test(message.text));
+  return said ? `Cold outreach from ${said.from} calls the job a "mandate". Check that the company exists and that the sender works there before replying.` : undefined;
+}
+
+export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean } = {}): ReplyAssessment {
+  const checks: ReplyAssessment["checks"] = [];
+  const mandate = mandateCheck(history);
+  if (mandate) checks.push({ check: "company-and-sender", reason: mandate });
+
+  const reasons: string[] = [];
+  let verdict: ReplyVerdict = "reply";
+  const last = history.messages.at(-1);
+  const sequence = isSequence(history);
+  if (sequence) {
+    verdict = "no-reply-needed";
+    reasons.push(sequence);
+  } else if (last?.mine) {
+    verdict = "wait";
+    reasons.push(`The owner's message on ${label(last)} (${last.at}) is the last one and nobody has answered it.`);
+  } else if (last && isPleasantry(last.text) && history.messages.slice(0, -1).some((message) => message.mine)) {
+    verdict = "no-reply-needed";
+    reasons.push(`${last.from} only returned the greeting on ${label(last)} (${last.at}).`);
+  }
+  if (history.drafts.length > 0) {
+    reasons.push(`The owner already has ${history.drafts.length} unsent draft(s) to this person, on ${[...new Set(history.drafts.map(label))].join(", ")}.`);
+  }
+  if (verdict !== "reply" && opts.ownerAsked) {
+    reasons.push("The owner asked for a draft anyway.");
+    verdict = "reply";
+  }
+  reasons.push(...history.gaps);
+  return { verdict, status: verdict !== "reply" ? "no-draft" : history.complete ? "ready" : "incomplete", reasons, checks };
+}
+
+/** What Cardea gets with a draft: the whole history and what GigRadar made of it. Plain JSON, no secrets. */
+export interface CardeaContext {
+  lastSpoke: LastSpoke | null;
+  read: ChannelKey[];
+  unread: PersonHistory["unread"];
+  complete: boolean;
+  verdict: ReplyVerdict;
+  status: ReplyAssessment["status"];
+  reasons: string[];
+  checks: ReplyAssessment["checks"];
+  messages: HistoryMessage[];
+  drafts: HistoryMessage[];
+}
+
+export function cardeaContext(history: PersonHistory, assessment: ReplyAssessment): CardeaContext {
+  const { lastSpoke, read, unread, complete, messages, drafts } = history;
+  const { verdict, status, reasons, checks } = assessment;
+  return { lastSpoke, read, unread, complete, verdict, status, reasons, checks, messages, drafts };
+}
+
+/** The history in a few lines, for the owner's approval screen. */
+export function historyNote(history: PersonHistory, assessment: ReplyAssessment): string {
+  const { lastSpoke } = history;
+  return [
+    lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : lastSpoke.from}, on ${label(lastSpoke)}, ${lastSpoke.at}.` : "No earlier messages with this person on any channel read.",
+    `Read: ${history.read.map(label).join(", ") || "nothing"}.`,
+    ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${history.unread.map(label).join(", ") || "order unknown"} could not be read.`] : []),
+    ...assessment.checks.map(({ reason }) => `CHECK: ${reason}`),
+  ].join("\n");
+}
