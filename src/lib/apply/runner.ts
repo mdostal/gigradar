@@ -34,6 +34,7 @@ import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
 import { recordSosiaDifferences } from "../store/sosia-differences.js";
+import { withWorkInProgress } from "../store/work-in-progress.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -278,7 +279,7 @@ export async function importSourceSnapshot(
  * never module-scope — same discipline `stageApplication()`'s own
  * `credential` parameter already established.
  */
-export async function runRadar(
+async function scanSources(
   config: Config,
   storeOpts: RecordScanOptions = {},
   /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
@@ -740,6 +741,11 @@ export async function runRadar(
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
   return { results, passed, errors, newlyInsertedKeys, sourceRunIds };
+}
+
+/** Runs a scan (see scanSources above), marked as work in progress so an update waits for it to end (#667). */
+export async function runRadar(...args: Parameters<typeof scanSources>): ReturnType<typeof scanSources> {
+  return withWorkInProgress("scan", () => scanSources(...args), { db: args[1]?.db });
 }
 
 /**

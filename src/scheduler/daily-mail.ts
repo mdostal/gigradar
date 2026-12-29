@@ -8,6 +8,7 @@ import { isMailboxSource, MAILBOX_ISSUE_SOURCE, sweepMailbox, type MailboxSweepR
 import { raiseIssue } from "../lib/notify/issues.js";
 import type { DbOption } from "../lib/store/gigs.js";
 import { claimMailSweepDay } from "../lib/store/mailbox-runs.js";
+import { withWorkInProgress } from "../lib/store/work-in-progress.js";
 import type { Config, SourceConfig } from "../lib/types.js";
 
 export interface DailyMailSweepOptions extends DbOption {
@@ -68,7 +69,12 @@ export async function runDailyMailSweep(options: DailyMailSweepOptions): Promise
 
 /** Portal-only owners also get the daily job. Both branches settle before the cron lock releases. */
 export async function runDailyInboxes(options: DailyMailSweepOptions) {
-  const [mail, portals] = await Promise.allSettled([runDailyMailSweep(options), sweepPlatforms(options)]);
+  // Marked as work in progress so an update waits for the sweep to end (#667).
+  const [mail, portals] = await withWorkInProgress(
+    "mail-sweep",
+    () => Promise.allSettled([runDailyMailSweep(options), sweepPlatforms(options)]),
+    { db: options.db },
+  );
   if (mail.status === "rejected") throw mail.reason;
   if (portals.status === "rejected") throw new Error("Daily platform sweep unavailable");
   return portals.value;

@@ -12,7 +12,7 @@
 // fails until the pending release says so.
 import type { DatabaseSync } from "node:sqlite";
 
-export const STORE_SCHEMA = { version: 1, oldestReader: 1 } as const;
+export const STORE_SCHEMA = { version: 2, oldestReader: 1 } as const;
 
 export interface StoredSchema {
   version: number;
