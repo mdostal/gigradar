@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { BusyWork } from "../busy.js";
 import type { FetchedRelease, ReleaseManifest, UpdatePlan } from "../manifest.js";
-import { runUpdate, type UpdateHost } from "../runner.js";
+import { runRestore, runUpdate, type UpdateHost } from "../runner.js";
 import type { SnapshotListing } from "../snapshot.js";
 
 function release(version: string, overrides: Partial<ReleaseManifest> = {}): FetchedRelease {
@@ -189,5 +189,39 @@ describe("runUpdate", () => {
   it("reports up to date when nothing newer passed its checks", async () => {
     const host = new FakeHost([release("0.2.0", { checks: { test: true, typecheck: true, evalApply: false } })]);
     expect((await runUpdate(host)).status).toBe("up-to-date");
+  });
+});
+
+describe("runRestore", () => {
+  const snapshot = { id: "snap-1", fromVersion: "0.1.0", createdAt: "2026-12-01T09:00:00Z" } as SnapshotListing;
+
+  it("after an update, puts back the code and the data from before", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    const updated = await runUpdate(host);
+    expect(updated.previousDir).toBe("/install/releases/0.1.0");
+    host.data = "data-written-by-0.2.0";
+    host.log.length = 0;
+
+    const restored = await runRestore(host, snapshot, { codeDir: updated.previousDir });
+    expect(restored.status).toBe("restored");
+    expect(host.currentVersion()).toBe("0.1.0");
+    expect(host.data).toBe("data-before");
+    expect(host.log).toEqual(["stop", "switch 0.1.0", "restore snap-1", "start"]);
+  });
+
+  it("changes nothing when the code the snapshot was taken under is gone", async () => {
+    const host = new FakeHost([]);
+    host.codeDir = "/install/releases/0.2.0";
+    const result = await runRestore(host, snapshot);
+    expect(result.status).toBe("restore-failed");
+    expect(host.log).toEqual([]);
+  });
+
+  it("waits for running work like an update", async () => {
+    const host = new FakeHost([]);
+    host.busy = Array.from({ length: 10 }, () => [{ kind: "mail-sweep" as const, since: "2026-12-01T09:59:00Z", label: "the mail sweep is running" }]);
+    const result = await runRestore(host, snapshot, { waitForIdleMs: 2000, pollMs: 1000 });
+    expect(result.status).toBe("busy");
+    expect(host.log).toEqual([]);
   });
 });

@@ -22,7 +22,7 @@ export type UpdateRequest = z.infer<typeof UpdateRequestSchema>;
 
 /** The last outcome, without the parts that only matter while it runs. */
 export interface UpdateState {
-  status: UpdateResult["status"] | "restored" | "restore-failed" | "running";
+  status: UpdateResult["status"] | "running";
   from: string;
   to: string | null;
   at: string;
@@ -30,6 +30,7 @@ export interface UpdateState {
   snapshotId?: string;
   reasons?: string[];
   staleSessions?: number;
+  previousDir?: string;
 }
 
 function writeJson(file: string, value: unknown): void {
@@ -66,6 +67,7 @@ export function stateFromResult(result: UpdateResult): UpdateState {
     snapshotId: result.snapshotId,
     reasons: result.plan?.reasons,
     staleSessions: result.staleSessions,
+    previousDir: result.previousDir,
   };
 }
 

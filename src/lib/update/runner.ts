@@ -51,7 +51,9 @@ export type UpdateStatus =
   | "failed"
   | "updated"
   | "rolled-back"
-  | "rollback-failed";
+  | "rollback-failed"
+  | "restored"
+  | "restore-failed";
 
 export interface UpdateResult {
   status: UpdateStatus;
@@ -66,6 +68,8 @@ export interface UpdateResult {
   problems?: string[];
   /** MCP sessions to restart by hand to see the new tools. */
   staleSessions?: number;
+  /** The folder the code ran from before the switch, for the Restore button. */
+  previousDir?: string;
 }
 
 export interface RunUpdateOptions {
@@ -152,7 +156,7 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
   if (problems.length === 0) {
     const stale = host.staleSessions();
     const sessions = stale > 0 ? ` Restart ${stale === 1 ? "the open agent session" : `the ${stale} open agent sessions`} to see the new tools.` : "";
-    return result("updated", plan.target, `Updated to ${plan.target}.${sessions}`, { plan, snapshotId: snapshot.id, staleSessions: stale });
+    return result("updated", plan.target, `Updated to ${plan.target}.${sessions}`, { plan, snapshotId: snapshot.id, staleSessions: stale, previousDir: previous });
   }
 
   // Roll back: the old code on the data as it was before the update.
@@ -174,5 +178,50 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
       snapshotId: snapshot.id,
       problems,
     });
+  }
+}
+
+export interface RunRestoreOptions {
+  /** The code the snapshot was taken under, when it is no longer the code that runs. */
+  codeDir?: string;
+  waitForIdleMs?: number;
+  pollMs?: number;
+}
+
+/**
+ * The Restore button: puts a snapshot back, and the code it was taken under
+ * when that changed since. Waits for running work like an update does.
+ */
+export async function runRestore(host: UpdateHost, snapshot: SnapshotListing, opts: RunRestoreOptions = {}): Promise<UpdateResult> {
+  const from = host.currentVersion();
+  const result = (status: UpdateStatus, message: string, extra: Partial<UpdateResult> = {}): UpdateResult => ({
+    status,
+    from,
+    to: snapshot.fromVersion,
+    at: host.now().toISOString(),
+    message,
+    snapshotId: snapshot.id,
+    ...extra,
+  });
+  if (from !== snapshot.fromVersion && !opts.codeDir) {
+    return result("restore-failed", `Snapshot ${snapshot.id} was taken under ${snapshot.fromVersion}, and that code is no longer here; nothing was changed.`);
+  }
+  const busy = await waitForIdle(host, opts.waitForIdleMs ?? DEFAULT_WAIT_MS, opts.pollMs ?? DEFAULT_POLL_MS);
+  if (busy.length > 0) {
+    return result("busy", `Not restored, because ${busy.map((work) => work.label).join(" and ")}. Try again when it is done.`, { busy });
+  }
+  try {
+    await host.holdAndStop();
+    if (from !== snapshot.fromVersion && opts.codeDir) await host.switchTo(opts.codeDir);
+    await host.restore(snapshot);
+    await host.release();
+    const problems = await host.healthCheck();
+    if (problems.length > 0) {
+      return result("restore-failed", `Snapshot ${snapshot.id} was put back, but the health check fails: ${problems.join("; ")}.`, { problems });
+    }
+    return result("restored", `Restored the snapshot from ${snapshot.createdAt}; ${snapshot.fromVersion} runs on the data from then.`);
+  } catch (error) {
+    await host.release().catch(() => undefined);
+    return result("restore-failed", `The restore of snapshot ${snapshot.id} failed: ${describe(error)}`, { problems: [describe(error)] });
   }
 }
