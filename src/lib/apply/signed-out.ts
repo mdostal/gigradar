@@ -96,11 +96,20 @@ export function signInReportStanding(reportId: string, opts: DbOption = {}): { s
   return { since: withIt.since, alreadyReported: true };
 }
 
-/** True when the gig's sign-in block observed at `observedAt` repeats a stretch the owner was already asked about. */
-export function repeatsSignIn(gigKey: string, observedAt: string, opts: DbOption = {}): boolean {
+/**
+ * True when a stored sign-in block asked the owner: it opened its stretch.
+ * Repeats and blocks seen before the board was signed in again ask nobody.
+ */
+export function signInAsksOwner(reportId: string, opts: DbOption = {}): boolean {
+  const standing = signInReportStanding(reportId, opts);
+  return !!standing && !standing.alreadyReported;
+}
+
+/** The report behind a gig's sign-in block observed at `observedAt`, if any. */
+export function signInReportFor(gigKey: string, observedAt: string, opts: DbOption = {}): string | null {
   const db = opts.db ?? getDb();
   const row = db.prepare(`SELECT report_id FROM apply_browser_reports
     WHERE gig_key = ? AND observed_at = ? AND status = 'blocked' AND reason = 'sign-in' ORDER BY rowid LIMIT 1`)
     .get(gigKey, observedAt) as { report_id: string } | undefined;
-  return !!row && !!signInReportStanding(row.report_id, { db })?.alreadyReported;
+  return row?.report_id ?? null;
 }

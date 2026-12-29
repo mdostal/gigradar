@@ -102,6 +102,9 @@ it("leaves an old sign-in block observed before the board was signed in out of t
   reportBrowserApply({ reportId: "open", observedAt: at(30), platform, gigKey: "board:b", status: "started" }, { now: at(30) });
   const stale = signIn("old", "a", 10);
   expect(stale.signedOut).toBeUndefined();
+  // The board is known to be signed in, so the late block asks nobody.
+  expect(stale.ownerAction).toBeUndefined();
+  expect(listIssues({ open: true }).filter((i) => i.dedupeKey?.startsWith("stuck:"))).toEqual([]);
   expect(signedOutBoards({ now: at(60) }).size).toBe(0);
 });
 

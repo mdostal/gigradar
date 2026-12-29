@@ -108,8 +108,7 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       const reason = previous.status === "needs-answer" ? "needs-answer"
         : previous.status === "blocked" ? previous.reason : null;
       const standing = reason === "sign-in" ? signInReportStanding(input.reportId, { db }) : null;
-      const repeat = !!standing?.alreadyReported;
-      const action = reason && previous.gig_key && !repeat
+      const action = reason && previous.gig_key && (reason !== "sign-in" || (standing && !standing.alreadyReported))
         ? ownerActionFor(previous.gig_key, previous.observed_at, reason, previous.platform, previous.detail, db)
         : {};
       const signedOut = standing ? { signedOut: standing } : {};
@@ -187,10 +186,10 @@ export function reportBrowserApply(input: BrowserReport, opts: DbOption & { now?
       "gigKey" in input ? input.gigKey : null, input.status,
       blocked?.reason ?? null, blocked?.detail ?? null, blocked?.checkpoint ? null : blocked?.tabUrl ?? null,
     );
-    // #670: a sign-in block inside a stretch an earlier report opened was already put to the owner.
     const standing = blocked?.reason === "sign-in" ? signInReportStanding(input.reportId, { db }) : null;
-    const repeat = !!standing?.alreadyReported;
-    const action = (input.status === "blocked" && !repeat) || input.status === "needs-answer"
+    // #670: only the block that opened the stretch asks; a repeat or a block seen before the board was signed in again does not.
+    const asks = blocked?.reason !== "sign-in" || (standing && !standing.alreadyReported);
+    const action = (input.status === "blocked" && asks) || input.status === "needs-answer"
       ? ownerActionFor(input.gigKey, observed, blocked?.reason ?? "needs-answer", input.platform, blocked?.detail, db)
       : {};
     if (input.status === "blocked" || input.status === "needs-answer" || input.status === "filled") {
