@@ -318,6 +318,9 @@ function ensureApplyQueueColumns(db: DatabaseSyncType): void {
   ensureColumn(db, "apply_attempts", "claim_seq", "INTEGER");
   // PANT-3096: browser reports keep what was reported (started/blocked evidence for the stuck detector).
   for (const column of ["gig_key", "status", "reason", "detail", "tab_url"]) ensureColumn(db, "apply_browser_reports", column, "TEXT");
+  // #670: the signed-out stretch reads reports by platform and status, and a stuck gig's block by gig.
+  db.exec("CREATE INDEX IF NOT EXISTS idx_browser_reports_platform_status ON apply_browser_reports(platform, status, observed_at)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_browser_reports_gig ON apply_browser_reports(gig_key, observed_at)");
   const cols = db.prepare("PRAGMA table_info(apply_queue)").all() as Array<{ name: string }>;
   if (!cols.some((c) => c.name === "needs_check")) {
     // The column and its backfill land together or not at all: a crash

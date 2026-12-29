@@ -250,6 +250,23 @@ const EXPECTED = {
   get_offer_comparison: READ_ONLY,
   get_offer_look_back: READ_ONLY,
   delete_offer: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_refer_out: READ_ONLY,
+  suggest_refer_out: READ_ONLY,
+  get_shared_refer_out_list: READ_ONLY,
+  mark_refer_out: WRITE_IDEMPOTENT,
+  unmark_refer_out: WRITE_IDEMPOTENT,
+  list_referral_people: READ_ONLY,
+  save_referral_person: { ...WRITE, destructiveHint: true },
+  remove_referral_person: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  set_employer_referral_policy: WRITE_IDEMPOTENT,
+  draft_referral_inquiry: WRITE,
+  approve_referral_inquiry: WRITE_IDEMPOTENT,
+  record_referral_inquiry_sent: WRITE_IDEMPOTENT,
+  record_referral_reply: WRITE,
+  record_referral_role_consent: WRITE_IDEMPOTENT,
+  get_introduction_packet: READ_ONLY,
+  record_referral_introduction: WRITE_IDEMPOTENT,
+  update_referral_outcome: WRITE_IDEMPOTENT,
   list_search_profiles: READ_ONLY,
   add_search_profile: WRITE,
   pause_search_profile: WRITE_IDEMPOTENT,
@@ -258,8 +275,18 @@ const EXPECTED = {
   suggest_profile_matches: READ_ONLY,
 } as const;
 
-/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725), removing a search profile with its data (#660). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "save_offer", "confirm_offer", "delete_offer", "remove_search_profile"]);
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725) or a referral person (#659), removing a search profile with its data (#660). */
+const DESTRUCTIVE = new Set([
+  "merge_gigs",
+  "remove_resume",
+  "update_hiring_post",
+  "save_offer",
+  "confirm_offer",
+  "delete_offer",
+  "save_referral_person",
+  "remove_referral_person",
+  "remove_search_profile",
+]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {
