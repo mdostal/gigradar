@@ -4,7 +4,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../../store/db.js";
 import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
-import { createServiceHost, isReadyCodeDir, type Exec, type ServiceLayout } from "../service-host.js";
+import { profileDataDir } from "../../store/path.js";
+import { DEFAULT_PROFILE_ID, setProcessProfile } from "../../store/profile-context.js";
+import { createServiceHost, isReadyCodeDir, serviceLayout, type Exec, type ServiceLayout } from "../service-host.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -260,5 +262,16 @@ describe("service host", () => {
     const check = openIsolatedDb(layout.location.dbPath);
     expect(check.prepare("SELECT title FROM fixture_rows").all()).toEqual([{ title: "Interim CFO, Example Ltd" }]);
     check.close();
+  });
+});
+
+describe("service layout", () => {
+  it("keeps the update's state and snapshots in the owner's data directory whichever profile is picked", () => {
+    setProcessProfile("kim-fixture");
+    try {
+      expect(serviceLayout({}).location.dataDir).toBe(profileDataDir(DEFAULT_PROFILE_ID));
+    } finally {
+      setProcessProfile(DEFAULT_PROFILE_ID);
+    }
   });
 });

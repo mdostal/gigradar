@@ -17,7 +17,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { peekRawConfig } from "../config/save.js";
 import { closeDb, openIsolatedDb } from "../store/db.js";
-import { getDefaultDataDir } from "../store/path.js";
+import { profileDataDir } from "../store/path.js";
+import { DEFAULT_PROFILE_ID } from "../store/profile-context.js";
 import { listProcessInstances } from "../store/process-runtime.js";
 import { findBusyWork } from "./busy.js";
 import { fetchFeed, readReleaseKey } from "./feed.js";
@@ -58,7 +59,9 @@ export interface ServiceLayout {
 
 export function serviceLayout(env: Record<string, string | undefined> = process.env): ServiceLayout {
   const root = env.GIGRADAR_SERVICE_ROOT?.trim() || DEFAULT_SERVICE_ROOT;
-  const dataDir = getDefaultDataDir();
+  // The install is updated as one: its state, request and snapshots sit in
+  // the owner's data directory whichever search profile a tab has picked.
+  const dataDir = profileDataDir(DEFAULT_PROFILE_ID);
   const retention = Number(env.GIGRADAR_SNAPSHOT_RETENTION_DAYS);
   return {
     root,
