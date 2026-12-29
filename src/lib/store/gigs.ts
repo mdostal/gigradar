@@ -16,6 +16,7 @@ import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups, type GroupMatchResult } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { recheckedTier } from "../matching/tiering.js";
+import { detectCompAnomaly, flagCompAnomaly } from "../matching/comp-detection.js";
 import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
 import { parseHowToApply } from "../local-openings/how-to-apply.js";
 import type { GigAssessment } from "../apply/assess.js";
@@ -1258,7 +1259,7 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
  */
 function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): void {
   const { sources, groups } = config;
-  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+  const ids = sources?.find(s => s.id === gig.sourceId)?.groupIds;
   const scoped = groups.filter(g => !ids || ids.includes(g.id));
   const populations: Record<string, number[]> = {};
   const buckets = { ...gig.matchedRankBuckets };
@@ -1277,6 +1278,22 @@ function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): voi
   if (gig.priorityLevelSource !== "manual") {
     setPriorityLevel(gig.key, { ...assignPriorityLevel({ ...gig, matchedGroupIds }, config), source: "rule" }, { db });
   }
+}
+
+/**
+ * A gig never scored (no tier, no group tier, no fit score) is scored now from what is
+ * stored (#749), so no submit path judges it as unscored: a red word in its
+ * title or known pay under a private floor counts before anything is sent.
+ * Returns the gig as stored afterwards; a scored gig, or one with no group to
+ * score it against, is returned unchanged.
+ */
+export function scoreUnscoredGig(gig: StoredGig, config: Config, opts: DbOption = {}): StoredGig {
+  if (gig.tier !== undefined || gig.matchScore !== undefined || Object.keys(gig.matchedGroupTiers ?? {}).length || !config.groups?.length) return gig;
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    rescoreStoredGig(gig, config, db);
+    return getGig(gig.key, { db })!;
+  });
 }
 
 /** Posting details an agent read on the live page (#657). Each one given replaces the stored value. */
@@ -1302,12 +1319,17 @@ export function withPosting<T extends Gig>(gig: T, posting: GigPosting): T {
 /**
  * Saves posting details an agent read on the live page (#657) and ranks the
  * gig again, so a submit check decides on what the page says. Pay learned
- * this way clears the unknown-pay marker. A pay figure the owner already
- * judged (a manual pay flag) is kept: resolve_comp_anomaly decides that one.
+ * this way clears the unknown-pay marker and goes through the same pay check
+ * as a scanned figure (#749): a doubtful one is flagged "check pay", a sound
+ * one replaces a heuristic flag on the old figure. A minimum above the
+ * maximum is refused. A pay figure the owner already judged (a manual pay
+ * flag) is kept: resolve_comp_anomaly decides that one.
  * Returns the stored gig after the update; unchanged when nothing is new,
  * unless `rescore` asks to rank it again anyway.
  */
 export function updateGigPosting(key: string, posting: GigPosting, opts: DbOption & { config: Config; rescore?: boolean }): StoredGig {
+  const { pay } = posting;
+  if (pay?.min != null && pay.max != null && pay.min > pay.max) throw new Error(`posting pay: min ${pay.min} is above max ${pay.max}`);
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     const gig = getGig(key, { db });
@@ -1323,9 +1345,14 @@ export function updateGigPosting(key: string, posting: GigPosting, opts: DbOptio
       }
       return gig;
     }
-    // Pay read on the page replaces a heuristic pay flag on the old figure; a manual one was kept above.
+    // Pay read on the page is checked like a scanned figure: a doubtful one is flagged,
+    // a sound one replaces a heuristic flag on the old figure. A manual flag was kept above.
     const learnedPay = !samePay && !keepPay;
-    if (learnedPay && gig.compAnomaly) {
+    const triggers = learnedPay && next.rate ? detectCompAnomaly(next, opts.config.apply?.payCheck) : [];
+    if (triggers.length) {
+      next.compAnomaly = flagCompAnomaly(next.rate!, triggers);
+      db.prepare("UPDATE gigs SET comp_anomaly = ? WHERE key = ?").run(JSON.stringify(next.compAnomaly), key);
+    } else if (learnedPay && gig.compAnomaly) {
       delete next.compAnomaly;
       db.prepare("UPDATE gigs SET comp_anomaly = NULL WHERE key = ?").run(key);
     }

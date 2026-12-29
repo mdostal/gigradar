@@ -867,6 +867,14 @@ export interface Config {
    */
   memory?: MemoryConfig;
   /**
+   * The owner's plugin switches (PANT-3931), keyed by a `plugins.manifest.json`
+   * id such as `plugin.portunus`. Omitted, or a plugin missing here, means
+   * on: nothing changes for an install before this field existed. `url` is
+   * a plain service address that overrides the manifest's env var and
+   * default; never a secret. See `src/lib/plugins/manager.ts`.
+   */
+  plugins?: Record<string, { enabled?: boolean; url?: string }>;
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
@@ -1304,6 +1312,14 @@ export interface ApplyConfig {
   pacing?: ApplyPacingConfig;
   /** Pre-apply rescoring, freshness boost, staleness decay, and low-fit eviction. */
   ranking?: ApplyRankingConfig;
+  /**
+   * How a job with no posted pay ranks in the apply queue (#657, #749).
+   * `neutral` (default): it is ranked on the rest of its fit, and under a
+   * private floor it stands with the jobs that clear it. `lowest`: the ranking
+   * before #657, where unknown pay counts as zero pay and ranks below the
+   * jobs that clear a floor.
+   */
+  unknownPay?: "neutral" | "lowest";
 }
 
 /**
@@ -1334,7 +1350,7 @@ export interface AutoFireDecision {
 export type SubmitRule =
   | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
-  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info" | "pay-floor";
 
 /** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
 export interface SubmitRefusal {

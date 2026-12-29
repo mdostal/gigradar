@@ -20,7 +20,8 @@ import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, M
 import { isPayUnknown } from "../matching/pay-unknown.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision } from "../store/index.js";
+import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision, scoreUnscoredGig } from "../store/index.js";
+import { privatePayPriority } from "./pay.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { DbOption } from "../store/index.js";
 import { DEFAULT_RESERVATION_MS } from "../store/apply-reservations.js";
@@ -484,7 +485,19 @@ function draftProblems(gig: Gig, draft: ReturnType<typeof getDraft>, config: Con
   return problems;
 }
 
-/** The draft (on the `draft` route) and the listing are ready: a sane, unsent draft for a fresh gig that is not behind a paywall. */
+export const BELOW_PAY_FLOOR = "posted pay is below your configured pay floor";
+
+/**
+ * Known pay under every private floor that applies refuses on every path
+ * (#749), as the apply loop and drafting already do. The figure stays private.
+ */
+function payFloorProblems(gig: Gig, config: Config): SubmitRefusal[] {
+  return privatePayPriority(gig, config) < 0
+    ? [refusal("pay-floor", "groups[].needs.engagementProfiles[].privateFloor", BELOW_PAY_FLOOR)]
+    : [];
+}
+
+/** The draft (on the `draft` route) and the listing are ready: a sane, unsent draft for a fresh gig that is not behind a paywall, with pay not under the private floor. */
 function readinessProblems(
   gig: Gig & { key: string; status: string; unavailableSince: string | null },
   draft: ReturnType<typeof getDraft>,
@@ -494,7 +507,7 @@ function readinessProblems(
   opts: DbOption,
 ): SubmitRefusal[] {
   const applied = draft?.status === "submitted" || gigsWithRecordedApplication([gig.key], opts).size > 0;
-  return [...(route === "draft" ? draftProblems(gig, draft, config, missing) : []), ...listingProblems(gig, applied)];
+  return [...(route === "draft" ? draftProblems(gig, draft, config, missing) : []), ...listingProblems(gig, applied), ...payFloorProblems(gig, config)];
 }
 
 export interface SubmitFit {
@@ -613,11 +626,13 @@ export function evaluateAutoFire(
   // Input validation FIRST, before any policy decision -- autofire_decisions.gig_key
   // has a real FK to gigs(key) (schema.ts), so there is nothing valid to persist a
   // decision against for a gigKey that doesn't exist.
-  const gig = getGig(gigKey, { db: opts.db });
-  if (!gig) {
+  const stored = getGig(gigKey, { db: opts.db });
+  if (!stored) {
     const reason = `no such gig: ${gigKey}`;
     return { gigKey, decidedAt: now, fired: false, reasons: [reason], refusals: [refusal("gig", null, reason)] };
   }
+  // A gig never scored is scored first (#749): its mode, tier and fit are judged on the score, not on its absence.
+  const gig = scoreUnscoredGig(stored, config, { db: opts.db });
 
   // Step 0: global kill switch -- stops every mode, checked before anything else.
   if (config.autoFire?.killSwitch === true) {

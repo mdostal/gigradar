@@ -1,0 +1,110 @@
+{
+  "schema": "gigradar.plugins.v1",
+  "plugins": [
+    {
+      "id": "plugin.portunus",
+      "name": "Portunus",
+      "role": "Browser session capture, encrypted secret vault and signed-in board session handoff",
+      "origin": "official",
+      "priority": "P0",
+      "homepage": "https://github.com/mdostal/portunus",
+      "compatible": ">=0.19.0 <1.0.0",
+      "pinned": "0.34.0",
+      "probe": { "kind": "cli", "command": "portunus", "args": ["--version"] },
+      "install": "pipx install --force \"git+https://github.com/mdostal/portunus.git@v{pinned}\"",
+      "setup": [
+        "Install the pinned version with the command below (needs python3 and pipx).",
+        "Run `portunus agent init` once if you also want it in your agent CLIs.",
+        "Press Check again. When it shows connected, move each signed-in source's session to Portunus below."
+      ]
+    },
+    {
+      "id": "plugin.mnemosyne",
+      "name": "Mnemosyne",
+      "role": "Multi-layer memory fabric for answers, people and the career record",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/mnemosyne",
+      "compatible": ">=0.16.0 <1.0.0",
+      "pinned": "0.16.0",
+      "probe": {
+        "kind": "http",
+        "urlEnv": "MNEMOSYNE_URL",
+        "defaultUrl": "http://127.0.0.1:8488",
+        "path": "/health",
+        "versionCli": { "command": "mnemosyne", "args": ["--version"] }
+      },
+      "install": "d=\"$HOME/.local/share/mnemosyne/repo\"; { [ -d \"$d/.git\" ] || git clone https://github.com/mdostal/mnemosyne \"$d\"; } && git -C \"$d\" fetch --tags origin && git -C \"$d\" checkout v{pinned} && (cd \"$d\" && npm install) && mkdir -p \"$HOME/.local/bin\" && ln -sf \"$d/bin/mnemosyne\" \"$HOME/.local/bin/mnemosyne\"",
+      "setup": [
+        "Install the pinned version with the command below (the same clone and link as Mnemosyne's own install.sh, checked out at the pinned tag).",
+        "Start GigRadar's own instance with `npm run memory:start` (port 8488), or set the address of yours here.",
+        "Point memory at it in Settings: `memory.backend` with the memory-http plugin (docs/ARCHITECTURE.md, Memory)."
+      ]
+    },
+    {
+      "id": "plugin.cardea",
+      "name": "Cardea",
+      "role": "Receptionist, pre-call dossiers and sales-team communications",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/cardea",
+      "compatible": ">=0.1.0 <0.2.0",
+      "pinned": "0.1.0",
+      "probe": {
+        "kind": "http",
+        "urlEnv": "CARDEA_API_URL",
+        "defaultUrl": "http://127.0.0.1:8752",
+        "path": "/health",
+        "versionCli": { "command": "cardea", "args": ["--version"] }
+      },
+      "install": "curl -fsSL https://raw.githubusercontent.com/mdostal/cardea/v{pinned}/scripts/install | bash -s -- --release {pinned}",
+      "setup": [
+        "Install the pinned release with the command below. It checks the release signature.",
+        "Run `cardea setup` to make your receptionist, then `cardea start`.",
+        "Press Check again."
+      ]
+    },
+    {
+      "id": "plugin.rolodex",
+      "name": "Rolodex",
+      "role": "Contact graph and trust tiers",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/rolodex",
+      "compatible": ">=0.5.0 <0.6.0",
+      "pinned": "0.5.0",
+      "probe": { "kind": "http", "urlEnv": "ROLODEX_URL", "defaultUrl": "http://127.0.0.1:4180", "path": "/v1/health" },
+      "install": "git clone --branch v{pinned} https://github.com/mdostal/rolodex && cd rolodex && npm install && npm run build",
+      "setup": [
+        "Install the pinned version with the command below.",
+        "Run it as a service from that folder with `node dist/cli/index.js serve` (port 4180).",
+        "Press Check again."
+      ]
+    },
+    {
+      "id": "plugin.funnel.dealframe",
+      "name": "DealFrame",
+      "role": "CRM and outreach funnel adapter (hosted)",
+      "origin": "community",
+      "homepage": "https://dealframe.ai",
+      "probe": { "kind": "builtin", "module": "src/lib/funnel/dealframe.ts" },
+      "setup": [
+        "The adapter ships with GigRadar and talks to DealFrame's hosted MCP server, so there is nothing to install or pin.",
+        "Approved batches go to Cardea through the funnel workflow (src/lib/funnel/workflow.ts)."
+      ]
+    },
+    {
+      "id": "plugin.funnel.hubspot",
+      "name": "HubSpot",
+      "role": "CRM and outreach funnel adapter",
+      "origin": "community",
+      "probe": { "kind": "planned" },
+      "setup": ["No adapter yet. A plugin implementing FunnelAdapter (src/lib/funnel/adapter.ts) fills this slot."]
+    },
+    {
+      "id": "plugin.funnel.lavender",
+      "name": "Lavender",
+      "role": "Outreach writing assistant for the funnel",
+      "origin": "community",
+      "probe": { "kind": "planned" },
+      "setup": ["No adapter yet. A plugin implementing FunnelAdapter (src/lib/funnel/adapter.ts) fills this slot."]
+    }
+  ]
+}
