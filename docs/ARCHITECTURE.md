@@ -2884,7 +2884,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When

@@ -411,5 +411,10 @@
   "weeklyReview.cdpUrl",
   "weeklyReview.day",
   "weeklyReview.time"
+ ],
+ "2": [
+  "plugins",
+  "plugins.*.enabled",
+  "plugins.*.url"
  ]
 }
