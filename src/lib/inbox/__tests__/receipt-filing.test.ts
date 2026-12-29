@@ -8,7 +8,7 @@ import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { listMailMoves, listReceiptCandidates } from "../../store/mail-moves.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { SourceConfig } from "../../types.js";
-import { listIssues } from "../../notify/issues.js";
+import { listIssues, resolveIssuesForSource } from "../../notify/issues.js";
 import { RECEIPT_FILING_ISSUE_SOURCE, sweepMailbox } from "../mailboxes.js";
 import { DEFAULT_RECEIPT_LABEL, fileReceipts, receiptFilingOverview, receiptFilingSettings, receiptLabelProblem, undoMailMove } from "../receipt-filing.js";
 import { startFakeImap, type FakeImap } from "./imap-test-server.js";
@@ -189,6 +189,14 @@ describe("Gmail", () => {
     expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "failed", attempts: 0 });
   });
 
+  it("keeps Google's reason for a refusal connecting again would not fix (#487)", async () => {
+    seed(); readMail(ids);
+    stubGmail({ fail: { "POST /labels": 403 }, reason: "forbidden" });
+    const result = await fileReceipts(gmailSource({ fileReceipts: true }), MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE) });
+    expect(result.needsModifyScope).toBeUndefined();
+    expect(result.error).toBe("gigradar gmail-digest-source: Gmail API request failed (403 forbidden).");
+  });
+
   it("counts a rate-limited write as the message's own failure, not a permission problem (#487)", async () => {
     seed(); readMail(ids);
     stubGmail({ fail: { "POST /messages/g-receipt/modify": 403 }, reason: "rateLimitExceeded" });
@@ -259,8 +267,10 @@ describe("a read-only Gmail grant with filing on (#487)", () => {
     expect(calls).toEqual([]);
     const issues = filingIssues();
     expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ severity: "warning", title: `Mailbox needs gmail.modify for receipt filing: ${MAILBOX}`, resolvedAt: null, context: { sourceId: "gmail-a" } });
+    expect(issues[0]).toMatchObject({ severity: "warning", title: `Mailbox needs gmail.modify for receipt filing: ${MAILBOX}`, resolvedAt: null, context: { mailboxSourceId: "gmail-a" } });
     expect(JSON.stringify(issues)).not.toMatch(/invented-token|403/);
+    // The scheduler clears a source's issues when its digest scan worked; that says nothing about this grant.
+    expect(resolveIssuesForSource("gmail-a", { db: temp.db() })).toBe(0);
 
     const fixed = await sweep(`${READ_SCOPE} ${GMAIL_MODIFY_SCOPE}`, "2026-11-05T00:00:00Z");
     expect(fixed.filing).toMatchObject({ moved: 1 });
@@ -272,6 +282,9 @@ describe("a read-only Gmail grant with filing on (#487)", () => {
     stubGmail();
     const opts = { db: temp.db(), sweepGmail: async () => MAILBOX, gmailAccess: access(READ_SCOPE) };
     await sweepMailbox(gmailSource({ fileReceipts: true }), new Set(), opts);
+    expect(listIssues({ open: true }, { db: temp.db() })).toHaveLength(1);
+    // A dry run, or nothing left to move, proves nothing about the grant.
+    await sweepMailbox(gmailSource({ fileReceipts: true, fileReceiptsDryRun: true }), new Set(), opts);
     expect(listIssues({ open: true }, { db: temp.db() })).toHaveLength(1);
     const off = await sweepMailbox(gmailSource(), new Set(), opts);
     expect(off.filing).toBeUndefined();

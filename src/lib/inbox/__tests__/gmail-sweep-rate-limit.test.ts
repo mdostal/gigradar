@@ -253,7 +253,7 @@ describe("gmailApiFetch() rate-limit retry (#454)", () => {
     global.fetch = fetchMock as unknown as typeof fetch;
     const error = await gmailApiFetch("/messages/x", "token", undefined, { baseDelayMs: 1 }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(GmailApiError);
-    expect(error).toMatchObject({ status: 403, reason: "insufficientPermissions", rateLimited: false });
+    expect(error).toMatchObject({ httpStatus: 403, reason: "insufficientPermissions", rateLimited: false });
     expect((error as Error).message).toBe("gigradar gmail-digest-source: Gmail API request failed (403 insufficientPermissions).");
     expect((error as Error).message).not.toMatch(/invented server text|token/);
     expect(fetchMock).toHaveBeenCalledTimes(1);

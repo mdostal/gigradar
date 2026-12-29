@@ -152,12 +152,14 @@ export interface GmailRetryOptions {
  * A failed Gmail API call (#487): the HTTP status and Google's own reason
  * code (`error.errors[0].reason`, else `error.status`), e.g. 403
  * insufficientPermissions vs 403 rateLimitExceeded. Never the response
- * body, a header or the token.
+ * body, a header or the token. The status is `httpStatus`, not `status`:
+ * runner.ts's classifySourceError reads a numeric `status` as a headless
+ * page's answer, which an OAuth API call is not.
  */
 export class GmailApiError extends Error {
   /** `rateLimited`: Gmail's "slow down" answer, a 429 or a 403 rate limit (#454). */
-  constructor(readonly status: number, readonly reason?: string, readonly rateLimited = false) {
-    super(`${MODULE_PREFIX}: Gmail API request failed (${status}${reason ? ` ${reason}` : ""}).`);
+  constructor(readonly httpStatus: number, readonly reason?: string, readonly rateLimited = false) {
+    super(`${MODULE_PREFIX}: Gmail API request failed (${httpStatus}${reason ? ` ${reason}` : ""}).`);
     this.name = "GmailApiError";
   }
 }

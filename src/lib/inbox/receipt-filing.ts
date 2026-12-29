@@ -99,9 +99,14 @@ class GmailNoPermissionError extends Error {
   }
 }
 
-/** True for a Gmail 403 that is about permission; a 403 rate limit is not. */
+/**
+ * True for a Gmail 403 that says the grant lacks a scope. A rate limit or
+ * another refusal (`forbidden`, a domain policy) is not: connecting again
+ * would not fix those, so they keep Google's reason instead.
+ */
 function isNoPermission(error: unknown): boolean {
-  return error instanceof GmailApiError && error.status === 403 && !error.rateLimited;
+  return error instanceof GmailApiError && error.httpStatus === 403 && !error.rateLimited &&
+    (error.reason === undefined || error.reason === "insufficientPermissions");
 }
 
 function hasModifyScope(access: GmailAccess): boolean {
@@ -146,7 +151,7 @@ async function fileGmail(batch: Batch, candidates: readonly ReceiptCandidate[], 
       batch.note(candidate, { state: "moved", locator: labelId });
     } catch (e) {
       if (isNoPermission(e)) throw new GmailNoPermissionError();
-      if (e instanceof GmailApiError && e.status === 404) batch.note(candidate, { state: "kept", detail: "The message is no longer in the mailbox." });
+      if (e instanceof GmailApiError && e.httpStatus === 404) batch.note(candidate, { state: "kept", detail: "The message is no longer in the mailbox." });
       else batch.note(candidate, { state: "failed", detail: sayable(e), countAttempt: true });
     }
   }

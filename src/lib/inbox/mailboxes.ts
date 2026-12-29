@@ -98,7 +98,7 @@ export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<str
   if (result.outcome !== "ok" || !result.mailbox) return result;
   const filing = receiptFilingSettings(source).enabled ? await fileReceipts(source, result.mailbox, opts) : undefined;
   try {
-    await noteFilingPermission(source, result.mailbox, filing?.needsModifyScope === true, opts);
+    await noteFilingPermission(source, result.mailbox, filing, opts);
   } catch {
     console.error(`gigradar mailboxes: could not record the receipt-filing permission issue for "${source.id}".`);
   }
@@ -107,24 +107,30 @@ export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<str
 
 /**
  * Keeps one open issue while a Gmail mailbox has filing on and a grant
- * without `gmail.modify` (#487), and resolves it once filing can write or
- * is turned off. raiseIssue's dedupe makes a later sweep a no-op.
+ * without `gmail.modify` (#487), and resolves it once a receipt was moved
+ * or filing is turned off. A sweep with nothing to move (or a dry run)
+ * proves neither, so it leaves the issue as it is. raiseIssue's dedupe
+ * makes a later sweep a no-op.
  */
-async function noteFilingPermission(source: SourceConfig, mailbox: string, missing: boolean, opts: DbOption & { now?: number }): Promise<void> {
+async function noteFilingPermission(source: SourceConfig, mailbox: string, filing: FilingResult | undefined, opts: DbOption & { now?: number }): Promise<void> {
   const db = opts.db ?? getDb();
   const now = new Date(opts.now ?? Date.now()).toISOString();
   const dedupeKey = `${RECEIPT_FILING_ISSUE_SOURCE}:gmail-modify:${source.id}`;
-  if (missing) {
+  if (filing?.needsModifyScope) {
     await raiseIssue({
       dedupeKey,
       severity: "warning",
       source: RECEIPT_FILING_ISSUE_SOURCE,
       title: `Mailbox needs gmail.modify for receipt filing: ${mailbox}`,
       message: `Receipt filing is on for ${mailbox}, but its Google connection can only read mail, so receipts are not filed. Open Mail settings and connect this mailbox to Google again to allow labelling and archiving.`,
-      context: { sourceId: source.id, kind: source.kind, url: "/" },
+      // Not `sourceId`: the scheduler resolves every issue carrying the id of
+      // a source whose scan worked, and a Gmail digest source's scan says
+      // nothing about this grant, so the issue would be raised anew each cycle.
+      context: { mailboxSourceId: source.id, kind: source.kind, url: "/" },
     }, { db, now });
     return;
   }
+  if (filing && filing.moved === 0) return;
   for (const issue of listIssues({ open: true }, { db })) {
     if (issue.dedupeKey === dedupeKey) resolveIssue(issue.id, { db, now });
   }
