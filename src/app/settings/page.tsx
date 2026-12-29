@@ -13,15 +13,12 @@ import { ConfigClient } from "@/app/config/config-client";
 import { loadConfigPageData } from "@/app/config/config-data";
 import { MailClient } from "@/app/config/mail-client";
 import { HashDetails } from "@/app/fallback/hash-details";
-<<<<<<< HEAD
 import { listProfiles } from "@/lib/profiles/registry";
 import { activeProfileId } from "@/lib/store/profile-context";
 import { SearchProfilesClient, type SearchProfileRow } from "./search-profiles-client";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
-=======
 import { loadUpdateOverview } from "@/lib/update/overview";
 import { UpdateCard } from "./update-card";
->>>>>>> origin/pant-3921-update-manifest
 
 export const dynamic = "force-dynamic";
 
@@ -106,7 +103,6 @@ export default async function SettingsPage() {
           />
         </section>
 
-<<<<<<< HEAD
         <section id="mail" aria-label="Gmail" className="scroll-mt-28">
           <HashDetails id="mail-setup" openOn={["mail"]} summary="Gmail" hint="Mailboxes, receipts, sending">
             <MailClient
@@ -134,6 +130,13 @@ export default async function SettingsPage() {
           <SearchProfilesClient rows={searchProfileRows()} activeId={activeProfileId()} />
         </section>
 
+        <section id="updates" aria-labelledby="updates-heading" className="scroll-mt-28">
+          <h2 id="updates-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
+            Updates
+          </h2>
+          <UpdateCard overview={updates} />
+        </section>
+
         <section aria-labelledby="more-tools-heading">
           <h2 id="more-tools-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
             More tools
@@ -154,33 +157,5 @@ export default async function SettingsPage() {
         </section>
       </main>
     </>
-=======
-      <section id="updates" aria-labelledby="updates-heading" className="scroll-mt-28">
-        <h2 id="updates-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
-          Updates
-        </h2>
-        <UpdateCard overview={updates} />
-      </section>
-
-      <section aria-labelledby="more-tools-heading">
-        <h2 id="more-tools-heading" className="font-theme-heading text-lg font-semibold text-theme-text">
-          More tools
-        </h2>
-        <ul className="mt-3 grid gap-3 sm:grid-cols-3">
-          {MORE_TOOLS.map((tool) => (
-            <li key={tool.href}>
-              <Link
-                href={tool.href}
-                className="flex h-full min-h-20 flex-col gap-1 rounded-xl border border-theme-surface-border bg-theme-surface p-3 hover:border-theme-surface-border-strong"
-              >
-                <span className="font-medium text-theme-text">{tool.label}</span>
-                <span className="text-xs text-theme-text-dim">{tool.hint}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
->>>>>>> origin/pant-3921-update-manifest
   );
 }
