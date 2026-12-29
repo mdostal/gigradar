@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { combineFiveParts, FEW_KNOWN_CAP, unknownPart, UNKNOWN_PART_DEDUCTION, type ScoreParts } from "../../matching/five-part.js";
-import { recordApplication, recordScan, setStatus } from "../../store/index.js";
+import { recordApplication, recordScan, setOutcome, setStatus } from "../../store/index.js";
 import {
   getIntro,
   listIntros,
@@ -13,6 +13,7 @@ import {
   saveReferralPerson,
   setEmployerReferralPolicy,
   updateIntroOutcome,
+  withdrawRoleConsent,
 } from "../../store/referrals.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { Gig } from "../../types.js";
@@ -132,12 +133,20 @@ describe("postingRefusesAgencies", () => {
     "Please do not contact us if you are a recruitment agency.",
     "Principals only.",
     "No third parties.",
+    "We do not work with recruiters.",
+    "Recruiters, please do not contact us.",
+    "We are not working with agencies at this time.",
+    "Recruitment agencies: please don't send CVs.",
+    "No C2C.",
   ])("finds %s", (text) => {
     expect(postingRefusesAgencies(`We are hiring. ${text} Thanks.`)).toBe(text);
   });
 
   it("does not flag a posting that only mentions agencies", () => {
     expect(postingRefusesAgencies("You will work with our agency partners on campaigns.")).toBeNull();
+    expect(postingRefusesAgencies("No agency experience required.")).toBeNull();
+    expect(postingRefusesAgencies("No recruiting experience needed.")).toBeNull();
+    expect(postingRefusesAgencies("No third-party cookies are used by our product.")).toBeNull();
     expect(postingRefusesAgencies(undefined)).toBeNull();
   });
 });
@@ -204,6 +213,16 @@ describe("refer out, store and flow", () => {
     expect(JSON.stringify(shared)).not.toMatch(/Alex|Blake/);
   });
 
+  it("treats a gig closed after the owner applied as applied, even with no application row", () => {
+    const db = temp.db();
+    seed(gig("g1"));
+    markGigReferOut("board:g1", { reason: "passed" }, { db });
+    setStatus("board:g1", "archived", { db });
+    setOutcome("board:g1", "withdrawn", null, { db });
+    expect(listReferOut({ db }).hiddenApplied).toBe(1);
+    expect(sharedReferOutList({ db })).toEqual([]);
+  });
+
   it("marks and skips employers that refuse agency or third-party submissions", () => {
     const db = temp.db();
     seed(gig("g1", { description: `${LONG} No agencies.` }), gig("g2", { company: "Other Co" }), gig("g3", { company: "Other Co" }));
@@ -268,6 +287,41 @@ describe("refer out, store and flow", () => {
     const entry = listReferOut({ db }).gigs[0]!;
     expect(entry.inquiry).toMatchObject({ status: "sent", reply: "accepts", terms: "15% of first-year pay" });
     expect(entry.matches[0]).toMatchObject({ introducedAt: "2026-12-08", outcome: "hired", shareBlockers: [] });
+  });
+
+  it("blocks sharing again when consent is withdrawn, the terms change, or the employer refuses later", () => {
+    const db = temp.db();
+    seed(gig("g1"), gig("g2", { company: undefined }));
+    const alex = saveReferralPerson(ALEX, { db });
+    for (const key of ["board:g1", "board:g2"]) {
+      markGigReferOut(key, { reason: "passed" }, { db });
+      draftReferralInquiry(key, {}, { db });
+      approveInquiry(key, { db });
+      recordInquirySent(key, { db });
+    }
+    recordReferralReply("board:g1", { answer: "accepts", terms: "15% of first-year pay", agreed: true }, { db });
+    recordRoleConsent("board:g1", alex.id, { at: "2026-12-07", how: "replied yes" }, { db });
+    expect(introductionPacket("board:g1", alex.id, { db }).name).toBe("Alex Sample");
+
+    withdrawRoleConsent("board:g1", alex.id, { db });
+    expect(() => introductionPacket("board:g1", alex.id, { db })).toThrow(/not said yes to this role/);
+    recordRoleConsent("board:g1", alex.id, { at: "2026-12-08", how: "replied yes again" }, { db });
+
+    // New terms void the earlier agreement until they are agreed too.
+    recordReferralReply("board:g1", { answer: "accepts", terms: "25% of first-year pay" }, { db });
+    expect(() => introductionPacket("board:g1", alex.id, { db })).toThrow(/not agreed to terms/);
+    recordReferralReply("board:g1", { answer: "accepts", agreed: true }, { db });
+    expect(introductionPacket("board:g1", alex.id, { db }).name).toBe("Alex Sample");
+
+    setEmployerReferralPolicy("Example Widgets", { stance: "refuses", evidence: "said so on a call" }, { db });
+    expect(() => introductionPacket("board:g1", alex.id, { db })).toThrow(/refuses/);
+    // Setting the stance again without terms keeps the stored evidence.
+    expect(setEmployerReferralPolicy("Example Widgets", { stance: "refuses" }, { db }).evidence).toBe("said so on a call");
+
+    // A gig with no company name: the refusal still skips it.
+    recordReferralReply("board:g2", { answer: "refuses" }, { db });
+    expect(listReferOut({ db }).skipped.map((s) => s.gigKey)).toContain("board:g2");
+    expect(() => markGigReferOut("board:g2", { reason: "passed" }, { db })).toThrow(/declined/);
   });
 
   it("suggests gigs the owner passed on that are not applied to or refused", () => {

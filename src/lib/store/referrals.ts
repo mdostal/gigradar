@@ -210,6 +210,7 @@ const employerFromRow = (r: EmployerRow): EmployerReferralPolicy => ({
   updatedAt: r.updated_at,
 });
 
+/** Records an employer's stance. Omitted terms or evidence keep what is stored. */
 export function setEmployerReferralPolicy(
   company: string,
   policy: { stance: EmployerStance; terms?: string; evidence?: string },
@@ -221,8 +222,9 @@ export function setEmployerReferralPolicy(
   db.prepare(
     `INSERT INTO referral_employers (company_key, company_name, stance, terms, evidence, updated_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT(company_key) DO UPDATE SET company_name = excluded.company_name, stance = excluded.stance,
-       terms = excluded.terms, evidence = excluded.evidence, updated_at = excluded.updated_at`,
-  ).run(key, company, policy.stance, policy.terms ?? null, policy.evidence ?? null, stamp(opts));
+       terms = COALESCE(excluded.terms, referral_employers.terms),
+       evidence = COALESCE(excluded.evidence, referral_employers.evidence), updated_at = excluded.updated_at`,
+  ).run(key, company, policy.stance, policy.terms?.trim() || null, policy.evidence?.trim() || null, stamp(opts));
   return getEmployerReferralPolicy(company, { db })!;
 }
 
@@ -320,21 +322,26 @@ export function recordEmployerReply(
   opts: Options = {},
 ): ReferralInquiry {
   const db = open(opts);
-  const current = getInquiry(gigKey, { db });
-  if (!current) throw new Error(`recordEmployerReply: no note drafted for ${gigKey}`);
-  if (current.status !== "sent") throw new Error(`recordEmployerReply: the note for ${gigKey} has not been sent`);
-  if (reply.answer === "refuses" && reply.agreed) throw new Error("recordEmployerReply: an employer that refuses has not agreed to terms");
-  if (reply.agreed && !reply.terms?.trim() && !current.terms) throw new Error("recordEmployerReply: record the terms that were agreed");
-  const now = stamp(opts);
-  const agreedAt = reply.agreed ? now : reply.answer === "refuses" ? null : current.termsAgreedAt;
-  db.prepare("UPDATE referral_inquiries SET reply = ?, terms = ?, terms_agreed_at = ?, updated_at = ? WHERE gig_key = ?").run(
-    reply.answer,
-    reply.terms?.trim() || current.terms,
-    agreedAt,
-    now,
-    gigKey,
-  );
-  return getInquiry(gigKey, { db })!;
+  return withTransaction(db, () => {
+    const current = getInquiry(gigKey, { db });
+    if (!current) throw new Error(`recordEmployerReply: no note drafted for ${gigKey}`);
+    if (current.status !== "sent") throw new Error(`recordEmployerReply: the note for ${gigKey} has not been sent`);
+    if (reply.answer === "refuses" && reply.agreed) throw new Error("recordEmployerReply: an employer that refuses has not agreed to terms");
+    const terms = reply.terms?.trim() || current.terms;
+    if (reply.agreed && !terms) throw new Error("recordEmployerReply: record the terms that were agreed");
+    const now = stamp(opts);
+    // New terms void an earlier agreement until they are agreed in turn.
+    const keepAgreement = reply.answer === "accepts" && terms === current.terms;
+    const agreedAt = reply.agreed ? now : keepAgreement ? current.termsAgreedAt : null;
+    db.prepare("UPDATE referral_inquiries SET reply = ?, terms = ?, terms_agreed_at = ?, updated_at = ? WHERE gig_key = ?").run(
+      reply.answer,
+      terms,
+      agreedAt,
+      now,
+      gigKey,
+    );
+    return getInquiry(gigKey, { db })!;
+  });
 }
 
 // ---- Introductions ---------------------------------------------------------

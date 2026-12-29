@@ -5,11 +5,16 @@
  * Patterns for a posting that refuses agency or third-party submissions.
  * Each is matched within one sentence.
  */
+const AGENCY = String.raw`(?:recruit(?:er|ment)s?|recruit(?:ing|ment)\s+(?:firms?|agenc(?:y|ies))|(?:staffing\s+|recruitment\s+)?agenc(?:y|ies)|third[-\s]part(?:y|ies)|staffing\s+(?:firms?|agenc(?:y|ies))|headhunters?)`;
+// "No agency experience required" or "no third-party cookies" is about the job, not about submissions.
+const NOT_ABOUT_SUBMISSIONS = String.raw`(?!\s+(?:experience|background|knowledge|skills?|required|needed|necessary|cookies|tools?|integrations?|data|software|apps?|vendors?)\b)`;
 const NO_AGENCY_PATTERNS: RegExp[] = [
-  /\bno\s+(?:recruit(?:er|ment|ing)s?|(?:staffing\s+)?agenc(?:y|ies)|third[-\s]part(?:y|ies)|staffing(?:\s+firms?)?|headhunters?)\b/i,
-  /\b(?:recruit(?:er|ment)s?|agenc(?:y|ies)|third[-\s]part(?:y|ies)|headhunters?)\b[^.!?\n]{0,60}\b(?:need\s+not\s+apply|will\s+not\s+be\s+(?:accepted|considered)|(?:are\s+)?not\s+accepted|unsolicited)\b/i,
-  /\b(?:do\s+not|don't|please\s+don't|please\s+do\s+not)\s+(?:contact|submit|send)\b[^.!?\n]{0,40}\b(?:agenc|recruit|third[-\s]part)/i,
-  /\b(?:not\s+accept|won't\s+accept|unsolicited)\b[^.!?\n]{0,60}\b(?:agenc(?:y|ies)|recruit(?:er|ment|ing)s?|third[-\s]part(?:y|ies)|headhunters?)\b/i,
+  new RegExp(String.raw`\bno\s+(?:${AGENCY}|c2c|corp[-\s]to[-\s]corp)\b${NOT_ABOUT_SUBMISSIONS}`, "i"),
+  new RegExp(String.raw`\b${AGENCY}\b[^.!?\n]{0,60}\b(?:need\s+not\s+apply|will\s+not\s+be\s+(?:accepted|considered)|(?:are\s+)?not\s+accepted|unsolicited)\b`, "i"),
+  new RegExp(String.raw`\b${AGENCY}\b[^.!?\n]{0,40}\b(?:please\s+)?(?:do\s+not|don't|never)\s+(?:contact|call|send|submit|reach|email)\b`, "i"),
+  new RegExp(String.raw`\b(?:do\s+not|don't|please\s+don't|please\s+do\s+not)\s+(?:contact|submit|send)\b[^.!?\n]{0,40}\b(?:agenc|recruit|third[-\s]part)`, "i"),
+  new RegExp(String.raw`\b(?:not\s+accept|won't\s+accept|unsolicited)\b[^.!?\n]{0,60}\b${AGENCY}\b`, "i"),
+  new RegExp(String.raw`\b(?:do\s+not|don't|not|never|won't)\s+(?:work|working|partner|partnering)\s+with\s+(?:any\s+|external\s+)?${AGENCY}\b`, "i"),
   /\bprincipals\s+only\b/i,
   /\bdirect\s+applicants\s+only\b/i,
 ];

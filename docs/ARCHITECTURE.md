@@ -4805,8 +4805,11 @@ contacts anyone: it drafts, gates and keeps records.
 
 - **The list.** A gig goes on the list with `markGigReferOut()`, with a
   reason: `passed`, `match-gap` or `manual`. `suggestReferOut()` offers
-  gigs the owner passed on (status `ignored`). Gigs the owner applied to
-  (status `applied`/`interview`, or a recorded application) are refused
+  gigs the owner passed on (status `ignored`). `match-gap` is set by the
+  caller for now: suggesting those gigs needs the owner-side five-part
+  score (#658), which will use the same `combineFiveParts()`. Gigs the
+  owner applied to (status `applied`/`interview`, a recorded application,
+  or an outcome other than `expired_unapplied` on a closed gig) are refused
   unless `allowApplied`, and are hidden from `listReferOut()` unless
   `includeApplied`. `sharedReferOutList()` is the view for showing to
   someone else. It never shows an applied gig, a name, a fee or a note.
@@ -4833,11 +4836,15 @@ contacts anyone: it drafts, gates and keeps records.
   asking whether the employer accepts introductions and on what terms.
   It names nobody. The owner must approve it before it can be recorded
   as sent; editing it makes it a draft again, and a sent note cannot be
-  changed. The owner sends it themselves.
+  changed. The owner sends it themselves. The store cannot tell who calls
+  `approve_referral_inquiry`; its description tells agents to call it
+  only after the owner approved that exact text.
 - **Sharing a person.** `introductionPacket()` and `recordIntroduction()`
   are refused until both hold: the person said yes to this specific role
   (`record_referral_role_consent`) and the employer agreed to terms.
   `shareBlockers()` lists what is still missing for each match.
+  Withdrawing the person's yes, new terms that are not agreed yet, or a
+  refusal from the employer block sharing again.
 - **Records.** Per gig: the employer's terms and when they were agreed.
   Per person and gig: the role consent, the introduction date, the
   outcome (pending, interviewing, hired, declined, no-response) and the

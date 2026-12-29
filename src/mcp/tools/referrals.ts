@@ -22,6 +22,7 @@ import {
 import {
   EMPLOYER_STANCES,
   FEE_STATUSES,
+  getIntro,
   INTRO_OUTCOMES,
   listReferralPeople,
   recordInquirySent,
@@ -156,7 +157,7 @@ export function registerReferralTools(server: McpServer) {
       title: "Record whether an employer takes referrals",
       description:
         "Records an employer's stance on third-party introductions: 'accepts' (with terms), 'refuses' (its gigs are skipped) or 'unknown'. " +
-        "An owner's 'accepts' overrides a posting that reads as refusing agencies.",
+        "An owner's 'accepts' overrides a posting that reads as refusing agencies. Omitted terms or evidence keep what is stored.",
       inputSchema: {
         company: z.string().trim().min(1),
         stance: z.enum(EMPLOYER_STANCES),
@@ -185,7 +186,7 @@ export function registerReferralTools(server: McpServer) {
     "approve_referral_inquiry",
     {
       title: "Approve the note to an employer",
-      description: "Marks the drafted note as approved by the owner. Call only after the owner has read and approved it. Editing it later makes it a draft again.",
+      description: "Marks the drafted note as approved by the owner. Call only after the owner has read and approved this exact text; this tool cannot check that, so never approve on your own. Editing it later makes it a draft again.",
       inputSchema: { gigKey },
       annotations: WRITE_IDEMPOTENT,
     },
@@ -241,7 +242,8 @@ export function registerReferralTools(server: McpServer) {
       runTool(() => {
         if (said === "withdrawn") return withdrawRoleConsent(gigKey, personId);
         if (!how?.trim()) throw new Error("record_referral_role_consent: say how the person said yes");
-        return recordRoleConsent(gigKey, personId, { at: at ?? new Date().toISOString(), how });
+        // Without `at`, a repeat call keeps the date already recorded.
+        return recordRoleConsent(gigKey, personId, { at: at ?? getIntro(gigKey, personId)?.roleConsentAt ?? new Date().toISOString(), how });
       }),
   );
 
@@ -267,7 +269,10 @@ export function registerReferralTools(server: McpServer) {
       annotations: WRITE_IDEMPOTENT,
     },
     ({ gigKey, personId, introducedAt }) =>
-      runTool(() => recordIntroduction(gigKey, personId, introducedAt ?? new Date().toISOString())),
+      runTool(() =>
+        // Without `introducedAt`, a repeat call keeps the date already recorded.
+        recordIntroduction(gigKey, personId, introducedAt ?? getIntro(gigKey, personId)?.introducedAt ?? new Date().toISOString()),
+      ),
   );
 
   server.registerTool(

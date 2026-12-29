@@ -3,6 +3,7 @@
 // through their store functions and the refer-out rows through
 // store/referrals.ts; the rules are in score.ts and policy.ts.
 import { gigsWithRecordedApplication } from "../store/applications.js";
+import { getDb, withTransaction } from "../store/db.js";
 import { getGig, listGigs, type DbOption } from "../store/gigs.js";
 import {
   approveInquiry,
@@ -33,16 +34,21 @@ import { scorePersonForGig } from "./score.js";
 type Options = DbOption & { now?: string };
 
 /** Why the employer will not take a referral for this gig, or null when nothing says so. */
-export function employerRefusal(gig: Pick<StoredGig, "company" | "description">, opts: DbOption = {}): string | null {
+export function employerRefusal(gig: Pick<StoredGig, "key" | "company" | "description">, opts: DbOption = {}): string | null {
   const policy = getEmployerReferralPolicy(gig.company, opts);
   if (policy?.stance === "refuses") return `employer refuses third-party submissions${policy.evidence ? ` (${policy.evidence})` : ""}`;
+  // Holds for a gig with no company name too, where no employer row can be kept.
+  if (getInquiry(gig.key, opts)?.reply === "refuses") return "employer declined introductions for this gig";
   if (policy?.stance === "accepts") return null;
   const sentence = postingRefusesAgencies(gig.description);
   return sentence ? `posting refuses agency submissions: "${sentence}"` : null;
 }
 
 function ownerApplied(gig: StoredGig, recorded: Set<string>): boolean {
-  return gig.status === "applied" || gig.status === "interview" || recorded.has(gig.key);
+  if (gig.status === "applied" || gig.status === "interview" || recorded.has(gig.key)) return true;
+  // An applied gig that was delisted or closed is archived with an outcome
+  // ("withdrawn", "rejected", an inbox closure); only "expired_unapplied" says it was never applied to.
+  return gig.outcomeReason !== null && gig.outcomeReason !== "expired_unapplied";
 }
 
 function requireGig(gigKey: string, opts: DbOption): StoredGig {
@@ -229,11 +235,14 @@ export function recordReferralReply(
   opts: Options = {},
 ): ReferralInquiry {
   const gig = requireGig(gigKey, opts);
-  const inquiry = recordEmployerReply(gigKey, reply, opts);
-  if (reply.answer === "refuses" && gig.company) {
-    setEmployerReferralPolicy(gig.company, { stance: "refuses", evidence: `declined introductions for ${gig.title}` }, opts);
-  }
-  return inquiry;
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const inquiry = recordEmployerReply(gigKey, reply, { ...opts, db });
+    if (reply.answer === "refuses" && gig.company) {
+      setEmployerReferralPolicy(gig.company, { stance: "refuses", evidence: `declined introductions for ${gig.title}` }, { ...opts, db });
+    }
+    return inquiry;
+  });
 }
 
 function blockersFor(gigKey: string, personId: number, opts: DbOption): string[] {
