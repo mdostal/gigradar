@@ -1,0 +1,178 @@
+// One update, start to end (#667). The steps are the same for every
+// install; what differs (where the code lives, how programs stop and start)
+// is behind `UpdateHost`, so tests drive the whole flow with a fake host.
+//
+//   plan -> (breaking: stop unless confirmed) -> build beside the running copy
+//   -> wait until no scan, apply run, mail sweep or interview is running
+//   -> snapshot (checked) -> hold and stop every program -> switch the code
+//   -> start them together -> health check -> on failure: switch back,
+//   restore the snapshot, start again.
+//
+// Nothing here sends anything or touches the submit policy: the health check
+// only compares a fingerprint of it.
+import type { BusyWork } from "./busy.js";
+import { planUpdate, type FetchedRelease, type UpdatePlan } from "./manifest.js";
+import type { SnapshotListing } from "./snapshot.js";
+
+export interface PreparedRelease {
+  version: string;
+  /** Where the built code sits until it is switched in. */
+  dir: string;
+}
+
+export interface UpdateHost {
+  currentVersion(): string;
+  fetchReleases(): Promise<FetchedRelease[]>;
+  /** Fetches and builds `version` beside the running copy. Nothing running changes. */
+  prepare(version: string): Promise<PreparedRelease>;
+  findBusyWork(): BusyWork[];
+  snapshot(plan: UpdatePlan): Promise<SnapshotListing>;
+  restore(snapshot: SnapshotListing): Promise<void>;
+  /** A fingerprint of the schedule and submit policy, compared before and after. Never the values. */
+  guardedSettings(): string;
+  /** Stops the dashboard and scheduler and keeps any of them, or a new MCP session, from starting. */
+  holdAndStop(): Promise<void>;
+  /** Points the install at `dir`; returns the folder it pointed at before. */
+  switchTo(dir: string): Promise<string>;
+  /** Lifts the hold: the dashboard and scheduler start again, on the same code. */
+  release(): Promise<void>;
+  /** Problems after the restart: an empty list means healthy. */
+  healthCheck(): Promise<string[]>;
+  /** How many MCP sessions run older code; they see new tools only after their client restarts them. */
+  staleSessions(): number;
+  sleep(ms: number): Promise<void>;
+  now(): Date;
+}
+
+export type UpdateStatus =
+  | "up-to-date"
+  | "needs-confirmation"
+  | "busy"
+  | "failed"
+  | "updated"
+  | "rolled-back"
+  | "rollback-failed";
+
+export interface UpdateResult {
+  status: UpdateStatus;
+  from: string;
+  to: string | null;
+  at: string;
+  /** Plain language, for the dashboard. */
+  message: string;
+  plan?: UpdatePlan;
+  busy?: BusyWork[];
+  snapshotId?: string;
+  problems?: string[];
+  /** MCP sessions to restart by hand to see the new tools. */
+  staleSessions?: number;
+}
+
+export interface RunUpdateOptions {
+  /** Default: the newest version on offer. */
+  target?: string;
+  /** The owner read what a breaking update changes and said go. */
+  confirmBreaking?: boolean;
+  /** How long to wait for running work before asking instead. Default 30 minutes. */
+  waitForIdleMs?: number;
+  pollMs?: number;
+}
+
+const DEFAULT_WAIT_MS = 30 * 60 * 1000;
+const DEFAULT_POLL_MS = 15 * 1000;
+
+function describe(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+async function waitForIdle(host: UpdateHost, waitMs: number, pollMs: number): Promise<BusyWork[]> {
+  const until = host.now().getTime() + waitMs;
+  for (;;) {
+    const busy = host.findBusyWork();
+    if (busy.length === 0 || host.now().getTime() >= until) return busy;
+    await host.sleep(pollMs);
+  }
+}
+
+/** Runs one update. Never throws: every outcome is a result the dashboard can show. */
+export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): Promise<UpdateResult> {
+  const from = host.currentVersion();
+  const result = (status: UpdateStatus, to: string | null, message: string, extra: Partial<UpdateResult> = {}): UpdateResult => ({
+    status,
+    from,
+    to,
+    at: host.now().toISOString(),
+    message,
+    ...extra,
+  });
+
+  let plan: UpdatePlan | null;
+  try {
+    plan = planUpdate(from, await host.fetchReleases(), opts.target);
+  } catch (error) {
+    return result("failed", opts.target ?? null, `Could not read the releases: ${describe(error)}`);
+  }
+  if (!plan) return result("up-to-date", null, opts.target ? `${opts.target} is not on offer.` : `${from} is the newest version on offer.`);
+  if (plan.kind === "breaking" && !opts.confirmBreaking) {
+    return result("needs-confirmation", plan.target, `Updating to ${plan.target} is breaking. Read what changes, then confirm.`, { plan });
+  }
+
+  let prepared: PreparedRelease;
+  try {
+    prepared = await host.prepare(plan.target);
+  } catch (error) {
+    return result("failed", plan.target, `Could not build ${plan.target}; nothing was changed: ${describe(error)}`, { plan });
+  }
+
+  const busy = await waitForIdle(host, opts.waitForIdleMs ?? DEFAULT_WAIT_MS, opts.pollMs ?? DEFAULT_POLL_MS);
+  if (busy.length > 0) {
+    return result("busy", plan.target, `Not restarted, because ${busy.map((work) => work.label).join(" and ")}. Try again when it is done.`, { plan, busy });
+  }
+
+  let snapshot: SnapshotListing;
+  try {
+    snapshot = await host.snapshot(plan);
+  } catch (error) {
+    return result("failed", plan.target, `The snapshot failed its check, so the update did not go on: ${describe(error)}`, { plan });
+  }
+  const guarded = host.guardedSettings();
+
+  let previous: string | undefined;
+  const problems: string[] = [];
+  try {
+    await host.holdAndStop();
+    previous = await host.switchTo(prepared.dir);
+    await host.release();
+    problems.push(...(await host.healthCheck()));
+    if (host.guardedSettings() !== guarded) problems.push("the schedule or submit policy changed");
+  } catch (error) {
+    problems.push(describe(error));
+  }
+
+  if (problems.length === 0) {
+    const stale = host.staleSessions();
+    const sessions = stale > 0 ? ` Restart ${stale === 1 ? "the open agent session" : `the ${stale} open agent sessions`} to see the new tools.` : "";
+    return result("updated", plan.target, `Updated to ${plan.target}.${sessions}`, { plan, snapshotId: snapshot.id, staleSessions: stale });
+  }
+
+  // Roll back: the old code on the data as it was before the update.
+  try {
+    await host.holdAndStop();
+    if (previous) await host.switchTo(previous);
+    await host.restore(snapshot);
+    await host.release();
+    const after = await host.healthCheck();
+    if (after.length > 0) throw new Error(after.join("; "));
+    return result("rolled-back", plan.target, `The update to ${plan.target} failed its health check and was undone; ${from} runs on the data from before.`, {
+      plan,
+      snapshotId: snapshot.id,
+      problems,
+    });
+  } catch (error) {
+    return result("rollback-failed", plan.target, `The update failed and so did the automatic restore (${describe(error)}). Restore snapshot ${snapshot.id} by hand.`, {
+      plan,
+      snapshotId: snapshot.id,
+      problems,
+    });
+  }
+}

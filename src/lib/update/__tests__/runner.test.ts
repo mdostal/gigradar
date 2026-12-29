@@ -1,0 +1,193 @@
+import { describe, expect, it } from "vitest";
+import type { BusyWork } from "../busy.js";
+import type { FetchedRelease, ReleaseManifest, UpdatePlan } from "../manifest.js";
+import { runUpdate, type UpdateHost } from "../runner.js";
+import type { SnapshotListing } from "../snapshot.js";
+
+function release(version: string, overrides: Partial<ReleaseManifest> = {}): FetchedRelease {
+  return {
+    version,
+    verified: true,
+    manifest: {
+      version,
+      kind: "compatible",
+      notes: `Fixes in ${version}.`,
+      minFromVersion: "0.1.0",
+      dataReversible: true,
+      schemaVersion: 2,
+      checks: { test: true, typecheck: true, evalApply: true },
+      ...overrides,
+    },
+  };
+}
+
+/** A pretend install: the code folder, the data, what runs, and every step in order. */
+class FakeHost implements UpdateHost {
+  log: string[] = [];
+  codeDir = "/install/releases/0.1.0";
+  data = "data-before";
+  guarded = "policy-hash";
+  running = true;
+  busy: BusyWork[][] = [];
+  healthyVersions = new Set(["0.1.0", "0.2.0", "0.3.0", "0.4.0"]);
+  clock = Date.parse("2026-12-01T10:00:00Z");
+  /** What the new code does to the data when it starts. */
+  migrate = (data: string) => `${data}+migrated`;
+
+  constructor(public releases: FetchedRelease[]) {}
+
+  private version(): string {
+    return this.codeDir.split("/").at(-1) ?? "";
+  }
+  currentVersion() {
+    return this.version();
+  }
+  async fetchReleases() {
+    return this.releases;
+  }
+  async prepare(version: string) {
+    this.log.push(`prepare ${version}`);
+    return { version, dir: `/install/releases/${version}` };
+  }
+  findBusyWork() {
+    return this.busy.shift() ?? [];
+  }
+  saved: string | null = null;
+  async snapshot(plan: UpdatePlan): Promise<SnapshotListing> {
+    this.log.push(`snapshot ${plan.current}->${plan.target}`);
+    this.saved = this.data;
+    return { id: "snap-1" } as SnapshotListing;
+  }
+  async restore(snapshot: SnapshotListing) {
+    this.log.push(`restore ${snapshot.id}`);
+    if (this.saved === null) throw new Error("no snapshot");
+    this.data = this.saved;
+  }
+  guardedSettings() {
+    return this.guarded;
+  }
+  async holdAndStop() {
+    this.log.push("stop");
+    this.running = false;
+  }
+  async switchTo(dir: string) {
+    this.log.push(`switch ${dir.split("/").at(-1)}`);
+    const before = this.codeDir;
+    this.codeDir = dir;
+    return before;
+  }
+  async release() {
+    this.log.push("start");
+    this.running = true;
+    if (this.version() !== "0.1.0") this.data = this.migrate(this.data);
+  }
+  async healthCheck() {
+    return this.healthyVersions.has(this.version()) ? [] : [`${this.version()} does not answer on /api/health`];
+  }
+  stale = 0;
+  staleSessions() {
+    return this.stale;
+  }
+  async sleep(ms: number) {
+    this.clock += ms;
+  }
+  now() {
+    return new Date(this.clock);
+  }
+}
+
+describe("runUpdate", () => {
+  it("an easy update restarts in place after a snapshot and reports open agent sessions", async () => {
+    const host = new FakeHost([release("0.2.0"), release("0.3.0")]);
+    host.stale = 2;
+    const result = await runUpdate(host);
+    expect(result).toMatchObject({ status: "updated", from: "0.1.0", to: "0.3.0", snapshotId: "snap-1", staleSessions: 2 });
+    expect(result.message).toContain("Restart the 2 open agent sessions");
+    expect(host.log).toEqual(["prepare 0.3.0", "snapshot 0.1.0->0.3.0", "stop", "switch 0.3.0", "start"]);
+    expect(host.data).toBe("data-before+migrated");
+  });
+
+  it("a breaking update warns first and changes nothing until confirmed", async () => {
+    const host = new FakeHost([release("0.2.0", { kind: "breaking", notes: "Renames the digest setting.", dataReversible: false })]);
+    const asked = await runUpdate(host);
+    expect(asked.status).toBe("needs-confirmation");
+    expect(asked.plan?.reasons).toEqual(["0.2.0 is a breaking release: Renames the digest setting."]);
+    expect(host.log).toEqual([]);
+
+    const confirmed = await runUpdate(host, { confirmBreaking: true });
+    expect(confirmed).toMatchObject({ status: "updated", to: "0.2.0" });
+    expect(host.log).toContain("snapshot 0.1.0->0.2.0");
+  });
+
+  it("a skipped breaking version makes the whole update ask first", async () => {
+    const host = new FakeHost([release("0.2.0"), release("0.3.0", { kind: "breaking", notes: "Drops a tool." }), release("0.4.0")]);
+    const result = await runUpdate(host);
+    expect(result).toMatchObject({ status: "needs-confirmation", to: "0.4.0" });
+    expect(result.plan?.reasons).toEqual(["0.3.0 is a breaking release: Drops a tool."]);
+    expect(host.currentVersion()).toBe("0.1.0");
+  });
+
+  it("a failed update switches back and restores the data from before", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.healthyVersions.delete("0.2.0");
+    const result = await runUpdate(host);
+    expect(result).toMatchObject({ status: "rolled-back", from: "0.1.0", to: "0.2.0", snapshotId: "snap-1" });
+    expect(result.problems).toEqual(["0.2.0 does not answer on /api/health"]);
+    expect(host.currentVersion()).toBe("0.1.0");
+    expect(host.data).toBe("data-before");
+    expect(host.running).toBe(true);
+    expect(host.log).toEqual(["prepare 0.2.0", "snapshot 0.1.0->0.2.0", "stop", "switch 0.2.0", "start", "stop", "switch 0.1.0", "restore snap-1", "start"]);
+  });
+
+  it("rolls back when the schedule or submit policy changed across the restart", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.migrate = (data) => {
+      host.guarded = "another-hash";
+      return data;
+    };
+    const result = await runUpdate(host);
+    expect(result.status).toBe("rolled-back");
+    expect(result.problems).toEqual(["the schedule or submit policy changed"]);
+  });
+
+  it("says so when the restore fails too, and names the snapshot", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.healthyVersions.clear();
+    const result = await runUpdate(host);
+    expect(result.status).toBe("rollback-failed");
+    expect(result.message).toContain("snap-1");
+  });
+
+  it("waits for running work, then goes on", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.busy = [[{ kind: "scan", since: "2026-12-01T09:58:00Z", label: "a scan is running" }]];
+    const result = await runUpdate(host, { pollMs: 1000 });
+    expect(result.status).toBe("updated");
+  });
+
+  it("asks instead of restarting when the work does not finish in time", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    const interview: BusyWork = { kind: "interview", since: "2026-12-01T09:50:00Z", label: "an interview is being recorded" };
+    host.busy = Array.from({ length: 100 }, () => [interview]);
+    const result = await runUpdate(host, { waitForIdleMs: 5000, pollMs: 1000 });
+    expect(result).toMatchObject({ status: "busy", busy: [interview] });
+    expect(result.message).toContain("an interview is being recorded");
+    expect(host.log).toEqual(["prepare 0.2.0"]);
+    expect(host.data).toBe("data-before");
+  });
+
+  it("does not restart when the snapshot fails its check", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.snapshot = async () => {
+      throw new Error("integrity_check: page 3 is damaged");
+    };
+    const result = await runUpdate(host);
+    expect(result.status).toBe("failed");
+    expect(host.log).toEqual(["prepare 0.2.0"]);
+  });
+
+  it("reports up to date when nothing newer passed its checks", async () => {
+    const host = new FakeHost([release("0.2.0", { checks: { test: true, typecheck: true, evalApply: false } })]);
+    expect((await runUpdate(host)).status).toBe("up-to-date");
+  });
+});
