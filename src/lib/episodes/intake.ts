@@ -74,7 +74,7 @@ export async function runEpisodeIntake(config: Pick<Config, "episodes" | "profil
           now: opts.now,
         });
       } catch (error) {
-        result.circleback = { listed: 0, fetched: 0, inserted: 0, updated: 0, unchanged: 0, skipped: 0, cursor: null, errors: [message(error)] };
+        result.circleback = { listed: 0, fetched: 0, inserted: 0, updated: 0, unchanged: 0, pending: 0, unavailable: 0, retries: 0, cursor: null, failedIds: [], errors: [message(error)] };
       }
     }
   }

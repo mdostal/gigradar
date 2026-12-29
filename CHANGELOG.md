@@ -162,11 +162,18 @@ All notable changes to this project are documented in this file.
   no longer looks like one that agreed. `{ enabled: false }` needs no
   command. The T3 draft screen shows the note.
 
+- **Circleback sync survives rate limits (#489, PANT-3919).** HTTP 429 is
+  waited out (`Retry-After`, else exponential backoff) with at most two
+  meetings fetched at once, and meetings still refused get one more pass in
+  the same run. The cursor now always moves to the newest meeting seen, a
+  `full` run with failures included, instead of reading `null`; failed and
+  still-processing meetings are queued and fetched by id on the next run.
+  The result splits the old `skipped` count into `pending` and
+  `unavailable`, and adds `retries` and `failedIds`.
 - **Posting text no longer lifts a scam hold (#657).** `check_submit` kept
   the posting details an agent passed in place of the stored text, which is
   what the scam check reads. A clean description could release a job held as
   a possible scam. A held job now keeps its stored text and pay.
-
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on
