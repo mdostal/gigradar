@@ -23,6 +23,7 @@ import { evaluateAutoFire } from "./autofire.js";
 import { splitJobUrls } from "./job-url.js";
 import { chooseResume, resumeSubmitProblem } from "./resume-choice.js";
 import { sentFromAddress } from "./sent-from.js";
+import { pinProfile } from "../store/profile-context.js";
 
 export type SubmitOutcome =
   | { status: "submitted"; mode: SubmitMode | undefined; confirmation: string }
@@ -37,7 +38,11 @@ export interface AttemptSubmitDeps {
   logPrefix?: string;
 }
 
-export async function attemptSubmit(key: string, config: Config, applyProfile: ApplyProfileConfig, deps: AttemptSubmitDeps = {}): Promise<SubmitOutcome> {
+export function attemptSubmit(...args: Parameters<typeof attemptSubmitPinned>): Promise<SubmitOutcome> {
+  return pinProfile(() => attemptSubmitPinned(...args));
+}
+
+async function attemptSubmitPinned(key: string, config: Config, applyProfile: ApplyProfileConfig, deps: AttemptSubmitDeps = {}): Promise<SubmitOutcome> {
   const evaluateAutoFireFn = deps.evaluateAutoFireFn ?? evaluateAutoFire;
   const getSubmitAdapterFn = deps.getSubmitAdapterFn ?? getSubmitAdapter;
   const logPrefix = deps.logPrefix ?? "gigradar";

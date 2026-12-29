@@ -19,7 +19,7 @@ import { resolveAllowedOrigins, resolveLoginUrl, SOURCE_ORIGINS, platformAllowli
 import { resolveEnvString } from "../config/load.js";
 import type { SourceConfig } from "../types.js";
 import { filterStorageStateToAllowlist } from "./browser-session.js";
-import { PORTUNUS_SESSION_ACCOUNT, readSessionWithExpiryViaPortunus, sessionBackendFrom } from "./session-backend.js";
+import { portunusAccountFor, readSessionWithExpiryViaPortunus, sessionBackendFrom } from "./session-backend.js";
 import { sessionStatePathFor } from "./session-capture.js";
 
 export type SessionReadiness = "no-login-needed" | "connected" | "needs-login";
@@ -70,7 +70,7 @@ export async function inspectSession(cfg: SourceConfig): Promise<{
         : sessionStatePathFor(cfg.id))
       : undefined;
     const { session, vaultExpiry } = backend === "portunus"
-      ? await readSessionWithExpiryViaPortunus(cfg.id, PORTUNUS_SESSION_ACCOUNT)
+      ? await readSessionWithExpiryViaPortunus(cfg.id, portunusAccountFor())
       : {
         session: await openSessionBackend(cfg.id, backend, localPath).read(),
         vaultExpiry: null,

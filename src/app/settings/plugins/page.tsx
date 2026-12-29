@@ -3,6 +3,7 @@
 // the range GigRadar was tested with, and how to set it up. GigRadar works
 // with every plugin off; this page only adds to it.
 import Link from "next/link";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { peekRawConfig } from "@/lib/config/save";
 import { checkPlugins, type PluginState, type PluginStatus } from "@/lib/plugins/manager";
 import { sessionPlacements } from "@/lib/plugins/portunus";
@@ -126,6 +127,7 @@ export default async function PluginsPage() {
 
   return (
     <main className="mx-auto flex max-w-6xl flex-col gap-6 p-4 sm:p-6">
+      <RenderedProfileMarker />
       <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <p className="text-sm text-theme-text-dim">

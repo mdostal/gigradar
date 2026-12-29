@@ -474,14 +474,13 @@ describe("acquireRealChrome / releaseRealChrome (real-chrome-session-sharing epi
   // binding keeps pointing at the SAME in-memory object for every test below
   // -- `delete`-ing the globalThis property would only stop a FUTURE fresh
   // import from finding it, not clear what the already-imported module still
-  // holds. Mutating `.current` back to null on the existing object (rather
-  // than deleting/replacing the property) is what actually resets it for
-  // the next test -- a belt-and-suspenders backstop for any test below that
-  // doesn't itself fully release what it acquired.
+  // holds. Clearing the existing map (rather than deleting/replacing the
+  // property) is what actually resets it for the next test -- a
+  // belt-and-suspenders backstop for any test below that doesn't itself
+  // fully release what it acquired.
   afterEach(() => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only reach into the same deliberate globalThis cast real-chrome.ts itself uses.
-    const shared = (globalThis as any).__gigradarSharedRealChrome;
-    if (shared) shared.current = null;
+    (globalThis as any).__gigradarSharedRealChromeByProfile?.clear();
   });
 
   /** A minimal real-EventEmitter-shaped fake Browser -- same "on() actually tracks handlers" discipline session-capture.test.ts's own createFakeBrowser() uses, since acquireRealChrome() registers a REAL "disconnected" listener on the browser it gets back from attachToRealChrome(), and one test below needs to actually fire it. */
@@ -577,6 +576,32 @@ describe("acquireRealChrome / releaseRealChrome (real-chrome-session-sharing epi
     expect(fs.existsSync(acquired.handle.userDataDir)).toBe(false); // its one-shot temp dir was removed too
 
     realClose(externallyHeldPersistent);
+  });
+
+  it("never hands one search profile's open browser to another profile (#660)", async () => {
+    spawnMock.mockReturnValue(createFakeChildProcess());
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
+    const ownerBrowser = createFakeBrowser();
+    const friendBrowser = createFakeBrowser();
+    connectOverCDPMock.mockResolvedValueOnce(ownerBrowser).mockResolvedValueOnce(friendBrowser);
+
+    const { acquireRealChrome, releaseRealChrome } = await import("../real-chrome.js");
+    const { runInProfile } = await import("../../store/profile-context.js");
+
+    const owner = await acquireRealChrome();
+    const friend = await runInProfile("kim-fixture", () => acquireRealChrome());
+    const friendAgain = await runInProfile("kim-fixture", () => acquireRealChrome());
+
+    expect(friend.browser).toBe(friendBrowser);
+    expect(friendAgain.browser).toBe(friendBrowser);
+    expect(friend.handle.userDataDir).not.toBe(owner.handle.userDataDir);
+    expect(spawnMock).toHaveBeenCalledTimes(2);
+
+    await releaseRealChrome(friend.browser, friend.handle);
+    await releaseRealChrome(friendAgain.browser, friendAgain.handle);
+    expect(friendBrowser.close).toHaveBeenCalledTimes(1);
+    expect(ownerBrowser.close).not.toHaveBeenCalled();
+    expect((await acquireRealChrome()).browser).toBe(ownerBrowser);
   });
 
   it("if the shared browser disconnects (e.g. the human closed the real Chrome window directly), a subsequent acquireRealChrome() call spawns fresh rather than reusing the dead reference", async () => {

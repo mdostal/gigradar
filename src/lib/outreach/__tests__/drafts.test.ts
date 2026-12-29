@@ -6,7 +6,8 @@ import type { Config } from "../../types.js";
 import { fakeVotum, type FakeVotum } from "../../votum/testing/fake-votum.js";
 import { getOutreach } from "../approval.js";
 import { setMarker } from "../marker.js";
-import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../drafts.js";
+import { fileDraft, NoDraftError, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../drafts.js";
+import { contactHistory, type GmailReader } from "../history-read.js";
 
 const temp = useTempDb("outreach");
 let votum: FakeVotum;
@@ -268,5 +269,104 @@ describe("outreach drafts", () => {
     await expect(file({ body: "Hi {{name}}" })).rejects.toThrow("Outbound verification failed");
     await expect(file({ body: "Hi\u200b Priya" })).rejects.toThrow("Outbound verification failed");
     expect(votum.calls).toEqual([]);
+  });
+});
+
+describe("the history before a draft (#671)", () => {
+  const gmail = { id: "gmail-main", kind: "gmail-digest", enabled: true } as Config["sources"][number];
+  const imap = { id: "imap-work", kind: "imap-mailbox", enabled: true, settings: { imapUser: "alice@work.example", imapHost: "imap.work.example" } } as Config["sources"][number];
+  const mail = (id: string, at: string, from: string, text: string, labels: string[] = []) => ({
+    id, labelIds: labels, internalDate: String(Date.parse(at)),
+    payload: { mimeType: "text/plain", headers: [{ name: "From", value: from }], body: { data: Buffer.from(text).toString("base64url") } },
+  });
+
+  it("says who spoke last and marks the draft ready when every channel was read", async () => {
+    const filed = await file();
+    expect(filed).toMatchObject({ status: "ready", history: { lastSpoke: { who: "them", channel: "email", account: "alice@example.com" }, unread: [] } });
+    expect(getOutreach(filed.id, { db: temp.db() })!.opening.why).toContain("Last message: Priya <priya@example.com>, on email (alice@example.com)");
+  });
+
+  it.each(["priya@example.com", "Priya Example <Priya@Example.com>"])("recognizes an answer from %s across mailboxes", async (to) => {
+    config.sources = [gmail];
+    const readMailbox = vi.fn<GmailReader>(async () => ({
+      account: "alice@example.com",
+      messages: [
+        mail("sent", "2026-11-03T09:00:00Z", "alice@example.com", "Would you like the menu?", ["SENT"]),
+        mail("reply", "2026-11-04T09:00:00Z", "priya@example.com", "Please send it."),
+      ],
+    }));
+    const filed = await fileDraft(config, { ...draft, to: [to] }, { ...opts(), readMailbox });
+    expect(readMailbox.mock.calls[0]?.[1]).toEqual(["priya@example.com"]);
+    expect(filed).toMatchObject({ status: "ready", history: { lastSpoke: { who: "them", at: "2026-11-04T09:00:00.000Z" } } });
+  });
+
+  it("refuses to stack a message when the owner already answered elsewhere, unless the owner asks", async () => {
+    const history = { read: [{ channel: "linkedin", account: null, messages: [{ from: "Alice", at: "2026-11-05T09:00:00Z", text: "Sent it on LinkedIn, see above.", mine: true }] }] };
+    const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "2026-11-04T09:00:00Z", text: "Can you send the menu?", mine: false }] };
+    const refused = file({ conversation, history });
+    await expect(refused).rejects.toThrow(NoDraftError);
+    await expect(file({ conversation, history })).rejects.toThrow(/^Wait: no draft\./);
+    expect(votum.calls).toEqual([]);
+    expect(await file({ conversation, history, ownerAsked: true })).toMatchObject({ state: "waiting", status: "ready" });
+  });
+
+  it("answers a returned greeting with no reply needed", async () => {
+    const conversation = { id: "18c2f", messages: [
+      { from: "Alice", at: "2026-11-01T09:00:00Z", text: "Hi Priya, lovely to meet you!", mine: true },
+      { from: "Priya <priya@example.com>", at: "2026-11-01T10:00:00Z", text: "Thanks, you too!", mine: false },
+    ] };
+    await expect(file({ conversation })).rejects.toThrow(/^No reply needed\./);
+  });
+
+  it("marks the draft incomplete and names a mailbox it could not read", async () => {
+    config.sources = [imap];
+    const filed = await file();
+    expect(filed.status).toBe("incomplete");
+    expect(filed.history.unread).toEqual([{ channel: "email", account: "alice@work.example", reason: expect.stringContaining("IMAP") }]);
+    expect(getOutreach(filed.id, { db: temp.db() })!.opening.why).toContain("INCOMPLETE, not ready: email (alice@work.example)");
+    // What the agent read there itself stands in for it.
+    const read = { channel: "email", account: "alice@work.example", messages: [{ from: "Priya", at: "2026-01-01T09:00:00Z", text: "Old note.", mine: false }] };
+    // The thread's "yesterday" can't be placed against it, so the order is a guess until the thread has times.
+    expect(await file({ history: { read: [read] }, again: true })).toMatchObject({ status: "incomplete" });
+    const timed = { id: "18c2f", messages: [{ ...conversation.messages[0]!, at: "2026-11-04T09:00:00Z" }] };
+    expect(await file({ conversation: timed, history: { read: [read] } })).toMatchObject({ status: "ready" });
+    expect(await file({ body: "Hi Priya, here it is.", history: { unread: [{ channel: "linkedin", account: null, reason: "Signed out." }] } })).toMatchObject({ status: "incomplete" });
+  });
+
+  it("reads every Gmail mailbox, sent mail and drafts included, and keeps Google's error text out", async () => {
+    config.sources = [gmail, { ...gmail, id: "gmail-second" }];
+    const readMailbox = vi.fn<GmailReader>(async (source, emails) => {
+      expect(emails).toEqual(["priya@example.com"]);
+      if (source.id === "gmail-second") throw new Error("403 token=very-secret");
+      return { account: "alice@example.com", messages: [
+        mail("a", "2026-11-04T09:00:00Z", "Priya <priya@example.com>", "Can you send the menu?"),
+        mail("b", "2026-11-04T12:00:00Z", "Alice <alice@example.com>", "The menu is attached.", ["SENT"]),
+      ] };
+    });
+    const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "2026-11-04T09:00:00Z", text: "Can you send the menu?", mine: false }] };
+    const attempt = fileDraft(config, { ...draft, conversation }, { ...opts(), readMailbox });
+    // The whole mailbox shows the owner already answered, though the thread passed in stops before it.
+    await expect(attempt).rejects.toThrow(/^Wait: no draft\./);
+    const filed = await fileDraft(config, { ...draft, conversation, ownerAsked: true }, { ...opts(), readMailbox });
+    expect(filed.status).toBe("incomplete");
+    expect(filed.history.unread).toEqual([{ channel: "email", account: "gmail-second", reason: "The mailbox could not be read." }]);
+    expect(JSON.stringify(filed)).not.toContain("very-secret");
+  });
+
+  it("expects LinkedIn when the person has a profile on file", async () => {
+    const person = upsertPerson({ name: "Priya", handles: [{ channel: "email", handle: "priya@example.com" }, { channel: "linkedin", handle: "https://www.linkedin.com/in/priya-example" }] }, { db: temp.db() });
+    recordInteraction({ personId: person.id, kind: "board-thread", occurredAt: "2026-01-01T00:00:00Z", source: "tracker:board", summary: "Received a board message" }, { db: temp.db() });
+    const filed = await file();
+    expect(filed).toMatchObject({ status: "incomplete", history: { unread: [{ channel: "linkedin", account: null, reason: "Nobody read this channel." }] } });
+    expect(filed.history.read).toContainEqual({ channel: "memory:tracker:board", account: null });
+    // A summary saved under "linkedin" is no read of LinkedIn.
+    recordInteraction({ personId: person.id, kind: "inbound-message", occurredAt: "2026-01-02T00:00:00Z", source: "linkedin", summary: "Wrote on LinkedIn" }, { db: temp.db() });
+    expect(await file({ body: "Hi Priya, the menu again." })).toMatchObject({ status: "incomplete", history: { unread: [{ channel: "linkedin" }] } });
+  });
+
+  it("reads a funnel contact's history with LinkedIn and the phone expected", async () => {
+    const history = await contactHistory(config, { db: temp.db() })({ email: "priya@example.com", linkedin: "https://www.linkedin.com/in/priya-example", phone: "555" });
+    expect(history.unread.map(({ channel }) => channel)).toEqual(["linkedin", "phone"]);
+    expect(history.complete).toBe(false);
   });
 });

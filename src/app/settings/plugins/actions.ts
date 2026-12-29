@@ -2,6 +2,8 @@
 
 // Settings → Plugins (PANT-3931): the owner's on/off switch and address for
 // each plugin, and moving a source's session to Portunus and back.
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { forgetPortunusAvailability, isPortunusAvailable } from "@/lib/auth/session-backend";
@@ -40,6 +42,7 @@ function savePluginEntry(raw: Record<string, unknown>, id: string, entry: { enab
 }
 
 export async function setPluginEnabledAction(id: string, enabled: boolean): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     if (!knownPlugin(id)) return actionErr(new Error(`Unknown plugin "${id}".`));
     const raw = readRawConfig();
@@ -65,6 +68,7 @@ export async function setPluginEnabledAction(id: string, enabled: boolean): Prom
 
 /** Sets where an HTTP plugin is reached; an empty address goes back to the env var or the default. */
 export async function setPluginUrlAction(id: string, url: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const entry = pluginManifest().plugins.find((p) => p.id === id);
     if (!entry) return actionErr(new Error(`Unknown plugin "${id}".`));
@@ -79,6 +83,7 @@ export async function setPluginUrlAction(id: string, url: string): Promise<Actio
 }
 
 export async function moveSessionAction(sourceId: string, to: "local" | "portunus"): Promise<ActionResult<string>> {
+  enterProfile(await renderedProfile());
   try {
     if (to !== "local" && to !== "portunus") return actionErr(new Error("Choose the local vault or Portunus."));
     if (to === "portunus") {
@@ -102,6 +107,7 @@ export async function moveSessionAction(sourceId: string, to: "local" | "portunu
 
 /** "Check again": forgets the cached `portunus --version` answer so the next render probes afresh. */
 export async function recheckPluginsAction(): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   forgetPortunusAvailability();
   refresh();
   return actionOk(null);

@@ -72,7 +72,7 @@ import { getDefaultDataDir } from "../store/path.js";
 import { applyStorageStateToContext, filterStorageStateToAllowlist, type StorageState } from "./browser-session.js";
 import { acquireRealChrome, closeRealChrome, releaseRealChrome, type RealChromeHandle } from "./real-chrome.js";
 import {
-  PORTUNUS_SESSION_ACCOUNT,
+  portunusAccountFor,
   type SessionBackendId,
 } from "./session-backend.js";
 import { openSessionBackend } from "./session-store.js";
@@ -462,7 +462,7 @@ export async function persistCapturedSession(
 
   if (sessionBackend === "portunus") {
     await openSessionBackend(sourceId, sessionBackend).write(filtered);
-    return { backend: "portunus", site: sourceId, account: PORTUNUS_SESSION_ACCOUNT };
+    return { backend: "portunus", site: sourceId, account: portunusAccountFor() };
   }
 
   const destPath = sessionStatePathFor(sourceId);

@@ -32,15 +32,75 @@
 // surfaced error — this module never falls back to the local vault on
 // failure. Callers that want "try Portunus, fall back to local" must
 // implement that explicitly; this module doesn't hide the distinction.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { isStorageStateShape, type StorageState } from "./browser-session.js";
+import { activeProfileId, assertValidProfileId, DEFAULT_PROFILE_ID } from "../store/profile-context.js";
 import type { SourceConfig } from "../types.js";
 
 const MODULE_PREFIX = "gigradar session-backend";
 
-/** The fixed Portunus "account" every gigradar-captured session is stored under — this app has no multi-account concept, so `site` (== sourceId) alone identifies a session. MUST stay identical between writeSessionViaPortunus() and readSessionViaPortunus() callers — a mismatch here would silently make a captured session unreadable. */
+/** The Portunus "account" the owner's profile stores every captured session under; other search profiles use portunusAccountFor(). Within one profile `site` (== sourceId) alone identifies a session. MUST stay identical between writeSessionViaPortunus() and readSessionViaPortunus() callers — a mismatch here would silently make a captured session unreadable. */
 export const PORTUNUS_SESSION_ACCOUNT = "gigradar";
+
+/**
+ * The Portunus account a search profile's (#660) sessions and OAuth tokens
+ * are stored under. The owner's profile keeps PORTUNUS_SESSION_ACCOUNT, so
+ * single-profile installs read the entries they already have; every other
+ * profile gets its own account, so two people signed in to the same source
+ * never read or overwrite each other's sign-in.
+ */
+export function portunusAccountFor(profileId: string = activeProfileId()): string {
+  if (profileId === DEFAULT_PROFILE_ID) return PORTUNUS_SESSION_ACCOUNT;
+  return `${PORTUNUS_SESSION_ACCOUNT}-profile-${assertValidProfileId(profileId)}`;
+}
+
+/**
+ * The Pantheon `project` tag a search profile's browser sessions are filed
+ * under: `gigradar` for the owner (unchanged), `gigradar-profile-<id>` for
+ * everyone else. A separate tag value rather than an extra tag, so the
+ * owner's selector can never match another person's entry.
+ */
+export function pantheonProjectTagFor(profileId: string = activeProfileId()): string {
+  if (profileId === DEFAULT_PROFILE_ID) return "gigradar";
+  return `gigradar-profile-${assertValidProfileId(profileId)}`;
+}
+
+/**
+ * Removes every Portunus entry (browser sessions and OAuth tokens) stored
+ * under a search profile's own account, for removing that profile. Never
+ * touches the owner's account. Synchronous because profile removal is.
+ * Portunus not installed means nothing was ever stored there: returns [].
+ * Any other failure throws, so the caller can stop before deleting the rest
+ * and the owner can retry.
+ */
+export function removePortunusEntriesForProfile(profileId: string): string[] {
+  if (profileId === DEFAULT_PROFILE_ID) throw new Error(`${MODULE_PREFIX}: the owner's Portunus entries are never removed with a profile`);
+  const account = portunusAccountFor(profileId);
+  const list = spawnSync("portunus", ["session", "list", "--json"], { encoding: "utf8", timeout: 10_000 });
+  if ((list.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return [];
+  if (list.error || list.status !== 0) {
+    throw new Error(`${MODULE_PREFIX}: could not list Portunus sessions to remove profile "${profileId}" (exit ${list.status ?? "none"})`);
+  }
+  let entries: unknown;
+  try {
+    entries = JSON.parse(list.stdout);
+  } catch {
+    throw new Error(`${MODULE_PREFIX}: portunus session list returned output that is not JSON`);
+  }
+  if (!Array.isArray(entries)) throw new Error(`${MODULE_PREFIX}: portunus session list returned an unexpected shape`);
+  const sites = entries
+    .map((e) => (e as { namespace?: { site?: unknown; account?: unknown } } | null)?.namespace)
+    .filter((n): n is { site: string; account: string } => typeof n?.site === "string" && n.account === account)
+    .map((n) => n.site);
+  for (const site of sites) {
+    const removed = spawnSync("portunus", ["session", "remove", site, account], { stdio: "ignore", timeout: 10_000 });
+    if (removed.error || removed.status !== 0) {
+      throw new Error(`${MODULE_PREFIX}: portunus session remove for "${site}"/"${account}" failed (exit ${removed.status ?? "none"})`);
+    }
+  }
+  return sites;
+}
 
 /** How long Portunus retains a captured session before treating it as expired — independent of the target site's own cookie expiry. Re-captured (overwritten) on every new Capture Login run, same as the local vault's overwrite-on-recapture behavior. */
 export const PORTUNUS_SESSION_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days

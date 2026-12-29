@@ -6,6 +6,7 @@
 // agent to show in a thread) puts that answer on top.
 import { listAnswersForReview, normalizeTopic, type ApplicantAnswer } from "@/lib/apply/answer-memory";
 import { confirmAnswerAction, editAnswerAction } from "./actions";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 export const dynamic = "force-dynamic";
 
@@ -56,21 +57,24 @@ export default async function AnswersPage({ searchParams }: { searchParams?: Pro
   const unconfirmed = all.filter((a) => a.savedBy !== "owner").length;
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
-      <header>
-        <h1 className="text-2xl font-bold tracking-tight">Saved answers</h1>
-        <p className="mt-2 text-sm text-theme-text-dim">
-          Answers to the questions application forms keep asking. Drafts and form fills reuse only the ones you confirmed;
-          an agent can suggest an answer but cannot confirm it. {unconfirmed} waiting for you.
-        </p>
-      </header>
-      {focus && !all.some((a) => a.topic === focus) && (
-        <p role="status" className="text-sm">No saved answer for “{focus}”. It may have been removed.</p>
-      )}
-      <section className="space-y-3" aria-label="Saved answers">
-        {answers.length === 0 && <p className="text-sm text-theme-text-dim">No saved answers yet.</p>}
-        {answers.map((a) => <AnswerCard key={a.topic} a={a} focused={a.topic === focus} />)}
-      </section>
-    </main>
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6">
+        <header>
+          <h1 className="text-2xl font-bold tracking-tight">Saved answers</h1>
+          <p className="mt-2 text-sm text-theme-text-dim">
+            Answers to the questions application forms keep asking. Drafts and form fills reuse only the ones you confirmed;
+            an agent can suggest an answer but cannot confirm it. {unconfirmed} waiting for you.
+          </p>
+        </header>
+        {focus && !all.some((a) => a.topic === focus) && (
+          <p role="status" className="text-sm">No saved answer for “{focus}”. It may have been removed.</p>
+        )}
+        <section className="space-y-3" aria-label="Saved answers">
+          {answers.length === 0 && <p className="text-sm text-theme-text-dim">No saved answers yet.</p>}
+          {answers.map((a) => <AnswerCard key={a.topic} a={a} focused={a.topic === focus} />)}
+        </section>
+      </main>
+    </>
   );
 }
