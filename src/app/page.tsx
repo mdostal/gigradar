@@ -15,7 +15,7 @@ import { loadConfigPageData } from "./config/config-data";
 import { TauriVersionReadout } from "./config/tauri-version-readout";
 import { formatCopyReadyDraft } from "./drafts/drafts-filter";
 import { ApprovedDrafts, type ApprovedDraftItem } from "./fallback/approved-drafts";
-import { fallbackGigRows } from "./fallback/gig-rows";
+import { fallbackGigRows, howToApplyChips } from "./fallback/gig-rows";
 import { IssuesClient } from "./issues/issues-client";
 import { OpenInT3Link } from "./open-in-t3-link";
 import { HashDetails } from "./fallback/hash-details";
@@ -69,6 +69,11 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
             </span>
           )}
           {gig.scamAlert && <ScamAlertChip alert={gig.scamAlert} />}
+          {howToApplyChips(gig.howToApply).map((chip, i) => (
+            <span key={`${chip.label}-${i}`} className="whitespace-nowrap rounded border border-theme-surface-border px-2 text-xs text-theme-text-dim" title={chip.title}>
+              {chip.label}
+            </span>
+          ))}
           <span className="min-w-0 truncate text-xs text-theme-text-dim">
             {[gig.company, gig.sourceId, gig.status].filter(Boolean).join(" · ")}
           </span>

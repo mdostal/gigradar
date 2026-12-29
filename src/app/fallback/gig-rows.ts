@@ -1,5 +1,5 @@
 import type { StoredGig } from "@/lib/store";
-import type { ScamAlertSummary } from "@/lib/types";
+import type { HowToApplyAction, ScamAlertSummary } from "@/lib/types";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "@/lib/forensics/counterparty-vet";
 
 /** How many gigs the fallback page lists. The full list, with filters, is `list_gigs` over MCP. */
@@ -15,6 +15,20 @@ export interface FallbackGigRow {
   sourceId: string;
   status: StoredGig["status"];
   tier: "green" | "yellow";
+  /** PANT-3982: how to apply for a local opening, each action only with its evidence. */
+  howToApply?: HowToApplyAction[];
+}
+
+/** One short chip per how-to-apply action, with the detail in its tooltip. */
+export function howToApplyChips(actions: readonly HowToApplyAction[] | undefined): { label: string; title: string }[] {
+  return (actions ?? []).map((a) => {
+    if (a.kind === "apply-online") return { label: "Apply online", title: a.url };
+    if (a.kind === "contact") {
+      return { label: a.channel === "email" ? "Email" : "Call", title: `${a.role ?? "the employer"}: ${a.value} (published on ${a.publishedOn})` };
+    }
+    const offPeak = a.offPeak ? `; quieter time (estimate): ${a.offPeak.window}, ${a.offPeak.basis}` : "";
+    return { label: "Walk in", title: `${a.address}; ask for ${a.askFor}; ${a.why}${offPeak}` };
+  });
 }
 
 /**
@@ -48,6 +62,7 @@ export function fallbackGigRows(gigs: readonly StoredGig[], limit = FALLBACK_GIG
         sourceId: g.sourceId,
         status: g.status,
         tier: g.tier,
+        ...(g.howToApply?.length ? { howToApply: g.howToApply } : {}),
       };
     }),
     total: open.length,
