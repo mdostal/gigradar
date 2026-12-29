@@ -42,7 +42,8 @@ function fakeFetch(answers: Array<Record<string, { status: number; body?: unknow
   let call = 0;
   return (async (input: string | URL | Request) => {
     const round = answers[Math.min(Math.floor(call++ / 2), answers.length - 1)];
-    const answer = round[new URL(String(input)).pathname];
+    const answer = round?.[new URL(String(input)).pathname];
+    if (!answer) throw new Error("unexpected request");
     if (answer instanceof Error) throw answer;
     return new Response(answer.body === undefined ? "page" : JSON.stringify(answer.body), { status: answer.status });
   }) as typeof fetch;

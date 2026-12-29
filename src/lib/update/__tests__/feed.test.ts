@@ -33,8 +33,8 @@ describe("readFeed", () => {
       publicKey,
     );
     expect(releases.map((release) => release.verified)).toEqual([false, false, false, false]);
-    expect(releases[3].manifest).toBeNull();
-    expect(readFeed({ releases: [entry("0.2.0")] }, null)[0].verified).toBe(false);
+    expect(releases[3]?.manifest).toBeNull();
+    expect(readFeed({ releases: [entry("0.2.0")] }, null)[0]?.verified).toBe(false);
     expect(planUpdate("0.1.0", releases)).toBeNull();
   });
 

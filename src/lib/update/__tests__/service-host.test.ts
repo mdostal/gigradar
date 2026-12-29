@@ -1,0 +1,155 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { openIsolatedDb } from "../../store/db.js";
+import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
+import { createServiceHost, type Exec, type ServiceLayout } from "../service-host.js";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const NOW = new Date("2026-12-01T10:00:00Z");
+
+/** A service root with invented data: a checkout at 0.1.0 behind the `current` link. */
+function serviceRoot(): ServiceLayout {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-service-")));
+  dirs.push(root);
+  const checkout = path.join(root, "checkout");
+  fs.mkdirSync(checkout);
+  fs.writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ version: "0.1.0" }));
+  fs.symlinkSync(checkout, path.join(root, "current"));
+  const dataDir = path.join(root, "data");
+  fs.mkdirSync(dataDir);
+  const dbPath = path.join(dataDir, "gigs.db");
+  openIsolatedDb(dbPath).close();
+  return {
+    root,
+    current: path.join(root, "current"),
+    releases: path.join(root, "releases"),
+    holdFile: path.join(root, "update.hold"),
+    location: { dataDir, dbPath },
+    dashboardPort: 3917,
+    feedUrl: "https://example.invalid/release-feed.json",
+  };
+}
+
+function program(layout: ServiceLayout, id: string, role: ProcessInstance["role"], pid: number, launchMode: ProcessInstance["launchMode"] = "service", startedAt = "2026-12-01T09:00:00Z") {
+  const db = openIsolatedDb(layout.location.dbPath);
+  writeProcessInstance(
+    { id, role, copyId: "abc123", version: "0.1.0", commit: null, startedAt, launchMode, packaged: false, pid, clientName: role === "mcp" ? "example-client" : null },
+    NOW.toISOString(),
+    { db },
+  );
+  db.close();
+}
+
+/** Pretends to run git and npm: a clone makes the folder, a build leaves a marker. */
+function fakeExec(calls: string[]): Exec {
+  return async (file, args, opts) => {
+    calls.push(`${file} ${args[0]}`);
+    if (file === "git" && args[0] === "clone") {
+      const dest = args.at(-1)!;
+      fs.mkdirSync(dest, { recursive: true });
+      fs.writeFileSync(path.join(dest, "package.json"), JSON.stringify({ version: args[args.indexOf("--branch") + 1]!.slice(1) }));
+    }
+    if (file === "npm" && args[1] === "build") fs.writeFileSync(path.join(opts.cwd, "built"), "");
+    return "";
+  };
+}
+
+describe("service host", () => {
+  it("builds a version beside the running copy and reuses a finished build", async () => {
+    const layout = serviceRoot();
+    const calls: string[] = [];
+    const host = createServiceHost(layout, { exec: fakeExec(calls), now: () => NOW });
+    const prepared = await host.prepare("0.2.0");
+    expect(prepared.dir).toBe(path.join(layout.releases, "0.2.0"));
+    expect(calls).toEqual(["git fetch", "git clone", "npm ci", "npm run"]);
+    expect(host.currentVersion()).toBe("0.1.0");
+
+    calls.length = 0;
+    await host.prepare("0.2.0");
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses to build when `current` is a folder, so nothing gets switched", async () => {
+    const layout = serviceRoot();
+    const real = fs.realpathSync(layout.current);
+    fs.rmSync(layout.current);
+    fs.renameSync(real, layout.current);
+    const host = createServiceHost(layout, { exec: fakeExec([]), now: () => NOW });
+    await expect(host.prepare("0.2.0")).rejects.toThrow(/is a folder, not a link/);
+  });
+
+  it("holds, stops only the service dashboard and scheduler, switches the link and releases", async () => {
+    const layout = serviceRoot();
+    program(layout, "d", "dashboard", 101);
+    program(layout, "s", "scheduler", 102);
+    program(layout, "m", "mcp", 103);
+    program(layout, "t", "dashboard", 104, "terminal");
+    const alive = new Set([101, 102, 103, 104]);
+    const signalled: number[] = [];
+    const host = createServiceHost(layout, {
+      now: () => NOW,
+      alive: (pid) => alive.has(pid),
+      signal: (pid) => {
+        signalled.push(pid);
+        alive.delete(pid);
+      },
+    });
+
+    await host.holdAndStop();
+    expect(fs.existsSync(layout.holdFile)).toBe(true);
+    expect(signalled.sort()).toEqual([101, 102]);
+
+    const release = path.join(layout.releases, "0.2.0");
+    fs.mkdirSync(release, { recursive: true });
+    fs.writeFileSync(path.join(release, "package.json"), JSON.stringify({ version: "0.2.0" }));
+    const previous = await host.switchTo(release);
+    expect(previous).toBe(path.join(layout.root, "checkout"));
+    expect(fs.lstatSync(layout.current).isSymbolicLink()).toBe(true);
+    expect(host.currentVersion()).toBe("0.2.0");
+    expect(host.staleSessions()).toBe(1);
+
+    await host.release();
+    expect(fs.existsSync(layout.holdFile)).toBe(false);
+  });
+
+  it("gives up when a program does not stop", async () => {
+    const layout = serviceRoot();
+    program(layout, "d", "dashboard", 101);
+    let clock = NOW.getTime();
+    const host = createServiceHost(layout, {
+      now: () => new Date(clock),
+      alive: () => true,
+      signal: () => undefined,
+      sleep: async (ms) => {
+        clock += ms;
+      },
+    });
+    await expect(host.holdAndStop()).rejects.toThrow(/did not stop/);
+  });
+
+  it("snapshots and restores the store", async () => {
+    const layout = serviceRoot();
+    const db = openIsolatedDb(layout.location.dbPath);
+    db.exec("CREATE TABLE fixture_rows (title TEXT)");
+    db.prepare("INSERT INTO fixture_rows VALUES (?)").run("Interim CFO, Example Ltd");
+    db.close();
+    const host = createServiceHost(layout, { now: () => NOW });
+    const plan = { current: "0.1.0", target: "0.2.0", kind: "compatible" as const, steps: [], dataReversible: true, reasons: [] };
+    const snapshot = await host.snapshot(plan);
+
+    const after = openIsolatedDb(layout.location.dbPath);
+    after.exec("DELETE FROM fixture_rows");
+    after.close();
+    await host.restore(snapshot);
+
+    const check = openIsolatedDb(layout.location.dbPath);
+    expect(check.prepare("SELECT title FROM fixture_rows").all()).toEqual([{ title: "Interim CFO, Example Ltd" }]);
+    check.close();
+  });
+});
