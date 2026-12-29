@@ -265,7 +265,9 @@ export function isProfilePaused(id: string): boolean {
  * live in the profile's directory, and their Portunus sign-ins and mail
  * tokens live under the profile's own Portunus account. `confirm` must
  * repeat the id. Portunus goes first: if it fails, nothing is deleted and
- * the owner can retry.
+ * the owner can retry. When Portunus cannot be asked (a locked vault, a
+ * non-local backend) and none of the profile's sources keep sign-ins in
+ * Portunus, removal goes on: such a profile has nothing there to remove.
  */
 export function removeProfile(id: string, confirm: string): { id: string; deletedDir: string; removedVaultSessions: string[] } {
   if (id === DEFAULT_PROFILE_ID) throw new Error("the owner's own profile cannot be removed");
@@ -274,7 +276,7 @@ export function removeProfile(id: string, confirm: string): { id: string; delete
   if (!doc.profiles.some((p) => p.id === id)) throw new Error(`search profile "${id}" does not exist`);
   if (activeProfileId() === id) throw new Error(`search profile "${id}" is active in this call; switch to another profile first`);
 
-  const removedVaultSessions = removePortunusEntriesForProfile(id);
+  const removedVaultSessions = removeVaultEntries(id);
   const dir = profileDataDir(id);
   closeProfileDb(id);
   // A db kept beside GIGRADAR_DB_PATH instead of the profile directory goes too.
@@ -287,6 +289,26 @@ export function removeProfile(id: string, confirm: string): { id: string; delete
   forgetProfileMemoryBackends(id);
   writeRegistry({ ...doc, profiles: doc.profiles.filter((p) => p.id !== id) });
   return { id, deletedDir: dir, removedVaultSessions };
+}
+
+function removeVaultEntries(id: string): string[] {
+  try {
+    return removePortunusEntriesForProfile(id);
+  } catch (error) {
+    if (profileUsesPortunus(id)) throw error;
+    return [];
+  }
+}
+
+/** True unless the profile's config can be read and none of its sources set `sessionBackend: "portunus"`. */
+function profileUsesPortunus(id: string): boolean {
+  try {
+    const sources = runInProfile(id, () => readRawConfig().sources);
+    if (!Array.isArray(sources)) return true;
+    return sources.some((s) => (s as SourceConfig | null)?.settings?.sessionBackend === "portunus");
+  } catch {
+    return true;
+  }
 }
 
 /** The .env path of a profile, for the owner to put that person's own keys in. */

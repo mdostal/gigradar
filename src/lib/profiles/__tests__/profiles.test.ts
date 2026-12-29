@@ -236,18 +236,37 @@ describe("removing a profile", () => {
     expect(result.removedVaultSessions.sort()).toEqual(["fixture-signed-in", "oauth-fixtureprov-fixture-mail"]);
     expect(fake.entries()).toEqual(["fixture-signed-in gigradar"]);
   });
-  it("deletes nothing when Portunus cannot be asked, so the owner can retry", () => {
+  function breakPortunus(): void {
     const binDir = path.join(tmpData, "broken-bin");
     fs.mkdirSync(binDir);
     fs.writeFileSync(path.join(binDir, "portunus"), "#!/bin/sh\nexit 3\n", { mode: 0o755 });
     vi.stubEnv("PATH", binDir);
+  }
+  it("deletes nothing when Portunus cannot be asked and the person keeps sign-ins there, so the owner can retry", () => {
+    breakPortunus();
     saveOwnerConfig();
     const friend = addFriend();
-    const dir = runInProfile(friend.id, () => getDefaultDataDir());
+    const dir = runInProfile(friend.id, () => {
+      const raw = readRawConfig();
+      const sources = [...(raw.sources as SourceConfig[]), { id: "fixture-signed-in", enabled: true, settings: { sessionBackend: "portunus" } }];
+      const saved = saveConfig({ ...raw, sources } as Parameters<typeof saveConfig>[0]);
+      if (!saved.ok) throw new Error(saved.error);
+      return getDefaultDataDir();
+    });
 
     expect(() => removeProfile(friend.id, friend.id)).toThrow(/could not list Portunus sessions/);
     expect(fs.existsSync(dir)).toBe(true);
     expect(listProfiles().map((p) => p.id)).toContain(friend.id);
+  });
+  it("removes a person who keeps no sign-ins in Portunus even when Portunus cannot be asked", () => {
+    breakPortunus();
+    saveOwnerConfig();
+    const friend = addFriend();
+    const dir = runInProfile(friend.id, () => getDefaultDataDir());
+
+    expect(removeProfile(friend.id, friend.id).removedVaultSessions).toEqual([]);
+    expect(fs.existsSync(dir)).toBe(false);
+    expect(listProfiles().map((p) => p.id)).not.toContain(friend.id);
   });
   it("forgets the removed person's keys and never recreates their folder", () => {
     saveOwnerConfig();
