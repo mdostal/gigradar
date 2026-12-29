@@ -57,6 +57,7 @@ import {
   INTERVIEW_CONTROLS,
   parseVoiceTranscript,
   planChapters,
+  conflictProbe,
   probeKey,
   rankGapProbes,
   removeCareerEdge,
@@ -361,6 +362,8 @@ export interface InterviewQuestion {
   text: string;
   /** Adaptive interviews: the key of the chapter the question belongs to. */
   chapter?: string | null;
+  /** A conflict (`probe: "ambiguity"`): the readings on file to choose between. The owner may pick one or correct both. */
+  choices?: string[];
 }
 
 const CHOICE = /\b(chose|choose|chosen|picked|pick|went with|opted|decided|switched|migrated|moved (from|to|off)|replaced|instead of|rather than|adopted|standardi[sz]ed on)\b/i;
@@ -433,10 +436,16 @@ export function gapQuestion(node: CareerNode, facet: CareerFacet, opts: DbOption
         text: `Your sources show ${node.name} using ${skills.slice(0, 8).join(", ")}. Is that the stack you'd stand behind? Which versions, and what did you pick each over?`,
       };
     }
+    const confirmed = linkedNames(node, "uses_skill", opts);
+    if (confirmed.length) {
+      return { probe: "gap", text: `You've confirmed ${confirmed.slice(0, 8).join(", ")} on ${node.name}. Anything else in that stack, and which versions?` };
+    }
   }
   if (facet === "links") {
     const links = linkedNames(node, "deployed_as", opts, true);
     if (links.length) return { probe: "confirm", text: `I found ${links.slice(0, 5).join(", ")} for ${node.name}. Are those yours and still live? Any others (stores, marketplaces, write-ups)?` };
+    const confirmed = linkedNames(node, "deployed_as", opts);
+    if (confirmed.length) return { probe: "gap", text: `You've confirmed ${confirmed.slice(0, 5).join(", ")} for ${node.name}. Any other links (stores, marketplaces, write-ups)?` };
   }
   if (facet === "domain") {
     const proposal = proposeCrossKnowledge({ ...opts, nodeId: node.id })[0];
@@ -450,14 +459,41 @@ export function gapQuestion(node: CareerNode, facet: CareerFacet, opts: DbOption
   return { probe: "gap", text: QUESTIONS[facet](node) };
 }
 
-/** The next unanswered facet among the session's focus nodes, in interview order. */
+/** A conflict on the node (its sources disagree), asked as a choice; null when nothing conflicts or the owner settled it. */
+function conflictQuestion(node: CareerNode, opts: DbOption): ReturnType<typeof conflictProbe> {
+  const evidence = listAllEvidenceFor(`node:${node.id}`, opts).map((item) => ({
+    target: item.target,
+    sourceKind: item.sourceKind,
+    passage: item.passage,
+    ownerConfirmed: item.ownerConfirmed,
+    stance: item.stance,
+  }));
+  const facets = listCareerFacets(node.id, opts).map((facet) => ({ nodeId: facet.nodeId, facet: facet.facet, status: facet.status, value: facet.value }));
+  return conflictProbe(node, evidence, facets);
+}
+
+/** The owner confirmed the node, and so the summary it carries: a confirm question on it would ask again what is on file. */
+const summaryConfirmed = (node: CareerNode) => Boolean(node.summary) && node.confirmationState === "owner_confirmed";
+
+/**
+ * The next question among the session's focus nodes: first a conflict on a
+ * node (asked as a choice, once per session), then its unanswered facets in
+ * interview order. A summary the owner already confirmed is not asked
+ * again.
+ */
 function nextGapQuestion(session: InterviewSession, opts: DbOption): InterviewQuestion | null {
+  const asked = askedKeys(listInterviewTurns(session.id, opts));
   for (const id of session.focusNodeIds) {
     const node = getCareerNode(id, opts);
     if (!node) continue;
+    const conflict = conflictQuestion(node, opts);
+    if (conflict && !asked.has(probeKey(node.id, "ambiguity", conflict.facet))) {
+      return { nodeId: node.id, nodeName: node.name, facet: conflict.facet, probe: "ambiguity", text: conflict.text, choices: conflict.choices };
+    }
     const done = new Set(listCareerFacets(node.id, opts).map((facet) => facet.facet));
     for (const facet of INTERVIEW_FACETS[node.kind] ?? []) {
       if (done.has(facet)) continue;
+      if (facet === "summary" && summaryConfirmed(node)) continue;
       const question = gapQuestion(node, facet, opts);
       return { nodeId: node.id, nodeName: node.name, facet, ...question };
     }
@@ -555,7 +591,10 @@ function nextAdaptiveQuestion(session: InterviewSession, opts: DbOption): Interv
       const opened = turns.some((turn) => turn.role === "interviewer" && turn.chapter === chapter.key);
       if (chapter.nodeIds.length) {
         const best = rankGapProbes(snapshot, { profile, nodeIds: chapter.nodeIds, facets: chapter.facets, asked, leadProbe: chapter.leadProbe })[0];
-        if (best) question = { nodeId: best.nodeId, nodeName: best.nodeName, facet: best.facet, probe: best.probe, text: best.text, chapter: chapter.key };
+        if (best) {
+          question = { nodeId: best.nodeId, nodeName: best.nodeName, facet: best.facet, probe: best.probe, text: best.text, chapter: chapter.key };
+          if (best.choices) question.choices = best.choices;
+        }
       } else if (chapter.openPrompt && !opened) {
         question = { nodeId: null, nodeName: null, facet: null, probe: "chapter", text: chapter.openPrompt, chapter: chapter.key };
       }
@@ -785,14 +824,14 @@ function pendingQuestion(turns: InterviewTurn[]): InterviewTurn | null {
   return last?.role === "interviewer" ? last : null;
 }
 
-const toQuestion = (turn: InterviewTurn, opts: DbOption): InterviewQuestion => ({
-  nodeId: turn.nodeId,
-  nodeName: turn.nodeId ? getCareerNode(turn.nodeId, opts)?.name ?? null : null,
-  facet: turn.facet,
-  probe: turn.probe ?? "gap",
-  text: turn.text,
-  chapter: turn.chapter,
-});
+function toQuestion(turn: InterviewTurn, opts: DbOption): InterviewQuestion {
+  const node = turn.nodeId ? getCareerNode(turn.nodeId, opts) : null;
+  const question: InterviewQuestion = { nodeId: turn.nodeId, nodeName: node?.name ?? null, facet: turn.facet, probe: turn.probe ?? "gap", text: turn.text, chapter: turn.chapter };
+  // A conflict asked again (on resume) offers the same choices.
+  const choices = node && turn.probe === "ambiguity" ? conflictQuestion(node, opts)?.choices : undefined;
+  if (choices) question.choices = choices;
+  return question;
+}
 
 /** Makes a paused interview the active one (pausing any other) and returns its brief and the question it was waiting on. */
 export function resumeCareerInterview(sessionId: number, opts: DbOption = {}): InterviewState {

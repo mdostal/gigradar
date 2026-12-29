@@ -535,6 +535,8 @@ export interface GapProbe {
   /** Why this question now, in a few words. */
   reason: string;
   text: string;
+  /** A conflict: the readings to choose between. */
+  choices?: string[];
 }
 
 /** A probe already asked this session, so it is not asked twice: `<nodeId>:<probe>:<facet|->`. */
@@ -602,17 +604,40 @@ function linkedNames(snapshot: GraphSnapshot, nodeId: number, relations: CareerE
     .filter((node): node is SnapshotNode => Boolean(node));
 }
 
-/** Two dated readings of the node disagree, or the owner's answers disagree with a source: quote both. */
-function ambiguity(snapshot: GraphSnapshot, node: SnapshotNode): string | null {
+/** A conflict on a node, asked as a choice between its readings. Date conflicts are saved on the `dates` facet, so an answer settles them for good. */
+export interface ConflictProbe {
+  text: string;
+  /** The readings the owner picks between (or corrects). */
+  choices: string[];
+  facet: CareerFacet | null;
+}
+
+/**
+ * Two dated readings of the node disagree, or the owner's answers disagree
+ * with a source: quote both as choices. Null when nothing conflicts, or the
+ * owner already answered the node's dates.
+ */
+export function conflictProbe(
+  node: Pick<SnapshotNode, "id" | "name" | "attributes">,
+  evidence: GraphSnapshot["evidence"],
+  facets: GraphSnapshot["facets"] = [],
+): ConflictProbe | null {
   const variants = node.attributes.dateVariants;
-  if (Array.isArray(variants) && variants.length > 1) {
-    return `Your sources disagree on the dates for ${node.name}: ${variants.slice(0, 3).map(String).join(" vs ")}. Which is right?`;
+  const datesAnswered = facets.some((facet) => facet.nodeId === node.id && facet.facet === "dates");
+  if (Array.isArray(variants) && new Set(variants.map(String)).size > 1 && !datesAnswered) {
+    const choices = [...new Set(variants.map(String))].slice(0, 3);
+    return { text: `Your sources disagree on the dates for ${node.name}: ${choices.join(" or ")}. Which is right?`, choices, facet: "dates" };
   }
-  const own = snapshot.evidence.filter((item) => item.target === `node:${node.id}`);
+  const own = evidence.filter((item) => item.target === `node:${node.id}`);
   const doubting = own.find((item) => item.stance === "denies" || item.stance === "unclear");
   const backing = own.find((item) => item.stance === null && item.sourceKind !== "owner" && item.sourceKind !== "answer");
   if (doubting && backing) {
-    return `Your ${backing.sourceKind} says "${backing.passage.slice(0, 140)}", but an answer of yours reads "${doubting.passage.slice(0, 140)}". Which is it, and what's the accurate version?`;
+    const choices = [backing.passage.slice(0, 140), doubting.passage.slice(0, 140)];
+    return {
+      text: `Your ${backing.sourceKind} says "${choices[0]}", but an answer of yours reads "${choices[1]}". Which is it, and what's the accurate version?`,
+      choices,
+      facet: null,
+    };
   }
   return null;
 }
@@ -644,12 +669,12 @@ export function rankGapProbes(snapshot: GraphSnapshot, input: RankGapProbesInput
   const probes: GapProbe[] = [];
   // A facet asked once (by any probe) is not asked again in this session.
   const askedFacets = new Set([...asked].map((key) => key.split(":")).filter((parts) => parts[2] !== "-").map((parts) => `${parts[0]}:${parts[2]}`));
-  const push = (node: SnapshotNode, facet: CareerFacet | null, probe: InterviewProbeKind, gap: GapKind, reason: string, text: string, bonus = 0) => {
+  const push = (node: SnapshotNode, facet: CareerFacet | null, probe: InterviewProbeKind, gap: GapKind, reason: string, text: string, bonus = 0, choices?: string[]) => {
     if (asked.has(probeKey(node.id, probe, facet))) return;
     if (facet && askedFacets.has(`${node.id}:${facet}`)) return;
     const unknown = 1 - knowledgeState(snapshot, node.id);
     const lead = input.leadProbe && probe === input.leadProbe ? 2 : 0;
-    probes.push({ nodeId: node.id, nodeName: node.name, facet, probe, gap, value: Math.round((GAP_VALUE[gap] * unknown + lead + bonus) * 100) / 100, reason, text });
+    probes.push({ nodeId: node.id, nodeName: node.name, facet, probe, gap, value: Math.round((GAP_VALUE[gap] * unknown + lead + bonus) * 100) / 100, reason, text, ...(choices ? { choices } : {}) });
   };
 
   for (const id of input.nodeIds) {
@@ -659,8 +684,8 @@ export function rankGapProbes(snapshot: GraphSnapshot, input: RankGapProbesInput
     const open = (facet: CareerFacet) => !facets.has(facet);
     const work = WORK_KINDS.includes(node.kind);
 
-    const ambiguous = ambiguity(snapshot, node);
-    if (ambiguous) push(node, null, "ambiguity", "ambiguous_claim", "sources disagree", ambiguous);
+    const conflict = conflictProbe(node, snapshot.evidence, snapshot.facets);
+    if (conflict) push(node, conflict.facet, "ambiguity", "ambiguous_claim", "sources disagree", conflict.text, 0, conflict.choices);
 
     if (work) {
       const outcomes = linkedNames(snapshot, id, ["achieved"], "out").map((item) => item.name);
