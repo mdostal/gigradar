@@ -140,7 +140,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
       const text = currentMessageText(message);
       const terminal = classifiedOutcome === "rejection" || classifiedOutcome === "closed";
       const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt);
-      const assessmentContext = { relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
+      const assessmentContext = { mail: true, relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
       // A newsletter that talks about assessments is not one for the owner (#556).
       const request = terminal || isBulkMail(message) ? undefined : extractAssessment(text, assessmentContext);
       const outcome = classifiedOutcome === "other" && request ? "assessment" : classifiedOutcome;

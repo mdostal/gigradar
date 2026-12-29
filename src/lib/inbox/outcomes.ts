@@ -43,14 +43,15 @@ function onDomain(domain: string, entries: readonly string[]): boolean {
 }
 
 /**
- * Mail sent to a list: it carries a `List-Unsubscribe` header, comes from a
+ * Mail sent to a list: it carries a non-ATS `List-Unsubscribe` header, comes from a
  * newsletter service, or from a newsletter address. Such mail is never an
  * interview or an assessment for the owner, whatever words it uses.
  */
 export function isBulkMail(message: InboxMessage): boolean {
-  if (message.mailingList) return true;
+
   const address = message.sender.trim().match(/<([^<>]+)>$/)?.[1] ?? message.sender.trim();
   const domain = senderDomain(message.sender);
+  if (message.mailingList && !(domain && onDomain(domain, ATS_MAIL_DOMAINS))) return true;
   return NEWSLETTER_SENDER.test(address) || (domain !== undefined && onDomain(domain, NEWSLETTER_DOMAINS));
 }
 
