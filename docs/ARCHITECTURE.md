@@ -1378,13 +1378,21 @@ failure).
 Step 2 of moving the twin out of GigRadar (Sosia's own
 `docs/ARCHITECTURE.md`, "Moving out of GigRadar"). With `Config.sosia`
 set to `{ enabled: true, command: [...] }`, `stageApplication()` puts every
-requirement the draft matched (`DraftContent.careerGraph`) to Sosia's
-`prove`, by running `<command...> prove <requirement>` and reading the JSON
-it prints. GigRadar never learns where a twin lives: the owner's command and
+skill the draft matched (`DraftContent.careerGraph`) to Sosia's `prove`, by
+running `<command...> prove -- <skill>` and reading the JSON it prints.
+GigRadar never learns where a twin lives: the owner's command and
 environment decide that.
 
-- **The draft does not change.** It is written from GigRadar's own graph
-  before Sosia is asked, and stays that way until the switch (so-15).
+- **The draft does not change, and is saved first.** It is written from
+  GigRadar's own graph and saved before Sosia is asked; afterwards only
+  `content.sosia` is stamped onto it (`stampDraftSosia()`), so an edit or
+  approval made meanwhile is kept. Nothing about asking Sosia (a slow
+  command, a failed log write) can fail staging: it is caught and logged by
+  the error's name only. GigRadar keeps its own answer until the switch
+  (so-15).
+- **Only skills are asked about.** `prove` looks up skills; a domain or
+  deployment requirement would always come back unknown, so requirements
+  that do not name a skill node of the career graph are left out.
 - **Differences are written down** in `sosia_differences`, one row per
   requirement where the answers disagree (`direct` against `proven`,
   `cross_knowledge` against `not proven yet`, `unknown` against `unknown`
@@ -1392,13 +1400,23 @@ environment decide that.
   things, or when Sosia holds a dispute or the owner's denial: the switch
   waits for two weeks without one of those. `listSosiaDifferences()` reads
   them.
-- **A Sosia that is down is said, not hidden.** All questions go out at
-  once (`timeoutMs`, default 5000, bounds the wait). If any fails, nothing is
-  compared and the draft carries `sosia.note`: "Sosia did not answer
-  (<reason>). GigRadar used its own answer." The reason never repeats
-  Sosia's output, which may hold the owner's material.
-- **Off is off.** Absent or `enabled: false`, nothing is asked and the
-  draft is byte-for-byte what it was.
+- **Every ask is written down** in `sosia_asks` (questions asked, answered,
+  differences, the reason any went unanswered; `listSosiaAsks()`), so a
+  Sosia that was down is told apart from one that agreed.
+- **A Sosia that is down is said, not hidden.** At most
+  `SOSIA_CONCURRENCY` (3) questions run at once and the first failure stops
+  new ones. `timeoutMs` (default 5000) is GigRadar's own timer per question:
+  when it runs out the answer is given up at once and the command's process
+  group is sent SIGKILL, which it cannot ignore. Answers that came back are
+  still compared; the draft carries `sosia.note` ("Sosia did not answer
+  (<reason>)…" or "Sosia answered N of M questions (<reason>)…"). The reason
+  never repeats Sosia's output, which may hold the owner's material. The T3
+  draft screen shows the note.
+- **The command gets a small environment**: PATH, HOME, locale and temp
+  settings, `SOSIA_*`, and the names listed in `Config.sosia.env`. Never the
+  rest of GigRadar's environment, which holds its secrets.
+- **Off is off.** Absent or `enabled: false` (which needs no command),
+  nothing is asked and the draft is byte-for-byte what it was.
 
 The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
 directly and does not ask Sosia.
@@ -3575,11 +3593,20 @@ the application's stage.
 - **Ledger reconcile (#537).** `import_applications` and
   `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
   ledger file a bulk run wrote but never stored: each row is matched to an
-  application on record by URL, then by company and role sent within
-  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
-  a near-duplicate included, is left as it is; a missing row goes through
-  `importApplications()`, so it keeps its own date and `import` as where it
-  was learned. Rows are taken in order, so a later row repeating an earlier
+  application on record by URL (any URL of the job, including the alias
+  links `aliasUrls` stored on check_submit or record_application), then by
+  company and role sent within `HISTORY_MATCH_WINDOW_DAYS`
+  (`findRecordedApplication()`). A matched row, a near-duplicate included,
+  is left as it is; a missing row goes through `importApplications()`, so
+  it keeps its own date and `import` as where it was learned. Its gig is
+  found as record_application finds one (#672, `matchLikeRecord`): the
+  stored gig a row URL names, else the one open stored gig with the same
+  employer and title (`findGigForApplication()`), so a job check_submit
+  and record_application already filed under their own key is not filed a
+  second time. A new gig goes under the configured source its board or ATS
+  host maps to (`sources`, which `import_applications` reads from the raw
+  config), and under `import` only when none does; `apply:import-log`
+  reads no config, so its new gigs stay under `import`. Rows are taken in order, so a later row repeating an earlier
   missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
   or missing inside a rolled-back savepoint and keeps nothing.
 - **New gigs are assessed (PANT-3103).** `ensureGig()`, `gigForListing()`,
@@ -4938,6 +4965,36 @@ person.
 
 See [hiring-posts.md](hiring-posts.md).
 
+## In person events (`src/lib/store/in-person.ts`, `src/lib/in-person/`, `src/app/in-person/`, #727)
+
+Local networking events are rows in `networking_opportunities` with
+`kind = "event"`, so the inbox sweep, the daily brief and the older
+networking tools keep working on them. An event moves **Found → Going →
+Went → Followed up**, or **Passed** with a reason. Every stage change is a
+row in `networking_stage_history`, written by `owner`, `agent` or `source`.
+`stage` is written next to the older `status` and `outcome`; a row from
+before #727 reads its stage from them (`stageFromStatus`), and
+`update_networking_opportunity` keeps the two in step.
+
+- One event, one row: a source ref, an alias, the same canonical link, or a
+  close date plus shared title words (`event-match.ts`) is a match. A match
+  fills only empty details and records the other source in
+  `networking_aliases`.
+- An event needs a date and a place. Without both it is listed under
+  **Check this**, never under Coming up, so a newsletter stays out.
+- People met are `people` rows linked through `networking_people`, each with
+  a note and what was promised. A Went event keeps an open follow-up date,
+  and the existing `networking-follow-up` due item puts it in the daily
+  brief.
+- Nothing here signs up, pays or sends. Paid events are marked. Add to
+  calendar downloads an `.ics` (`/in-person/<id>/ics`) and is hidden for an
+  event that came from a calendar invite.
+- Sources (`src/lib/in-person/sources.ts`) only parse text they are given:
+  a community `.ics` feed, or a page's schema.org `Event` JSON-LD from the
+  owner's own tab. gigradar fetches nothing from these sites. See
+  [in-person-sources.md](in-person-sources.md) for each site's terms.
+- Settings: `Config.inPerson` `{ area, travelCities, topics, eventsPerMonth }`.
+
 ## Offer comparison (`src/lib/offers/`, `src/lib/store/offers.ts`, #725)
 
 Compares two or more job offers over four years and shows every
@@ -5640,9 +5697,21 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
   the payload approval writes and the provenance it rests on).
 - **Intake adapters.**
   - *Circleback* (`circleback.ts`): lists meetings updated since the
-    cursor, fetches each meeting and its transcript, upserts the episode
-    and advances the cursor. Idempotent: a re-run, or a `full` repair run,
-    adds no duplicate episodes. The API key is
+    cursor, fetches each meeting and its transcript (two at a time),
+    upserts the episode and advances the cursor. Idempotent: a re-run, or a
+    `full` repair run, adds no duplicate episodes. HTTP 429/503 is waited
+    out (`Retry-After`, else exponential backoff) and retried, and meetings
+    still rate limited get one more pass at the end of the run. The cursor
+    always moves to the newest meeting seen and never back; meetings that
+    failed or are not `READY` yet (`pending`) go to a retry queue
+    (`circleback:retry` in `episode_cursors`) and are fetched by id on the
+    next run. Rate limits and server errors never drop a meeting from the
+    queue; one the API reports gone (404/410) five runs running, or queued
+    over 30 days, is dropped and reported. A `Retry-After` longer than a
+    minute is not waited out in the run.
+    Meetings that will never be ready (a failed status, a recording of
+    15 seconds or less, or still not ready after a week) count as
+    `unavailable` and are not fetched again. The API key is
     `episodes.circleback.apiKey`, an `env:VAR` reference resolved only in
     `runEpisodeIntake()`; it is sent in the request header and never
     logged, returned or written.

@@ -17,6 +17,8 @@ export interface ParsedInvite {
   timeZone: string | null;
   people: RoundPerson[];
   link: string | null;
+  /** LOCATION when it names a place, not only a meeting link (#727). */
+  location?: string | null;
   cancelled: boolean;
   type: RoundType;
 }
@@ -164,6 +166,7 @@ export function parseCalendarInvite(ics: string, opts: { exclude?: readonly stri
   const summary = event.has("SUMMARY") ? unescapeText(event.get("SUMMARY")!.value) : "";
   const location = event.has("LOCATION") ? unescapeText(event.get("LOCATION")!.value) : "";
   const description = event.has("DESCRIPTION") ? unescapeText(event.get("DESCRIPTION")!.value) : "";
+  const place = location.replace(new RegExp(ANY_URL.source, "gi"), "").replace(/^[\s,;:-]+|[\s,;:-]+$/g, "");
 
   const people: RoundPerson[] = [];
   for (const prop of attendees) {
@@ -187,6 +190,7 @@ export function parseCalendarInvite(ics: string, opts: { exclude?: readonly stri
     timeZone: start?.zone ?? null,
     people,
     link,
+    ...(place ? { location: place } : {}),
     cancelled: /^CANCEL$/i.test(calendar.get("METHOD")?.value.trim() ?? "") || /^CANCELLED$/i.test(event.get("STATUS")?.value.trim() ?? ""),
     type: guessRoundType(`${summary}\n${description}`),
   };
