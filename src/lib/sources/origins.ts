@@ -42,6 +42,8 @@ export const SOURCE_ORIGINS: Record<string, readonly string[]> = {
   ziprecruiter: ["ziprecruiter.com"],
   dice: ["dice.com"],
   glassdoor: ["glassdoor.com"],
+  // PANT-3981: Monster's own domain only; NOT LIVE-VERIFIED.
+  monster: ["monster.com"],
   "builtin-signed-in": ["builtin.com"],
   // PANT-1965: free-tier boards read through the browser (bot walls refuse a
   // plain fetch). Own domains only; NOT LIVE-VERIFIED.
@@ -103,6 +105,8 @@ export const SOURCE_LOGIN_URLS: Record<string, string> = {
   ziprecruiter: "https://www.ziprecruiter.com/authn/login",
   dice: "https://www.dice.com/dashboard/login",
   glassdoor: "https://www.glassdoor.com/profile/login_input.htm",
+  // PANT-3981: guess, NOT live-verified (Monster answered 403 to a plain GET).
+  monster: "https://www.monster.com/profile/auth/login",
   "builtin-signed-in": "https://builtin.com/auth/login",
   // PANT-1965: free-account sign-in pages, guesses NOT live-verified (the
   // boards' bot walls answered 403 to a plain GET). Signing in to a free
@@ -169,6 +173,8 @@ export const SOURCE_PROFILE_URLS: Record<string, string> = {
   jooble: "https://jooble.org/profile",
   simplyhired: "https://www.simplyhired.com/profile",
   hiringcafe: "https://hiring.cafe/profile",
+  // PANT-3981: a guess, NOT live-verified (monster.com answered 403 to an unsigned fetch).
+  monster: "https://www.monster.com/profile/detail",
 };
 
 /**
@@ -228,6 +234,8 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "ziprecruiter", label: "ZipRecruiter", auth: "browser-session" },
   { id: "dice", label: "Dice", auth: "browser-session" },
   { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
+  // PANT-3981: Monster, through the same card reader (job-board-sources.ts).
+  { id: "monster", label: "Monster", auth: "browser-session" },
   { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
   // PANT-1965: src/lib/sources/free-board-sources.ts, free tiers only and read-only.
   { id: "remotive", label: "Remotive", auth: "none" },

@@ -398,6 +398,37 @@ export const DICE_SPEC: JobBoardSpec = {
   pageUrls: ["https://www.dice.com/dashboard/recommended-jobs", "https://www.dice.com/jobs?filters.workplaceTypes=Remote"],
 };
 
+/**
+ * Monster (PANT-3981), read through the shared card reader like Dice.
+ *
+ * robots.txt, read 2026-12-29 (one `User-agent: *` group, no AI-crawler
+ * rules): `/job-openings/` (the listing pages) is not disallowed. Search is
+ * allowed only as `/jobs/search?q=…` (`Allow: /jobs/search?q=`); search URLs
+ * with `page=`, `recency=`, `rd=` or `et=` are disallowed, as are any `/apply/` path,
+ * `/profile/recommended-jobs`, `/profile/saved-jobs` and `/jobs/job-title/*`.
+ * So the reader only opens `?q=` search pages (first page only, no paging)
+ * and never Monster's recommended or saved-jobs feeds. An owner's own
+ * `settings.searchUrls` must keep to the same `?q=` shape.
+ *
+ * Terms of use: NOT read. The site answered 403 (a bot wall) to a plain GET
+ * of its home and search pages, and `/terms-of-use` returned 404. As with
+ * every board here, the reader runs only in the owner's own signed-in
+ * browser session, at the owner's scan schedule, and never applies.
+ *
+ * NOT LIVE-VERIFIED: the listing URL shape and card markup are assumptions
+ * written against an invented fixture (job-board-monster.html).
+ */
+export const MONSTER_SPEC: JobBoardSpec = {
+  sourceId: "monster",
+  board: "monster",
+  label: "Monster",
+  base: "https://www.monster.com",
+  domain: "monster.com",
+  jobPattern: /^\/job-openings\/[a-z0-9-]*?--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?(?:\?|$)/,
+  oneClick: /\b(?:quick apply|easy apply)\b/,
+  pageUrls: ["https://www.monster.com/jobs/search?q=&where=Remote"],
+};
+
 export const GLASSDOOR_SPEC: JobBoardSpec = {
   sourceId: "glassdoor",
   board: "glassdoor",
@@ -450,5 +481,6 @@ export const indeedReader = jobBoardReader(INDEED_SPEC);
 export const zipRecruiterReader = jobBoardReader(ZIPRECRUITER_SPEC);
 export const diceReader = jobBoardReader(DICE_SPEC);
 export const glassdoorReader = jobBoardReader(GLASSDOOR_SPEC);
+export const monsterReader = jobBoardReader(MONSTER_SPEC);
 export const builtinSignedInReader = jobBoardReader(BUILTIN_SIGNED_IN_SPEC);
 export const wellfoundReader = jobBoardReader(WELLFOUND_SPEC);

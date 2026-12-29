@@ -22,10 +22,11 @@ import {
   diceReader,
   glassdoorReader,
   indeedReader,
+  monsterReader,
   wellfoundReader,
   zipRecruiterReader,
 } from "../job-boards.js";
-import { builtinSignedInSource, diceSource, glassdoorSource, indeedSource, zipRecruiterSource } from "../job-board-sources.js";
+import { builtinSignedInSource, diceSource, glassdoorSource, indeedSource, monsterSource, zipRecruiterSource } from "../job-board-sources.js";
 import { wellfoundSource } from "../wellfound.js";
 import { getSource } from "../source.js";
 
@@ -88,6 +89,40 @@ describe("job board card readers (saved pages, no network)", () => {
     });
   });
 
+  it("Monster (PANT-3981): /job-openings/<slug>--<uuid> cards, hourly pay, Quick Apply and a Greenhouse link", () => {
+    const gigs = monsterReader.parsePage(fixture("job-board-monster.html"));
+    expect(gigs).toHaveLength(2);
+    expect(gigs[0]).toMatchObject({
+      sourceId: "monster",
+      externalId: "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      title: "Store Associate",
+      company: "Bramblewood Goods",
+      url: "https://www.monster.com/job-openings/store-associate-larkfield--3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f",
+      rate: { unit: "hour", min: 17, max: 19 },
+      remote: false,
+      raw: { board: "monster", oneClick: true },
+    });
+    expect(boardListingId(gigs[0]!.url)).toBe("monster:3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f");
+    expect(gigs[1]).toMatchObject({
+      externalId: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      url: "https://www.monster.com/job-openings/remote-support-specialist--0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+      title: "Remote Support Specialist",
+      company: "Quillton Software",
+      remote: true,
+      applyUrl: "https://boards.greenhouse.io/quilltonsoftware/jobs/5500123",
+      raw: { oneClick: false },
+    });
+  });
+
+  it("Monster: only ?q= search pages, the shape its robots.txt allows", () => {
+    for (const url of monsterSource.pageExtractor!.pageUrls) {
+      const parsed = new URL(url);
+      expect(parsed.pathname).toBe("/jobs/search");
+      expect(parsed.search.startsWith("?q=")).toBe(true);
+      expect(parsed.search).not.toMatch(/[?&](?:page|recency|rd|et)=/);
+    }
+  });
+
   it("Glassdoor: jl and jobListingId cards; an expired card is closed", () => {
     const gigs = glassdoorReader.parsePage(fixture("job-board-glassdoor.html"));
     expect(gigs.map((g) => g.externalId)).toEqual(["1009000111", "1009000222"]);
@@ -118,6 +153,7 @@ describe("job board source registration", () => {
     [zipRecruiterSource, "ziprecruiter.com"],
     [diceSource, "dice.com"],
     [glassdoorSource, "glassdoor.com"],
+    [monsterSource, "monster.com"],
     [builtinSignedInSource, "builtin.com"],
   ])("%s is a registered, incremental, browser-preferred browser-session source scoped to its board", (source, domain) => {
     expect(getSource(source.id)).toBe(source);
@@ -128,7 +164,7 @@ describe("job board source registration", () => {
   });
 
   it("every board's page script stands alone under the tsx runtime (no keepNames helper inside)", () => {
-    for (const source of [indeedSource, zipRecruiterSource, diceSource, glassdoorSource, builtinSignedInSource, wellfoundSource]) {
+    for (const source of [indeedSource, zipRecruiterSource, diceSource, glassdoorSource, monsterSource, builtinSignedInSource, wellfoundSource]) {
       const script = source.pageExtractor!.script;
       expect(script, source.id).not.toMatch(/__name|__vite|import\(|require\(/);
       // The one wrap esbuild always adds is for the outer `const rows`; any more is a named helper inside.
