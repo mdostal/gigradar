@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { loadConfig } from "../src/lib/config/load.js";
+import { contactHistory } from "../src/lib/outreach/history-read.js";
 import { getDb } from "../src/lib/store/db.js";
 import { getGig } from "../src/lib/store/gigs.js";
 import { cardea } from "../src/lib/funnel/cardea.js";
@@ -16,10 +18,14 @@ function required(key: string) {
 
 const confirm: Approve = async review => {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return false;
+  console.log(JSON.stringify(review, null, 2).replace(/[\u202a-\u202e\u2066-\u2069]/gi, ""));
+  if (review.action === "skip") {
+    console.log("All contacts skipped. Nothing will be sent to Cardea.");
+    return false;
+  }
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const code = randomBytes(3).toString("hex");
-    console.log(JSON.stringify(review, null, 2).replace(/[\u202a-\u202e\u2066-\u2069]/gi, ""));
     const action = review.action === "enrich" ? "send to DealFrame for enrichment" : "save contacts and dispatch to Cardea";
     return await terminal.question(`Enter ${code} to ${action}, anything else cancels: `) === code;
   } finally {
@@ -52,7 +58,8 @@ async function main() {
         return client.callTool(...args);
       },
     }, tools);
-    const workflow = outreach(getDb(), registry, "dealframe", channel);
+    const historyOf = command === "sync" ? undefined : contactHistory(loadConfig());
+    const workflow = outreach(getDb(), registry, "dealframe", channel, historyOf);
     if (command === "sync") {
       console.log("Pipeline updates", await workflow.sync());
       return;
