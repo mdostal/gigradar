@@ -459,9 +459,31 @@ export function gapQuestion(node: CareerNode, facet: CareerFacet, opts: DbOption
   return { probe: "gap", text: QUESTIONS[facet](node) };
 }
 
-/** A conflict on the node (its sources disagree), asked as a choice; null when nothing conflicts or the owner settled it. */
+/** When the owner last answered a source-vs-answer conflict on the node, in any interview (null if never). */
+function conflictAnsweredAt(nodeId: number, opts: DbOption): string | null {
+  let latest: string | null = null;
+  for (const session of listInterviewSessions({}, opts)) {
+    const turns = listInterviewTurns(session.id, opts);
+    turns.forEach((turn, i) => {
+      const asked = turns[i - 1];
+      const answered = turn.role === "owner" && !turn.retractedAt && turn.mutations.length > 0;
+      if (answered && asked?.role === "interviewer" && asked.probe === "ambiguity" && asked.nodeId === nodeId && asked.facet === null) {
+        if (!latest || turn.createdAt > latest) latest = turn.createdAt;
+      }
+    });
+  }
+  return latest;
+}
+
+/**
+ * A conflict on the node (its sources disagree), asked as a choice; null
+ * when nothing conflicts or the owner settled it. Dates are settled by the
+ * `dates` facet; a source-vs-answer conflict by an answer to it given after
+ * the doubting answer was recorded, so a new doubt is asked again.
+ */
 function conflictQuestion(node: CareerNode, opts: DbOption): ReturnType<typeof conflictProbe> {
-  const evidence = listAllEvidenceFor(`node:${node.id}`, opts).map((item) => ({
+  const items = listAllEvidenceFor(`node:${node.id}`, opts);
+  const evidence = items.map((item) => ({
     target: item.target,
     sourceKind: item.sourceKind,
     passage: item.passage,
@@ -469,20 +491,36 @@ function conflictQuestion(node: CareerNode, opts: DbOption): ReturnType<typeof c
     stance: item.stance,
   }));
   const facets = listCareerFacets(node.id, opts).map((facet) => ({ nodeId: facet.nodeId, facet: facet.facet, status: facet.status, value: facet.value }));
-  return conflictProbe(node, evidence, facets);
+  const conflict = conflictProbe(node, evidence, facets);
+  if (conflict?.facet !== null) return conflict;
+  const answeredAt = conflictAnsweredAt(node.id, opts);
+  const doubtedAt = items.filter((item) => item.stance === "denies" || item.stance === "unclear").map((item) => item.createdAt).sort().at(-1) ?? "";
+  return answeredAt && answeredAt >= doubtedAt ? null : conflict;
 }
 
-/** The owner confirmed the node, and so the summary it carries: a confirm question on it would ask again what is on file. */
-const summaryConfirmed = (node: CareerNode) => Boolean(node.summary) && node.confirmationState === "owner_confirmed";
+const normalized = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * The owner confirmed the summary the node carries now: the node is
+ * owner-confirmed and the owner's own words hold that summary. A summary a
+ * later crawl replaced is asked again.
+ */
+function summaryConfirmed(node: CareerNode, opts: DbOption): boolean {
+  if (!node.summary || node.confirmationState !== "owner_confirmed") return false;
+  const summary = normalized(node.summary);
+  return Boolean(summary) && listAllEvidenceFor(`node:${node.id}`, opts).some((item) => item.ownerConfirmed && normalized(item.passage).includes(summary));
+}
 
 /**
  * The next question among the session's focus nodes: first a conflict on a
- * node (asked as a choice, once per session), then its unanswered facets in
- * interview order. A summary the owner already confirmed is not asked
- * again.
+ * node (asked as a choice), then its unanswered facets in interview order.
+ * A summary the owner already confirmed is not asked again, and neither is
+ * a facet already asked this session (so "keep going" moves on).
  */
 function nextGapQuestion(session: InterviewSession, opts: DbOption): InterviewQuestion | null {
-  const asked = askedKeys(listInterviewTurns(session.id, opts));
+  const turns = listInterviewTurns(session.id, opts);
+  const asked = askedKeys(turns);
+  const askedFacets = new Set(turns.filter((turn) => turn.role === "interviewer" && !turn.retractedAt && turn.facet).map((turn) => `${turn.nodeId}:${turn.facet}`));
   for (const id of session.focusNodeIds) {
     const node = getCareerNode(id, opts);
     if (!node) continue;
@@ -492,8 +530,8 @@ function nextGapQuestion(session: InterviewSession, opts: DbOption): InterviewQu
     }
     const done = new Set(listCareerFacets(node.id, opts).map((facet) => facet.facet));
     for (const facet of INTERVIEW_FACETS[node.kind] ?? []) {
-      if (done.has(facet)) continue;
-      if (facet === "summary" && summaryConfirmed(node)) continue;
+      if (done.has(facet) || askedFacets.has(`${node.id}:${facet}`)) continue;
+      if (facet === "summary" && summaryConfirmed(node, opts)) continue;
       const question = gapQuestion(node, facet, opts);
       return { nodeId: node.id, nodeName: node.name, facet, ...question };
     }
@@ -1413,7 +1451,8 @@ export function continueCareerInterview(input: ContinueInterviewInput, opts: DbO
     const facet = sameTarget ? pending.facet : null;
     const probe = sameTarget ? pending.probe ?? "gap" : "gap";
 
-    const priorOwnerTurns = turns.filter((turn) => turn.role === "owner" && !turn.retractedAt).length;
+    const placeholders = new Set<string>(["(skip)", ...Object.values(CONTROL_TEXT)]);
+    const priorOwnerTurns = turns.filter((turn) => turn.role === "owner" && !turn.retractedAt && !placeholders.has(turn.text)).length;
     // A skip or a bare control carries no words, so it says nothing about how the owner answers.
     if (answer && session.modality !== modality) {
       session = setInterviewProgress(session.id, { modality: priorOwnerTurns ? "mixed" : modality }, write);

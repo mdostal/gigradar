@@ -284,3 +284,109 @@ describe("by text, with no voice engine installed", () => {
     await expect(runCareerInterviewCall({ engine: "nobody", nodeId: project.id })).rejects.toThrow(/No conversation engine registered as "nobody"/);
   });
 });
+
+describe("a call that does not go to plan", () => {
+  it("asks again after a reply of only fillers, and pauses when nothing moves the question on", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine(() => ({ kind: "answer", text: "Um, uh, hmm." }));
+    const outcome = await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(outcome).toMatchObject({ status: "paused", reason: "no_progress", replies: 0 });
+    expect(new Set(engine.asked.map((turn) => turn.question.text)).size).toBe(1);
+    expect(engine.asked.length).toBe(3);
+    expect(getInterviewSession(outcome.sessionId)!.status).toBe("paused");
+    expect(listInterviewTurns(outcome.sessionId).filter((turn) => turn.role === "owner")).toEqual([]);
+  });
+
+  it("moves on when the owner says keep going, so a call of controls ends", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine(() => ({ kind: "control", control: "keep_going" }));
+    const outcome = await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(outcome).toMatchObject({ status: "completed", reason: "covered" });
+    const facets = engine.asked.map((turn) => turn.question.facet);
+    expect(new Set(facets).size).toBe(facets.length);
+  });
+
+  it("pauses a reply the interview refuses instead of throwing, keeping what came before", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine((_, i) => (i === 0 ? { kind: "answer", text: "Yes.", moveOn: true } : { kind: "answer", text: "It did.", confirm: [999] }));
+    const closed: string[] = [];
+    engine.close = (outcome) => {
+      closed.push(outcome.reason);
+    };
+    const outcome = await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(outcome).toMatchObject({ status: "paused", reason: "engine_error", replies: 1 });
+    expect(closed).toEqual(["engine_error"]);
+    expect(getInterviewSession(outcome.sessionId)!.status).toBe("paused");
+    expect(listCareerFacets(project.id).find((facet) => facet.facet === "summary")?.status).toBe("answered");
+  });
+
+  it("stops at maxReplies, and the next call resumes at that question", async () => {
+    const project = seedCrawledProject();
+    const first = scriptedEngine(() => ({ kind: "answer", text: "Yes, that's right.", moveOn: true }));
+    const stopped = await runCareerInterviewCall({ engine: first, nodeId: project.id, maxReplies: 1 });
+    expect(stopped).toMatchObject({ status: "paused", reason: "question_limit", replies: 1 });
+    const second = scriptedEngine(() => ({ kind: "hangup" }), "stand-in-voice-2");
+    await runCareerInterviewCall({ engine: second, resumeSessionId: stopped.sessionId });
+    expect(second.asked[0]!.question.text).toBe(stopped.nextQuestion!.text);
+  });
+
+  it("reports a hang-up whose last words wrap up as completed", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine(() => ({ kind: "hangup", text: "Yes, for ferries. That's all for today." }));
+    const outcome = await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(outcome).toMatchObject({ status: "completed", reason: "wrap_up" });
+    expect(getInterviewSession(outcome.sessionId)!.status).toBe("completed");
+  });
+
+  it("keeps the outcome when the engine fails to close", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine(() => ({ kind: "hangup" }));
+    engine.close = () => {
+      throw new Error("socket gone");
+    };
+    const outcome = await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(outcome).toMatchObject({ status: "paused", reason: "hangup", error: "socket gone" });
+  });
+});
+
+describe("settled on file across calls", () => {
+  it("does not ask again a source-vs-answer conflict the owner answered, until a new doubt comes in", async () => {
+    const project = upsertCareerNode({ kind: "project", name: "Saltmarsh" });
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "document", source: "doc:cv", passage: "Led a team of 12 on Saltmarsh." });
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "answer", source: "answer:old", passage: "I was one of 4 engineers on Saltmarsh.", stance: "denies" });
+    const first = scriptedEngine((turn) =>
+      turn.question.probe === "ambiguity" ? { kind: "answer", text: "One of 4; I led two of them." } : { kind: "control", control: "wrap_up" },
+    );
+    await runCareerInterviewCall({ engine: first, nodeId: project.id });
+    expect(first.asked[0]!.question.probe).toBe("ambiguity");
+
+    const second = scriptedEngine(() => ({ kind: "control", control: "wrap_up" }), "stand-in-voice-2");
+    await runCareerInterviewCall({ engine: second, nodeId: project.id });
+    expect(second.asked.map((turn) => turn.question.probe)).not.toContain("ambiguity");
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "answer", source: "answer:newer", passage: "Saltmarsh had no team lead.", stance: "unclear" });
+    expect(startCareerInterview({ nodeId: project.id }).question).toMatchObject({ probe: "ambiguity" });
+  });
+
+  it("asks a summary again when a later crawl replaced the one the owner confirmed", async () => {
+    const project = upsertCareerNode({ kind: "project", name: "Kelpwatch", summary: "Sensor dashboards for seaweed farms.", confirmationState: "owner_confirmed" });
+    addCareerEvidence({ nodeId: project.id }, { sourceKind: "owner", source: "owner:earlier", passage: "Kelpwatch: sensor dashboards for seaweed farms.", ownerConfirmed: true });
+    upsertCareerNode({ kind: "project", name: "Kelpwatch", summary: "A water-quality alerting service." });
+    const state = startCareerInterview({ nodeId: project.id });
+    expect(state.question).toMatchObject({ facet: "summary" });
+    expect(state.question!.text).toContain("A water-quality alerting service.");
+  });
+});
+
+describe("a topic with nothing on file yet, by text", () => {
+  it("asks what the answer is about and saves it there", async () => {
+    const lines = ["We built a tide-table API for harbour masters.", "project: Harbourline", "/wrap"];
+    const engine = createTextConversationEngine({ read: async () => lines.shift() ?? null, write: () => {} });
+    const outcome = await runCareerInterviewCall({ engine, topic: "tide tables" });
+    expect(outcome.status).toBe("completed");
+    const harbourline = findCareerNode("project", "Harbourline")!;
+    expect(harbourline.confirmationState).toBe("proposed");
+    expect(listCareerEvidence({ nodeId: harbourline.id }).some((item) => item.passage.includes("tide-table API"))).toBe(true);
+  });
+});
