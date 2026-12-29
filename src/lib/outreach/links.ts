@@ -330,14 +330,15 @@ export function readHtmlMail(source: string): HtmlMail {
   };
   const icons = new Set<string>();
   let iconCount = 0;
-  /** The words in `<!--[if mso]>…<![endif]-->`, which only Outlook shows (#771). Its settings (`<xml>`, `<o:…>`) and styles are no text. */
+  const outlookTexts: string[] = [];
+  /** The words in `<!--[if mso]>…<![endif]-->`, which only Outlook shows, also in its drawings (`<v:textbox>`) (#771). Its settings (`<xml>`) and styles are no text. */
   const outlookOnly = (comment: string) => {
     const inner = /^\[if [^\]]*\]>([\s\S]*?)<!\[endif\]$/i.exec(comment)?.[1];
     if (!inner || !HAS_WORDS.test(inner)) return "";
     const parts: string[] = [];
     const walk = (node: Tree.ChildNode) => {
       if ("value" in node) parts.push(node.value);
-      else if ("tagName" in node && !NEVER_SHOWN.has(node.tagName) && node.tagName !== "xml" && !node.tagName.includes(":")) {
+      else if ("tagName" in node && !NEVER_SHOWN.has(node.tagName) && node.tagName !== "xml") {
         if (!INLINE.has(node.tagName)) parts.push(" ");
         node.childNodes.forEach(walk);
         if (!INLINE.has(node.tagName)) parts.push(" ");
@@ -353,7 +354,7 @@ export function readHtmlMail(source: string): HtmlMail {
     if ("data" in node) {
       if (node.data.startsWith("[CDATA[") && HAS_WORDS.test(node.data)) unclosed = true;
       const outlook = outlookOnly(node.data);
-      if (outlook) { words.push(` ${outlook} `); text.push(` [Only Outlook shows: ${outlook}] `); }
+      if (outlook) { outlookTexts.push(outlook); text.push(` [Only Outlook shows: ${outlook}] `); }
       const end = node.sourceCodeLocation!.endOffset;
       return leaveOut(node.data, end < html.length || (html.endsWith(">") && !parsed.endsIn.has("eof-in-comment")));
     }
@@ -372,8 +373,9 @@ export function readHtmlMail(source: string): HtmlMail {
     if (name === "link" || name === "base") files.push(attribute(node, "href") ?? "");
     // A picture's description is shown when pictures are off. An emoji drawn as a picture is a word of the mail (#771).
     const alt = name === "img" ? collapse([attribute(node, "alt") ?? ""]) : "";
+    // It counts as words, so a plain version that leaves it out gets a note.
     if (alt && EMOJI_ONLY.test(alt)) say(alt);
-    else if (HAS_WORDS.test(alt)) text.push(` [image: ${cut(alt)}] `);
+    else if (HAS_WORDS.test(alt)) { words.push(` ${alt} `); text.push(` [image: ${cut(alt)}] `); }
     const block = !INLINE.has(name);
     if (block) say(" ");
     const start = words.length;
@@ -396,11 +398,14 @@ export function readHtmlMail(source: string): HtmlMail {
   // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
   const all = ` ${collapse(words)} `;
   const news = icons.size > MAX_ICON_TITLES ? [...icons] : [...icons].filter((icon) => !all.includes(` ${icon} `));
-  // A short name, such as a social media logo, is shown without a note. It is not counted as the mail's words (#771).
+  // A short name, such as a social media logo, is shown without a note. It counts as words, so a plain version without it gets one (#771).
   const named = iconCount <= MAX_ICON_TITLES ? news.filter((icon) => PLAIN_ICON.test(icon) && icon.split(" ").length <= 3) : [];
   const others = news.filter((icon) => !named.includes(icon));
-  if (named.length) text.push(` [icons: ${named.join(", ")}]`);
+  if (named.length) { words.push(` ${named.join(" ")} `); text.push(` [icons: ${named.join(", ")}]`); }
   if (others.length) { unclosed = true; say(` ${others.join(" ")}`); }
+  // Outlook's own version of a button repeats its label. Only what the mail doesn't say anyway counts as more words.
+  const said = outlookTexts.length ? wordsOf(collapse(words)) : "";
+  for (const outlook of outlookTexts) if (!said.includes(wordsOf(outlook))) words.push(` ${outlook} `);
   return { text: collapse(text) + unplaced(files), words: collapse(words), links, unclosed };
 }
 
@@ -417,7 +422,7 @@ const WRITTEN_ADDRESS = /(?:https?|ftp|mailto):[^\s<>\])]+|(?:(?<![^\s<>()[\]"'@
  * percent sign, an emoji, signs that turn the direction of the text, or a
  * sign of arithmetic between two numbers (#771).
  */
-const WORD = /(?<![\p{L}\p{N}])[-\u2212+]?(?:[.,](?=\p{N}))?\p{N}+(?:[.,:]\p{N}+)*|[\p{L}\p{M}\p{N}]+|[\p{Sc}%]|[\u202a-\u202e\u2066-\u2069]+|\p{Extended_Pictographic}|(?<=\p{N}[ \t]*)[-\u2212\u2013+=\u00d7\u00f7*/](?=[ \t]*[-\u2212]?\p{N})/gu;
+const WORD = /(?<![\p{L}\p{N}])[-\u2212+]?(?:[.,](?=\p{N}))?\p{N}+(?:[.,:]\p{N}+)*|[\p{L}\p{M}\p{N}]+|[\p{Sc}%]|[\u202a-\u202e\u2066-\u2069]+|\p{Extended_Pictographic}|(?<=\p{N}[ \t]{0,3})[-\u2212\u2013+=\u00d7\u00f7*/](?=[ \t]{0,3}[-\u2212]?\p{N})/gu;
 const OPERATOR = /^[-\u2212\u2013+=\u00d7\u00f7*/]$/;
 
 /** All words and numbers in their order. Spaces, capitals and punctuation make no difference, except inside and between numbers. */
@@ -447,16 +452,19 @@ export function saysTheSame(shownText: string, other: string): boolean {
     // A label such as `site.example/long/pa…` shows the start of an address.
     const start = /(?:\u2026|\.{3})$/.test(address) ? [...addressesIn(address.replace(/(?:\u2026|\.{3})$/, ""))] : [];
     const keys = [address, ...addressesIn(address)];
-    const found = shownAddresses.findIndex((known, index) => index >= at &&
-      (keys.some((key) => known.has(key)) || start.some((key) => [...known].some((full) => full.length > key.length && full.startsWith(key)))));
-    if (found < 0) return false;
-    at = found;
+    const matches = (known: Set<string>) => keys.some((key) => known.has(key)) || start.some((key) => [...known].some((full) => full.length > key.length && full.startsWith(key)));
+    // Read forward only: the search goes over the shown addresses once (#771).
+    while (at < shownAddresses.length && !matches(shownAddresses[at]!)) at++;
+    if (at === shownAddresses.length) return false;
   }
   const words = wordsOf(other);
   const pictures = shownText.replace(/\[(?:image|cid):[^[\]]*\]/gi, " ");
-  const numbers = pictures.replace(/\[\d{1,3}\]|^[ \t>]*\d{1,3}[.)](?=\s)/gm, " ");
+  // A plain version writes a picture as `[image: its description]`, which the formatted version counts as words.
+  const described = shownText.replace(/\[(?:image|cid):\s*/gi, "[");
+  const unnumbered = (text: string) => text.replace(/\[\d{1,3}\]|^[ \t>]*\d{1,3}[.)](?=\s)/gm, " ");
+  const numbers = unnumbered(pictures);
   // Outlook writes a picture as its description in brackets, such as `[LinkedIn Profile]`.
-  const described = numbers.replace(/\[[^[\]\n]{1,200}\]/g, " ");
+  const bracketed = numbers.replace(/\[[^[\]\n]{1,200}\]/g, " ");
   // Each form is read once: a hostile mail of a million signs takes a moment for each (#771).
-  return [...new Set([shownText, pictures, numbers, described])].some((text) => wordsOf(text) === words);
+  return [...new Set([shownText, described, unnumbered(described), pictures, numbers, bracketed])].some((text) => wordsOf(text) === words);
 }

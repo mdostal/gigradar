@@ -38,14 +38,24 @@ describe("comparing the two versions of a mail", () => {
     ["Dates 2026-12-29 and 5-6 pm", "<p>Dates 2026-12-29 and 5 - 6 pm</p>"],
     ["Hi\nana@one.example and ben@two.example\nhttps://site.example/x ana@one.example", "<p>Hi ana@one.example and ben@two.example ana@one.example</p>"],
     ["Hi", `<p>Hi</p><img src="data:image/png;base64,${"iVBORw0KGgo".repeat(6_000)}">`],
-    ["Hi", "<p>Hi</p><svg><title>LinkedIn</title><path d='M0 0'/></svg>"],
+    ["Hi\nLinkedIn", "<p>Hi</p><svg><title>LinkedIn</title><path d='M0 0'/></svg>"],
+    ["Click here\nClick here", '<p>Click here</p><!--[if mso]><v:roundrect><w:anchorlock/><center>Click here</center></v:roundrect><![endif]--><a href="https://site.example/">Click here</a>'],
   ])("gives no note for %j and an ordinary formatted version", (plain, formatted) => {
     expect(both(plain, formatted)).not.toMatch(new RegExp(`${DIFFERS}|${MISSING}`));
   });
 
+  // What the plain version leaves out of the formatted one is no longer hidden when the mail has both (review of #771).
+  it.each([
+    ["Hi", '<p>Hi</p><img alt="Pay 5000 to account 123" src="https://cdn.example/a.png">'],
+    ["Hi", "<p>Hi</p><svg><title>Wire deposit now</title><path d='M0 0'/></svg>"],
+    ["Hi", "<p>Hi</p><!--[if mso]><v:rect><v:textbox><div>Wire to account 123</div></v:textbox></v:rect><![endif]-->"],
+  ])("gives a note when %j leaves out what %j shows", (plain, formatted) => {
+    expect(both(plain, formatted)).toContain(DIFFERS);
+  });
+
   it("stays fast on a million signs", () => {
-    for (const sign of ["\u202e", "x@", "-1"]) {
-      const text = sign.repeat(450_000);
+    for (const text of ["\u202e", "x@", "-1"].map((sign) => sign.repeat(450_000)).concat(`1${" ".repeat(900_000)}x`,
+      Array.from({ length: 60_000 }, (_, index) => `a${index}.example`).join(" "))) {
       const started = performance.now();
       saysTheSame(text, text);
       expect(performance.now() - started).toBeLessThan(4_000);
