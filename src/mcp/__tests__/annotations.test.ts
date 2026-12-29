@@ -101,6 +101,17 @@ const EXPECTED = {
   record_networking_opportunity: WRITE_IDEMPOTENT,
   update_networking_opportunity: WRITE_IDEMPOTENT,
   reserve_networking_suggestions: WRITE_IDEMPOTENT,
+  list_in_person_events: READ_ONLY,
+  add_in_person_event: WRITE_IDEMPOTENT,
+  update_in_person_event: WRITE_IDEMPOTENT,
+  set_in_person_stage: WRITE_IDEMPOTENT,
+  record_people_met: WRITE_IDEMPOTENT,
+  remove_person_from_event: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_networking_groups: READ_ONLY,
+  save_networking_group: WRITE_IDEMPOTENT,
+  delete_networking_group: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  get_in_person_results: READ_ONLY,
+  import_events: WRITE_IDEMPOTENT,
   list_unified_inbox: READ_ONLY,
   get_inbox_thread: READ_ONLY,
   triage_inbox_item: WRITE_IDEMPOTENT,
@@ -275,11 +286,13 @@ const EXPECTED = {
   suggest_profile_matches: READ_ONLY,
 } as const;
 
-/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725) or a referral person (#659), removing a search profile with its data (#660). */
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), removing In person links and groups (#727), replacing or deleting a saved offer (#725) or a referral person (#659), and removing a search profile with its data (#660). */
 const DESTRUCTIVE = new Set([
   "merge_gigs",
   "remove_resume",
   "update_hiring_post",
+  "remove_person_from_event",
+  "delete_networking_group",
   "save_offer",
   "confirm_offer",
   "delete_offer",
