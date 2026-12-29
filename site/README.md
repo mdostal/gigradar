@@ -24,9 +24,13 @@ Nothing under `src/content/docs/` is hand-edited: `scripts/sync-docs.mjs`
 generates it on every build from the repo's own files, so the markdown in
 `docs/`, `README.md`, `CHANGELOG.md` and `.pHive/` stays the single source.
 
-- `scripts/manifest.mjs` lists every published page (source, route, title)
-  and every file deliberately left off. **A new `docs/*.md` fails `npm test`
-  until it is added to `PAGES` or `EXCLUDED`.**
+- `scripts/manifest.mjs` places pages deliberately (`PAGES`: source, route,
+  title) and lists the files kept off the site (`EXCLUDED`, with a reason).
+  **A new `docs/*.md` that is in neither is published automatically** under
+  *Process and design → Design notes*, titled from its `# ` heading (ticket
+  refs like `(PANT-1234, GitHub #56)` stripped) and routed by that title. The
+  sync logs each auto-placed file; add it to `PAGES` for a different section
+  or a shorter route, or to `EXCLUDED` to keep it off the public site.
 - Design records: every `.pHive/epics/<epic>/docs/design-discussion.md` is
   published under *Process and design → Design records*, and the epic
   timeline on the design overview is generated from each `epic.yaml`.
