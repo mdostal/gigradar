@@ -10,7 +10,7 @@ const withHome: Profile = { name: "Test", roles: [], skills: [], timezone: "Amer
 const noHome: Profile = { name: "Test", roles: [], skills: [], timezone: "America/New_York" } as unknown as Profile;
 
 const needs = (radiusMiles?: number): Needs => ({
-  engagementProfiles: [{ id: "pt", label: "Part-time", types: ["part-time", "contract", "fractional"], minRate: 20, highRate: 60, maxHours: 40, maxHoursAtHighRate: 40, rateUnit: "hour" }],
+  engagementProfiles: [{ id: "pt", label: "Part-time", types: ["contract", "fractional"], minRate: 20, highRate: 60, maxHours: 40, maxHoursAtHighRate: 40, rateUnit: "hour" }],
   freshStageOnly: false,
   remoteOnly: false,
   ...(radiusMiles !== undefined && { radiusMiles }),
@@ -18,7 +18,7 @@ const needs = (radiusMiles?: number): Needs => ({
 
 const gig = (opts: { geo?: { lat: number; lng: number }; remote?: boolean; location?: string } = {}): Gig => ({
   sourceId: "t", externalId: "1", title: "Shop Assistant", url: "https://example.com/1",
-  rate: { min: 25, max: 25, unit: "hour" }, weeklyHours: 20, employmentType: "part-time",
+  rate: { min: 25, max: 25, unit: "hour" }, weeklyHours: 20, employmentType: "contract",
   ...opts,
 });
 

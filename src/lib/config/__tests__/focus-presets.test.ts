@@ -88,15 +88,15 @@ describe("combineFocusPresets", () => {
     expect(combined.needs).toEqual({ remoteOnly: false, radiusMiles: 25, freshStageOnly: true });
     expect(combined.notes).toHaveLength(1);
     expect(combined.notes[0]).toMatchObject({ field: "remoteOnly", value: false });
-    expect(combined.notes[0].message).toContain("Local & In-Person");
-    expect(combined.notes[0].message).toContain("applies only to gigs that are not remote");
+    expect(combined.notes[0]!.message).toContain("Local & In-Person");
+    expect(combined.notes[0]!.message).toContain("applies only to gigs that are not remote");
   });
 
   it("keeps the stricter remoteOnly when no in-person preset is picked", () => {
     const combined = combineFocusPresets([FRACTIONAL, FULL_TIME]);
     expect(combined.needs.remoteOnly).toBe(true);
     expect(combined.notes.map((n) => n.field)).toEqual(["remoteOnly"]);
-    expect(combined.notes[0].message).toContain("Fractional & Contract");
+    expect(combined.notes[0]!.message).toContain("Fractional & Contract");
   });
 
   it("validates as config when every preset is picked", () => {
@@ -105,7 +105,7 @@ describe("combineFocusPresets", () => {
 });
 
 // Grill item 1: presets are data, never modes. No file outside the preset
-// module, its tests and the config UI may import it, and no file outside the
+// module, its tests and the config UI (src/app/config) may import it, and no file outside the
 // module and its tests may name a preset id (the UI renders FOCUS_PRESETS).
 describe("preset boundary", () => {
   const SRC = path.resolve(__dirname, "../../..");
@@ -131,9 +131,10 @@ describe("preset boundary", () => {
     expect(offenders.map((f) => path.relative(SRC, f))).toEqual([]);
   });
 
-  it("only the config UI imports the preset module", () => {
+  it("only the config UI (and its tests) imports the preset module; src/lib never does", () => {
     const importers = files.filter((f) => /from\s+["'][^"']*focus-presets(\.js)?["']/.test(fs.readFileSync(f, "utf8")));
-    expect(importers.map((f) => path.relative(SRC, f))).toEqual(importers.includes(UI) ? [path.relative(SRC, UI)] : []);
-    expect(importers.filter((f) => f.startsWith(path.join(SRC, "lib") + path.sep))).toEqual([]);
+    expect(importers).toContain(UI);
+    const outsideConfigUi = importers.filter((f) => !f.startsWith(path.join(SRC, "app/config") + path.sep));
+    expect(outsideConfigUi.map((f) => path.relative(SRC, f))).toEqual([]);
   });
 });

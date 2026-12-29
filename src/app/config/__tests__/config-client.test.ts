@@ -10,8 +10,11 @@
 // established convention) -- isSourceSaved() is exported specifically so
 // this exact condition is testable without rendering the component.
 import { describe, expect, it } from "vitest";
-import { isSourceSaved } from "../config-client.js";
-import type { SourceConfig } from "@/lib/types";
+import { applyFocusPresets, applyRoleTemplate, configToDraft, draftToEdits, isSourceSaved } from "../config-client.js";
+import { combineFocusPresets, FOCUS_PRESETS } from "@/lib/config/focus-presets";
+import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
+import { ConfigSchema } from "@/lib/config/schema";
+import type { Config, SourceConfig } from "@/lib/types";
 
 describe("isSourceSaved", () => {
   const savedSources: SourceConfig[] = [
@@ -29,5 +32,66 @@ describe("isSourceSaved", () => {
 
   it("returns false against an empty persisted config (a brand-new source added before ever saving anything)", () => {
     expect(isSourceSaved([], "btg")).toBe(false);
+  });
+});
+
+// PANT-3981: the focus-preset picker changes the draft only; Save writes
+// ordinary config (no preset id, no mode), and conflicts say which value won.
+describe("applyFocusPresets / applyRoleTemplate", () => {
+  const base: Config = {
+    profile: { name: "Pat Example", roles: [], skills: [], timezone: "UTC" },
+    groups: [
+      {
+        id: "group-1",
+        label: "Search 1",
+        needs: {
+          engagementProfiles: [{ id: "any", label: "Any", types: ["full-time"], minRate: 1, highRate: 2, rateUnit: "year" }],
+          freshStageOnly: false,
+          remoteOnly: false,
+          locations: ["Larkfield"],
+        },
+      },
+    ],
+    sources: [{ id: "indeed", enabled: false }],
+  } as unknown as Config;
+  const byLabel = (label: string) => FOCUS_PRESETS.find((p) => p.label.startsWith(label))!.id;
+
+  it("unions sources, sets needs on every group, and saves as valid ordinary config", () => {
+    const draft = configToDraft(base);
+    const ids = [byLabel("Fractional"), byLabel("Local")];
+    const { draft: next, notes } = applyFocusPresets(draft, ids);
+    const combined = combineFocusPresets(ids);
+
+    expect(next.sources.find((s) => s.id === "indeed")?.enabled).toBe(true);
+    expect(next.sources.filter((s) => s.id === "indeed")).toHaveLength(1);
+    for (const id of combined.sourceIds) expect(next.sources.some((s) => s.id === id && s.enabled)).toBe(true);
+    expect(next.groups[0]!.needs).toMatchObject({ remoteOnly: false, freshStageOnly: true, radiusMiles: "25", locations: ["Larkfield"] });
+    expect(notes.map((n) => n.field)).toContain("remoteOnly");
+    expect(draft.sources.find((s) => s.id === "indeed")?.enabled).toBe(false); // the input draft is untouched
+
+    const saved = { ...base, ...draftToEdits(next) };
+    const parsed = ConfigSchema.safeParse(saved);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data!.groups[0]!.needs).toMatchObject({ radiusMiles: 25, locations: ["Larkfield"], remoteOnly: false });
+    const text = JSON.stringify(saved);
+    for (const preset of FOCUS_PRESETS) expect(text).not.toContain(preset.id);
+    expect(text).not.toMatch(/focus|preset/i);
+  });
+
+  it("a plain save keeps a saved radius and locations (no silent drop)", () => {
+    const withRadius = { ...base, groups: [{ ...base.groups[0]!, needs: { ...base.groups[0]!.needs, radiusMiles: 40 } }] } as Config;
+    const saved = ConfigSchema.parse({ ...withRadius, ...draftToEdits(configToDraft(withRadius)) });
+    expect(saved.groups[0]!.needs).toMatchObject({ radiusMiles: 40, locations: ["Larkfield"] });
+    expect(ConfigSchema.parse({ ...base, ...draftToEdits(configToDraft(base)) }).groups[0]!.needs.radiusMiles).toBeUndefined();
+  });
+
+  it("merges a role template into a group's role area without duplicates", () => {
+    const group = configToDraft(base).groups[0]!;
+    const template = ROLE_TEMPLATES[0]!;
+    const once = applyRoleTemplate(group, template.id);
+    expect(once.roleArea.enabled).toBe(true);
+    expect(once.roleArea.coreTitles).toEqual(template.config.coreTitles);
+    expect(applyRoleTemplate(once, template.id).roleArea).toEqual(once.roleArea);
+    expect(applyRoleTemplate(group, "no-such-template")).toBe(group);
   });
 });
