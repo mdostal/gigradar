@@ -4,6 +4,7 @@ import { cardea } from "../cardea.js";
 import { defaultRegistry } from "../dealframe.js";
 import { outreach } from "../workflow.js";
 import type { Outcome } from "../adapter.js";
+import { buildPersonHistory } from "../../outreach/history.js";
 
 const target = { opportunityId: "board:1", domain: "example.org", name: "Example", icp: "Engineering" };
 const contact = { opportunityId: target.opportunityId, name: "Pat", role: "CTO", phone: "555" };
@@ -98,4 +99,34 @@ it("rejects feedback for unknown and unconfirmed dispatches", async () => {
   state.events = outcomes(String(db.prepare("SELECT id FROM funnel_batches").get()?.id));
   await expect(workflow.sync()).rejects.toThrow("dispatched");
   expect(callTool.mock.calls.some(([c]) => c.name === "stage")).toBe(false);
+});
+
+it("reads each contact's history first, skips who needs no message and passes the rest to Cardea (#671)", async () => {
+  const { state, request, registry, callTool } = fixture();
+  state.contacts.push({ ...contact, name: "Sam", phone: "556" });
+  const channel = cardea(new URL("https://example.org/send"), new URL("https://example.org/results"), "fixture", request);
+  const historyOf = vi.fn(async ({ name }: { name: string }) => buildPersonHistory(name === "Pat"
+    ? [{ channel: "email", account: "owner@example.com", messages: [{ channel: "email", account: "owner@example.com", from: "Pat <pat@example.org>", at: "2026-11-01T10:00:00Z", text: "Can we talk next week?", mine: false }] }]
+    : [{ channel: "linkedin", account: null, messages: [{ channel: "linkedin", account: null, from: "Owner", at: "2026-11-01T10:00:00Z", text: "Would a call on Monday suit?", mine: true }] }],
+  [{ channel: "linkedin", account: null }]));
+  const approve = vi.fn(async (_review: unknown) => true);
+  const batchId = (await outreach(db, registry, "dealframe", channel, historyOf).run(target, "sales", approve))!;
+  expect(historyOf).toHaveBeenCalledTimes(2);
+  const review = approve.mock.calls[1]![0] as { batch: { contacts: { name: string }[] }; skipped: { contact: string; assessment: { verdict: string } }[] };
+  expect(review.batch.contacts.map(({ name }) => name)).toEqual(["Pat"]);
+  expect(review.skipped).toEqual([{ contact: "Sam", assessment: expect.objectContaining({ verdict: "wait" }) }]);
+  const body = JSON.parse(String(request.mock.calls[0]![1]?.body));
+  expect(body.approvedBatch).toMatchObject({ batchId, contacts: [{ name: "Pat" }] });
+  expect(body.contexts).toEqual([{ contact: "Pat", history: expect.objectContaining({
+    lastSpoke: expect.objectContaining({ who: "them", channel: "email" }), verdict: "reply", status: "incomplete",
+    unread: [{ channel: "linkedin", account: null, reason: "Nobody read this channel." }],
+  }) }]);
+  expect(callTool.mock.calls.filter(([c]) => c.name === "prospect")).toHaveLength(1);
+
+  // Nobody left to write to: nothing is sent and nothing asked.
+  const none = vi.fn(async () => true);
+  expect(await outreach(db, registry, "dealframe", channel, async () => buildPersonHistory([{ channel: "linkedin", account: null, messages: [
+    { channel: "linkedin", account: null, from: "Owner", at: "2026-11-01T10:00:00Z", text: "Following up.", mine: true }] }])).run(target, "sales", none)).toBeNull();
+  expect(none).toHaveBeenCalledTimes(1);
+  expect(request).toHaveBeenCalledTimes(1);
 });
