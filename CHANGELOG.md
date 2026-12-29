@@ -211,6 +211,11 @@ All notable changes to this project are documented in this file.
   mail, the links that only its AMP version has, and a note for every text
   part GigRadar did not read. A long site name is never cut, and a draft with
   `site:pw@other.example` or a `%` in a site without `https://` is refused.
+- **No mail made to hold GigRadar up (PANT-3743, #771).** Crafted mails could
+  keep GigRadar busy for minutes, in the owner's view of a mail and in the inbox
+  sweep. All parts of a mail now share one limit, and a mail beyond it gets the
+  note that some of its text may be missing.
+
 - **No formatted part swallowed by the one before it (PANT-3743, #768).**
   Each formatted part of a mail is read by itself, with a parser that follows
   the HTML standard (`parse5`). A broken or very large mail gets a note, and so

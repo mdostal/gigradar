@@ -10,7 +10,7 @@ import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
 import { extraNotes, partNotes } from "./conversation.js";
-import { notIn, readHtmlMail, saysTheSame } from "./links.js";
+import { notIn, readHtmlMail, saysTheSame, workForOneMail } from "./links.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
@@ -45,7 +45,8 @@ const DIFFERS = "The formatted version of this mail says something else than thi
 
 function mailMessage(account: string, message: GmailMessage): HistoryMessage {
   const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(message.payload);
-  const mails = (html.length ? html : amp).map(readHtmlMail);
+  const work = workForOneMail();
+  const mails = (html.length ? html : amp).map((part) => readHtmlMail(part, work));
   const formatted = mails.map(({ words }) => words).join("\n");
   const text = (plain ?? formatted).trim();
   const extras = notIn(text, [...new Set(mails.flatMap((mail) => mail.extras))]);

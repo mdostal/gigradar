@@ -1,7 +1,7 @@
 // Links in outreach that show one address and open another (PANT-3743): refused in a
 // draft, and written out in a mail the owner reads before deciding.
 import { defaultTreeAdapter, parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from "parse5";
-import { HAS_WORDS, stylesShowText, type HiddenElement } from "./css.js";
+import { HAS_WORDS, hiddenElement, stylesShowText, type HiddenElement } from "./css.js";
 
 const MAX_SHOWN = 200;
 const NAMED_SITE = /(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/giu;
@@ -212,8 +212,23 @@ const LINK_ATTRIBUTES = ["href", "xlink:href", "action", "formaction"];
 
 /** Attributes that a program can show as text. */
 const TEXT_ATTRIBUTES = ["value", "label", "placeholder", "alt", "title"];
-/** How many characters the values may have together, counted again where they overlap. */
-const MAX_VALUES = 5_000_000;
+
+/**
+ * What may still be read of one mail, in characters. All its parts share it, so
+ * many small parts cost no more than one large one. Ordinary mails stay far
+ * below. When something is used up, the mail gets a note.
+ */
+export interface Work {
+  /** The HTML. */
+  html: number;
+  /** The values of attributes, counted again where they overlap. */
+  values: number;
+  /** The selectors of styles, counted again for every element they are compared with. */
+  compared: number;
+}
+export const workForOneMail = (): Work => ({ html: 1_000_000, values: 5_000_000, compared: 20_000_000 });
+/** How much is compared at most to find texts in the shown one: the length of both, multiplied. Beyond it they count as missing. */
+const MAX_SEARCHED = 10_000_000_000;
 
 /**
  * The values of these attributes in the source, however broken or commented
@@ -222,28 +237,32 @@ const MAX_VALUES = 5_000_000;
  * open a value for one program and close it for another. Throws when a hostile
  * mail nests them so deep that reading them would take minutes.
  */
-function valuesInSource(html: string, names: string[]): string[] {
+function valuesInSource(html: string, names: string[], work: Work): string[] {
   const attributes = html.matchAll(new RegExp(String.raw`(?<=[\s"'/])(?=(?:${names.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))`, "gi"));
   const values: string[] = [];
-  let room = MAX_VALUES;
   for (const [, double, single, bare] of attributes) {
     const value = double ?? single ?? bare!;
-    if ((room -= value.length) < 0) throw new Error("The attributes of this mail are nested too deep.");
+    if ((work.values -= value.length) < 0) throw new Error("The attributes of this mail are nested too deep.");
     values.push(value);
   }
   return withoutEntities(values).map((value) => value.trim());
 }
 
-const addressesInSource = (html: string) =>
-  valuesInSource(html, LINK_ATTRIBUTES).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
+const addressesInSource = (html: string, work: Work) =>
+  valuesInSource(html, LINK_ATTRIBUTES, work).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
 
-/** Whether a text is only the hint that Outlook puts on a link, with an address that a link of the mail opens, directly or behind Outlook's protection. */
-function repeatsLink(text: string, links: MailLink[]): boolean {
-  const address = /^Original URL: (\S+?)\.?(?: Click (?:or tap if you trust this|to follow) link\.)?$/.exec(text)?.[1];
-  const key = address && addressKey(address);
-  return Boolean(key) && links.some((link) => {
-    const url = URL.canParse(`https://${link.key}`) ? new URL(`https://${link.key}`) : undefined;
-    return link.key === key || (url?.hostname.endsWith(".safelinks.protection.outlook.com") && addressKey(url.searchParams.get("url") ?? "") === key);
+/** The texts without the hints that Outlook puts on links, when a link of the mail opens the same address, directly or behind Outlook's protection. */
+function withoutLinkHints(texts: string[], links: MailLink[]): string[] {
+  let opened: Set<string | undefined> | undefined;
+  return texts.filter((text) => {
+    const address = /^Original URL: (\S+?)\.?(?: Click (?:or tap if you trust this|to follow) link\.)?$/.exec(text)?.[1];
+    const key = address && addressKey(address);
+    if (!key) return true;
+    opened ??= new Set(links.flatMap((link) => {
+      const url = URL.canParse(`https://${link.key}`) ? new URL(`https://${link.key}`) : undefined;
+      return [link.key, url?.hostname.endsWith(".safelinks.protection.outlook.com") ? addressKey(url.searchParams.get("url") ?? "") : undefined];
+    }));
+    return !opened.has(key);
   });
 }
 
@@ -251,7 +270,8 @@ function repeatsLink(text: string, links: MailLink[]): boolean {
 export function notIn(shownText: string, texts: string[]): string[] {
   const spaced = (text: string) => ` ${text.replace(/[\s[\]"'()<>]+/g, " ").trim()} `;
   const all = spaced(shownText);
-  return texts.length > MAX_REPEATS ? texts : texts.filter((text) => !all.includes(spaced(text)));
+  const length = texts.reduce((sum, text) => sum + text.length, 0);
+  return texts.length > MAX_REPEATS || length * all.length > MAX_SEARCHED ? texts : texts.filter((text) => !all.includes(spaced(text)));
 }
 
 // The mail is read with a parser that follows the HTML standard, and its text is taken
@@ -276,14 +296,13 @@ const DRAWING = new Set("svg g path circle ellipse rect line polyline polygon de
 /** How many texts are looked up in the shown one. */
 const MAX_REPEATS = 1_000;
 /** Ordinary mails stay far below these. Beyond them a hostile one could take minutes. */
-const MAX_HTML = 1_000_000;
 const MAX_TAG = 50_000;
 const MAX_ELEMENTS = 100_000;
 const MAX_DEPTH = 1_000;
 
 /** The parsed mail. Throws when it is too large or too deep, or when browsers would show none of its text. */
-function parseMail(html: string): { document: Tree.Document; endsIn: Set<string> } {
-  if (html.length > MAX_HTML || [...html.matchAll(/<[^<>]*/g)].some(([tag]) => tag.length > MAX_TAG)) throw new Error("The mail is too large.");
+function parseMail(html: string, work: Work): { document: Tree.Document; endsIn: Set<string> } {
+  if ((work.html -= html.length) < 0 || [...html.matchAll(/<[^<>]*/g)].some(([tag]) => tag.length > MAX_TAG)) throw new Error("The mail is too large.");
   let elements = 0;
   const endsIn = new Set<string>();
   const depth = new WeakMap<object, number>();
@@ -311,7 +330,7 @@ function parseMail(html: string): { document: Tree.Document; endsIn: Set<string>
   return { document, endsIn };
 }
 
-export function readHtmlMail(source: string): HtmlMail {
+export function readHtmlMail(source: string, work: Work): HtmlMail {
   const html = source.replace(/\r\n?/g, "\n");
   const links: MailLink[] = [];
   /** Links that have no place in the text. `files`: what the mail only loads. */
@@ -326,9 +345,9 @@ export function readHtmlMail(source: string): HtmlMail {
   let extras: string[] = [];
   let parsed: ReturnType<typeof parseMail>;
   try {
-    addresses = addressesInSource(html);
-    extras = [...new Set(valuesInSource(html, TEXT_ATTRIBUTES).map((value) => collapse([value])).filter((value) => HAS_WORDS.test(value)))];
-    parsed = parseMail(html);
+    addresses = addressesInSource(html, work);
+    extras = [...new Set(valuesInSource(html, TEXT_ATTRIBUTES, work).map((value) => collapse([value])).filter((value) => HAS_WORDS.test(value)))];
+    parsed = parseMail(html, work);
   } catch {
     const words = collapse([html.replace(/<[^<>]*>/g, " ")]);
     return { text: `[GigRadar could not read this mail in full. Open the thread to read it.]\n${words}${unplaced()}`, words, extras, links, unclosed: true };
@@ -377,7 +396,7 @@ export function readHtmlMail(source: string): HtmlMail {
       const isHidden = HIDDEN.has(child.tagName);
       const style = attribute(child, "style");
       if (style) ownStyles.push({ css: style, hidden: isHidden });
-      if (isHidden) hidden.push({ name: child.tagName, attributes: new Map(child.attrs.map(({ name, value }) => [name, value.toLowerCase()])) });
+      if (isHidden) hidden.push(hiddenElement(child.tagName, child.attrs));
       if (child.tagName === "style") sheets.push(child.childNodes.map((text) => "value" in text ? text.value : "").join(""));
       if (child.tagName === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(attribute(child, "rel") ?? "")) loadsStyles = true;
       styles(child);
@@ -426,8 +445,8 @@ export function readHtmlMail(source: string): HtmlMail {
   // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
   const news = notIn(collapse(words), [...icons]);
   if (news.length) { unclosed = true; say(` ${news.join(" ")}`); }
-  if (loadsStyles || stylesShowText(sheets, ownStyles, hidden)) unclosed = true;
-  extras = extras.filter((extra) => !repeatsLink(extra, links));
+  if (loadsStyles || stylesShowText(sheets, ownStyles, hidden, work)) unclosed = true;
+  extras = withoutLinkHints(extras, links);
   const more = notIn(collapse(words), extras).map((extra) => ` [also says: ${extra}]`).join("");
   return { text: collapse(text) + more + unplaced(files), words: collapse(words), extras, links, unclosed };
 }
