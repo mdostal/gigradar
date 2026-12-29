@@ -73,7 +73,9 @@ export function setProcessProfile(profileId: string): void {
  * everything it awaits, without wrapping it in a callback. Only the
  * dashboard's server actions call this, first thing, so an action runs for
  * the profile its page was rendered for (src/app/profile-binding.ts) even
- * when the switcher moves on while it runs. It never reaches the caller.
+ * when the switcher moves on while it runs. Call it after an await (the
+ * binding awaits renderedProfile() first): then it never reaches the
+ * caller, while before the first await it would change the caller's too.
  */
 export function enterProfile(profileId: string): void {
   scope.enterWith(assertValidProfileId(profileId));

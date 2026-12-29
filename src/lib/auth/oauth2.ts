@@ -25,6 +25,7 @@ import path from "node:path";
 import { decrypt, encrypt, getOrCreateKey } from "../security/vault.js";
 import { hasAnyEncryptedFile } from "../config/load.js";
 import { getDefaultDataDir } from "../store/path.js";
+import { activeProfileId, runInProfile } from "../store/profile-context.js";
 import { portunusAccountFor, readSecretViaPortunus, writeSecretViaPortunus, type SessionBackendId } from "./session-backend.js";
 
 const MODULE_PREFIX = "gigradar oauth2";
@@ -83,6 +84,8 @@ interface PendingAuthorization {
   codeVerifier: string;
   sourceId: string;
   providerId: string;
+  /** The search profile (#660) that started the sign-in; the callback stores the token there. */
+  profileId: string;
   createdAt: number;
 }
 
@@ -118,7 +121,7 @@ export function buildAuthorizationUrl(
   const codeChallenge = base64url(crypto.createHash("sha256").update(codeVerifier).digest());
   const state = base64url(crypto.randomBytes(24));
 
-  pendingAuthorizations.set(state, { codeVerifier, sourceId, providerId: provider.id, createdAt: Date.now() });
+  pendingAuthorizations.set(state, { codeVerifier, sourceId, providerId: provider.id, profileId: activeProfileId(), createdAt: Date.now() });
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -150,13 +153,17 @@ export function buildAuthorizationUrl(
  * threaded through as a callback rather than a raw parameter. Still
  * resolved fresh per call, never module-scope — same discipline every
  * other BYOK secret in this repo follows.
+ *
+ * The browser redirect that lands here carries no search profile, so the
+ * credentials are resolved for the profile that started the sign-in, and
+ * `profileId` tells the caller where to store the token (#660).
  */
 export async function exchangeCodeForTokens(
   provider: OAuthProvider,
   code: string,
   state: string,
   resolveCredentials: (sourceId: string) => { clientId: string; clientSecret: string },
-): Promise<{ sourceId: string; tokenSet: OAuthTokenSet }> {
+): Promise<{ sourceId: string; profileId: string; tokenSet: OAuthTokenSet }> {
   const pending = pendingAuthorizations.get(state);
   pendingAuthorizations.delete(state);
 
@@ -164,7 +171,7 @@ export async function exchangeCodeForTokens(
     throw new Error(`${MODULE_PREFIX}: unknown or expired authorization state for provider "${provider.id}".`);
   }
 
-  const { clientId, clientSecret } = resolveCredentials(pending.sourceId);
+  const { clientId, clientSecret } = runInProfile(pending.profileId, () => resolveCredentials(pending.sourceId));
 
   const body = new URLSearchParams({
     grant_type: "authorization_code",
@@ -176,7 +183,7 @@ export async function exchangeCodeForTokens(
   });
 
   const tokenSet = await postTokenRequest(provider, body);
-  return { sourceId: pending.sourceId, tokenSet };
+  return { sourceId: pending.sourceId, profileId: pending.profileId, tokenSet };
 }
 
 /**

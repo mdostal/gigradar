@@ -51,9 +51,12 @@ describe("rendered profile", () => {
     await expect(renderedProfile()).resolves.toBe(DEFAULT_PROFILE_ID);
   });
 
-  it("refuses a header that is not a profile id", async () => {
+  it("refuses a header that is not a profile id, or a profile that was removed", async () => {
     sent.headers = new Headers({ [RENDERED_PROFILE_HEADER]: "../owner" });
     await expect(renderedProfile()).rejects.toThrow(/not valid/);
+    sent.headers = new Headers({ [RENDERED_PROFILE_HEADER]: "gone-fixture" });
+    await expect(renderedProfile()).rejects.toThrow(/no longer exists/);
+    expect(fs.existsSync(path.join(tmpData, "gigradar", "profiles", "gone-fixture"))).toBe(false);
   });
 
   it("runs an action from a stale tab for the profile that tab shows", async () => {
@@ -102,6 +105,21 @@ describe("rendered profile", () => {
   });
 });
 
+// Pages, unlike the root layout, render again on every navigation, so each
+// one tells the tab which profile it shows.
+describe("every page records the profile it was rendered for", () => {
+  it("renders a RenderedProfileMarker", () => {
+    const appDir = path.resolve(__dirname, "..");
+    const pages = (function walk(dir: string): string[] {
+      return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? (e.name === "__tests__" ? [] : walk(path.join(dir, e.name))) : e.name === "page.tsx" ? [path.join(dir, e.name)] : [],
+      );
+    })(appDir);
+    expect(pages.length).toBeGreaterThan(20);
+    expect(pages.filter((f) => !fs.readFileSync(f, "utf8").includes("<RenderedProfileMarker />")).map((f) => path.relative(appDir, f))).toEqual([]);
+  });
+});
+
 // Every server action starts with the binding; a new one that forgets it
 // would act on whichever profile is picked when it runs.
 describe("every dashboard server action is bound", () => {
@@ -125,7 +143,11 @@ describe("every dashboard server action is bound", () => {
     const wholeFile = sf.statements[0] && ts.isExpressionStatement(sf.statements[0]) && sf.statements[0].getText().startsWith('"use server"');
     const missing: string[] = [];
     const has = (mods: ts.NodeArray<ts.ModifierLike> | undefined, kind: ts.SyntaxKind) => !!mods?.some((m) => m.kind === kind);
-    const firstIs = (body: ts.Block, text: string) => body.statements.some((s, i) => i < 2 && s.getText() === text);
+    // The binding comes first, after an inline "use server" directive.
+    const firstIs = (body: ts.Block, text: string) => {
+      const [a, b] = body.statements;
+      return a?.getText() === text || (a?.getText() === '"use server";' && b?.getText() === text);
+    };
     const check = (name: string, body: ts.ConciseBody | undefined) => {
       if (!body || !ts.isBlock(body) || !firstIs(body, LINE)) missing.push(`${path.relative(appDir, file)}: ${name}`);
     };

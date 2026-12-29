@@ -5,6 +5,7 @@ import { readRawConfig } from "@/lib/config/save";
 import { importAvenues, isEvent, kinds, listAvenues, saveAvenue, stages } from "@/lib/store/avenues";
 import { enterProfile } from "@/lib/store/profile-context";
 import { renderedProfile } from "@/app/profile-binding";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 export const dynamic = "force-dynamic";
 
@@ -172,66 +173,69 @@ export default async function Avenues({ searchParams }: { searchParams: Promise<
     ["Board inventory", rows.filter((r) => r.kind === "board")],
   ] as const;
   return (
-    <main className="mx-auto max-w-6xl space-y-6 p-5 text-brand-text">
-      <h1 className="text-3xl font-semibold">Other Avenues</h1>
-      <p>
-        Plan teaching, training and local events. Each month has its own guest list. Saving here sends no
-        invitations.
-      </p>
-      <details>
-        <summary className="cursor-pointer">Import starter list</summary>
-        <form action={upload} className="my-3 flex flex-wrap gap-4">
-          <label>
-            Local JSON file (up to 1 MiB) <input type="file" required name="starter" accept=".json" />
-          </label>
-          <button className="underline">Import new entries</button>
-        </form>
-        Existing imports with the same track and title keep their edits.
-      </details>
-      {error === "import" && (
-        <p role="alert">Check the file size and starter list format. No entries imported.</p>
-      )}
-      {error === "save" && (
-        <p role="alert">
-          Could not save. Check event dates, repeats and attendee links, then reopen the latest entry.
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-6xl space-y-6 p-5 text-brand-text">
+        <h1 className="text-3xl font-semibold">Other Avenues</h1>
+        <p>
+          Plan teaching, training and local events. Each month has its own guest list. Saving here sends no
+          invitations.
         </p>
-      )}
-      <details className="rounded-lg border border-brand-border p-4" open={!rows.length}>
-        <summary className="cursor-pointer font-semibold">+ New entry</summary>
-        <Editor events={events} />
-      </details>
-      {groups.map(([name, items]) => (
-        <section key={name}>
-          <h2 className="mb-2 text-lg font-semibold">
-            {name} · {items.length}
-          </h2>
-          {!items.length && <p className="text-sm text-brand-text-dim">No entries yet</p>}
-          {items.map((row) => {
-            const parent = events.find((e) => e.id === row.eventId);
-            const roster = rows.filter((r) => r.eventId === row.id);
-            return (
-              <details key={row.id + row.revision} className="break-words border-t border-brand-border py-3">
-                <summary className="cursor-pointer">
-                  {row.date} {row.time} <strong>{row.title}</strong> · {row.kind} · {row.stage}
-                  {parent && " · " + parent.title + " " + parent.date}
-                  {row.followUp && " · Follow up " + row.followUp}
-                  {isEvent(row.kind) &&
-                    " · " +
-                      roster.filter((r) => r.kind === "attendee" && r.stage === "confirmed").length +
-                      " confirmed"}
-                </summary>
-                {roster.map((r) => (
-                  <p key={r.id}>
-                    {r.kind} · {r.title} · {r.stage}
-                  </p>
-                ))}
-                <Editor row={row} events={events} />
-              </details>
-            );
-          })}
-        </section>
-      ))}
-      <Coverage />
-    </main>
+        <details>
+          <summary className="cursor-pointer">Import starter list</summary>
+          <form action={upload} className="my-3 flex flex-wrap gap-4">
+            <label>
+              Local JSON file (up to 1 MiB) <input type="file" required name="starter" accept=".json" />
+            </label>
+            <button className="underline">Import new entries</button>
+          </form>
+          Existing imports with the same track and title keep their edits.
+        </details>
+        {error === "import" && (
+          <p role="alert">Check the file size and starter list format. No entries imported.</p>
+        )}
+        {error === "save" && (
+          <p role="alert">
+            Could not save. Check event dates, repeats and attendee links, then reopen the latest entry.
+          </p>
+        )}
+        <details className="rounded-lg border border-brand-border p-4" open={!rows.length}>
+          <summary className="cursor-pointer font-semibold">+ New entry</summary>
+          <Editor events={events} />
+        </details>
+        {groups.map(([name, items]) => (
+          <section key={name}>
+            <h2 className="mb-2 text-lg font-semibold">
+              {name} · {items.length}
+            </h2>
+            {!items.length && <p className="text-sm text-brand-text-dim">No entries yet</p>}
+            {items.map((row) => {
+              const parent = events.find((e) => e.id === row.eventId);
+              const roster = rows.filter((r) => r.eventId === row.id);
+              return (
+                <details key={row.id + row.revision} className="break-words border-t border-brand-border py-3">
+                  <summary className="cursor-pointer">
+                    {row.date} {row.time} <strong>{row.title}</strong> · {row.kind} · {row.stage}
+                    {parent && " · " + parent.title + " " + parent.date}
+                    {row.followUp && " · Follow up " + row.followUp}
+                    {isEvent(row.kind) &&
+                      " · " +
+                        roster.filter((r) => r.kind === "attendee" && r.stage === "confirmed").length +
+                        " confirmed"}
+                  </summary>
+                  {roster.map((r) => (
+                    <p key={r.id}>
+                      {r.kind} · {r.title} · {r.stage}
+                    </p>
+                  ))}
+                  <Editor row={row} events={events} />
+                </details>
+              );
+            })}
+          </section>
+        ))}
+        <Coverage />
+      </main>
+    </>
   );
 }

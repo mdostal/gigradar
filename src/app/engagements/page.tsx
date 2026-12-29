@@ -8,6 +8,7 @@ import {
 } from "@/lib/store/engagements";
 import { detectEngagementDrift } from "@/lib/contracts/drift-detector";
 import { EngagementsClient, type EngagementBundle } from "./engagements-client";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 export const dynamic = "force-dynamic";
 
@@ -45,9 +46,12 @@ export default async function EngagementsPage({
   });
 
   return (
-    <EngagementsClient
-      bundles={bundles}
-      initialAlertsOnly={params.filter === "alerts"}
-    />
+    <>
+      <RenderedProfileMarker />
+      <EngagementsClient
+        bundles={bundles}
+        initialAlertsOnly={params.filter === "alerts"}
+      />
+    </>
   );
 }
