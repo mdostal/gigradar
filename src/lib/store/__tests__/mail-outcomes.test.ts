@@ -27,7 +27,7 @@ function mail(sender: string, subject: string, body = "Your application was unsu
 }
 
 it.each([
-  mail("jobs@winterkite.test", "Update regarding Platform"),
+  mail("jobs@winterkite.test", "Update regarding Platform Engineer"),
   mail("no-reply@us.greenhouse-mail.io", "Winter Kite update", "Platform opening. Your application was unsuccessful."),
   mail("notify@gofractional.com", "Your introduction #ab123456"),
 ])("links one applied role and records rejection evidence once for $sender", (message) => {
@@ -59,7 +59,7 @@ it.each([
   [mail("jobs@winterkite.test", "Coding test", "Please complete the coding test."), true],
   [mail("invite@us.testgorilla.com", "Your quiz", "Ready"), true],
   [mail("jobs@winterkite.test", "Your quiz", '<a href="https://app.karat.com/session">Open</a>'), true],
-])("checks assessment evidence for $0.sender", (message, expected) => {
+])("checks assessment evidence for fixture %#", (message, expected) => {
   const db = temp.db();
   recordInboxMessages(mailbox, [message], { db });
   expect(listAssessmentRequests({ db })).toHaveLength(expected ? 1 : 0);

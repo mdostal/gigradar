@@ -166,3 +166,47 @@ export function matchMailOutcomeWithReason<T extends MatchableGig>(
 export function matchMailOutcome<T extends MatchableGig>(message: InboxMessage, gigs: readonly T[]): T | undefined {
   return matchMailOutcomeWithReason(message, gigs)?.gig;
 }
+
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}+#]+/gu) ?? [];
+
+/** Weaker evidence is useful only for existing applications, never to invent one. */
+export function appliedMailCandidates<T extends MatchableGig & { key: string }>(
+  message: InboxMessage, applied: readonly T[],
+): T[] {
+  const domain = senderDomain(message.sender);
+  if (!domain || isBulkMail(message)) return [];
+  const text = currentMessageText(message);
+  if (onDomain(domain, ["gofractional.com"])) {
+    const ids = Array.from(text.matchAll(/#([a-z0-9]+)\b/gi), m => m[1]!.toLowerCase());
+    if (ids.length) return applied.filter(gig => gig.key.startsWith("gofractional:") &&
+      ids.some(id => gig.key.toLowerCase().endsWith(`-${id}`)));
+  }
+
+  const shared = onDomain(domain, [...ATS_MAIL_DOMAINS, "linkedin.com", "gofractional.com"]);
+  const tokens = words(text);
+  const phrase = ` ${tokens.join(" ")} `;
+  const candidates = applied.filter(gig => {
+    const name = words(canonicalCompanyKey(gig.company)).join(" ");
+    if (shared) return name.length >= 3 && phrase.includes(` ${name} `);
+    const label = name.replaceAll(" ", "");
+    const employer = domain.split(".").at(-2)?.replaceAll("-", "");
+    return (label.length >= 3 && employer === label) ||
+      [gig.url, gig.applyUrl].some(url => {
+        const host = url && listingDomain(url);
+        return host && (domain === host || domain.endsWith(`.${host}`) || host.endsWith(`.${domain}`));
+      });
+  });
+  // Respect explicit role names even if they contradict the only open application.
+  const roles = namedRoles(message);
+  if (roles.length) return candidates.filter(gig =>
+    roles.every(role => sameCompanyRole(role, { company: gig.company, role: gig.title })));
+
+  const terms = new Set(tokens);
+  // Shared terms ("Engineer") cannot outweigh a distinguishing word
+  // ("Platform"). Conflicting terms leave all plausible roles for review.
+  const hits = candidates.map(gig => words(gig.title).filter(word =>
+    word.length >= 2 && !/^(?:the|of|and|in|for|to|at|remote|role|job)$/.test(word) && terms.has(word)));
+  const mentioned = [...new Set(hits.flat())];
+  const byTitle = candidates.filter((_, index) => mentioned.every(word => hits[index]!.includes(word)));
+  return byTitle.length ? byTitle : candidates.filter((_, index) => hits[index]!.length);
+}

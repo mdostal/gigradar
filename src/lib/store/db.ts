@@ -114,6 +114,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // #295: 1 when the message is, with high confidence, only an automatic receipt; NULL for mail read before that was decided.
   ensureColumn(db, "inbox_followups", "receipt", "INTEGER");
   // PANT-2895: optional non-blocking scam alert summary JSON attached to inbound mail.
+  ensureColumn(db, "inbox_followups", "candidate_gig_keys", "TEXT");
   ensureColumn(db, "inbox_followups", "scam_alert_json", "TEXT");
   ensureColumn(db, "inbox_followups", "recruiter_label", "TEXT");
   ensureColumn(db, "board_message_threads", "recruiter_label", "TEXT");

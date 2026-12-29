@@ -12,7 +12,7 @@ import { recordNetworkingMail } from "../inbox/networking.js";
 import { recordDebriefMail } from "../episodes/mail.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
-import { classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
+import { appliedMailCandidates, classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
 import { classifyInboxMessage, currentMessageBody, currentMessageText, type InboxMessage } from "../inbox/classify.js";
@@ -76,6 +76,9 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
   recordDebriefMail(mailbox, messages, { db });
   withTransaction(db, () => {
     const gigs = listGigs({}, { db });
+    const applied = gigs.filter(gig => gig.status === "applied");
+    const pendingReview = db.prepare("SELECT 1 FROM inbox_followups WHERE mailbox=? AND message_id=? AND candidate_gig_keys IS NOT NULL");
+    const saveCandidates = db.prepare("UPDATE inbox_followups SET candidate_gig_keys=? WHERE mailbox=? AND message_id=? AND gig_key IS NULL");
     const gigsByKey = new Map(gigs.map((gig) => [gig.key, gig]));
     const threadGigs = db.prepare(`
       SELECT DISTINCT gig_key FROM inbox_followups
@@ -129,6 +132,8 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         finishSchedulingThread(mailbox, message.threadId, message.receivedAt, { db });
         continue;
       }
+      // Do not let a later change in the set of open gigs break a tie on replay.
+      if (pendingReview.get(mailbox, message.id)) continue;
       const classification = classifyInboxMessage(message);
       const classifiedOutcome = classifyMailOutcome(message);
       const domain = senderDomain(message.sender);
@@ -157,6 +162,12 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           }
         }
       }
+      let candidateKeys: string[] | undefined;
+      if (!gig && outcome !== "other") {
+        const candidates = appliedMailCandidates(message, applied);
+        if (candidates.length === 1) gig = candidates[0];
+        if (candidates.length > 1) candidateKeys = candidates.map(gig => gig.key).sort();
+      }
       const label = screen(message.sender, currentMessageBody(message), gig?.company, gig?.key);
       if (label !== "likely-scam" && sourceId && !terminal && !message.calendar && isSchedulingRequest(text)) {
         recordSchedulingRequest({
@@ -184,6 +195,7 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         needsSubject ? message.subject.slice(0, 250) : null,
         message.receivedAt, classification.kind, classification.action, gig?.key ?? null, outcome,
         outcome === "other" && deadlines.length === 0 && !request ? null : domain ?? null);
+      if (candidateKeys) saveCandidates.run(JSON.stringify(candidateKeys), mailbox, message.id);
       db.prepare("UPDATE inbox_followups SET recruiter_label=? WHERE mailbox=? AND message_id=?").run(label, mailbox, message.id);
       const notice = saved.changes && detectApplicationCapEmail(message);
       if (notice) {
@@ -331,9 +343,12 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         if (outcome === "rejection" && !current?.stage) {
           recordUndatedApplication(db, gig.key, { source: "mail", evidence: learned.evidence, at });
         }
-        setStatus(gig.key, outcome === "rejection" ? "archived" : "interview", learned);
-        setOutcome(gig.key, outcome === "rejection" ? "rejected" : null,
-          outcome === "rejection" ? "Decline received in Gmail" : null, learned);
+        if (outcome === "rejection") {
+          setApplicationStage(gig.key, "rejected", { source: "mail", evidence: learned.evidence, at }, { db });
+          continue;
+        }
+        setStatus(gig.key, "interview", learned);
+        setOutcome(gig.key, null, null, learned);
       }
     }
   });
@@ -395,12 +410,12 @@ export function listUnmatchedMailOutcomes(opts: DbOption = {}) {
 export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`
-    SELECT mailbox, message_id, thread_id, subject, mail_outcome, sender_domain, received_at, gig_key, scam_alert_json
+    SELECT mailbox, message_id, thread_id, subject, mail_outcome, sender_domain, received_at, gig_key, candidate_gig_keys, scam_alert_json
     FROM inbox_followups WHERE (? = 0 OR gig_key IS NULL) AND mail_outcome IN ('confirmation', 'closed', 'rejection', 'interview', 'assessment', 'offer')
     ORDER BY received_at DESC, message_id DESC, mailbox
   `).all(Number(unmatchedOnly)) as {
     gig_key: string | null; mailbox: string; message_id: string; thread_id: string; subject: string | null;
-    mail_outcome: MailOutcome; sender_domain: string | null; received_at: number; scam_alert_json: string | null;
+    mail_outcome: MailOutcome; sender_domain: string | null; received_at: number; candidate_gig_keys: string | null; scam_alert_json: string | null;
   }[];
   return rows.map((row) => {
     const scamAlert = row.scam_alert_json ? (JSON.parse(row.scam_alert_json) as ScamAlertSummary) : undefined;
@@ -412,6 +427,7 @@ export function listInboxOutcomes(opts: DbOption = {}, unmatchedOnly = false) {
       gigKey: row.gig_key,
       receivedAt: new Date(row.received_at).toISOString(),
       gmailUrl: mailThreadUrl(row.mailbox, row.thread_id),
+      ...(row.candidate_gig_keys ? { candidateGigKeys: JSON.parse(row.candidate_gig_keys) as string[] } : {}),
       ...(scamAlert ? { scamAlert } : {}),
     };
   });
