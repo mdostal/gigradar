@@ -213,6 +213,17 @@ session the app shows "The agent session isn't running. Start it, then
 press again."; a declined consent shows "Not sent." T3 asks for consent
 once per click.
 
+### Apply in core's order from a thread
+
+The `gigradar-apply` skill takes its order only from `list_apply_batch`, by
+priority level and then by core's private rank key, and reserves a slot with
+`reserve_apply_slots` before it opens a posting. A platform limit stated on a
+page is recorded with `record_platform_limit` or `report_browser_apply` and
+lowers that platform's budget. The skill stops when the build that answers is too
+old or stale, and `cutover` in `get_level_readiness` says whether the day's run
+worked from core. See "Which build answers" and "A day from core" in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 ### Work together on a stuck application
 
 From Today choose **All N on Boards**, or use `open_board_health` to see

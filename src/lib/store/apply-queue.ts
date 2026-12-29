@@ -323,7 +323,8 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
     }) as unknown as (ApplyQueueRow & {
       employer: string | null; priority_level: string | null; reason: string | null; counted: number;
     })[];
-  const skipped: { gigKey: string; reason: string }[] = [];
+  // `group` counts together reasons whose words differ per employer or date.
+  const skipped: { gigKey: string; reason: string; group?: string }[] = [];
   const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null; slot: LevelPosition["slot"];
     countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
   const plans = new Map<string, CompanySlotPlan>();
@@ -342,7 +343,7 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
       : levels.length && slot === "none" && config.apply?.unleveled === "hold" ? "unleveled: held by config"
       : input.skipReason?.(item, countedCheck));
     if (reason) {
-      skipped.push({ gigKey, reason });
+      skipped.push({ gigKey, reason, ...(reason.startsWith("not before ") && { group: "held until a later time" }) });
       continue;
     }
     const company = row.employer ?? item.company;
@@ -352,13 +353,13 @@ function orderedCandidates(input: ClaimApplyItemInput, db: DatabaseSync, now: st
         if (cap.capReason && !cap.activeHold) recordEmployerHold(db, cap.companyKey, gigKey, now, "employer-cap", cap.capReason);
         deferForCompany(item.id, cap.nextAvailableAt!, { db, now });
       }
-      skipped.push({ gigKey, reason: cap.reason! });
+      skipped.push({ gigKey, reason: cap.reason!, group: "company cap reached" });
       continue;
     }
     if (!needsCheck) {
       const companySlot = checkCompanySlot(gigKey, company, config, { db, now, plans, candidates, dryRun: !claiming });
       if (!companySlot.allowed) {
-        skipped.push({ gigKey, reason: companySlot.reason! });
+        skipped.push({ gigKey, reason: companySlot.reason!, group: "company slot kept for another role" });
         continue;
       }
     }

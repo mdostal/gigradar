@@ -209,6 +209,8 @@ describe("evaluateAutoFire under each submit mode", () => {
     const policy: SubmitPolicyConfig = { default: "auto", dryRun: true, dailyCap: 1 };
     const d = evaluateAutoFire(key, cfg(policy), { db, now: NOW });
     expect(d).toMatchObject({ fired: false, dryRun: true });
+    expect(d.refusals).toEqual([{ rule: "dry-run", configKey: "submitPolicy.dryRun",
+      reason: "dry run: this would have been sent under auto. Nothing was sent. Turn off submitPolicy.dryRun to send." }]);
     expect(d.reasons[0]).toContain("dry run");
     expect(evaluateAutoFire(key, cfg({ default: "auto", dailyCap: 1 }), { db, now: NOW }).fired).toBe(true);
   });

@@ -621,7 +621,7 @@ export function evaluateAutoFire(
   // Doubtful pay never refuses a send. A decision that passed says so; a refusal does not, as pay is not its cause.
   const payNotes = needsPayCheck(gig) ? ["pay unknown: the posted figure needs a check"] : [];
   if (config.submitPolicy?.dryRun === true) {
-    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule, payNotes);
+    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: this would have been sent under ${mode}. Nothing was sent. Turn off submitPolicy.dryRun to send.`)], rule, payNotes);
     return { ...decision, dryRun: true };
   }
 

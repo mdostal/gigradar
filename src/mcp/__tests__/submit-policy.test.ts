@@ -283,6 +283,7 @@ describe("check_submit routes, priority levels and named refusals (#540)", () =>
     const verdict = await check({ key, route: "browser" });
     expect(verdict.allowed).toBe(false);
     expect(verdict.refusals).toEqual([expect.objectContaining({ rule: "dry-run", configKey: "submitPolicy.dryRun" })]);
+    expect(verdict.reasons).toContain("dry run: this would have been sent under auto. Nothing was sent. Turn off submitPolicy.dryRun to send.");
   });
 });
 

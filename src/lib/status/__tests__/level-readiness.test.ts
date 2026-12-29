@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigSchema } from "../../config/schema.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { enqueueApplication, peekOrderedApplyItems } from "../../store/apply-queue.js";
-import { recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
+import { recordApplication } from "../../store/applications.js";
+import { buildApplicationSnapshot } from "../../store/application-snapshot.js";
+import { closedGigReason, reserveApplySlots } from "../../store/apply-reservations.js";
+import { reportBrowserApply } from "../../apply/browser-report.js";
+import { getGig, recordScan, setPriorityLevel, setStatus } from "../../store/gigs.js";
 import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
 import type { UnleveledCause } from "../../matching/priority-level.js";
 import type { Config, SubmitPolicyConfig } from "../../types.js";
@@ -25,7 +29,7 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 const t = useTempDb("level-readiness");
 const CHECK_IDS = [
   "levels-configured", "rules-current", "open-gigs-in-levels", "queued-gigs-in-levels", "queue-fill-on", "last-fill", "daily-target",
-  "eligible-levels", "dry-run-off", "kill-switch-off", "current-build",
+  "levels-have-room", "eligible-levels", "dry-run-off", "kill-switch-off", "current-build",
 ];
 
 beforeEach(() => {
@@ -81,7 +85,9 @@ function enqueue(id: string, state = "queued", platform = "greenhouse") {
   const { item } = enqueueApplication({ gigKey: `src:${id}`, platform, url: `https://example.com/${id}`, company: `Example ${id}`, role: `Engineer ${id}` }, { db: t.db(), now: at(0) });
   t.db().prepare("UPDATE apply_queue SET state = ? WHERE id = ?").run(state, item.id);
 }
-const read = (c: Partial<Config> = config()) => getLevelReadiness(c, { db: t.db() });
+// A fixed day: today's date holds figures that the privacy test must not find.
+const DAY = "2026-03-02";
+const read = (c: Partial<Config> = config()) => getLevelReadiness(c, { db: t.db(), day: DAY });
 const failing = (c?: Partial<Config>) => read(c).checks.filter((check) => !check.ok).map((check) => check.id);
 const check = (id: string, c?: Partial<Config>) => read(c).checks.find((entry) => entry.id === id);
 
@@ -125,7 +131,19 @@ describe("getLevelReadiness", () => {
     expect(failing(policy({ default: "auto", eligibleLevels: { auto: ["lead"] }, dryRun: true }))).toEqual(["dry-run-off"]);
     expect(failing(config({ autoFire: { killSwitch: true, rules: [] } }))).toEqual(["kill-switch-off"]);
     expect(check("dry-run-off", policy({ default: "manual", dryRun: true }))?.setting).toBe("submitPolicy.dryRun");
+    expect(check("dry-run-off", policy({ default: "manual", dryRun: true }))?.why).toContain("runs that work from core will send nothing");
     expect(check("kill-switch-off")?.setting).toBe("autoFire.killSwitch");
+  });
+
+  it.each<[string, Record<string, number> | undefined, boolean]>([
+    ["no ceilings", undefined, true],
+    ["one level without a ceiling", { lead: 0 }, true],
+    ["one level with room", { lead: 0, steady: 1 }, true],
+    ["a zero for every level", { lead: 0, steady: 0 }, false],
+    ["a zero for every level, and room for one that is gone", { lead: 0, steady: 0, old: 5 }, false],
+  ])("levels-have-room: %s", (_name, levelCeilings, ok) => {
+    const c = config({ apply: { ...config().apply, pacing: { dailyTarget: 37, levelCeilings } } });
+    expect(check("levels-have-room", c)).toMatchObject({ ok, setting: "apply.pacing.levelCeilings" });
   });
 
   it.each<[string, SubmitPolicyConfig | undefined, boolean, string?]>([
@@ -334,5 +352,122 @@ describe("getLevelReadiness", () => {
     expect(read().counts[0]).toEqual({ levelId: "lead", openGigs: 1, queued: 1 });
     await Promise.resolve();
     expect(snapshot()).toEqual(before);
+  });
+});
+
+describe("cutover: did the day's run take its work from core", () => {
+  const db = () => t.db();
+  // Room for every test: the target and ceilings are not the subject here.
+  const open = (extra: Partial<Config> = {}) => config({ apply: { ...config().apply, pacing: { dailyTarget: 100 } }, ...extra });
+  const cutover = (opts: { minLiveRows?: number; minFromCore?: number; day?: string; now?: string } = {}, c = open()) =>
+    getLevelReadiness(c, { db: db(), day: DAY, ...opts }).cutover;
+  const waiting = (n: number, levelId: string | null = "steady", prefix = "row") => {
+    for (let i = 0; i < n; i++) {
+      addGig(prefix + i, levelId);
+      enqueue(prefix + i);
+    }
+  };
+  const reserve = (id: string, minute = 1) =>
+    expect(reserveApplySlots({ platform: "greenhouse", gigKeys: [`src:${id}`], lane: "run" }, { db: db(), config: open(), now: at(minute) }).reserved).toHaveLength(1);
+  const opened = (id: string, minute = 2) =>
+    reportBrowserApply({ reportId: `open-${id}`, platform: "greenhouse", observedAt: at(minute), status: "started", gigKey: `src:${id}` }, { db: db(), now: at(minute) });
+  function send(id: string, { minute = 3, snapshot = true } = {}) {
+    const gigKey = `src:${id}`;
+    recordApplication({ gigKey, channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: "Thanks", submittedAt: at(minute) }, {
+      db: db(), ...(snapshot && { snapshot: buildApplicationSnapshot(getGig(gigKey, { db: db() })!, { resume: null, now: at(minute) }) }),
+    });
+  }
+  /** Taken from core, opened and closed as no fit. */
+  function judge(id: string, reason: string | undefined = "Not a fit: the work is something else") {
+    reserve(id);
+    opened(id);
+    setStatus(`src:${id}`, "ignored", { db: db(), ...(reason && { note: reason }) });
+  }
+  function apply(id: string, opts?: Parameters<typeof send>[1]) {
+    reserve(id);
+    send(id, opts);
+  }
+
+  it("fails a day without an application, and a day with too few live rows, and names what is missing", () => {
+    waiting(12);
+    expect(cutover()).toEqual({ day: DAY, liveLeveledRowsAtStart: 12, takenFromCore: 0, judgedFromCore: 0, withSnapshot: 0, passed: false,
+      missing: [expect.stringMatching(/^takenFromCore/), expect.stringMatching(/^takenFromCore \+ judgedFromCore/)] });
+
+    t.db().exec("DELETE FROM apply_queue WHERE gig_key IN ('src:row0', 'src:row1', 'src:row2', 'src:row3')");
+    for (const id of ["row4", "row5", "row6"]) apply(id);
+    expect(cutover()).toMatchObject({ liveLeveledRowsAtStart: 8, takenFromCore: 3, passed: false, missing: [expect.stringMatching(/^liveLeveledRowsAtStart/)] });
+    expect(cutover({ minLiveRows: 8 })).toMatchObject({ passed: true, missing: [] });
+  });
+
+  it("passes a day with enough live rows and three applications from core, each with a snapshot", () => {
+    waiting(10);
+    for (const id of ["row0", "row1", "row2"]) apply(id);
+    expect(cutover()).toEqual({ day: DAY, liveLeveledRowsAtStart: 10, takenFromCore: 3, judgedFromCore: 0, withSnapshot: 3, passed: true, missing: [] });
+  });
+
+  it("counts gigs closed with a reason, but needs one application", () => {
+    waiting(11);
+    judge("row0");
+    judge("row1");
+    judge("row2");
+    expect(cutover()).toMatchObject({ takenFromCore: 0, judgedFromCore: 3, passed: false, missing: [expect.stringMatching(/^takenFromCore/)] });
+    apply("row3");
+    expect(cutover({ minFromCore: 4 })).toMatchObject({ liveLeveledRowsAtStart: 11, takenFromCore: 1, judgedFromCore: 3, withSnapshot: 1, passed: true });
+  });
+
+  it("does not count a gig as judged unless it was reserved, opened and closed with a reason", () => {
+    waiting(10);
+    judge("row0", "  ");
+    reserve("row1");
+    setStatus("src:row1", "ignored", { db: db(), note: "Never opened" });
+    opened("row2");
+    setStatus("src:row2", "ignored", { db: db(), note: "Never reserved" });
+    reserve("row3");
+    opened("row3");
+    // Closed by a scan, not by the run.
+    setStatus("src:row4", "archived", { db: db(), note: "Listing gone" });
+    expect(cutover().judgedFromCore).toBe(0);
+  });
+
+  it("fails a day with an application from core that has no snapshot", () => {
+    waiting(10);
+    apply("row0");
+    apply("row1");
+    apply("row2", { snapshot: false });
+    expect(cutover()).toMatchObject({ takenFromCore: 3, withSnapshot: 2, passed: false, missing: [expect.stringMatching(/^withSnapshot/)] });
+  });
+
+  it("leaves out applications without a slot, and those of another day", () => {
+    waiting(10);
+    send("row0");
+    reserve("row1");
+    send("row1", { minute: 24 * 60 });
+    apply("row2");
+    expect(cutover().takenFromCore).toBe(1);
+  });
+
+  it("takes the day in the owner's zone, today by default", () => {
+    // 09:03Z on 2 March is still 1 March in Honolulu.
+    const zone = open({ profile: { name: "Ada", roles: [], skills: [], timezone: "Pacific/Honolulu" } });
+    waiting(1);
+    expect(reserveApplySlots({ platform: "greenhouse", gigKeys: ["src:row0"], lane: "run" }, { db: db(), config: zone, now: at(1) }).reserved).toHaveLength(1);
+    send("row0");
+    expect(cutover({ day: undefined, now: at(4) }, zone)).toMatchObject({ day: "2026-03-01", takenFromCore: 1 });
+    expect(cutover({ day: DAY }, zone)).toMatchObject({ day: DAY, takenFromCore: 0 });
+  });
+
+  it("counts live leveled gigs only, each once, also when it was handed out and still waits", () => {
+    waiting(2);
+    enqueue("row0", "queued", "lever");
+    waiting(3, null, "none");
+    waiting(4, "old", "gone");
+    waiting(5, "lead", "done");
+    for (let i = 0; i < 5; i++) setStatus(`src:done${i}`, i % 2 ? "applied" : "archived", { db: db() });
+    expect(closedGigReason(db(), "src:done0")).toBe("gig is archived");
+    expect(cutover().liveLeveledRowsAtStart).toBe(2);
+    reserve("row0");
+    expect(cutover().liveLeveledRowsAtStart).toBe(2);
+    send("row0");
+    expect(cutover().liveLeveledRowsAtStart).toBe(2);
   });
 });

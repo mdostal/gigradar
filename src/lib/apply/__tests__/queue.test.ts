@@ -45,6 +45,8 @@ import {
   remainingToday,
 } from "../queue.js";
 import { levelPosition, PAY_NOT_POSTED } from "../queue-ranking.js";
+import { CONFIG_SCHEMA_VERSION } from "../../config/schema.js";
+import { registerCurrentProcess, resetCodeFreshnessCache } from "../../status/code-freshness.js";
 
 const HOUR = 60;
 const DAY = 24 * HOUR;
@@ -945,8 +947,106 @@ describe("the pay not posted position", () => {
     add("second", null, { rate: { unit: "year", max: 90_000 } }, { cause: "no-levels" });
     db.prepare("UPDATE apply_queue SET pay_top = 90000 WHERE gig_key = 'src:second'").run();
     const { items, skipped } = batchOf({ unleveled: "hold" });
-    expect(items.map((i) => [i.gigKey, i.rankKey, "position" in i])).toEqual([["src:second", [], false], ["src:unposted", [], false]]);
+    expect(items.map((i) => [i.gigKey, "position" in i])).toEqual([["src:second", false], ["src:unposted", false]]);
+    expect(items.map((i) => i.order)).toEqual([
+      { place: 1, levelId: null, levelLabel: null, pay: "posted" },
+      { place: 2, levelId: null, levelLabel: null, pay: "not-posted" },
+    ]);
     expect(skipped).toEqual([]);
     expect(levelPosition(getGig("src:unposted", { db }), cfg({}))).toEqual({ rank: 0, levelId: null, slot: "none" });
+  });
+});
+
+describe("what a batch says", () => {
+  const now = at(0);
+  const priorityLevels = ["oak", "ash"].map((id) => ({ id, label: id.toUpperCase() }));
+
+  function add(id: string, levelId: string | null, gig: Partial<Gig> = {}) {
+    recordScan([{ sourceId: "src", isFullScan: false, gigs: [{
+      sourceId: "src", externalId: id, company: "Firm " + id, title: id, url: "https://example.test/jobs/" + id, ...gig,
+    }] }], { db, now });
+    setPriorityLevel("src:" + id, { source: "rule", levelId, reasons: [], ...(levelId === null && { cause: "no-rate" as const }) }, { db });
+    enqueue(id);
+  }
+
+  it("says the same about each gig whatever the private floor is, apart from its place", () => {
+    const withFloor = (privateFloor: number) => ({
+      ...cfg({ priorityLevels }),
+      groups: [{ id: "demo", label: "Demo", needs: { freshStageOnly: false, remoteOnly: false, engagementProfiles: [
+        { id: "demo", label: "Demo", types: ["contract" as const], rateUnit: "hour" as const, minRate: 50, highRate: 90, maxHours: 40, maxHoursAtHighRate: 40, privateFloor },
+      ] } }],
+    });
+    const hourly = (max: number) => ({ employmentType: "contract" as const, rate: { unit: "hour" as const, max } });
+    add("low", "oak", hourly(61));
+    add("high", "ash", hourly(83));
+    add("unposted", null, { tier: "green" });
+    const read = (floor: number) => listApplyBatch(withFloor(floor), {}, { db, now }).items;
+    const [below, between] = [read(55), read(70)];
+    // The floor does move the order, so the comparison means something.
+    expect(below.map((i) => i.gigKey)).not.toEqual(between.map((i) => i.gigKey));
+    const facts = (items: typeof below) => items.map(({ order: { place: _place, ...order }, ...item }) => ({ ...item, order }))
+      .sort((a, b) => a.gigKey.localeCompare(b.gigKey));
+    expect(facts(below)).toEqual(facts(between));
+    for (const items of [below, between]) {
+      expect(items.map((i) => i.order.place)).toEqual([1, 2, 3]);
+      expect(JSON.stringify(items)).not.toMatch(/rankKey|score/i);
+    }
+  });
+
+  it("gives each item its level, the pay not posted position and the state of the pay", () => {
+    add("paid", "oak", { rate: { unit: "hour", max: 80 } });
+    add("odd", "ash", { rate: { unit: "hour", max: 80 } });
+    db.prepare("UPDATE gigs SET comp_anomaly = ? WHERE key = 'src:odd'").run(JSON.stringify({
+      status: "flagged-unverified", triggers: [], source: "heuristic", originalRate: { unit: "hour", max: 80 }, reason: "test", checkedAt: now }));
+    add("unposted", null, { tier: "green" });
+    const { items } = listApplyBatch(cfg({ priorityLevels }), {}, { db, now });
+    expect(items.map((i) => [i.gigKey, i.order])).toEqual([
+      ["src:paid", { place: 1, levelId: "oak", levelLabel: "OAK", pay: "posted" }],
+      ["src:unposted", { place: 2, levelId: null, levelLabel: "Pay not posted", pay: "not-posted" }],
+      ["src:odd", { place: 3, levelId: "ash", levelLabel: "ASH", pay: "check-pay" }],
+    ]);
+    expect(items[0]).toMatchObject({ levelId: "oak", levelLabel: "OAK" });
+  });
+
+  it("names the code that answers, and a restart step when the checkout has moved on", () => {
+    resetCodeFreshnessCache();
+    vi.stubEnv("GIGRADAR_PACKAGED", "1");
+    vi.stubEnv("GIGRADAR_APP_VERSION", "1.0.0");
+    try {
+      registerCurrentProcess("mcp", { db });
+      const read = () => listApplyBatch(cfg(), {}, { db, now }).core;
+      expect(read()).toEqual({ version: "1.0.0", commit: null, configSchema: CONFIG_SCHEMA_VERSION, stale: false });
+      vi.stubEnv("GIGRADAR_APP_VERSION", "2.0.0");
+      expect(read()).toEqual({ version: "1.0.0", commit: null, configSchema: CONFIG_SCHEMA_VERSION, stale: true, restartStep: expect.stringContaining("Restart your MCP client") });
+    } finally {
+      resetCodeFreshnessCache();
+    }
+  });
+
+  it("counts every skip by reason, and names at most 50, those that can still change first", () => {
+    for (let i = 0; i < 55; i++) add("closed" + i, "oak");
+    db.prepare("UPDATE gigs SET status = 'applied'").run();
+    for (const id of ["later", "latest"]) add(id, "oak");
+    db.prepare("UPDATE apply_queue SET not_before = ? WHERE gig_key = 'src:later'").run(at(1));
+    db.prepare("UPDATE apply_queue SET not_before = ? WHERE gig_key = 'src:latest'").run(at(2));
+    add("yellow", null, { tier: "yellow" });
+    const batch = listApplyBatch(cfg({ priorityLevels, unleveled: "hold" }), {}, { db, now });
+    expect(batch.items).toEqual([]);
+    expect(batch.skippedSummary).toEqual({ "gig is applied": 55, "held until a later time": 2, "unleveled: held by config": 1 });
+    expect(batch.skipped).toHaveLength(50);
+    expect(batch.skipped.slice(0, 3).map((s) => s.gigKey).sort()).toEqual(["src:later", "src:latest", "src:yellow"].sort());
+    expect(Object.keys(batch.skipped[0]!).sort()).toEqual(["gigKey", "reason"]);
+  });
+
+  it("groups employer holds in the summary, whatever the employer or date", () => {
+    const companyCaps = Object.fromEntries(["a", "b"].map((id) => ["Firm " + id, { maxApplications: 1, windowDays: 30 }]));
+    for (const id of ["a", "b"]) {
+      recordScan([{ sourceId: "src", isFullScan: false, gigs: [{ sourceId: "src", externalId: "sent-" + id, company: "Firm " + id, title: "Other role", url: "https://example.test/sent/" + id }] }], { db, now });
+      recordApplication({ gigKey: "src:sent-" + id, channel: "greenhouse", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at(-DAY * (id === "a" ? 1 : 2)) }, { db });
+      add(id, "oak");
+    }
+    const batch = listApplyBatch(cfg({ priorityLevels, companyCaps }), {}, { db, now });
+    expect(new Set(batch.skipped.map((s) => s.reason)).size).toBe(2);
+    expect(batch.skippedSummary).toEqual({ "company cap reached": 2 });
   });
 });

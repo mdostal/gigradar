@@ -2797,7 +2797,7 @@ With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissi
 With priority levels configured, claims compare `rankKey` descending by needs-check,
 above or unknown pay floor, position, check pay (flagged pay first inside its
 level), then pacing score. Ties keep the SQL drain order. `list_apply_batch`
-marks such a gig with `pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
+marks such a gig with `order.pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
 Claims skip active holds, future retries, leased stuck work, employer caps and
 slot holds before ranking. Exhausted platforms allow only eligible verification
 checks. Roles without a position drain last within their floor band or wait under
@@ -2811,6 +2811,48 @@ makes the same exception for a row that needs a check. The daily apply summary
 counts closed rows that are still waiting as `closed`, not as `deferred`.
 `list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
+
+**What a batch says.** Each item has `order`: `place` (from 1), `levelId`,
+`levelLabel` ("Pay not posted" for that position) and `pay` (`posted`,
+`check-pay` or `not-posted`). The rank key and its score never leave the
+process: the floor step and the score of posted pay would reveal a private
+floor. Two configs that differ only in a floor give each gig the same fields apart
+from `order.place`. `skippedSummary` counts every skipped row by reason, with employer
+holds and future dates each under one name. `skipped` names at most 50 rows, and
+rows of closed gigs are the first to be left out.
+
+**Which build answers.** The batch carries
+`core: { version, commit, configSchema, stale, restartStep? }`. `stale` follows
+`isCurrentProcessStale()`: only the program that answers is judged, so an
+unrelated old client does not stop a run. A check added now cannot run in a build
+that predates it, so a reply without `core` means too old. The apply skill stops in
+three cases: no `core`, `core.stale`, or a `core.configSchema` below the number the
+skill names. When a client started from an old folder is the last program to start,
+an up-to-date program calls itself stale; the skill then points to that client's setup.
+
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
+config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
+`config-schema-version.test.ts` fails on a key that
+`config/__tests__/config-keys.json` does not list, and asks for the next number. A
+removed key, a new limit or another allowed value does not raise it. Raise the number
+in the skill only when a run needs the new setting. This is a notice to runs, not a
+lock: strict sections still make an older build refuse a config with an unknown key,
+and [outreach approval](outreach-approval.md#older-processes) keeps its own.
+
+**A day from core.** `getLevelReadiness().cutover` judges one day in the owner's zone
+by counts, with `minLiveRows` (default 10) and `minFromCore` (default 3):
+
+| Count | Meaning |
+|---|---|
+| `liveLeveledRowsAtStart` | Open gigs in a level on the queue now, plus those handed out that day, each once. Closed gigs whose row still waits do not count. |
+| `takenFromCore` | Applications sent that day whose gig has a `consumed` slot of that day. |
+| `judgedFromCore` | Gigs reserved that day, reported `started` that day, and now `ignored` with a written reason and no application. |
+| `withSnapshot` | How many of `takenFromCore` have a snapshot. |
+
+The day passes with enough live rows, at least one application from core, both
+counts together at `minFromCore` or more, and a snapshot for each of those
+applications. So a run is never pushed to send a weak application. Read it on the day
+itself: the waiting rows are those of now.
 
 **Position.** `levelPosition()` (`apply/queue-ranking.ts`) says where a gig
 stands: its level, the "pay not posted" position, or none. It is worked out from
