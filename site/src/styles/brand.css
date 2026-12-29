@@ -1,0 +1,49 @@
+/* gigradar's Signal Deck brand on Starlight. Values come from
+   docs/assets/brand.css and the landing page (docs/index.html) so the docs
+   read as the same product. Dark is the default, like the app. */
+@font-face { font-family: "Oxanium"; src: url("../../../docs/assets/fonts/oxanium-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Plex Sans"; src: url("../../../docs/assets/fonts/ibm-plex-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 100 700; font-display: swap; }
+@font-face { font-family: "Plex Mono"; src: url("../../../docs/assets/fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
+:root {
+  --sl-font: "Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --sl-font-mono: "Plex Mono", ui-monospace, monospace;
+
+  /* Dark (default): canvas #0a1310, surface #121e19, sky accent, mint secondary. */
+  --sl-color-accent-low: #0e2a38;
+  --sl-color-accent: #4fa8d8;
+  --sl-color-accent-high: #bfe4f7;
+  --sl-color-white: #e6ece7;
+  --sl-color-gray-1: #d3ddd6;
+  --sl-color-gray-2: #a9bdb0;
+  --sl-color-gray-3: #8aa293;
+  --sl-color-gray-4: #3a5143;
+  --sl-color-gray-5: #24352c;
+  --sl-color-gray-6: #121e19;
+  --sl-color-black: #0a1310;
+}
+
+:root[data-theme="light"] {
+  --sl-color-accent-low: #d4ebf6;
+  --sl-color-accent: #197297;
+  --sl-color-accent-high: #0e3a4d;
+  --sl-color-white: #0e1c17;
+  --sl-color-gray-1: #1d2e26;
+  --sl-color-gray-2: #34483e;
+  --sl-color-gray-3: #56695e;
+  --sl-color-gray-4: #8aa293;
+  --sl-color-gray-5: #c9d5cd;
+  --sl-color-gray-6: #e8eeea;
+  --sl-color-gray-7: #f4f7f5;
+  --sl-color-black: #ffffff;
+}
+
+h1, h2, h3, .site-title, .hero h1 {
+  font-family: "Oxanium", var(--sl-font);
+  letter-spacing: 0.01em;
+}
+
+.site-title { color: var(--sl-color-white); }
+
+/* Mint marks success / "go" wherever Starlight uses its green. */
+:root { --sl-color-green: #34d399; }

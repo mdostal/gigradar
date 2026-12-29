@@ -161,6 +161,11 @@ export function resolveApplyPacing(config: ApplyPolicyConfig | undefined): SlotS
   };
 }
 
+/** Whether a job with no posted pay ranks on the rest of its fit (`apply.unknownPay`, default `neutral`). */
+export function unknownPayNeutral(config: ApplyPolicyConfig | undefined): boolean {
+  return (config?.apply?.unknownPay ?? "neutral") === "neutral";
+}
+
 export function resolveApplyRanking(config: ApplyPolicyConfig | undefined): Required<ApplyRankingConfig> {
   const configured = config?.apply?.ranking;
   return {
@@ -394,7 +399,9 @@ export function scoreQueueCandidate(
   // rest of its fit, and under a private floor it stands with the jobs that
   // clear it, so a right-fit role with no posted pay leads the same role at a
   // known low rate. A posted figure below every floor is still excluded above.
-  const floorPriority = !payKnown && rawFloorPriority === 0 && gig && hasPrivatePayFloor(gig, config) ? 1 : rawFloorPriority;
+  // `apply.unknownPay: "lowest"` keeps the earlier ranking: unknown pay counts as zero (#749).
+  const neutralUnknown = unknownPayNeutral(config) && !payKnown;
+  const floorPriority = neutralUnknown && rawFloorPriority === 0 && gig && hasPrivatePayFloor(gig, config) ? 1 : rawFloorPriority;
 
   // 3. Freshness component + staleness decay
   const refTimeStr = gig?.postedAt ?? gig?.firstSeen ?? item.createdAt;
@@ -414,8 +421,8 @@ export function scoreQueueCandidate(
       ? Math.min(0.35, (ageDays - ranking.staleDecayAfterDays) * 0.05)
       : 0;
 
-  // Unknown pay is left out of the average rather than counted as zero.
-  const payWeight = payKnown ? ranking.payWeight : 0;
+  // Unknown pay is left out of the average rather than counted as zero, unless the owner chose `lowest`.
+  const payWeight = neutralUnknown ? 0 : ranking.payWeight;
   const weightSum = ranking.fitWeight + payWeight + ranking.freshnessWeight;
   const weighted =
     weightSum > 0

@@ -158,7 +158,7 @@ function makeCopy(name: string) {
   const dir = path.join(tmp, name);
   fs.mkdirSync(dir);
   fs.cpSync(path.join(ROOT, "src"), path.join(dir, "src"), { recursive: true });
-  for (const file of ["package.json", "tsconfig.json"]) fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
+  for (const file of ["package.json", "tsconfig.json", "plugins.manifest.json"]) fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();
   const commit = (message: string) => (git("commit", "-q", "--allow-empty", "--no-verify", "-m", message), git("rev-parse", "--short=12", "HEAD"));

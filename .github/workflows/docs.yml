@@ -1,0 +1,80 @@
+name: docs
+
+# PANT-3932 / #199: build the docs + process site (site/, Astro Starlight)
+# and deploy it to GitHub Pages on every push to main. The Pages artifact is
+# the landing page (docs/index.html + assets) at /gigradar/ plus the docs
+# site at /gigradar/docs/, assembled by site/scripts/assemble.mjs.
+#
+# One-time repo setting this relies on: Settings -> Pages -> Source =
+# "GitHub Actions" (it was "Deploy from a branch: main /docs"). See
+# site/README.md.
+#
+# Pull requests that touch the site's inputs only build it (no deploy).
+# Like ci.yml, this is a backup check: the local build in site/ is the gate.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "site/**"
+      - "public/icons/**"
+      - "docs/**"
+      - ".pHive/brand/**"
+      - ".pHive/epics/*/epic.yaml"
+      - ".pHive/epics/*/docs/design-discussion.md"
+      - ".pHive/CONTEXT.md"
+      - "README.md"
+      - "CHANGELOG.md"
+      - "CONTRIBUTING.md"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.event.pull_request.number || github.ref }}
+  # PR builds cancel each other; a deploy from main is never cut off mid-run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "npm"
+          cache-dependency-path: site/package-lock.json
+
+      - run: npm ci
+
+      - run: npm test
+
+      # sync (privacy guard) -> astro build -> assemble (internal link check)
+      - run: npm run build
+
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site/_site
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}docs/
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

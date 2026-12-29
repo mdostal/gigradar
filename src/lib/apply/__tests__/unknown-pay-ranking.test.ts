@@ -71,6 +71,12 @@ describe("unknown pay in the queue ranking", () => {
     expect(score(unknown, cfg)).toBeGreaterThan(score(above, cfg));
   });
 
+  it("apply.unknownPay lowest keeps the earlier ranking: unknown pay counts as zero (#749)", () => {
+    const lowest = (floor?: number) => ({ ...config(floor), apply: { unknownPay: "lowest" } }) as Config;
+    expect(score(unknown, lowest())).toBeLessThan(score(low, lowest()));
+    expect(score(unknown, lowest(200_000))).toBeLessThan(100);
+  });
+
   it("a known figure under every floor is still left out", () => {
     const below = gig("below", { min: 90_000, max: 100_000, unit: "year" });
     expect(score(below, config(200_000))).toBe(-1000);
@@ -102,6 +108,9 @@ describe("unknown pay with only a private floor configured (no levels, no rankin
     expect(priority!("src:unknown", false)).toBe(1);
     expect(priority!("src:above", false)).toBe(1);
     expect(priority!("src:below", false)).toBe(-1);
+    const lowest = queueRanking({ ...config(200_000), apply: { unknownPay: "lowest" } } as Config, {}).priority!;
+    expect(lowest("src:unknown", false)).toBe(0);
+    expect(lowest("src:above", false)).toBe(1);
   });
 });
 

@@ -16,6 +16,11 @@ vi.mock("../session-backend.js", async original => ({
   isPortunusAvailable: async () => true,
 }));
 vi.mock("../session-readiness.js", () => ({ inspectSession: vi.fn() }));
+const plugin = vi.hoisted(() => ({ portunusOn: true }));
+vi.mock("../../plugins/manager.js", async original => ({
+  ...await original<typeof import("../../plugins/manager.js")>(),
+  portunusSwitchedOn: () => plugin.portunusOn,
+}));
 
 afterEach(() => {
   closeDb();
@@ -30,6 +35,17 @@ it("covers the catalogue and discovers an inbox-only vault without enabling a di
   vi.mocked(inspectSession).mockResolvedValue({ readiness: "connected", cookieExpiry: null, vaultExpiry: null });
   expect(await storedSource("contra")).toMatchObject({ id: "contra", settings: { sessionBackend: "portunus" } });
   expect(await storedSource("contra", { ...cfg, enabled: false })).toBeUndefined();
+});
+
+it("does not look in the vault while the Portunus plugin is switched off (PANT-3931)", async () => {
+  vi.mocked(inspectSession).mockResolvedValue({ readiness: "connected", cookieExpiry: null, vaultExpiry: null });
+  plugin.portunusOn = false;
+  try {
+    expect(await storedSource("contra")).toBeUndefined();
+    expect(inspectSession).not.toHaveBeenCalled();
+  } finally {
+    plugin.portunusOn = true;
+  }
 });
 
 it("uses the earlier expiry, including the configured boundary", () => {
