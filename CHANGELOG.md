@@ -19,6 +19,16 @@ All notable changes to this project are documented in this file.
   sent through DocuSeal unless the owner allows it, and older builds refuse
   the config. Update every GigRadar process
   before switching it on: see `docs/outreach-approval.md`.
+  A draft needs the contact's company or a plain `null`, and the scam check
+  covers company, gig, recipient and conversation, again at the release.
+  Links that look like another one are refused in drafts and written out in
+  mails the owner reads (#723).
+  With it off, no message is sent, saved or refused differently, but some
+  things do look different: the Votum card says "off" and no longer reads
+  `VOTUM_API_URL` and `CONSUS_API_URL`, the four tools are listed (filing
+  and releasing refuse), `approve_warm_outreach` says in its `next` text that
+  the message may be sent now, and a contract is refused when the config or
+  the mark can't be read.
 
 - **GigRadar asks Sosia (so-07).** Behind the new `Config.sosia`
   setting, a staged draft's requirements are put to Sosia's `prove` and

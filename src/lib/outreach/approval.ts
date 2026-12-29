@@ -7,6 +7,7 @@
 // Each step reads and writes `outreach_messages`. A step that fails leaves the
 // message unsent. A lost answer makes the row `unknown`, which is final.
 import { getDb, withTransaction } from "../store/db.js";
+import type { MessageAbout } from "../forensics/screen.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
 import {
@@ -25,6 +26,8 @@ export interface OutreachRow {
   sourceRef: string;
   mode: "on-approval" | "auto";
   opening: MessageOpening;
+  /** Null for GigRadar's own replies, which are checked with their request. */
+  about: MessageAbout | null;
   subjectHash: string | null;
   state: OutreachState;
   reason: string | null;
@@ -44,18 +47,19 @@ export interface OutreachDraft {
   thread: Conversation | null;
   contactType: ContactType;
   why: string;
+  about?: MessageAbout;
 }
 
 /** How long a release may take before its answer counts as lost. */
 const RELEASE_MS = 120_000;
 
-const SELECT = `SELECT id, draft_key AS draftKey, attempt, source, source_ref AS sourceRef, mode, opening, subject_hash AS subjectHash,
+const SELECT = `SELECT id, draft_key AS draftKey, attempt, source, source_ref AS sourceRef, mode, opening, about, subject_hash AS subjectHash,
   state, reason, reference, reported, owner_choice AS ownerChoice, created_at AS createdAt, updated_at AS updatedAt FROM outreach_messages`;
 
 function toRow(value: unknown): OutreachRow | undefined {
   if (!value) return undefined;
-  const row = value as Omit<OutreachRow, "opening"> & { opening: string };
-  return { ...row, opening: JSON.parse(row.opening) as MessageOpening };
+  const row = value as Omit<OutreachRow, "opening" | "about"> & { opening: string; about: string | null };
+  return { ...row, opening: JSON.parse(row.opening) as MessageOpening, about: row.about ? JSON.parse(row.about) as MessageAbout : null };
 }
 
 export function getOutreach(id: number, { db = getDb() }: DbOption = {}): OutreachRow | undefined {
@@ -146,6 +150,12 @@ function move(row: OutreachRow, from: OutreachState[], to: OutreachState, set: {
     .run(to, reason, subjectHash, reference, new Date().toISOString(), row.id, ...from).changes > 0;
 }
 
+/** Everything that was ever named for one text counts, so filing it again without the company doesn't lose the company. */
+function allNamed(before: MessageAbout | null | undefined, now: MessageAbout | undefined): MessageAbout | null {
+  if (!before || !now) return now ?? before ?? null;
+  return { companies: [...new Set([...before.companies, ...now.companies])], gigKeys: [...new Set([...before.gigKeys, ...now.gigKeys])] };
+}
+
 const reread = (row: OutreachRow, opts: DbOption) => getOutreach(row.id, opts)!;
 
 /**
@@ -163,24 +173,30 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
   const key = draftKey(draft);
   const row = withTransaction(db, () => {
     const last = latest(key, { db });
+    const about = allNamed(last?.about, draft.about);
+    const aboutJson = about && JSON.stringify(about);
     if (last) {
       // Another request came after it, or Votum saw another conversation: things changed and are now back as they were.
       const cameBack = latestFor(draft.source, draft.ref, { db })!.id !== last.id || last.reason === "thread-changed";
       const over = last.state === "ended" || last.state === "failed";
-      if (!(over && (opts.again || cameBack))) return last;
+      if (!(over && (opts.again || cameBack))) {
+        db.prepare("UPDATE outreach_messages SET about = ? WHERE id = ?").run(aboutJson, last.id);
+        return { ...last, about };
+      }
     }
     const attempt = (last?.attempt ?? 0) + 1;
     const opening: MessageOpening = {
       ballotId: `gigradar-${key.slice(0, 40)}-${attempt}`,
-      subjectId: `gigradar:${draft.source}:${draft.ref}`,
+      // An assessment's ref holds the request's key. Votum shows this id and logs it, so it gets a hash.
+      subjectId: `gigradar:${draft.source}:${draft.source === "assessment" ? sha256(draft.ref).slice(0, 24) : draft.ref}`,
       message: draft.message, thread: draft.thread, contactType: draft.contactType, why: draft.why,
     };
     const now = new Date().toISOString();
     db.prepare(`UPDATE outreach_messages SET state = 'ended', reason = 'superseded', updated_at = ?
       WHERE source = ? AND source_ref = ? AND state IN ('filing', 'waiting', 'approved')`).run(now, draft.source, draft.ref);
     const { lastInsertRowid } = db.prepare(`INSERT INTO outreach_messages
-      (draft_key, attempt, source, source_ref, mode, opening, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'filing', ?, ?)`)
-      .run(key, attempt, draft.source, draft.ref, draft.mode, JSON.stringify(opening), now, now);
+      (draft_key, attempt, source, source_ref, mode, opening, about, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'filing', ?, ?)`)
+      .run(key, attempt, draft.source, draft.ref, draft.mode, JSON.stringify(opening), aboutJson, now, now);
     return getOutreach(Number(lastInsertRowid), { db })!;
   });
   return refreshApproval(config, row, { db });

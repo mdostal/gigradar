@@ -236,11 +236,14 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 }
 
 /** A message's own text, plain text first, and whether it is still HTML. */
-export function gmailMessageText(payload: GmailMessagePart | undefined): { text: string; isHtml: boolean } {
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string } {
   const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
   const all = parts(payload).filter((part) => part.body?.data && !part.filename);
-  const found = all.find((part) => part.mimeType === "text/plain") ?? all.find((part) => part.mimeType === "text/html");
-  return { text: found ? Buffer.from(found.body!.data!, "base64url").toString("utf8") : "", isHtml: found?.mimeType === "text/html" };
+  const read = (mimeType: string) => {
+    const found = all.find((part) => part.mimeType === mimeType);
+    return found && Buffer.from(found.body!.data!, "base64url").toString("utf8");
+  };
+  return { plain: read("text/plain"), html: read("text/html") };
 }
 
 /**

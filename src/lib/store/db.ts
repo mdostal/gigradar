@@ -117,6 +117,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "inbox_followups", "scam_alert_json", "TEXT");
   ensureColumn(db, "inbox_followups", "recruiter_label", "TEXT");
   ensureColumn(db, "board_message_threads", "recruiter_label", "TEXT");
+  ensureColumn(db, "outreach_messages", "about", "TEXT");
   db.exec("CREATE TABLE IF NOT EXISTS scam_templates (fingerprint TEXT PRIMARY KEY)");
   ensureColumn(db, "autofire_decisions", "allowed", "INTEGER NOT NULL DEFAULT 0");
   ensureColumn(db, "autofire_decisions", "daily_cap", "INTEGER");
