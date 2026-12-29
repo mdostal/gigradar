@@ -5109,10 +5109,16 @@ looked up.
 - `readOfferLetter()` reads the numbers out of a letter's text with plain
   patterns and gives each one with the sentence it came from. It lists
   what is missing, such as the market price on the offer day. It calls no
-  model.
+  model. It reads at most `MAX_LETTER_LENGTH` (100,000) characters and
+  caps a written number at 20 digits and commas, so a huge paste returns
+  at once instead of holding the process (#751).
 - The store keeps an offer as a draft until the owner confirms it
   (`confirm_offer`). Only confirmed offers can be compared, and editing an
-  offer makes it a draft again. The letter text itself is never stored.
+  offer makes it a draft again. The letter's full text is never stored,
+  but the sentence each figure came from is: it is saved with the draft
+  in `found` (`found_json`) until the offer is deleted (#751). A read
+  (`list_offers`, `getOffer()`) never creates the table, and
+  `get_offer_comparison` refuses an offer listed twice.
 - `lookBackOffer()` values an old offer at the real price on each vest
   date. A vest with no price is listed, never guessed.
 

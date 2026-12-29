@@ -185,6 +185,16 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Small review findings (#751).** Receipt filing stops at a Gmail rate
+  limit without counting an attempt against any waiting message, so
+  repeated rate limits no longer leave receipts in the inbox for good. A
+  board care check no longer asks the configured model for profile
+  wording it throws away. `read_offer_letter` reads at most 100,000
+  characters and no longer stalls on a long run of digits; the docs now
+  say that the sentences carrying the figures are stored with the draft
+  (the full letter is not). `list_offers` no longer creates its table,
+  and `get_offer_comparison` refuses an offer listed twice.
+
 - **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
   The draft is saved before Sosia is asked; GigRadar's own timer gives up on
   a slow `prove` and sends SIGKILL to its process group; a failed write of
