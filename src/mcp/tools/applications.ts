@@ -233,7 +233,7 @@ export function registerApplicationTools(server: McpServer): void {
 
   server.registerTool("import_applications", {
     title: "Import applications made elsewhere",
-    description: "Record applications that were made outside gigradar (by hand, by another tool, a bulk run's ledger file, a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is first matched to an application on record by URL, then by company and role sent within 45 days; a matched row (a near-duplicate included) is left as it is. A missing row is recorded with its own date as imported, against the stored gig named by sourceId + externalId or its URL, or a new gig under the \"import\" source, judged against your criteria like a scanned one (tier, band, score; \"title-only\" when no description is given). Returns every row as matched or missing. dryRun reports the same and records nothing. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
+    description: "Record applications that were made outside gigradar (by hand, by another tool, a bulk run's ledger file, a board gigradar does not scan), up to 500 at a time, without running a scan. Each row is first matched to an application on record by URL (including alias URLs stored by check_submit or record_application), then by company and role sent within 45 days; a matched row (a near-duplicate included) is left as it is. A missing row is recorded with its own date as imported, against the stored gig named by sourceId + externalId, else the gig record_application would pick (one any of its URLs names, else the one stored gig with the same company and role and no application yet), else a new gig under the configured source its board or ATS host maps to (\"import\" when none does), judged against your criteria like a scanned one (tier, band, score; \"title-only\" when no description is given). Returns every row as matched or missing. dryRun reports the same and records nothing. All or nothing; importing the same rows again changes nothing. This local write never submits an application.",
     inputSchema: {
       applications: z.array(z.object({
         url: z.string().url().describe("The real listing or application URL, never a search page."),
@@ -258,7 +258,7 @@ export function registerApplicationTools(server: McpServer): void {
       dryRun: z.boolean().optional().describe("List which rows have no matching application without recording any. Defaults to false."),
     },
     annotations: WRITE_IDEMPOTENT,
-  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, assess: assessFromSavedConfig(), timeZone: ownerTimeZone(), platformAliases: platformAliases() })));
+  }, ({ applications, dryRun }) => runTool(() => reconcileApplicationLedger(applications, { dryRun, assess: assessFromSavedConfig(), timeZone: ownerTimeZone(), platformAliases: platformAliases(), sources: readSourceHosts() })));
 
   server.registerTool("list_application_cohorts", {
     title: "List estimated application cohorts",

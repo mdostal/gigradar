@@ -6,6 +6,31 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A signed-out board is reported once (#670).** The first sign-in
+  block a browser run reports on a platform asks the owner; later ones on
+  the same platform return `signedOut.alreadyReported: true` without an
+  owner action, `list_apply_batch` skips the platform's gigs (`signed out`)
+  and `get_apply_overview` shows `signedOutSince`, until a started, filled,
+  needs-answer or new `signed-in` report, or for 24 hours at most. Repeat
+  blocks raise no stuck notification of their own. `docs/t3-integration.md` records
+  what is still missing to fill a Portunus password into the T3 tab.
+
+- **Refer out (#659).** Good gigs the owner passes on, or that score well
+  on everything except match, can be marked "refer out" and matched to
+  people in the owner's network. Each person needs a recorded yes to being
+  matched and can be removed. Matches use the same five-part score from
+  the person's side, with reasons. GigRadar drafts a note asking the
+  employer whether they accept introductions and on what terms; nothing is
+  sent, and a person's name or resume is released only after they said yes
+  to that role and the employer agreed to terms. Tracks terms,
+  introduction date, outcome and fee. Gigs the owner applied to are left
+  out by default and never shown in the shared list. Employers that refuse
+  agency or third-party submissions are marked and skipped. Contracts,
+  invoicing and recruiting-licence rules are out of scope; check them
+  before charging a fee. Adds 17 tools, from `list_refer_out` to
+  `update_referral_outcome`, and the shared five-part combiner
+  (`src/lib/matching/five-part.ts`).
+
 - **Career interviews by voice (PANT-3926).** A voice agent plugs in as a
   `ConversationEngine` and `runCareerInterviewCall()` runs a career
   interview for one project or employer over it: GigRadar picks the gaps,
@@ -125,11 +150,30 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
+  The draft is saved before Sosia is asked; GigRadar's own timer gives up on
+  a slow `prove` and sends SIGKILL to its process group; a failed write of
+  Sosia's answers is logged, never thrown. At most three questions run at
+  once and the first failure stops new ones, keeping the answers that came
+  back. The command gets only PATH, HOME, locale and temp settings, `SOSIA_*`
+  and the names in the new `Config.sosia.env`, and runs as
+  `prove -- <skill>`. Only skills are asked about. Every ask is recorded in
+  the new `sosia_asks` table (`listSosiaAsks()`), so a Sosia that was down
+  no longer looks like one that agreed. `{ enabled: false }` needs no
+  command. The T3 draft screen shows the note.
+
+- **Circleback sync survives rate limits (#489, PANT-3919).** HTTP 429 is
+  waited out (`Retry-After`, else exponential backoff) with at most two
+  meetings fetched at once, and meetings still refused get one more pass in
+  the same run. The cursor now always moves to the newest meeting seen, a
+  `full` run with failures included, instead of reading `null`; failed and
+  still-processing meetings are queued and fetched by id on the next run.
+  The result splits the old `skipped` count into `pending` and
+  `unavailable`, and adds `retries` and `failedIds`.
 - **Posting text no longer lifts a scam hold (#657).** `check_submit` kept
   the posting details an agent passed in place of the stored text, which is
   what the scam check reads. A clean description could release a job held as
   a possible scam. A held job now keeps its stored text and pay.
-
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on

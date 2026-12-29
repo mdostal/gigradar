@@ -101,6 +101,17 @@ const EXPECTED = {
   record_networking_opportunity: WRITE_IDEMPOTENT,
   update_networking_opportunity: WRITE_IDEMPOTENT,
   reserve_networking_suggestions: WRITE_IDEMPOTENT,
+  list_in_person_events: READ_ONLY,
+  add_in_person_event: WRITE_IDEMPOTENT,
+  update_in_person_event: WRITE_IDEMPOTENT,
+  set_in_person_stage: WRITE_IDEMPOTENT,
+  record_people_met: WRITE_IDEMPOTENT,
+  remove_person_from_event: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_networking_groups: READ_ONLY,
+  save_networking_group: WRITE_IDEMPOTENT,
+  delete_networking_group: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  get_in_person_results: READ_ONLY,
+  import_events: WRITE_IDEMPOTENT,
   list_unified_inbox: READ_ONLY,
   get_inbox_thread: READ_ONLY,
   triage_inbox_item: WRITE_IDEMPOTENT,
@@ -250,10 +261,38 @@ const EXPECTED = {
   get_offer_comparison: READ_ONLY,
   get_offer_look_back: READ_ONLY,
   delete_offer: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_refer_out: READ_ONLY,
+  suggest_refer_out: READ_ONLY,
+  get_shared_refer_out_list: READ_ONLY,
+  mark_refer_out: WRITE_IDEMPOTENT,
+  unmark_refer_out: WRITE_IDEMPOTENT,
+  list_referral_people: READ_ONLY,
+  save_referral_person: { ...WRITE, destructiveHint: true },
+  remove_referral_person: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  set_employer_referral_policy: WRITE_IDEMPOTENT,
+  draft_referral_inquiry: WRITE,
+  approve_referral_inquiry: WRITE_IDEMPOTENT,
+  record_referral_inquiry_sent: WRITE_IDEMPOTENT,
+  record_referral_reply: WRITE,
+  record_referral_role_consent: WRITE_IDEMPOTENT,
+  get_introduction_packet: READ_ONLY,
+  record_referral_introduction: WRITE_IDEMPOTENT,
+  update_referral_outcome: WRITE_IDEMPOTENT,
 } as const;
 
-/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "save_offer", "confirm_offer", "delete_offer"]);
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), removing In person links and groups (#727), and replacing or deleting a saved offer (#725) or a referral person (#659). */
+const DESTRUCTIVE = new Set([
+  "merge_gigs",
+  "remove_resume",
+  "update_hiring_post",
+  "remove_person_from_event",
+  "delete_networking_group",
+  "save_offer",
+  "confirm_offer",
+  "delete_offer",
+  "save_referral_person",
+  "remove_referral_person",
+]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

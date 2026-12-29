@@ -86,6 +86,11 @@ export function recordNetworkingMail(
         followUpAt: invite?.startsAt && people.size > 0
           ? new Date(Date.parse(invite.startsAt) + 86_400_000).toISOString()
           : kind === "intro" ? undefined : null,
+        // Mail without an invite proves only when it came, not when or where the event is (#727).
+        ...(kind === "event" ? { event: {
+          dateKnown: !!invite?.startsAt, fromCalendar: !!invite?.startsAt,
+          endsAt: invite?.endsAt ?? null, timeZone: invite?.timeZone ?? null, venue: invite?.location ?? null,
+        } } : {}),
       }, opts);
     }
   }

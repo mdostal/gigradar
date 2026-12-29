@@ -133,6 +133,17 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `record_networking_opportunity` | write, idempotent | Record a sourced opportunity and connect people. Use a stable `source_ref` across retries. Intros default to a same-day follow-up, and events with named people default to the day after. |
 | `update_networking_opportunity` | write, idempotent | Change the status or follow-up date, or record the outcome (met, no reply, lead, application). Pass `gig_key` to link an existing application. |
 | `reserve_networking_suggestions` | write, idempotent | Reserve and list up to three linked suggestions per UTC Monday-to-Sunday week. The owner follows the links to take action. |
+| `list_in_person_events` | read-only | The In person tab: Next up, Coming up (with clashes), After, Check this, Elsewhere, past events and this month's count. Pass `id` for one event with its people, aliases and stage history. |
+| `add_in_person_event` | write, idempotent | Add a local event from a link or by hand. The same event from another source (same link, or close date and title) stays one row and only fills empty details. Paid events are marked, never booked. |
+| `update_in_person_event` | write, idempotent | Change an event's title, time, place, organizer, cost, sign-up link, group or notes. |
+| `set_in_person_stage` | write, idempotent | Move an event through Found, Going, Went, Followed up, or Passed (needs a reason). Each change is recorded. Signs up for nothing. |
+| `record_people_met` | write, idempotent | Save who was met at an event as people records, with a note and what was promised, and set the follow-up date that shows in the daily brief. Sends nothing. |
+| `remove_person_from_event` | write, idempotent, destructive | Take one person off an event, with their note for it. The people record stays. |
+| `list_networking_groups` | read-only | Groups with their usual schedule, the last event attended and the next one coming up. |
+| `save_networking_group` | write, idempotent | Add or edit a group (name, link, usual schedule, notes). |
+| `delete_networking_group` | write, idempotent, destructive | Remove a group. Its events stay. |
+| `get_in_person_results` | read-only | Events attended, people met, follow-ups done and due, events passed, and the calls, gigs or clients that came from an event. |
+| `import_events` | write, idempotent | Add events from a community calendar feed (`.ics` text) or an event page's HTML from the owner's own signed-in tab (schema.org Event data). gigradar fetches nothing; past events are skipped and a known event stays one row. Signs up for nothing. |
 | `detect_warm_leads` | write, idempotent | Find the hiring team and 1st/2nd/3rd-degree connections behind open applications and save each as a warm lead, with the questions to ask the owner about anyone not described yet. Sends nothing. |
 | `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
 | `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |
@@ -256,7 +267,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `ingest_resume` | write | Store a resume or LinkedIn PDF from a local path (a T3 question attachment): encrypted, linked as a resume (needs the apply email, `email` the first time), and roles/skills read from it when an LLM credential is set. Never returns the file's text or stored path. |
 | `remove_resume` | write, idempotent, destructive | Delete one stored resume's file and record. Refused while the resume rules name it. |
 | `propose_config_edit` | read-only | Dry run of `save_config_section` with the same arguments: validates the edit and returns every value that would change (`path`, `before`, `after`; floors and secrets masked). Writes nothing; the agent shows the changes and saves only after the user approves. |
-| `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), `hiringPosts`, and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
+| `save_config_section` | write | Replace whole sections: `profile`, `groups` (needs, role area, rates, rank buckets), `schedule` (cron), `hiringPosts`, `inPerson` (area, travel cities, topics, events per month), and the auto-draft / notify / auto-prep toggles. Validated before anything is written. |
 | `update_account` | write, idempotent | Add an account, replace the one with the same id, or remove one (`removeId`). Returns only the entry written, or the id removed. Workday is one entry whose `tenants` lists every employer tenant. `signIn.credentialRef` takes only a reference: `env:VAR_NAME` or a secrets-broker `pantheon:<tag selector>`. Never edits a profile on the platform. |
 | `get_market_forensics` | read-only | Read the analytics-only Market Forensics report: ghosting as no response / all applications with disjoint cohorts (same-id relist with re-applications, multi-id repost, single posting) and age bands, pulled applications as `/metrics` counts them, repeat reposters (staffing agencies excluded), the owner's platform-harvester list and incident category counts. Every rate prints its denominator. `format: markdown` for a snapshot; `anonymize` (JSON and Markdown) replaces names with labels and exports incidents as category counts only. |
 | `sync_repost_chains` | write, idempotent | Rebuild repost chains into `repost_chains` and `repost_chain_members` (analytics-only, `analytics_only = 1`). One chain is one role by the cross-channel dedupe key (`companyRoleKey()`/`sameCompanyRole()`); it counts extra listing ids on one board and same-id relists, not copies on two boards or a merged gig's alias URLs. Preserves notes and manual/email-imported members. |
@@ -272,6 +283,23 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `get_offer_comparison` | read-only | Four-year totals of two or more confirmed offers with one formula, for no growth, expected growth and equity worth 0. Real vesting schedules, options above the strike only, private equity apart from cash (cannot be sold today), refresh grants only in writing, offer price checked against the market price on the offer day. Every row lists its sources; assumptions are listed per offer. |
 | `get_offer_look_back` | read-only | Value a confirmed offer's vests at real share prices given by the caller (latest price on or before each vest date). Vests with no price are listed, never guessed. |
 | `delete_offer` | write, idempotent, destructive | Delete a saved offer, draft or confirmed. |
+| `list_refer_out` | read-only | The gigs marked "refer out" with the best matching people for each, scored on the five parts from that person's side with reasons; people a hard limit excludes listed apart; what still blocks sharing each person. Gigs the owner applied to only with `includeApplied`; employers that refuse third-party submissions skipped. |
+| `suggest_refer_out` | read-only | Gigs the owner passed on (`ignored`), still listed, not marked, not applied to, from employers that do not refuse referrals. |
+| `get_shared_refer_out_list` | read-only | The refer-out list for showing to someone else: title, company, link, number of matching people and best score. Never a gig the owner applied to, a name, a fee or a note. |
+| `mark_refer_out` | write, idempotent | Put a gig on the refer-out list (`passed`, `match-gap` or `manual`). Refused when the employer refuses third-party submissions, and for a gig the owner applied to unless `allowApplied`. |
+| `unmark_refer_out` | write, idempotent | Take a gig off the refer-out list; its note and introductions stay as history. |
+| `list_referral_people` | read-only | The people who agreed to be matched: skills, work types, rate range, locations, consent. |
+| `save_referral_person` | write, destructive | Save a person for refer out, with `consent {at, how}` (their yes to being matched; refused without it). An existing `id` replaces that person. |
+| `remove_referral_person` | write, idempotent, destructive | Remove a person and every introduction kept about them. |
+| `set_employer_referral_policy` | write, idempotent | Record whether an employer `accepts` (with terms), `refuses` or is `unknown` on third-party introductions. |
+| `draft_referral_inquiry` | write | Draft the note asking the employer whether they accept introductions and on what terms. Names nobody; never sent by GigRadar. |
+| `approve_referral_inquiry` | write, idempotent | The owner approves the drafted note. Editing it later makes it a draft again. |
+| `record_referral_inquiry_sent` | write, idempotent | Record that the owner sent the approved note. Refused for a note that is not approved. |
+| `record_referral_reply` | write | Record the employer's answer: `accepts` with terms (`agreed` once agreed), or `refuses`, which marks the employer. |
+| `record_referral_role_consent` | write, idempotent | Record a person's yes to a specific role (`at`, `how`), or that they withdrew it. |
+| `get_introduction_packet` | read-only | A person's name, skills, work types and resume text for one role. Refused until the person said yes to that role and the employer agreed to terms. |
+| `record_referral_introduction` | write, idempotent | Record the introduction date. Refused on the same conditions as `get_introduction_packet`. |
+| `update_referral_outcome` | write, idempotent | Outcome, fee amount, currency, fee status and note of an introduction that was made. |
 
 `get_status_summary`, `list_issues`, `open_today` and `get_source_health`
 include stuck applications between scheduler ticks. They derive the current

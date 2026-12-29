@@ -573,6 +573,12 @@ export interface MarketForensicsConfig {
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
   /**
+   * The In person tab (#727): the owner's area and the cities they travel
+   * to (matched as words against an event's place), the topics they go
+   * for, and how many events a month they aim for. All optional.
+   */
+  inPerson?: { area?: string; travelCities?: string[]; topics?: string[]; eventsPerMonth?: number };
+  /**
    * More names and hosts for platforms, keyed by platform id (PANT-3110):
    * how this owner's application channels spell a board the registry does
    * not know by that name. Used when tagging an application's discovery
@@ -1554,13 +1560,19 @@ export type GigAssessmentKind = "full" | "title-only";
 export const TITLE_ONLY_ASSESSMENT_REASON =
   "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
-/** How GigRadar reaches Sosia: `command` is run as `<command...> prove <skill>` and prints JSON. */
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove -- <skill>` and prints JSON. */
 export interface SosiaConfig {
   enabled: boolean;
-  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. */
-  command: string[];
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. Required when enabled. */
+  command?: string[];
   /** Per question; default 5000. */
   timeoutMs?: number;
+  /**
+   * Names of further environment variables the command gets. By default it
+   * gets only PATH, HOME, locale and temp settings and `SOSIA_*`, never the
+   * rest of GigRadar's environment.
+   */
+  env?: string[];
 }
 
 /**
