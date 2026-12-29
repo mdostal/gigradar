@@ -4448,6 +4448,37 @@ none of them.
   `computeAssessmentAnalytics()` counts invites by kind and verdict for
   `/metrics` and `get_metrics`.
 
+## Outreach approval (`src/lib/outreach/`, `src/lib/votum/`, `guard/`, PANT-3743)
+
+Off unless `Config.outreachApproval.enabled`. With it on, no outreach is sent
+before the owner approved that exact text with a passkey in Votum; see
+[outreach-approval.md](outreach-approval.md).
+
+- **Client** (`votum/client.ts`): the only code that talks to Votum, over its
+  Unix socket. Every failure is a `VotumError`: `refused`, `unreachable` (the
+  call never arrived) or `unknown` (it may have). None of them allows sending.
+- **Requests** (`outreach/approval.ts`, table `outreach_messages`): one row
+  per draft and conversation. `releaseApproval()` moves a row from `approved`
+  to `releasing` before it asks Votum, so it asks once; a lost answer ends in
+  `unknown`.
+- **Replies GigRadar sends** (`outreach/reply.ts`): `sendSchedulingReply()`
+  and `sendAssessmentReply()` keep their checks, claims and logs, and send
+  only the message that Votum returned. The scheduler's review goes on with
+  requests that were approved meanwhile.
+- **Switching** (`outreach/switch.ts`, `outreach/marker.ts`): `on` also writes
+  `outreach_approval_marker`, and only `off` empties it. `approvalOn()` throws
+  when the mark is there and the config says off, so a setting that an older
+  build dropped sends nothing. `saveConfig()` keeps
+  `schedulingPolicy.outreachApproval` while it is on, which builds without
+  approval refuse to load. `replyHold()` keeps a reply that has a row in
+  `outreach_messages` from going out while the setting is off, until the
+  owner's choice is in `owner_choice`.
+- **Drafts of agents** (`outreach/drafts.ts`, `src/mcp/tools/outreach.ts`):
+  filed and released here, sent by the agent under `guard/send_guard.py`.
+- **Contracts** (`outreach/contracts.ts`): the DocuSeal provider refuses to
+  send while approval is on, unless `contractsWithoutApproval` is set.
+- Applications do not use any of this. A new way to send outreach has to.
+
 ## Apply loop (`src/lib/apply/apply-loop.ts`)
 
 The engine, the queue and the stores meet in one file. Nothing in it

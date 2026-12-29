@@ -6,6 +6,7 @@
 // A line of work is a config group. An item belongs to a line when its gig
 // matched that group; an item with no gig, or whose gig matched no
 // configured group, goes to the first group so it is never left unseen.
+import { approvalNote } from "../outreach/approval.js";
 import { hasSchedulingReply, listSchedulingRequests } from "../scheduling/requests.js";
 import { interviewNotesHref, mailRoundEvidence, roundActionLink } from "../apply/interview-notes-links.js";
 import { listPipeline } from "../apply/interview-rounds.js";
@@ -195,7 +196,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
     if (url) schedulingThreads.add(url);
     actions.push({
       key: `scheduling|${item.id}`, kind: "reply", title: "Reply to a scheduling request",
-      detail: item.sender || undefined, gigKey: item.gigKey, at: new Date(item.receivedAt).toISOString(),
+      detail: [item.sender, approvalNote("scheduling", String(item.id), opts)?.needsAttention].filter(Boolean).join(" · ") || undefined, gigKey: item.gigKey, at: new Date(item.receivedAt).toISOString(),
       overdue: nowMs - item.receivedAt >= 86_400_000, ackable: false,
       url: url && isMailLink(url) ? url : undefined,
       scheduling: {
@@ -263,7 +264,7 @@ export function listDailyActions(input: ListDailyActionsInput, opts: DbOption = 
         kind: "deadline",
         title: `${due.at ? "Assessment due" : "Assessment requested"}${due.verdict ? `: ${VERDICT_LABELS[due.verdict.verdict]}` : ""}`,
         prep, url,
-        ...(due.briefing?.format || due.verdict ? { detail: [due.briefing?.format, ...(due.verdict?.reasons ?? [])].filter(Boolean).join(" · ") } : {}),
+        ...(due.briefing?.format || due.verdict ? { detail: [due.briefing?.format, ...(due.verdict?.reasons ?? []), due.requestId && approvalNote("assessment", due.requestId, opts)?.needsAttention].filter(Boolean).join(" · ") } : {}),
         ...(due.verdict && due.requestId ? { assessment: {
           requestId: due.requestId,
           verdict: due.verdict.verdict,

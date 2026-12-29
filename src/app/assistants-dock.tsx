@@ -118,7 +118,7 @@ export function AssistantsDock({
               <span
                 className={`inline-flex shrink-0 rounded border px-2 py-0.5 text-xs font-medium ${healthBadgeClass(selected.health)}`}
               >
-                {selected.health.replace("_", " ")}
+                {selected.healthLabel ?? selected.health.replace("_", " ")}
               </span>
             </div>
 
@@ -135,8 +135,7 @@ export function AssistantsDock({
 
             {selected.failClosed && (
               <div className="rounded border border-theme-warn-border bg-theme-warn-bg p-2.5 text-xs text-theme-warn-fg">
-                <strong>Fail-Closed Governance:</strong> Outgoing contracts and live invoices are
-                blocked unless explicitly approved.
+                <strong>Fail closed:</strong> While this is on, no approval means nothing is sent.
               </div>
             )}
 

@@ -68,7 +68,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();
   const theme = resolveUiTheme(raw.uiTheme);
-  const pluginRegistry = getPluginRegistrySnapshot();
+  const pluginRegistry = await getPluginRegistrySnapshot();
 
   let retainerAlertCount = 0;
   try {

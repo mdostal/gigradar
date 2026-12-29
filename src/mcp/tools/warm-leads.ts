@@ -4,7 +4,8 @@
 // check for the gig behind it (PANT-2754). None of these tools sends a
 // message or a connection request: the owner approves one exact message
 // (approve_warm_outreach), sends it themselves or has the agent send it by
-// its own means, and record_warm_outreach_sent records that.
+// its own means (with outreach approval on, only what release_outreach
+// returns), and record_warm_outreach_sent records that.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -13,12 +14,23 @@ import {
   listWarmLeads, recordNetworkConnection, recordWarmLeadOutcome, recordWarmOutreachSent, setRelationshipContext,
   updateWarmLeadPlan, upsertWarmLead, WARM_LEAD_FOLLOW_UP_DAYS, WARM_LEAD_OUTCOMES, WARM_LEAD_STATUSES, WARM_OUTREACH_APPROACHES, WARMTH_TIERS,
 } from "../../lib/store/index.js";
+import { currentApproval } from "../../lib/outreach/marker.js";
 import { researchCheckFor } from "./research.js";
 import { DEFAULT_LIST_LIMIT, gigKeySchema, listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
 
 const text = z.string().trim().min(1);
 const date = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);
 const degree = z.union([z.literal(1), z.literal(2), z.literal(3)]);
+/** How an approved message may go out: with outreach approval on, this tool's approval alone doesn't allow it (PANT-3743). */
+export function warmOutreachNextStep(): string {
+  try {
+    if (!currentApproval().on) return "It may be sent now, exactly as approved. Then call record_warm_outreach_sent.";
+  } catch (e) {
+    return `Do not send it. ${e instanceof Error ? e.message : e}`;
+  }
+  return "Do not send it yet: the owner has to approve it with a passkey. File it with file_outreach, and send only what release_outreach returns with released=true. Then call record_outreach_result and record_warm_outreach_sent.";
+}
+
 const NO_SEND = "This tool sends nothing and requests no connection.";
 
 export function registerWarmLeadTools(server: McpServer): void {
@@ -138,7 +150,7 @@ export function registerWarmLeadTools(server: McpServer): void {
 
   server.registerTool("approve_warm_outreach", {
     title: "Approve warm outreach",
-    description: `Record that the owner read and approved one exact outreach message for a warm lead. Call this only after the owner explicitly approved this exact text in this conversation, with owner_approved true; never on your own judgment. Every [[...]] placeholder must be replaced first. ${NO_SEND} Send it only after this, then call record_warm_outreach_sent.`,
+    description: `Record that the owner read and approved one exact outreach message for a warm lead. Call this only after the owner explicitly approved this exact text in this conversation, with owner_approved true; never on your own judgment. Every [[...]] placeholder must be replaced first. ${NO_SEND} Before anything is sent, do what 'next' in the answer says.`,
     inputSchema: {
       id: z.number().int().positive(),
       message: text.describe("The message exactly as the owner approved it."),
@@ -149,7 +161,7 @@ export function registerWarmLeadTools(server: McpServer): void {
     annotations: WRITE_IDEMPOTENT,
   }, (args) => runTool(() => {
     const lead = approveWarmOutreach(args.id, { message: args.message, approach: args.approach, channel: args.channel, ownerApproved: args.owner_approved });
-    return { ...lead, research: researchCheckFor(lead.gigKey) };
+    return { ...lead, research: researchCheckFor(lead.gigKey), next: warmOutreachNextStep() };
   }));
 
   server.registerTool("record_warm_outreach_sent", {

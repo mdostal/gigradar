@@ -228,6 +228,27 @@ export interface SchedulingPolicy {
   mode?: "manual" | "on-approval" | "auto";
   autoSenders?: string[];
   autoStages?: string[];
+  /** Stops builds that don't know outreach approval. Kept by saveConfig(), never set by hand. */
+  outreachApproval?: true;
+}
+
+/**
+ * Outreach goes out only after the owner approved that exact text with a
+ * passkey, through Votum (PANT-3743, docs/outreach-approval.md). Omitted or
+ * `enabled: false` => nothing changes. Paths, never a token value.
+ */
+export interface OutreachApprovalConfig {
+  enabled: boolean;
+  /** The approver, spelled exactly as in Votum's policy. */
+  person: string;
+  /** The person's seat in that policy. Default "owner". */
+  seat?: string;
+  /** Votum's Unix socket. */
+  socket: string;
+  /** A file (mode 0600) with a Votum token of the scope `opener`. */
+  openerFile: string;
+  /** Contracts go to DocuSeal without the owner's approval. Omitted => they are refused while approval is on. */
+  contractsWithoutApproval?: boolean;
 }
 
 /** The kinds of assessment an `AssessmentPolicy` can accept (PANT-1966); values in src/lib/assessments/kinds.ts. */
@@ -718,6 +739,7 @@ export interface Config {
    */
   submitPolicy?: SubmitPolicyConfig;
   schedulingPolicy?: SchedulingPolicy;
+  outreachApproval?: OutreachApprovalConfig;
   calendarWritePolicy?: {
     mode?: "propose" | "dry-run" | "auto";
     calendarId?: string;
