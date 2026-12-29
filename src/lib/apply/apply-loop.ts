@@ -32,6 +32,8 @@ import { evaluateAutoFire } from "./autofire.js";
 import { sweepResumeCopies, writeResumeCopy, type ResumeCopy } from "./resume-copies.js";
 import { chooseResume, tailorsResumePerApplication } from "./resume-choice.js";
 import { readRawConfig } from "../config/save.js";
+import { resumeCareerFacts } from "../sosia/resume.js";
+import type { TailoredResumeRecord } from "../store/tailored-resumes.js";
 import { resumeHeaderFromConfig, tailoredResumeFile, tailorResume, tailoringFallbackReason, type ResumeHeader } from "../documents/tailored-resume.js";
 import { loadBaseResume } from "../documents/base-resume.js";
 import { findDuplicateApplication } from "./dedupe.js";
@@ -599,11 +601,19 @@ async function tailoredResumeFor(gigKey: string, gig: Pick<Gig, "title" | "descr
   if ((gig.description ?? "").trim().length < (tailoring?.minDescriptionChars ?? 200)) return useStored("the listing's description is too short to tailor to");
   try {
     const db = opts.db ?? getDb();
-    const thin = tailoringFallbackReason(gig, { db });
-    if (thin) return useStored(thin);
-    const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
-    const baseResume = await loadBaseResume(gig, config.applyProfile);
-    const { record } = tailorResume(gigKey, { db, header, template: tailoring?.template, now: nowIso(opts), baseResume });
+    // PANT-4258: once Sosia owns the career records the resume is built from Sosia's answer; if Sosia
+    // does not answer, no resume is tailored (the error lands below) and the stored resume goes.
+    const facts = await resumeCareerFacts(gig, config, { db });
+    let record: TailoredResumeRecord;
+    try {
+      const thin = tailoringFallbackReason(gig, { db, facts });
+      if (thin) return useStored(thin);
+      const header = opts.resumeHeader ? opts.resumeHeader() : resumeHeaderFromConfig(readRawConfig());
+      const baseResume = await loadBaseResume(gig, config.applyProfile);
+      ({ record } = tailorResume(gigKey, { db, header, template: tailoring?.template, now: nowIso(opts), baseResume, facts }));
+    } finally {
+      facts?.db.close();
+    }
     if (record.status !== "ready") return useStored(`tailored resume ${record.id} is ${record.status}`);
     const file = tailoredResumeFile(record.id, { db, ...(opts.tailoredResumeDir ? { dir: opts.tailoredResumeDir } : {}) });
     return { file, recordId: record.id, reason: null };
