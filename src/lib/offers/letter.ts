@@ -21,13 +21,14 @@ export interface LetterDraft {
 
 const MONEY = String.raw`\$\s?([\d,]+(?:\.\d+)?)\s*(k\b|thousand\b|million\b|mm?\b)?`;
 /** Text right after an amount that makes it a monthly, weekly or hourly figure, not a yearly one. */
-const PER_PERIOD = /^\s*(?:per\s+(?:month|hour|week|pay\s+period)|a\s+(?:month|week|hour)|\/\s*(?:mo|month|hr|hour|wk|week)\b|semi-?monthly|bi-?weekly|monthly|weekly|hourly)/i;
+const PER_PERIOD = /^\s*(?:per\s+(?:month|hour|week|(?:semi-?monthly\s+|bi-?weekly\s+)?pay\s+period)|an?\s+(?:month|week|hour)|\/\s*(?:mo|month|hr|hour|wk|week)\b|semi-?monthly|bi-?weekly|monthly|weekly|hourly)/i;
 const WORD_NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 
 function money(raw: string, unit?: string): number {
   const n = Number(raw.replace(/,/g, ""));
-  if (!unit) return n;
+  // "$150,000 m..." is already written out; a unit only scales a short form like "$150k" or "$1.2 million".
+  if (!unit || raw.includes(",")) return n;
   return /^(k|thousand)$/i.test(unit) ? n * 1000 : n * 1_000_000;
 }
 
@@ -58,6 +59,8 @@ function isoDate(s: string): string | undefined {
 function paidYear(s: string): number | undefined {
   const anniversary = s.match(/\b(first|1st|second|2nd|third|3rd)\s+anniversary/i);
   if (anniversary) return (yearWord(anniversary[1]!) ?? 0) + 1;
+  const after = s.match(/\bafter (?:your |the )?(first|1st|second|2nd|third|3rd) year/i);
+  if (after) return (yearWord(after[1]!) ?? 0) + 1;
   if (/\b(?:start(?:ing)? date|joining|first (?:day|paycheck|pay ?check|payroll))\b/i.test(s) && !/\b(?:second|third|fourth) year\b/i.test(s)) return 1;
   return yearWord(s);
 }
@@ -128,8 +131,11 @@ export function readOfferLetter(text: string): LetterDraft {
       }
     }
 
-    const notGuaranteed = /\bnot\s+(?:be\s+)?guaranteed|\bnon-?guaranteed|\bno\s+guarantee|\bnever\s+guaranteed/i.test(s);
-    if (/guarantee/i.test(s) && !notGuaranteed && /bonus/i.test(s) && !/sign[- ]?on|signing/i.test(s) && !offer.bonusGuaranteed) {
+    // A clause that says "guaranteed" without "not": "..., which is not guaranteed" alone does not make a bonus guaranteed.
+    const guaranteed = s
+      .split(/[,;:]|\s+(?:and|but)\s+/i)
+      .some((c) => /guarantee/i.test(c) && !/\bnot\s+(?:be\s+)?guaranteed|\bnon-?guaranteed|\bno\s+guarantee|\bnever\s+guaranteed/i.test(c));
+    if (guaranteed && /bonus/i.test(s) && !/sign[- ]?on|signing/i.test(s) && !offer.bonusGuaranteed) {
       const m = s.match(new RegExp(MONEY, "i"));
       if (m) {
         const year = paidYear(s) ?? 1;
@@ -156,8 +162,8 @@ export function readOfferLetter(text: string): LetterDraft {
     // "price of $X per share", but an option's exercise/strike price is its strike, not the offer's share price.
     if (rsu || option || rsuValue) {
       const kind = option && !rsu && !rsuValue ? "option" : "rsu";
-      const priceM = s.match(new RegExp(String.raw`(?<!exercise |strike )(?:price|valued) of\s+` + MONEY + String.raw`\s*(?:per|a|/)\s*share`, "i"));
-      const strikeM = s.match(new RegExp(String.raw`(?:exercise|strike) price[^$]{0,30}` + MONEY, "i"));
+      const priceM = s.match(new RegExp(String.raw`(?<!exercise |strike |purchase )(?:price|valued) of\s+` + MONEY + String.raw`\s*(?:per|a|/)\s*share`, "i"));
+      const strikeM = s.match(new RegExp(String.raw`(?:exercise|strike|purchase) price[^$]{0,30}` + MONEY, "i"));
       let shares: number | undefined;
       if (rsu) shares = money(rsu[1]!);
       else if (option) shares = money(option[1]!);
@@ -178,8 +184,8 @@ export function readOfferLetter(text: string): LetterDraft {
       }
     }
 
-    if (/strike|exercise price/i.test(s) && grants.length > 0 && !grants[grants.length - 1]!.strikePrice) {
-      const m = s.match(new RegExp(String.raw`(?:exercise|strike) price[^$]{0,30}` + MONEY, "i"));
+    if (/strike|exercise price|purchase price/i.test(s) && grants.length > 0 && !grants[grants.length - 1]!.strikePrice) {
+      const m = s.match(new RegExp(String.raw`(?:exercise|strike|purchase) price[^$]{0,30}` + MONEY, "i"));
       if (m) {
         grants[grants.length - 1]!.strikePrice = fromLetter(money(m[1]!));
         note(`grant${grants.length}.strikePrice`, money(m[1]!), s);

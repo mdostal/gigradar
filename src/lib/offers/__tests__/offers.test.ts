@@ -408,4 +408,24 @@ describe("review regressions", () => {
   it("a draft or correction fills in no defaults", () => {
     expect(OfferDraftSchema.parse({ label: "Renamed" })).toEqual({ label: "Renamed" });
   });
+
+  it("keeps a guaranteed bonus when another clause of the sentence says not guaranteed", () => {
+    const year1 = (text: string) => readOfferLetter(text).offer.bonusGuaranteed?.map((b) => [b.year, b.amount.value]);
+    expect(year1("This letter is no guarantee of continued employment, but your first-year bonus of $25,000 is guaranteed.")).toEqual([[1, 25_000]]);
+    expect(year1("Your bonus of $25,000 is guaranteed for your first year and is not guaranteed after that.")).toEqual([[1, 25_000]]);
+  });
+
+  it("reads an option's purchase price as its strike, and more per-period wording", () => {
+    const g = readOfferLetter("You will be granted options to purchase 10,000 shares at a purchase price of $2.50 per share.").offer.grants![0]!;
+    expect(g.strikePrice).toEqual({ value: 2.5, source: "letter" });
+    expect(g.offerPrice).toBeUndefined();
+    expect(readOfferLetter("Your base salary is $150,000 mm.").offer.base?.value).toBe(150_000);
+    expect(readOfferLetter("Your base pay will be $85 an hour.").offer.base).toBeUndefined();
+    expect(readOfferLetter("Your base pay will be $7,500 per semi-monthly pay period ($180,000 annualized).").offer.base?.value).toBe(180_000);
+    const d = readOfferLetter("Your sign-on bonus is $20,000 on your start date and $10,000 after your first year.");
+    expect(d.offer.signOn?.map((p) => [p.year, p.amount.value])).toEqual([
+      [1, 20_000],
+      [2, 10_000],
+    ]);
+  });
 });
