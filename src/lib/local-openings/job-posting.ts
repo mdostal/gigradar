@@ -140,7 +140,7 @@ function contactsOf(node: JsonObject | undefined, publishedOn: string): Publishe
   const contacts: PublishedContact[] = [];
   const email = str(node.email);
   const telephone = str(node.telephone);
-  if (email || telephone) contacts.push({ email, telephone, role: null, publishedOn });
+  if (email || telephone) contacts.push({ email, telephone, role: str(node.contactType), publishedOn });
   for (const point of list(node.contactPoint)) {
     if (!isObject(point)) continue;
     const e = str(point.email);
