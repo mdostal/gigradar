@@ -1,0 +1,13 @@
+id: pr-04-proof-and-overlap
+epic: pricing-engine
+title: 'Ask Sosia what is proven and what goes together'
+status: pending
+methodology: tdd
+repo: gigradar, sosia
+depends_on: [pr-01-price-book]
+description: 'For the client''s problem: proven, related, not known, and combinations of proven skills that few jobs or people show together.'
+acceptance_criteria:
+- 'Given Sosia is off, when quoting, then the quote still works and says proof was not checked.'
+- 'Given an unproven skill, when quoting, then it is never used as a reason.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md

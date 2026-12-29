@@ -1,0 +1,14 @@
+id: pr-03-market-range
+epic: pricing-engine
+title: 'A range from comparable jobs, or a clear no'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: [pr-02-keep-what-the-job-said]
+description: 'By kind of work, level and unit, with reposts and flagged pay removed.'
+acceptance_criteria:
+- 'Given too few distinct jobs, when asked, then no range is given and the number found is shown.'
+- 'Given one job posted five times, when counted, then it counts once.'
+- 'Given hourly and yearly jobs, when ranged, then they are never mixed.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md

@@ -1,0 +1,12 @@
+id: pr-08-test-the-prices
+epic: pricing-engine
+title: 'Try price lists on made-up buyers'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: [pr-05-quote]
+description: 'Buyer personas see one of several price lists and choose. Costs money, so it runs on the owner''s word. It compares lists; it does not predict sales.'
+acceptance_criteria:
+- 'Given a run, when shown, then the cost was shown first and results are marked as made-up buyers.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md

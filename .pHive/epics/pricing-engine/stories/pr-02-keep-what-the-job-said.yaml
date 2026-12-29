@@ -1,0 +1,14 @@
+id: pr-02-keep-what-the-job-said
+epic: pricing-engine
+title: 'Keep the description and pay terms of hourly jobs'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: []
+description: 'Contract and fractional boards mostly give a title and a rate. Fetch and keep the full text where the board allows it, and keep the unit, hours a week and length.'
+acceptance_criteria:
+- 'Given a job on a board with a detail page, when scanned, then its description is stored.'
+- 'Given a board that does not allow it, when scanned, then the reason is recorded and nothing is retried in a loop.'
+- 'Given an older job that is still open, when visited, then the gap is filled.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md
