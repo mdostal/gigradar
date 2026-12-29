@@ -44,6 +44,7 @@ import { Cron } from "croner";
 import { closePreviousDay } from "../lib/status/daily-report.js";
 import { runDailyApplicationDue } from "./application-due.js";
 import { refreshDueDailyBriefs } from "../lib/daily/index.js";
+import { refreshBoardCareRota } from "../lib/accounts/board-care/index.js";
 import { readDailyConfig } from "../lib/daily/settings.js";
 import { runDailyApply } from "./daily-apply.js";
 import { runSchedulingReview } from "../lib/scheduling/send.js";
@@ -141,6 +142,8 @@ export interface SchedulerOptions {
   runDailyEpisodeIntakeFn?: typeof runDailyEpisodeIntake;
   /** PANT-1910: rebuilds the daily brief of each line that is due; returns the rebuilt group ids. Injectable for tests. */
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
+  /** #661: stores the board care day of each new account. Injectable for tests. */
+  refreshBoardCareFn?: typeof refreshBoardCareRota;
   /** PANT-2530: injectable stale-code check for source-failure issues. Defaults to formatStaleSourceIssueNote("scheduler"). */
   staleIssueNoteFn?: () => StaleSourceIssueNote | null;
 }
@@ -1048,6 +1051,19 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         () => {
           const current = reloadConfigForCycle();
           if (stopped || !current) return;
+          // Board care first, so a new account's day is in the brief built next. It gets only
+          // the fields the rota reads (account ids, boardCare, the time zone): no secret field.
+          try {
+            const rotaFields = {
+              accounts: (current.accounts ?? []).map((a) => ({ id: a.id, platform: a.platform })),
+              boardCare: current.boardCare,
+              profile: { timezone: current.profile.timezone },
+            };
+            const placed = (options.refreshBoardCareFn ?? refreshBoardCareRota)(rotaFields, { now: new Date(nowFn()) });
+            if (placed.length) console.log(`gigradar scheduler: board care day set for ${placed.join(", ")}`);
+          } catch (error) {
+            console.warn("gigradar scheduler: board care rota refresh failed:", error instanceof Error ? error.message : error);
+          }
           const rebuilt = (options.refreshDailyBriefsFn ?? refreshDueDailyBriefs)(current, { now: new Date(nowFn()) });
           if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },

@@ -607,6 +607,27 @@ export interface Config {
     cdpUrl?: string;
   };
   /**
+   * #661 board care: a staggered weekly check of every account in the
+   * registry, on unless `enabled: false`. Each account gets one of `days`
+   * (Monday to Friday by default), spread evenly with at most `dailyMax`
+   * (3) a day; `sites` lets the owner move, pause or skip a site on a date.
+   * `fixPolicy.confirmedFacts: "apply"` lets an agent apply plain facts the
+   * owner confirmed (`facts`, the home base city, the stored resumes)
+   * without asking; everything else waits for approval. `freeOnly` keeps
+   * paid upgrades out of the suggested actions. `retiredResumes` lists
+   * resume titles that must not stay on a board.
+   */
+  boardCare?: {
+    enabled?: boolean;
+    days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+    dailyMax?: number;
+    sites?: Record<string, { day?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; paused?: boolean; skip?: string[] }>;
+    fixPolicy?: { confirmedFacts?: "apply" | "approve" };
+    freeOnly?: boolean;
+    facts?: { location?: string; availability?: string };
+    retiredResumes?: string[];
+  };
+  /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
    * bio/rate anchor) `generateDraft()` needs to fill a real application.
    * Omitted => `stageApplication()` throws, pointing the user at /config,
