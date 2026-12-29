@@ -15,7 +15,8 @@ import type { Config } from "../types.js";
 import { replyHold, shouldResume, wasRefused, type OutreachRow, type OutreachState } from "../outreach/approval.js";
 import { approvalOn, approvalStill } from "../outreach/marker.js";
 import { replyApproval, sendReleased, type ReplyOutcome } from "../outreach/reply.js";
-import { mailboxAddress, prepareGmailDelivery, readGmailSchedulingThread, type GmailReplyTarget } from "../scheduling/gmail.js";
+import { mailboxAddress } from "../outbound/recipient.js";
+import { prepareGmailDelivery, readGmailSchedulingThread, type GmailReplyTarget } from "../scheduling/gmail.js";
 
 /** `resume` goes on with a reply that was put up for approval before, also when the conversation changed since. */
 export type AssessmentSendIntent = { mode: "on-approval"; approvedDraft: string; resume?: boolean } | { mode: "auto" };
@@ -33,9 +34,10 @@ function findRequest(requestId: string, config: Config, opts: DbOption): Assessm
     .find((row) => assessmentRequestId(row.source, row.key) === requestId);
 }
 
+/** Undefined also when the sender is not exactly one address: nobody can say who would get the reply. */
 function target(request: AssessmentRequestRow): GmailReplyTarget | undefined {
   const { mailAccount, threadId, messageId, sender, receivedAt, draft } = request;
-  if (request.source !== "mail" || !mailAccount || !threadId || !messageId || !sender || receivedAt === null || !draft) return undefined;
+  if (request.source !== "mail" || !mailAccount || !threadId || !messageId || !sender || receivedAt === null || !draft || !mailboxAddress(sender)) return undefined;
   return { account: mailAccount, threadId, messageId, sender, receivedAt, draft };
 }
 
@@ -79,7 +81,7 @@ export async function sendAssessmentReply(requestId: string, intent: AssessmentS
   const needsOwner = approvalOn(config(), { db });
   const hold = () => replyHold(needsOwner, "assessment", requestId, { db });
   const allowed = (claimed = false) => {
-    if (blockedReply({ db }, request.sender ?? "", request.gigKey, to)) return false;
+    if (blockedReply({ db }, to.sender, request.gigKey, to)) return false;
     const latest = config();
     if (!approvalStill(needsOwner, latest, { db }) || hold()) return false;
     const current = findRequest(requestId, latest, { db });

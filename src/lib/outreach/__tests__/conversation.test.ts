@@ -38,6 +38,79 @@ describe("a mail as the owner reads it", () => {
     expect(link).toBe('[GigRadar: In the formatted version, the link "example.com" opens https://evil.example/]\nSee example.com');
   });
 
+  const both = (plain: string, formatted: string) => read(part("text/plain", plain), part("text/html", formatted));
+  const opens = (address: string, label = '"menu"') => `[GigRadar: In the formatted version, the link ${label} opens ${address}]`;
+
+  it("lists every link of the formatted version that is not in the text", () => {
+    expect(both("menu https://example.com/m", '<a href="https://evil.example/m">menu</a> https://example.com/m')).toBe(`${opens("https://evil.example/m")}\nmenu https://example.com/m`);
+    const many = Array.from({ length: 30 }, (_, n) => `<a href="https://site${n}.example/">menu</a>`).join(" ");
+    const text = both("menu", many);
+    for (let n = 0; n < 30; n++) expect(text).toContain(opens(`https://site${n}.example/`));
+  });
+
+  it.each([
+    ["a longer address in the text", "https://example.com.evil.example/", "https://example.com"],
+    ["another site inside a query", "https://example.com/?to=https://evil.example/", "https://evil.example/"],
+    ["other capitals in the path", "https://short.example/abc", "https://short.example/ABC"],
+    ["a name in front of the site", "https://example.com@evil.example/", "https://evil.example/"],
+    ["another port", "https://example.com/", "https://example.com:8443/"],
+    ["look-alike letters", "https://ex\u0430mple.com/", "https://xn--exmple-4nf.com/"],
+  ])("does not take %s for the same address", (_, plain, href) => {
+    expect(both(`menu ${plain}`, `<a href="${href}">menu</a>`)).toContain("the link \"menu\" opens");
+  });
+
+  it.each([
+    "https://Example.com/m", "http://example.com/m/", "(https://example.com/m).", "<https://example.com/m>", "example.com/m,", "[https://example.com/m]", "*https://example.com/m*",
+  ])("knows the same address in the text as %s", (plain) => {
+    expect(both(`menu ${plain}`, '<a href="https://example.com/m">menu</a>')).not.toContain("opens");
+  });
+
+  it.each([
+    ["a form", '<form action="https://evil.example/f"><input type="submit" value="menu"></form>'],
+    ["a button", '<form><button formaction="https://evil.example/f">menu</button></form>'],
+    ["a drawing", '<svg><a xlink:href="https://evil.example/f">menu</a></svg>'],
+    ["an image map", '<img usemap="#m"><map name="m"><area href="https://evil.example/f"></map>menu'],
+    ["a base address", '<base href="https://evil.example/"><a href="f">menu</a>'],
+    ["a comment that a browser ends early", '<!--><a href="https://evil.example/f">menu</a>-->'],
+    ["a comment for Outlook", '<!--[if mso]><a href="https://evil.example/f">menu</a><![endif]-->menu'],
+    ["a comment with a sign in it", '<!--[if mso]><a title="<" href="https://evil.example/f">menu</a><![endif]-->menu'],
+    ["a base address without a scheme", '<base href="//evil.example"><a href="f">menu</a>'],
+    ["a style that a browser ends early", '<style><!--</style><a href="https://evil.example/f">menu</a><!--</style>-->'],
+    ["a break inside the scheme", '<a href="ht\ntps://evil.example/f">menu</a>'],
+    ["one slash", '<a href="/\\evil.example/f">menu</a><a href="https:/evil.example/f">menu</a>'],
+    ["very deep HTML", `${"<div>".repeat(50_000)}<a href="https://evil.example/f">menu</a>`],
+    ["a tag without spaces", '<a/href="https://evil.example/f">menu</a>'],
+    ["the first of two addresses", '<a href="https://evil.example/f" href="https://example.com">menu</a>'],
+    ["an address without a scheme", '<a href="//evil.example/f">menu</a>'],
+    ["encoded letters", '<a href="&#104;ttps&colon;//evil.example/f">menu</a>'],
+  ])("finds the address in %s", (_, formatted) => {
+    expect(both("menu", formatted)).toMatch(/opens (https:)?\/\/evil\.example\/f/);
+    expect(html(formatted)).toMatch(/opens (https:)?\/\/evil\.example\/f/);
+  });
+
+  it("reads every formatted part, and says when one can't be read", () => {
+    const link = part("text/html", '<a href="https://evil.example/f">menu</a>');
+    expect(read(part("text/plain", "menu"), part("text/html", "<p>menu</p>"), link)).toContain("opens https://evil.example/f");
+    expect(read(part("text/plain", "menu"), { mimeType: "text/html", body: { attachmentId: "a1" } } as never)).toContain("GigRadar could not read the formatted version");
+  });
+
+  it("shows who else gets the answer to a mail link", () => {
+    expect(both("p@example.com", '<a href="mailto:p@example.com?cc=x@evil.example">p@example.com</a>')).toContain("x@evil.example");
+    expect(both("p@example.com", '<a href="mailto:p@example.com?subject=Hi">p@example.com</a>')).not.toContain("opens");
+  });
+
+  it("doesn't list the files a mail loads", () => {
+    expect(both("menu", '<link rel="stylesheet" href="https://fonts.example/a.css"><p>menu</p>')).toBe("menu");
+  });
+
+  it("says so when there are more links than it can list", () => {
+    const text = both("menu", `${Array.from({ length: 400 }, (_, n) => `<a href="https://site${n}.example/${"x".repeat(150)}">menu</a>`).join("")}<a href="https://evil.example">example.com</a>`);
+    // A link with a misleading label comes first, so filling the list up can't hide it.
+    expect(text).toMatch(/^\[GigRadar: The formatted.*\]\n\[GigRadar: In the formatted version, the link "example\.com" opens https:\/\/evil\.example\/\]/);
+    expect(text).toMatch(/\d+ more links .* are not listed here\. Open the thread to see them\./);
+    expect(text.length).toBeLessThan(15_000);
+  });
+
   it("takes plain mail as it is, and copes with broken or very deep HTML", () => {
     expect(read(part("text/plain", "Hi <b> & co"))).toBe("Hi <b> & co");
     expect(html("<a href='https://evil.example' x=\"<p>Hi")).toEqual(expect.any(String));

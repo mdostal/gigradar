@@ -248,7 +248,7 @@ describe("outreach drafts", () => {
     for (const to of ["Priya Example", "https://www.linkedin.com/company/example", "https://www.linkedin.com@evil.example/in/priya", "https://evil.example/?x=//linkedin.com/in/priya"]) {
       await expect(file({ ...linkedin, to: [to] }), to).rejects.toThrow("address of their profile");
     }
-    await expect(file({ to: ["Priya"] })).rejects.toThrow("needs an email address");
+    await expect(file({ to: ["Priya"] })).rejects.toThrow("needs exactly one email address");
     expect(votum.calls).toEqual([]);
   });
 
@@ -263,6 +263,87 @@ describe("outreach drafts", () => {
   it("lets honest links through", async () => {
     const body = "The menu: https://www.example.com/a?mail=x@y.z, [our page](https://example.com/b), [www.example.com](https://example.com), [me@example.com](mailto:me@example.com) (a < b).";
     expect(await file({ body })).toMatchObject({ state: "waiting", message: { body } });
+  });
+
+  it.each([
+    "https:/example.com@evil.example/menu", "https:example.com@evil.example/menu", "https:///example.com@evil.example", "https:\\example.com@evil.example",
+    "[menu](//example.com@evil.example)", "HTTPS:/\\example.com@evil.example",
+    "https:\u2215\u2215example.com@evil.example", "https:\uff0f\uff0fevil.example", "https://example.com\u2215login.evil.example", "https://example.com\u2044login.evil.example/",
+    "https://example.com\uff0flogin.evil.example", "https://example.com\u29f8login.evil.example", "https://example.com\u3002evil.example", "https://example.com\uff20evil.example",
+    "https://example.com%2f.evil.example", "www.example.com\u2215login.evil.example",
+  ])("refuses an address whose slashes or signs hide the site: %s", async (body) => {
+    await expect(file({ body: `See ${body} for the menu.` })).rejects.toThrow("Write the plain address instead");
+    expect(votum.calls).toEqual([]);
+  });
+
+  it.each([
+    "See [https://example.com][1].\n\n[1]: https://evil.example/x", "[1]: <https://evil.example/x> \"Menu\"\nSee [example.com][1].", "See [example.com][].\n\n[Example.com]: https://evil.example",
+    "See [example.com].\n\n[example.com]:\n  https://evil.example", "See [example.com] [Our  Menu].\n\n> [our menu]: https://evil.example", "See [example.com][1].\n\n[1]: //evil.example",
+    "[the example.com [menu]][1]\n\n[1]: https://evil.example", "[[example.com] menu](https://evil.example)", "[example\\.com](https://evil.example)", "[exam**ple**.com](https://evil.example)",
+    "[example&#46;com](https://evil.example)", "[example.com \\]](https://evil.example)", `[example.com${" ".repeat(3_000)}](${" ".repeat(3_000)}https://evil.example)`, "[_example_.com](https://evil.example)", "[example\u3002com](https://evil.example)",
+  ])("refuses a Markdown link that names another site: %s", async (body) => {
+    await expect(file({ body })).rejects.toThrow("Write the plain address instead");
+  });
+
+  it.each([
+    '<form action="https://evil.example"><button>Pay</button></form>', "<img src=https://evil.example/pixel.png>", "<IMG\nSRC='//evil.example/a'>", "<button formaction=https://evil.example>Go</button>",
+    '<iframe src="https://evil.example">', '<area shape="rect">', '<svg><a xlink:href="https://evil.example">', "<base target=_blank>", '<meta http-equiv="refresh" content="0;url=https://evil.example">',
+    '<div style="background:url(https://evil.example)">', "<table background='https://evil.example'>", "<img/src=https://evil.example>", '<b title=">" onclick="x()">',
+  ])("refuses HTML that opens, loads or sends something: %s", async (body) => {
+    await expect(file({ body })).rejects.toThrow("Write the plain address instead");
+  });
+
+  it("lets honest text through that only looks a little like a link", async () => {
+    const body = [
+      "(https://example.com), https://example.com/@priya, <https://example.com/a> and \u201chttps://example.com\u201d. Mail me@example.com or <me@example.com>.",
+      "A List<string>, 3 < 4 and 5 > 2, 9:30/me@example.com, https: later. \u4f60\u597d https://example.com\u3002",
+      "The menu [1], our page [example.com][2] and [the plan][2].", "", "[1]: https://example.com/menu", "[2]: https://www.example.com/b",
+    ].join("\n");
+    expect(await file({ body })).toMatchObject({ state: "waiting", message: { body } });
+  });
+
+  it("checks, shows and releases one and the same address, whatever stands around it", async () => {
+    const named = await file({ to: ['"Doe, Jane" <Jane@Example.com>', "bob@example.com (Bob)"], cc: ['"priya@example.com" <kim@example.com>'] });
+    expect(votum.only().message).toMatchObject({ to: ["jane@example.com", "bob@example.com"], cc: ["kim@example.com"] });
+    votum.answer("approve");
+    expect(await release(named.id)).toMatchObject({ released: true, release: { message: { to: ["jane@example.com", "bob@example.com"], cc: ["kim@example.com"] } } });
+  });
+
+  it("refuses a recipient that is not exactly one address, on to and cc", async () => {
+    for (const person of ["Kim <kim@example.com> <priya@example.com>", "kim@example.com, priya@example.com", "Team: kim@example.com, priya@example.com;", "kim@example.com\r\nBcc: priya@example.com"]) {
+      await expect(file({ to: [person] }), person).rejects.toThrow("exactly one email address");
+      await expect(file({ cc: [person] }), person).rejects.toThrow("exactly one email address");
+    }
+    expect(votum.calls).toEqual([]);
+  });
+
+  it("finds a marked address behind a neutral first one", async () => {
+    mark({ claimedPerson: "scam@evil.example" });
+    await expect(file({ to: ["scam@evil.example"] })).rejects.toThrow(SCAM);
+    await expect(file({ to: ["Kim <kim@example.com> <scam@evil.example>"] })).rejects.toThrow();
+    await expect(file({ to: ['"kim@example.com" <scam@evil.example>'] })).rejects.toThrow(SCAM);
+    await expect(file({ to: ["(kim@example.com) scam@evil.example"] })).rejects.toThrow(SCAM);
+    expect(await file({ to: ['"scam@evil.example" <kim@example.com>'] })).toMatchObject({ state: "waiting" });
+  });
+
+  it("doesn't release a stored request whose recipient is not exactly one address", async () => {
+    const { id } = await file();
+    votum.answer("approve");
+    const { opening } = getOutreach(id, { db: temp.db() })!;
+    temp.db().prepare("UPDATE outreach_messages SET opening = ? WHERE id = ?").run(JSON.stringify({ ...opening, message: { ...opening.message, to: ["a <kim@example.com> <priya@example.com>"] } }), id);
+    await expect(release(id)).rejects.toThrow("exactly one email address");
+    expect(votum.only().used).toBe(false);
+  });
+
+  it("reads a LinkedIn address the way the browser does, and refuses more than one", async () => {
+    markProfile();
+    await expect(file({ ...linkedin, to: ["https://www.linkedin.com/in/kim/../priya-example"] })).rejects.toThrow(SCAM);
+    await expect(file({ ...linkedin, to: ["https://www.linkedin.com/in\\priya-example"] })).rejects.toThrow(SCAM);
+    for (const to of [`https://www.linkedin.com/in/kim, ${profile}`, `https://www.linkedin.com/in/kim ${profile}`, "https://www.linkedin.com/feed//linkedin.com/in/kim",
+      "https://www.linkedin.com/in/kim%2F..%2Fpriya-example", "https://www.linkedin.com/in/kim%252F..%252Fpriya-example"]) {
+      await expect(file({ ...linkedin, to: [to] }), to).rejects.toThrow("address of their profile");
+    }
+    expect(await file({ ...linkedin, to: ["linkedin.com/in/kim?trk=x"] })).toMatchObject({ message: { to: ["https://linkedin.com/in/kim"] } });
   });
 
   it("refuses text with a placeholder or hidden characters before it asks anybody", async () => {

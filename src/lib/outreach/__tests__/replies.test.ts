@@ -6,6 +6,7 @@ import { runSchedulingReview, sendSchedulingReply } from "../../scheduling/send.
 import type { GmailMessage } from "../../sources/gmail-digest-source.js";
 import { recordApplication } from "../../store/applications.js";
 import { assessmentRequestId, listAssessmentRequests } from "../../store/assessments.js";
+import { importIncidents } from "../../store/incident-log.js";
 import { ensureGig } from "../../store/gigs.js";
 import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
@@ -395,6 +396,35 @@ describe.each(["scheduling", "assessment"] as const)("%s replies while approval 
     expect(await flow.approve()).toBe("sent");
     expect(deliver.mock.calls).toEqual([[]]);
     expect(votum.calls).toEqual([]);
+  });
+});
+
+describe.each(["scheduling", "assessment"] as const)("%s replies to a sender that is not one address", (name) => {
+  const flow = flows[name];
+  const marked = "scam@evil.example";
+  beforeEach(async () => {
+    config = { ...config, schedulingPolicy: { mode: "auto", autoSenders: ["robin@northwind.example", marked] } };
+    flow.seed();
+    importIncidents(JSON.stringify({ id: "mark", occurredAt: at(0), channel: "email", type: "fake-job", verdict: "scam", claimedPerson: marked }), { db: temp.db() });
+  });
+  const from = (value: string) => temp.db().prepare(`UPDATE ${name}_requests SET sender = ?`).run(value);
+
+  describe.each(["on", "off"])("with approval %s", (setting) => {
+    beforeEach(() => { if (setting === "off") config = { ...config, outreachApproval: undefined }; });
+
+    it.each([`Robin <robin@northwind.example> <${marked}>`, `robin@northwind.example, ${marked}`, `Robin <robin@northwind.example>, <${marked}>`, `"Robin" <robin@northwind.example>\r\nBcc: ${marked}`])(
+      "asks and sends nothing for %j", async (value) => {
+        from(value);
+        await flow.review();
+        await flow.review();
+        expect([votum.calls, deliver.mock.calls]).toEqual([[], []]);
+      });
+
+    it("goes by the address that gets the mail, not by the name in front of it", async () => {
+      from(`"robin@northwind.example" <${marked}>`);
+      await flow.review();
+      expect([votum.calls, deliver.mock.calls]).toEqual([[], []]);
+    });
   });
 });
 

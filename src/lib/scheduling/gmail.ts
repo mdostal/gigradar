@@ -1,4 +1,5 @@
 import { gmailMime } from "../outbound/mime.js";
+import { mailboxAddress } from "../outbound/recipient.js";
 import { getValidAccessToken, loadTokenSet } from "../auth/oauth2.js";
 import { GMAIL_SEND_PROVIDER, GMAIL_SEND_SCOPE } from "../auth/oauth-providers/gmail.js";
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
@@ -27,19 +28,13 @@ export async function readGmailSchedulingThread(source: SourceConfig, request: G
   };
 }
 
-const addressPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
-
-export function mailboxAddress(value: string): string | undefined {
-  const email = (/<([^<>]+)>\s*$/.exec(value)?.[1] ?? value).trim();
-  return addressPattern.test(email) ? email.toLowerCase() : undefined;
-}
-
 export async function prepareGmailDelivery(source: SourceConfig, request: GmailReplyTarget, original: GmailMessage, signal: AbortSignal, asciiOnlyDomains?: string[]) {
   const header = (name: string) => original.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
-  const to = mailboxAddress(header("from"));
+  const from = original.payload?.headers?.filter((h) => h.name.toLowerCase() === "from") ?? [];
+  const to = from.length === 1 ? mailboxAddress(from[0]!.value) : undefined;
   const messageId = header("message-id").trim();
   const subject = header("subject").replace(/[\r\n]/g, " ");
-  if (!to || to !== mailboxAddress(request.sender) || !addressPattern.test(request.account) ||
+  if (!to || to !== mailboxAddress(request.sender) || mailboxAddress(request.account) !== request.account.toLowerCase() ||
       !/^<[^<>\s]+>$/.test(messageId) || !request.draft) {
     throw new Error("Gmail did not provide the headers required to reply in this thread.");
   }

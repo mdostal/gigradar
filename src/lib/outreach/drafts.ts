@@ -2,7 +2,7 @@
 // conversations (PANT-3743). GigRadar files them for approval and releases
 // them once. It does not send them.
 import { blockedMessage, type MessageAbout } from "../forensics/screen.js";
-import { mailboxAddress } from "../scheduling/gmail.js";
+import { mailboxAddress } from "../outbound/recipient.js";
 import { getGmailAccessToken, gmailApiFetch, type GmailMessage } from "../sources/gmail-digest-source.js";
 import type { DbOption } from "../store/gigs.js";
 import { getGig } from "../store/index.js";
@@ -83,17 +83,25 @@ function view(row: OutreachRow) {
   return { id, state, reason, message, threadId: thread?.id ?? null, createdAt };
 }
 
-/** The scam check goes by address, so a name alone would slip past it. */
-function requireAddress(channel: DraftInput["channel"], person: string) {
+/**
+ * The one address of a recipient, without the name around it. The scam check,
+ * the owner and the release all get exactly this, so what was checked and
+ * shown is what is written to.
+ */
+function recipientAddress(channel: string, person: string): string {
   if (channel === "gmail") {
-    if (!mailboxAddress(person)) throw new Error("A Gmail recipient needs an email address.");
-    return;
+    const address = mailboxAddress(person);
+    if (!address) throw new Error("Every Gmail recipient needs exactly one email address, such as jane@example.com. List several people one by one.");
+    return address;
   }
+  // As the browser opens it: `/in/a/../b` is the profile of b.
   const address = /^https?:\/\//i.test(person) ? person : `https://${person}`;
-  const host = URL.canParse(address) ? new URL(address).hostname : "";
-  if (!/(^|\.)linkedin\.com$/.test(host) || !linkedinProfileHandle(address).startsWith("linkedin.com/in/")) {
-    throw new Error("A LinkedIn recipient needs the address of their profile, such as https://www.linkedin.com/in/name.");
+  const { hostname = "", pathname = "" } = URL.canParse(address) ? new URL(address) : {};
+  const profile = `https://${hostname}${pathname}`;
+  if (!/(^|\.)linkedin\.com$/.test(hostname) || !/^\/(?:in|pub)\/[^/]/i.test(pathname) || !/^linkedin\.com\/in\/[^\s/\\?#%,;:@<>]+$/.test(linkedinProfileHandle(profile))) {
+    throw new Error("A LinkedIn recipient needs the address of their profile, such as https://www.linkedin.com/in/name, one for each person.");
   }
+  return profile;
 }
 
 function requireNoScam({ channel, account, to, cc = [] }: OutgoingMessage, about: MessageAbout, threadId: string | undefined, opts: DbOption) {
@@ -103,14 +111,14 @@ function requireNoScam({ channel, account, to, cc = [] }: OutgoingMessage, about
 
 export async function fileDraft(config: Config, input: DraftInput, opts: DraftOptions = {}) {
   requireOn(config, opts);
-  const { channel, account, to, cc, subject, body, why, contactType, company, gigKey, conversation } = input;
-  [...to, ...(cc ?? [])].forEach((person) => requireAddress(channel, person));
+  const { channel, account, subject, body, why, contactType, company, gigKey, conversation } = input;
+  const [to, cc] = [input.to, input.cc ?? []].map((people) => people.map((person) => recipientAddress(channel, person))) as [string[], string[]];
   requireHonestLinks(`${subject ?? ""}\n${body}`);
   const gig = gigKey ? getGig(gigKey, opts) : undefined;
   if (gigKey && !gig) throw new Error(`There is no gig with the key ${gigKey}.`);
   const companies = [...new Set([company, gig?.company].filter((name): name is string => Boolean(name)))];
   const about = { companies, gigKeys: gigKey ? [gigKey] : [] };
-  const message = outgoing({ channel, account, to, ...(cc?.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains);
+  const message = outgoing({ channel, account, to, ...(cc.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains);
   const thread = await threadNow(config, channel, account, conversation, opts);
   requireNoScam(message, about, thread?.id, opts);
   // The whole history with this person, on every channel, before anything is filed (#671).
@@ -149,7 +157,8 @@ export async function releaseDraft(config: () => Config, id: number, input: { co
   const row = await refreshApproval(config(), draft(id, opts), opts);
   if (row.source !== "draft") throw new Error("GigRadar sends this reply itself once it is approved.");
   if (row.state !== "approved") return { released: false as const, ...view(row) };
-  const { channel, account } = row.opening.message;
+  const { channel, account, to, cc = [] } = row.opening.message;
+  [...to, ...cc].forEach((person) => recipientAddress(channel, person));
   if (!row.about) throw new Error("This draft doesn't say which company it is about. File it again.");
   if (input.conversation && input.conversation.id !== row.opening.thread?.id) throw new Error("This is not the conversation the owner approved the message for.");
   const now = await threadNow(config(), channel, account, input.conversation, opts);

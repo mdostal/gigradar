@@ -5,7 +5,7 @@
 import { imapMailboxAddress } from "../inbox/imap-sweep.js";
 import { isMailboxSource, isSignInError } from "../inbox/mailboxes.js";
 import { getGmailAccessToken, gmailApiFetch, gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
-import { mailboxAddress } from "../scheduling/gmail.js";
+import { mailboxAddress } from "../outbound/recipient.js";
 import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";

@@ -21,15 +21,25 @@ without it. Votum's side of the contract is
 
 The kill switch, the reply policy, the scam check and the send log come first, as before.
 
+**One recipient, read in one way.** The scam check, the request you see and the sending all use the same bare address, such as `jane@example.com` for
+`"Doe, Jane" <jane@example.com>`. A recipient that isn't exactly one address is refused before anything is asked or sent: two addresses, a list, a group, a line
+break, or a name with a comma and no quotes. This also holds for automatic replies with approval off. Such a reply stays a draft, and you answer by hand.
+
 **The scam check for an agent's message** runs when it is filed and again right before the release, so a mark you set after your approval still stops it. It covers:
 
 - every recipient. A LinkedIn profile counts in all its spellings, and a name without an address is refused;
 - the company and the gig. The agent has to name the company or say that there is none, and you see which in the request. It can't check that claim;
 - a conversation that GigRadar labelled as a likely scam.
 
-**Links that look like another one** are refused in an agent's message: HTML links, a Markdown label that names another site, a name in front of the site
-(`https://example.com@other.example`) and sites in look-alike letters. In a mail you got, the request shows the real address after each link whose label says something
-else. If a mail has a plain and a formatted version that differ, the request says so. Both only work when GigRadar reads the thread itself.
+A mark also finds other spellings that are surely the same: a `+tag` on a marked address, Gmail's dots and `googlemail.com`, accents typed in another way, and Cyrillic
+or Greek letters inside a Latin word. It does **not** find these, because they could be somebody else: `rn` for `m` or `1` for `l`, a name written wholly in Cyrillic or
+Greek, a subdomain of a marked domain, or another tag when the mark itself has one (`reply+a@` and `reply+b@` can be two people behind one relay).
+
+**Links that look like another one** are refused in an agent's message: HTML that links, loads or sends something, a Markdown label that names another site (also with the
+address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes) and sites with look-alike letters or slashes.
+In a mail you got, the request shows the real address after each link whose label says something else. If a mail has a plain and a formatted version, the request lists
+every link address that only the formatted one has, and says so if the words differ. Both only work when GigRadar reads the thread itself. Pictures, frames and other
+content that a mail only loads are not listed.
 
 ## What it promises
 
@@ -131,19 +141,24 @@ Keep this order.
    ```
    The plugin card now says **on**.
 4. File a trial message to yourself and approve it. In `shadow` it must end with `shadow-mode`. Then set the policy to `live` and try once more.
-5. Then the guard. Copy `guard/send_guard.py` over the installed one and put this in `votum.json`, in the guard's state folder:
+5. Then the guard. **First find the state folder of the installed one:** `SEND_GUARD_STATE` in its hook command, or else the default in its `STATE = …` line. An
+   older version may have had another default. This version uses `~/.local/state/gigradar/send-guard` (or under `XDG_STATE_HOME`). To keep the folder, set it in the
+   command of **both** hooks, `PreToolUse` and `PostToolUse`:
+   ```bash
+   SEND_GUARD_STATE=<that folder> python3 <path>/send_guard.py
+   ```
+   Without it the new version starts with an empty folder: it doesn't know the open tabs or the `mode` you set, and it never finds a `votum.json` in the old one.
+   Then copy `guard/send_guard.py` over the installed one and put this in `votum.json`, in that same folder:
    ```json
    {"socket": "<log>.service/votum.sock", "tokenFile": "<path>/reader.token", "sites": ["mail.google.com"]}
    ```
-   That folder is `~/.local/state/gigradar/send-guard` (or under `XDG_STATE_HOME`), unless the hook's command sets `SEND_GUARD_STATE`. If the installed guard already uses
-   another folder, keep it by setting `SEND_GUARD_STATE` to it.
    Add `|mcp__gigradar__release_outreach` to the matcher of its `PostToolUse` hook. Without the file or the matcher, everything stays blocked.
 6. Send one trial message to yourself through Gmail in the browser.
 
 ## Switch it off
 
 - **Stop everything now:** `votum stop`. Nothing is released until `votum resume`. The kill switch in GigRadar does the same for its side.
-- **Only clicks:** remove `votum.json` from the guard's state folder.
+- **Only clicks:** remove `votum.json` from the guard's state folder (`SEND_GUARD_STATE`).
 - **All of it:** `npm run outreach:approval -- off`. New replies follow the reply policy again. **A reply that was put up for approval and not
   sent stays held**, in `auto` mode too, whether it was waiting, approved, refused or ended. The command says how many there are and lists them:
   ```bash
