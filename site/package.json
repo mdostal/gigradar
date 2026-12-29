@@ -1,0 +1,20 @@
+{
+  "name": "gigradar-docs",
+  "private": true,
+  "type": "module",
+  "description": "gigradar's docs + process site (Astro Starlight). Content is synced from ../docs, ../.pHive and the repo root at build time.",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "scripts": {
+    "sync": "node scripts/sync-docs.mjs",
+    "dev": "npm run sync && astro dev",
+    "build": "npm run sync && astro build && node scripts/assemble.mjs",
+    "preview": "astro preview",
+    "test": "node --test test/*.mjs"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "^0.43.4",
+    "astro": "^7.5.4"
+  }
+}

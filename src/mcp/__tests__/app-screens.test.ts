@@ -347,9 +347,47 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(snapshot(m.root())).toMatchSnapshot();
   });
 
+  it("gig-detail shows How to apply only when the gig has actions, each with its own evidence (PANT-3982)", () => {
+    expect(render("gig-detail", GIG).root().querySelector(".how-to-apply-list")).toBeNull();
+    const howToApply = [
+      { kind: "apply-online", url: "https://careers.tallowbrook-diner.example/jobs/line-cook" },
+      { kind: "contact", channel: "email", value: "hiring@tallowbrook-diner.example", role: "Hiring manager", publishedOn: "https://careers.tallowbrook-diner.example/jobs" },
+      {
+        kind: "walk-in",
+        address: "14 Mill Street, Brookmere, ZZ, 00012",
+        mapUrl: "https://www.openstreetmap.org/search?query=14%20Mill%20Street",
+        askFor: "the shift lead",
+        why: "The listing says walk-ins are welcome.",
+        offPeak: { window: "2-4pm on weekdays", estimate: true, basis: "between the lunch and dinner rush at a restaurant" },
+      },
+    ];
+    const root = render("gig-detail", { ...GIG, gig: { ...GIG.gig, howToApply } }).root();
+    const items = [...root.querySelectorAll(".how-to-apply-list li")].map((li) => li.textContent);
+    expect(items).toHaveLength(3);
+    expect(items[0]).toContain("Apply online");
+    expect(items[0]).toContain("https://careers.tallowbrook-diner.example/jobs/line-cook");
+    expect(items[1]).toContain("Email Hiring manager");
+    expect(items[1]).toContain("hiring@tallowbrook-diner.example");
+    expect(items[2]).toContain("Ask for: the shift lead");
+    expect(items[2]).toContain("Quieter time (estimate): 2-4pm on weekdays");
+    // A walk-in without an off-peak estimate shows no quieter-time line.
+    const bare = render("gig-detail", { ...GIG, gig: { ...GIG.gig, howToApply: [{ ...howToApply[2], offPeak: undefined }] } }).root();
+    expect(bare.querySelector(".how-walk-in")!.textContent).not.toContain("Quieter time");
+  });
+
   it("draft-review, editable and approved", () => {
     expect(snapshot(render("draft-review", DRAFT_EDITABLE).root())).toMatchSnapshot();
     expect(snapshot(render("draft-review", DRAFT_APPROVED).root())).toMatchSnapshot();
+  });
+
+  it("draft-review says what asking Sosia found", () => {
+    const withSosia = (sosia: object) => ({ ...DRAFT_APPROVED, draft: { ...DRAFT_APPROVED.draft, content: { ...DRAFT_APPROVED.draft.content, sosia } } });
+    const line = (view: object) => render("draft-review", view).root().querySelector("[data-sosia]")?.textContent;
+    expect(line(DRAFT_APPROVED)).toBeUndefined();
+    expect(line(withSosia({ asked: 3, differences: 1 }))).toBe("Sosia was asked about 3 requirements; 1 answered differently. GigRadar used its own answers.");
+    expect(line(withSosia({ asked: 1, differences: 0 }))).toBe("Sosia was asked about 1 requirement; it agreed with every answer. GigRadar used its own answers.");
+    const note = "Sosia did not answer (timed out after 5000 ms). GigRadar used its own answer.";
+    expect(line(withSosia({ asked: 0, differences: 0, note }))).toBe(note);
   });
 
   it("weekly-review", () => {
@@ -492,6 +530,23 @@ describe("Ignore reason strip", () => {
     await flush();
     expect(m.app.calls).toEqual([
       { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Not a fit" } },
+    ]);
+  });
+
+  it("Shortlist opened for another search profile (#660) sends every call to that profile", async () => {
+    const m = mount("shortlist");
+    m.app.ontoolresult?.({
+      structuredContent: SHORTLIST,
+      content: [{ type: "text", text: "2 gigs" }, { type: "text", text: "Search profile: Kim Fixture (kim-fixture)" }],
+    });
+    const sel = m.root().querySelector("td[data-label=Status] select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    byText(m.root(), "Not a fit", ".chip").click();
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Not a fit", searchProfile: "kim-fixture" } },
     ]);
   });
 

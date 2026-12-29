@@ -3,7 +3,7 @@ import { getGig, type DbOption } from "../store/gigs.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
-import { bestGroupTier, scoreQueueCandidate } from "./pacing.js";
+import { bestGroupTier, scoreQueueCandidate, unknownPayNeutral } from "./pacing.js";
 import { hasPrivatePayFloor, privatePayPriority } from "./pay.js";
 import { isPayUnknown as isPayUnknownFigure } from "../matching/pay-unknown.js";
 
@@ -75,9 +75,10 @@ export function queueRanking(config: ApplyConfigSource, opts: RankingOptions): P
     return { priority: (key, needsCheck) => {
       const gig = getGig(key, opts);
       if (needsCheck || !gig) return 0;
-      // Unknown pay must not lower a job (#657): it stands with the gigs that clear the floor.
+      // Unknown pay must not lower a job (#657): it stands with the gigs that clear the floor,
+      // unless the owner chose `apply.unknownPay: "lowest"` (#749).
       const floor = privatePayPriority(gig, config);
-      return floor === 0 && isPayUnknownFigure(gig) && hasPrivatePayFloor(gig, config) ? 1 : floor;
+      return floor === 0 && unknownPayNeutral(config) && isPayUnknownFigure(gig) && hasPrivatePayFloor(gig, config) ? 1 : floor;
     } };
   }
   return {};

@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
-  listNetworkingOpportunities, NETWORKING_KINDS, NETWORKING_OUTCOMES, NETWORKING_STATUSES,
+  listNetworkingOpportunities, IN_PERSON_KINDS, NETWORKING_KINDS, NETWORKING_OUTCOMES, NETWORKING_STATUSES,
   recordNetworkingOpportunity, updateNetworkingOpportunity, weeklyNetworkingSuggestions,
 } from "../../lib/store/networking.js";
 import { readInPersonSettings } from "../../lib/in-person/settings.js";
@@ -90,6 +90,11 @@ const eventFields = {
   paid: z.boolean().nullable().optional().describe("True for a paid event. It is marked, never booked."),
   group_name: optionalText(500).describe("The group that runs it; the same name as a saved group counts toward its last attended."),
   notes: optionalText(4000),
+  kind: z.enum(IN_PERSON_KINDS).optional().describe("career-fair for a career fair or employer hiring event; a title naming a fair is stored as one anyway. A merge never turns a fair back into an event."),
+  employers: z.array(z.string().trim().min(1).max(200)).max(200).nullable().optional()
+    .describe("Employers attending a career fair. On add, merged with names already known; on update, replaces the list."),
+  lat: z.number().min(-90).max(90).nullable().optional().describe("Latitude of the place, for the radius check. Give lng too."),
+  lng: z.number().min(-180).max(180).nullable().optional().describe("Longitude of the place, for the radius check. Give lat too."),
 };
 type EventFieldInput = { [K in keyof typeof eventFields]?: z.infer<(typeof eventFields)[K]> };
 const eventDetails = (input: EventFieldInput) => ({
@@ -103,13 +108,17 @@ const eventDetails = (input: EventFieldInput) => ({
   ...(input.paid !== undefined ? { paid: input.paid } : {}),
   ...(input.group_name !== undefined ? { groupName: input.group_name } : {}),
   ...(input.notes !== undefined ? { notes: input.notes } : {}),
+  ...(input.kind !== undefined ? { kind: input.kind } : {}),
+  ...(input.employers !== undefined ? { employers: input.employers } : {}),
+  ...(input.lat !== undefined ? { lat: input.lat } : {}),
+  ...(input.lng !== undefined ? { lng: input.lng } : {}),
 });
 
 /** The In person tab's tools (#727): everything the tab does. None signs up, pays or sends. */
 function registerInPersonTools(server: McpServer): void {
   server.registerTool("list_in_person_events", {
     title: "List In person events",
-    description: "The In person tab as data: nextUp (with what to do now), comingUp (date and place known, with clashes against Going events, interview rounds and calendar holds), after (went, waiting for who was met or a follow-up), check (no date or no place: may be a newsletter), elsewhere (outside the owner's area and travel cities), past, and this month's count against the goal. Pass id for one event with its people, history and aliases.",
+    description: "The In person tab as data: nextUp (with what to do now), comingUp (date and place known, with clashes against Going events, interview rounds and calendar holds), after (went, waiting for who was met or a follow-up), check (no date or no place: may be a newsletter), elsewhere (measured beyond the owner's radius from profile.homeBase, or with no coordinates and outside the area and travel cities), past, and this month's count against the goal. Pass id for one event with its people, history and aliases.",
     inputSchema: { id: z.number().int().positive().optional() },
     annotations: READ_ONLY,
   }, ({ id }) => runTool(() => {
@@ -121,7 +130,7 @@ function registerInPersonTools(server: McpServer): void {
 
   server.registerTool("add_in_person_event", {
     title: "Add an In person event",
-    description: "Record a local event from a pasted link or by hand, at stage Found. The same event already known (a source ref on record, or the same title words with the same link or a start within two hours and no conflicting place) stays one row: empty fields are filled, nothing the owner typed is overwritten, and merged is true. This only records; it never signs up or pays.",
+    description: "Record a local event or career fair (kind career-fair, with the employers attending) from a pasted link or by hand, at stage Found. The same event already known (a source ref on record, or the same title words with the same link or a start within two hours and no conflicting place) stays one row: empty fields are filled, nothing the owner typed is overwritten, and merged is true. This only records; it never signs up or pays.",
     inputSchema: {
       title: text.max(250),
       starts_at: instant.describe("Start as an ISO instant with offset."),

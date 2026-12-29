@@ -1,9 +1,11 @@
+import { loadConfig } from "../config/load.js";
+import { portunusProblem } from "../config/portunus.js";
 // Guided mailbox setup (#294): builds a mailbox's source row and verifies a
 // connection with one read. Everything here works on the raw config
 // (`readRawConfig()`): a credential is resolved from `.env` only for the one
 // read that needs it, and is never returned, logged or written to config.
 import { resolveOAuthClientCredentials } from "../auth/oauth-credentials.js";
-import { GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
+import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER, grantedScopes, missingGmailScopes } from "../auth/oauth-providers/gmail.js";
 import { getValidAccessToken, loadTokenSet } from "../auth/oauth2.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
 import { readEnvVar } from "../config/env-store.js";
@@ -11,7 +13,7 @@ import { gmailApiFetch } from "../sources/gmail-digest-source.js";
 import type { DbOption } from "../store/gigs.js";
 import type { SourceConfig } from "../types.js";
 import { imapMailboxAddress, verifyImapMailbox, type ImapOptions } from "./imap-sweep.js";
-import { recordMailboxRead, type MailboxSweepResult } from "./mailboxes.js";
+import { isMailboxSource, recordMailboxRead, type MailboxSweepResult } from "./mailboxes.js";
 import { undoMailMove, type GmailAccess, type UndoResult } from "./receipt-filing.js";
 
 /** The env vars one Google OAuth client is kept under; every Gmail mailbox can share it. */
@@ -82,6 +84,13 @@ async function gmailAddress(source: SourceConfig): Promise<string> {
 
 /** The IMAP mailbox's row with its app password read from `.env`, for one connection. Never returned to a caller outside this file. */
 function withImapPassword(source: SourceConfig, opts: VerifyOptions): SourceConfig {
+  if (typeof source.settings?.imapPassword === "string" && source.settings.imapPassword.startsWith("portunus:")) {
+    const row = loadConfig().sources.find(s => s.id === source.id && s.kind === "imap-mailbox");
+    if (!row) throw new Error("Mailbox no longer configured.");
+    const problem = portunusProblem(row);
+    if (problem) throw new Error(problem);
+    return row;
+  }
   const reference = typeof source.settings?.imapPassword === "string" ? ENV_REF.exec(source.settings.imapPassword)?.[1] : undefined;
   const password = reference ? (opts.readEnv ?? readEnvVar)(reference) : undefined;
   if (!password) throw new Error(`gigradar mail: mailbox "${source.id}" has no app password set yet. Enter one and verify again.`);
@@ -104,6 +113,43 @@ export async function storedGmailScope(source: SourceConfig): Promise<string | u
   } catch {
     return undefined;
   }
+}
+
+/** What one Gmail mailbox's stored grants allow (#490). Scope names only: no token ever leaves this file. */
+export interface GmailGrantSummary {
+  /** The scopes the mailbox's shared grant holds; empty when it is not connected. */
+  granted: string[];
+  /** The scopes it should hold and lacks: non-empty means a re-grant is due. */
+  missing: string[];
+  /** The separate, opt-in scheduling-send grant is stored. */
+  sendGranted: boolean;
+}
+
+/** The stored grant of every Gmail mailbox in `sources` (raw rows), keyed by source id. Reads stored grants only; never throws. */
+export async function gmailGrantOverview(
+  sources: readonly SourceConfig[],
+  load: typeof loadTokenSet = loadTokenSet,
+): Promise<Record<string, GmailGrantSummary>> {
+  const scopeOf = async (provider: typeof GMAIL_PROVIDER, source: SourceConfig) => {
+    try {
+      const { scope, refreshToken } = await load(provider, source.id, sessionBackendFrom(source));
+      // A Portunus disconnect leaves an emptied token set behind (oauth2.ts deleteTokenSet).
+      return refreshToken ? scope : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const out: Record<string, GmailGrantSummary> = {};
+  for (const source of sources) {
+    if (source.kind !== "gmail-digest" || !isMailboxSource(source)) continue;
+    const scope = await scopeOf(GMAIL_PROVIDER, source);
+    out[source.id] = {
+      granted: grantedScopes(scope),
+      missing: scope === undefined ? [] : missingGmailScopes(source, scope),
+      sendGranted: (await scopeOf(GMAIL_SEND_PROVIDER, source)) !== undefined,
+    };
+  }
+  return out;
 }
 
 /**
@@ -130,7 +176,15 @@ export async function undoMailboxMove(source: SourceConfig, moveId: number, opts
 export function verifyMailbox(source: SourceConfig, opts: VerifyOptions = {}): Promise<MailboxSweepResult> {
   return recordMailboxRead(source, async () => {
     if (source.kind !== "imap-mailbox") return (opts.readGmailAddress ?? gmailAddress)(source);
-    await verifyImapMailbox(withImapPassword(source, opts), { connect: opts.connect });
+    const resolved = withImapPassword(source, opts);
+    try {
+      await verifyImapMailbox(resolved, { connect: opts.connect });
+    } catch (error) {
+      if (typeof source.settings?.imapPassword === "string" && source.settings.imapPassword.startsWith("portunus:")) {
+        throw new Error("Portunus-backed mailbox verification failed.");
+      }
+      throw error;
+    }
     return imapMailboxAddress(source) ?? source.id;
   }, opts);
 }

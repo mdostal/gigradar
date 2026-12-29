@@ -1,4 +1,4 @@
-// The ONE shared SQLite connection for this process. Every other file in
+// The ONE shared SQLite connection per search profile for this process. Every other file in
 // src/lib/store calls getDb() — nothing here or outside this module should
 // ever do `new DatabaseSync(...)` at a random call site.
 //
@@ -16,7 +16,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { braintrustCompany } from "../sources/braintrust-company.js";
-import { getDefaultDbPath } from "./path.js";
+import { getDefaultDbPath, profileDataDir, profileDbPath } from "./path.js";
+import { activeProfileId, DEFAULT_PROFILE_ID } from "./profile-context.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
 import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, PROFILE_SNAPSHOTS_SQL, TRACKER_RUNS_SQL } from "./schema.js";
 
@@ -34,8 +35,9 @@ const nodeRequire = createRequire(import.meta.url);
  */
 export const DEFAULT_BUSY_TIMEOUT_MS = 5_000;
 
-let shared: DatabaseSyncType | undefined;
-let sharedPath: string | undefined;
+// One connection per search profile (#660), keyed by profile id. The
+// default profile's is the process-wide connection this module always had.
+const connections = new Map<string, { db: DatabaseSyncType; path: string }>();
 
 function loadDatabaseSyncCtor(): typeof DatabaseSyncType {
   try {
@@ -161,6 +163,7 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   ensureColumn(db, "gigs", "paywalled", "INTEGER");
   // PANT-3142: the board's listing page sits behind a verification check; it is never read headless.
   ensureColumn(db, "gigs", "visible_browser_only", "INTEGER");
+  ensureColumn(db, "gigs", "how_to_apply", "TEXT");
   // #657: pay and engagement type an agent read on the live page; a later scan whose listing shows neither keeps them.
   ensureColumn(db, "gigs", "posting_details", "TEXT");
   // PANT-1961: the match score an aggregator board showed for this gig (0-100), shown beside gigradar's own score; never gates.
@@ -436,7 +439,7 @@ function ensureApplicantAnswersTopicShape(db: DatabaseSyncType): void {
  * property). Reading it as "closed" there made every getDb() call open a
  * new connection, and a second connection opened inside withTransaction()
  * waits on the first one's write lock until "database is locked". Only
- * closeDb() closes the shared connection, and it clears `shared` when it
+ * closeDb() closes a connection, and it drops it from the map when it
  * does, so a missing property means open.
  */
 function isOpen(db: DatabaseSyncType): boolean {
@@ -450,26 +453,46 @@ export interface GetDbOptions {
 }
 
 /**
- * Returns the process-wide shared connection, opening it on first call.
+ * Returns the active search profile's shared connection, opening it on first call.
  * Safe to call from anywhere in src/lib/store; callers elsewhere should go
  * through the query/upsert functions in ./gigs.ts instead of calling this
  * directly, so nothing outside this module ever writes raw SQL.
  */
 export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
-  const dbPath = opts.path ?? process.env.GIGRADAR_DB_PATH ?? getDefaultDbPath();
+  const profileId = activeProfileId();
+  const dbPath = opts.path ?? profileDbPathFor(profileId);
 
-  if (shared && isOpen(shared)) {
-    if (sharedPath === dbPath) return shared;
+  const held = connections.get(profileId);
+  if (held && isOpen(held.db)) {
+    if (held.path === dbPath) return held.db;
     throw new Error(
-      `gigradar store: getDb() already holds a connection open at "${sharedPath}"; ` +
+      `gigradar store: getDb() already holds a connection open at "${held.path}"; ` +
         `refusing to silently switch to "${dbPath}" in the same process. ` +
         "Call closeDb() first if you really mean to swap databases (tests do this between cases).",
     );
   }
 
-  shared = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
-  sharedPath = dbPath;
-  return shared;
+  // A profile's directory is made by addProfile(); a missing one was removed (#660), so do not bring it back.
+  if (profileId !== DEFAULT_PROFILE_ID && dbPath !== ":memory:" && !fs.existsSync(profileDataDir(profileId))) {
+    throw new Error(`search profile "${profileId}" does not exist`);
+  }
+  const db = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
+  connections.set(profileId, { db, path: dbPath });
+  return db;
+}
+
+/**
+ * The default profile reads GIGRADAR_DB_PATH as before. Another profile's
+ * store sits beside it: an in-memory store stays in memory (tests), and a
+ * file path gets a `profiles/<id>/gigs.db` next to it, so one profile's
+ * rows never land in another's file.
+ */
+function profileDbPathFor(profileId: string): string {
+  const override = process.env.GIGRADAR_DB_PATH;
+  if (profileId === DEFAULT_PROFILE_ID) return override ?? getDefaultDbPath();
+  if (override === ":memory:") return ":memory:";
+  if (override) return path.join(path.dirname(override), "profiles", profileId, "gigs.db");
+  return profileDbPath(profileId);
 }
 
 /**
@@ -481,11 +504,16 @@ export function openIsolatedDb(dbPath = ":memory:", busyTimeoutMs = DEFAULT_BUSY
   return openConnection(dbPath, busyTimeoutMs);
 }
 
-/** Closes the shared connection if open. For tests and graceful shutdown. */
+/** Closes every profile's connection. For tests and graceful shutdown. */
 export function closeDb(): void {
-  if (shared && isOpen(shared)) shared.close();
-  shared = undefined;
-  sharedPath = undefined;
+  for (const id of [...connections.keys()]) closeProfileDb(id);
+}
+
+/** Closes one profile's connection, e.g. before its data directory is deleted. */
+export function closeProfileDb(profileId: string): void {
+  const held = connections.get(profileId);
+  if (held && isOpen(held.db)) held.db.close();
+  connections.delete(profileId);
 }
 
 const inTransaction = new WeakSet<DatabaseSyncType>();

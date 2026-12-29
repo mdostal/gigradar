@@ -1,3 +1,4 @@
+import { hasPortunusCredentials, portunusProblem } from "../config/portunus.js";
 import { parseHTML } from "linkedom";
 import { fetchSourceListings } from "../sources/browser-snapshot.js";
 import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
@@ -24,16 +25,18 @@ import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, saveDraft, withStoredPostingDetails } from "../store/index.js";
+import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, recordSosiaComparison, resolveGigKey, saveDraft, stampDraftSosia, withStoredPostingDetails } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
+import { listCareerNodes } from "../store/career-graph.js";
 import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
+import { activeOtherProfiles } from "../profiles/registry.js";
+import { isDefaultProfileActive, pinProfile, runInProfile } from "../store/profile-context.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
-import { recordSosiaDifferences } from "../store/sosia-differences.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -278,11 +281,18 @@ export async function importSourceSnapshot(
  * never module-scope — same discipline `stageApplication()`'s own
  * `credential` parameter already established.
  */
-export async function runRadar(
+export function runRadar(...args: Parameters<typeof runRadarPinned>): ReturnType<typeof runRadarPinned> {
+  return pinProfile(() => runRadarPinned(...args));
+}
+
+async function runRadarPinned(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config } = {},
+  /**
+   * `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source.
+   * `fanOut`: with `fullConfig`, still scan the other search profiles (#660). A full scan always does.
+   */
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config; prefetched?: SharedFetches; fanOut?: boolean } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -309,6 +319,13 @@ export async function runRadar(
    * `linkSourceRunsToCycle()`.
    */
   sourceRunIds?: number[];
+  /**
+   * Search profiles (#660): one entry per other active profile this full
+   * scan also ran for, with that profile's own outcome. Absent when the
+   * install has one profile, or the call was not a full scan of the
+   * default profile.
+   */
+  profileRuns?: ProfileRunSummary[];
 }> {
   ensureMatchingRules(runOpts.fullConfig ?? config, { db: storeOpts.db, now: storeOpts.now });
   const results: MatchResult[] = [];
@@ -326,6 +343,9 @@ export async function runRadar(
   // invocation, never module-scope state" discipline as
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
+
+  // Listings fetched this run from sources other profiles may reuse (sharedFetchKey()).
+  const capturedFetches: SharedFetches = new Map();
 
   let compCalls = 0;
   async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
@@ -543,6 +563,12 @@ export async function runRadar(
 
   // An IMAP mailbox (#294) is mail only: it has no gigs to fetch. The inbox sweep below reads it.
   for (const sc of config.sources.filter((s) => s.enabled && s.kind !== "imap-mailbox")) {
+    const problem = portunusProblem(sc);
+    if (problem) {
+      errors.push({ sourceId: sc.id, message: problem });
+      sourceRuns.push({ sourceId: sc.id, outcome: "failed", errorClass: "error" });
+      continue;
+    }
     // llm-custom-sources epic: a kind:"custom-llm" source is NEVER in the
     // static registerSource() registry (its id is whatever the owner typed
     // in, e.g. "monster") — see design-discussion.md §3 for why this ONE
@@ -595,7 +621,15 @@ export async function runRadar(
         return read.gigs;
       }
       : src.fetch.bind(src);
+    // Search profiles (#660): a public board's listings are the same for
+    // everyone, so a scan fetches them once and every profile scores them.
+    const shareKey = runOpts.snapshot ? undefined : sharedFetchKey(sc, builtin);
+    const shared = shareKey ? runOpts.prefetched?.get(shareKey) : undefined;
     try {
+      if (shared) {
+        gigs = structuredClone(shared.gigs);
+        complete = shared.complete;
+      } else
       // scan-pipeline-per-source-timeout story: raced against a 60s
       // deadline (see fetchWithTimeout's own doc comment above) so a
       // source whose fetch() never settles can't block every source after
@@ -605,7 +639,13 @@ export async function runRadar(
         { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings({ fetch: fetchListings, pageExtractor: src.pageExtractor, browserPreferred: src.browserPreferred }, cfg, profile, credential) },
         sc, config.profile, runOpts.credential,
       );
+      if (shareKey && !shared && !runOpts.snapshot) capturedFetches.set(shareKey, { gigs: structuredClone(gigs), complete });
     } catch (e) {
+      if (hasPortunusCredentials(sc)) {
+        errors.push({ sourceId: sc.id, message: "Fetch failed for a Portunus-backed source. Check Settings → Plugins." });
+        sourceRuns.push({ sourceId: sc.id, ...classifySourceError(e) });
+        continue;
+      }
       if (e instanceof PartialSourceFetchError) {
         // A paginated source failed on a later page after earlier pages
         // succeeded: keep the gigs already read (as a non-full scan so
@@ -739,7 +779,61 @@ export async function runRadar(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  return { results, passed, errors, newlyInsertedKeys, sourceRunIds };
+  // A scan of only some sources (fullConfig given: a single-source retry) leaves the other profiles alone,
+  // unless the caller asks for them: the scheduler's cycle does.
+  const fanOut =
+    !storeOpts.db && !runOpts.snapshot && !runOpts.prefetched && (!runOpts.fullConfig || runOpts.fanOut === true) && isDefaultProfileActive();
+  const profileRuns = fanOut ? await runOtherProfiles(capturedFetches, runOpts.credential) : [];
+  return { results, passed, errors, newlyInsertedKeys, sourceRunIds, ...(profileRuns.length > 0 && { profileRuns }) };
+}
+
+/** One source's listings as fetched once in a scan, keyed by sharedFetchKey(). */
+export type SharedFetches = Map<string, { gigs: Gig[]; complete: boolean | null }>;
+
+export interface ProfileRunSummary {
+  profileId: string;
+  label: string;
+  ok: boolean;
+  passed: number;
+  newCount: number;
+  errors: SourceScanError[];
+}
+
+/** Kinds whose listings depend on who is signed in or which mailbox is read: never shared. */
+const UNSHARED_KINDS = new Set(["custom-llm", "gmail-digest", "imap-mailbox", "workday"]);
+
+/**
+ * The key two profiles' identical source configs share a fetch under, or
+ * undefined when the fetch must stay the profile's own: a source that
+ * signs in, holds a key, or reads a mailbox fetches what that one person
+ * can see.
+ */
+export function sharedFetchKey(sc: SourceConfig, source: Pick<Source, "auth"> | undefined): string | undefined {
+  if (!source || source.auth !== "none" || (sc.kind && UNSHARED_KINDS.has(sc.kind))) return undefined;
+  if (hasPortunusCredentials(sc) || Object.values(sc.settings ?? {}).some((v) => typeof v === "string" && /^(env|portunus):/.test(v))) return undefined;
+  const { enabled: _enabled, groupIds: _groupIds, ...fetchShape } = sc;
+  return JSON.stringify(Object.entries(fetchShape).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * Runs the scan for every other active search profile (#660) in that
+ * profile's own context: its config, .env, sessions and store. Public
+ * listings the default profile's run already fetched are reused; anything
+ * signed in is fetched with the profile's own session. One profile's
+ * failure never stops another's.
+ */
+async function runOtherProfiles(fetched: SharedFetches, credential: LlmCredential | undefined): Promise<ProfileRunSummary[]> {
+  const summaries: ProfileRunSummary[] = [];
+  for (const profile of activeOtherProfiles()) {
+    try {
+      const run = await runInProfile(profile.id, () => runRadar(loadConfig(), {}, { credential, prefetched: fetched }));
+      summaries.push({ profileId: profile.id, label: profile.label, ok: true, passed: run.passed.length, newCount: run.newlyInsertedKeys.length, errors: run.errors });
+    } catch (e) {
+      summaries.push({ profileId: profile.id, label: profile.label, ok: false, passed: 0, newCount: 0,
+        errors: [{ sourceId: "profile", message: e instanceof Error ? e.message : String(e) }] });
+    }
+  }
+  return summaries;
 }
 
 /**
@@ -755,6 +849,12 @@ export interface ApplicationDraft {
   gig: Gig;
   content: DraftContent;
   status: "draft";
+}
+
+/** so-07: whether a requirement names a skill node of the career graph (requirements are named after their node). */
+function careerSkillNames(storeOpts: DbOption): (requirement: string) => boolean {
+  const skills = new Set(listCareerNodes({ kind: "skill" }, storeOpts).map((node) => node.name.toLowerCase()));
+  return (requirement) => skills.has(requirement.toLowerCase());
 }
 
 /**
@@ -779,7 +879,11 @@ export interface ApplicationDraft {
  * itself; it only ever forwards `credential` straight through to
  * `generateDraft()`.
  */
-export async function stageApplication(
+export function stageApplication(...args: Parameters<typeof stageApplicationPinned>): ReturnType<typeof stageApplicationPinned> {
+  return pinProfile(() => stageApplicationPinned(...args));
+}
+
+async function stageApplicationPinned(
   r: MatchResult,
   config: Config,
   credential: LlmCredential,
@@ -825,15 +929,24 @@ export async function stageApplication(
     ...generated,
     resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
   } : generated;
+  const generatedAt = new Date().toISOString();
+  saveDraft(key, content, { ...storeOpts, now: generatedAt });
   // so-07: behind the setting, ask Sosia the same questions and write down
-  // where it differs. The draft stays GigRadar's own either way.
-  const requirements = config.sosia?.enabled ? draftRequirements(content) : [];
-  const comparison = requirements.length
-    ? await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!))
-    : undefined;
-  if (comparison) content = { ...content, sosia: sosiaNote(comparison) };
-  saveDraft(key, content, storeOpts);
-  if (comparison?.status === "asked") recordSosiaDifferences(key, comparison.differences, storeOpts);
+  // where it differs. The draft stays GigRadar's own either way, and is
+  // already saved: nothing about asking Sosia can lose it or fail staging.
+  if (config.sosia?.enabled) {
+    try {
+      const requirements = draftRequirements(content, careerSkillNames(storeOpts));
+      if (requirements.length === 0) return { gig: r.gig, content, status: "draft" };
+      const comparison = await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!));
+      const sosia = sosiaNote(comparison);
+      if (stampDraftSosia(key, generatedAt, sosia, storeOpts)) content = { ...content, sosia };
+      recordSosiaComparison(key, requirements.length, comparison, storeOpts);
+    } catch (error) {
+      // Only the error's name: a message could carry the owner's material.
+      console.warn(`gigradar apply: could not record Sosia's answers for ${key} (${error instanceof Error ? error.name : "error"}).`);
+    }
+  }
 
   return { gig: r.gig, content, status: "draft" };
 }

@@ -137,6 +137,13 @@ describe("missing information together with a blocking reason", () => {
     expect(verdict.refusals).toContainEqual(expect.objectContaining({ missing: "pay" }));
   });
 
+  it("graduated with no tier: no setting can allow it, so it is blocking (#749)", async () => {
+    const key = seed("with-graduated", { submitPolicy: { default: "graduated", missingInfo: { tier: "allow" } } }, { tier: undefined, matchScore: 80 });
+    const verdict = await check({ key });
+    expect(verdict.allowed).toBe(false);
+    expect(verdict.blocking).toContainEqual(expect.objectContaining({ rule: "fit-tier", configKey: null, missing: "tier" }));
+  });
+
   it("manual mode blocks, and judges no fit, so nothing is reported missing", async () => {
     const key = seed("with-manual", { submitPolicy: { default: "manual", missingInfo: { pay: "block" } } });
     const verdict = await check({ key });
@@ -181,6 +188,37 @@ describe("posting details the agent has read", () => {
     for (const posting of [bad, { description: "Lead a small platform team two days a week." }]) {
       expect((await check({ key, posting })).refusals).toContainEqual(expect.objectContaining({ rule: "scam-alert" }));
     }
+  });
+
+  it("a held job still saves engagement type and location, never its text or pay (#749)", async () => {
+    const description = "No experience needed. Send your bank details and pay a deposit before you start.";
+    const key = seed("posting-held-where", { submitPolicy: { default: "auto" }, scamScreen: { sensitive: 5, parkAt: 5 } }, { description });
+    const posting = { pay: { min: 180, max: 220, unit: "hour" }, description: "Lead a small platform team.", engagementType: "contract", location: "Remote, US" };
+    expect(await check({ key, posting })).toMatchObject({ allowed: false, postingSaved: true });
+    expect(getGig(key)).toMatchObject({ description, employmentType: "contract", location: "Remote, US" });
+    expect(getGig(key)?.rate).toBeUndefined();
+  });
+
+  it("a job that is not stored, held only for missing details, stays held whatever text and pay the agent gives (#749)", async () => {
+    // "Head of" with no pay and no scope (vague executive, 2) and no company presence (1) reach parkAt 3.
+    saveConfig(validConfigDoc({ submitPolicy: { default: "auto" }, applyProfile: { email: "a@example.com" }, scamScreen: { parkAt: 3 } }));
+    const job = { url: "https://jobs.example.test/southwind/head-of-data", title: "Head of Data", company: "Southwind Labs" };
+    const scam = expect.objectContaining({ rule: "scam-alert" });
+    expect((await check(job)).refusals).toContainEqual(scam);
+    const clean = { pay: { min: 180, max: 220, unit: "hour" }, description: "Lead a team of four; reports to the CEO." };
+    expect((await check({ ...job, posting: clean })).refusals).toContainEqual(scam);
+  });
+
+  it("pay the agent gives goes through the pay check (#749)", async () => {
+    const key = seed("posting-doubtful", { submitPolicy: { default: "auto" } });
+    await check({ key, posting: { pay: { min: 5_000, max: 6_000, unit: "hour" } } });
+    expect(getGig(key)?.compAnomaly).toMatchObject({ source: expect.not.stringMatching(/^manual$/) });
+  });
+
+  it("refuses a minimum above the maximum (#749)", async () => {
+    const key = seed("posting-minmax", PAY_BLOCKED);
+    expect((await callTool("check_submit", { key, posting: { pay: { min: 220, max: 180, unit: "hour" } } })).isError).toBe(true);
+    expect(getGig(key)?.rate).toBeUndefined();
   });
 
   it("rejects a pay with no figure", async () => {

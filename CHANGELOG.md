@@ -6,6 +6,44 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Unknown pay ranks on the rest of a job's fit, with a setting
+  (#657, #749).** A queued job whose listing posts no pay is no longer
+  ranked as if it paid nothing: its pay is left out of the score, and under
+  a private floor it ranks with the jobs that clear it. The new setting
+  `apply.unknownPay` picks this (`neutral`, the default) or the earlier
+  ranking (`lowest`). `CONFIG_SCHEMA_VERSION` is 6.
+- **Rolling back after `submitPolicy.missingInfo` or `apply.unknownPay`
+  (#749).** The config schema is strict, so a build older than these keys
+  refuses the whole config. Remove them from `config.json` before going
+  back to such a build.
+- **One Google sign-in for gigradar and the google-workspace MCP (PANT-3930,
+  #490).** A Gmail mailbox's grant now asks for read mail, drafts
+  (`gmail.compose`) and read calendar, plus `gmail.modify` only when receipt
+  filing is on, and never `gmail.send`. Settings > Gmail shows the granted
+  scopes per mailbox and a **Re-grant** button for older read-only grants.
+  `npm run mcp:google-workspace` starts the google-workspace MCP on the same
+  OAuth client and sign-in, limited to the same scopes. See
+  `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
+  the Google Calendar API to your Google Cloud project before re-granting.
+
+- **Search profiles (#660).** One install can run separate job searches
+  for more than one person. Each profile has its own needs, rates,
+  location, sources, resumes, answers, sign-ins, submit policy, daily cap,
+  kill switch and store; the owner's own search stays the default and
+  single-profile installs are unchanged. A new profile starts in manual
+  submit mode and records what the person agreed may be sent for them.
+  A public board is fetched once per scan and scored per profile.
+  Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
+  profile as well (the owner's keys are unchanged). Removing a profile
+  deletes its data, including its Portunus entries. A dashboard action
+  runs for the profile its page shows, even from a stale tab, and a
+  mail sign-in is stored for the profile that started it. Every MCP tool takes an optional
+  `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
+  `pause_search_profile`, `resume_search_profile`,
+  `remove_search_profile` and `suggest_profile_matches`, a header
+  switcher and a Settings section. Scheduled auto-draft, auto-submit and
+  notifications still run for the owner's profile only.
+
 - **A signed-out board is reported once (#670).** The first sign-in
   block a browser run reports on a platform asks the owner; later ones on
   the same platform return `signedOut.alreadyReported: true` without an
@@ -50,6 +88,16 @@ All notable changes to this project are documented in this file.
   `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
   `finish_guided_application` MCP tools and a voice-adapter interface.
 
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
+
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
   lightest day; the owner can move, pause or skip a site), missed days
@@ -62,6 +110,13 @@ All notable changes to this project are documented in this file.
   `boardCare.freeOnly`. Similar members are compared as counts only.
   The daily brief gains a `boardCare` section. MCP: `get_board_care`,
   `record_board_care_check`, `set_board_care_item_status`.
+  A fix marked `approved` through the MCP tool is listed under
+  `markedApproved` and never counts as the owner's approval (#751).
+  **Rollback note:** a build from before board care drops the
+  `boardCare` section the next time it saves the config, so
+  `boardCare.enabled: false` (and any other board care setting) is lost
+  and board care is on again once you return to this version. After a
+  rollback, set it again (#751).
 
 - **Offer comparison (#725).** Compares two or more job offers over four
   years with one formula, in three cases: no growth, expected growth and
@@ -160,6 +215,29 @@ All notable changes to this project are documented in this file.
   With outreach approval on, drafts with more kinds of disguised links are
   refused, and the request lists every link that only a mail's formatted
   version has.
+
+- **Small review findings (#751).** Receipt filing stops at a Gmail rate
+  limit without counting an attempt against any waiting message, so
+  repeated rate limits no longer leave receipts in the inbox for good. A
+  board care check no longer asks the configured model for profile
+  wording it throws away. `read_offer_letter` reads at most 100,000
+  characters and no longer stalls on a long run of digits; the docs now
+  say that the sentences carrying the figures are stored with the draft
+  (the full letter is not). `list_offers` no longer creates its table,
+  and `get_offer_comparison` refuses an offer listed twice.
+
+- **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
+  The draft is saved before Sosia is asked; GigRadar's own timer gives up on
+  a slow `prove` and sends SIGKILL to its process group; a failed write of
+  Sosia's answers is logged, never thrown. At most three questions run at
+  once and the first failure stops new ones, keeping the answers that came
+  back. The command gets only PATH, HOME, locale and temp settings, `SOSIA_*`
+  and the names in the new `Config.sosia.env`, and runs as
+  `prove -- <skill>`. Only skills are asked about. Every ask is recorded in
+  the new `sosia_asks` table (`listSosiaAsks()`), so a Sosia that was down
+  no longer looks like one that agreed. `{ enabled: false }` needs no
+  command. The T3 draft screen shows the note.
+
 - **Circleback sync survives rate limits (#489, PANT-3919).** HTTP 429 is
   waited out (`Retry-After`, else exponential backoff) with at most two
   meetings fetched at once, and meetings still refused get one more pass in
@@ -172,6 +250,24 @@ All notable changes to this project are documented in this file.
   the posting details an agent passed in place of the stored text, which is
   what the scam check reads. A clean description could release a job held as
   a possible scam. A held job now keeps its stored text and pay.
+- **A never-scored job is scored before a submit decision (#749).** With
+  `submitPolicy.missingInfo.tier: allow`, a job with no tier passed even when
+  its title had a red keyword or its posted pay was under the private floor.
+  `evaluateAutoFire()` and the apply loop now score such a job first, and a
+  posted pay below every private floor is refused on every route (rule
+  `pay-floor`), in every mode but `manual`.
+- **Pay an agent gives goes through the pay check (#749).** Pay passed in
+  `check_submit`'s `posting` cleared an automatic "check pay" flag without
+  being checked; it is now checked like a scanned figure. A minimum above
+  the maximum is refused.
+- **A scam hold from missing details holds for a job that is not stored
+  (#749).** `check_submit` judged a transient job with the agent's text and
+  pay, which could lift a hold. A held job, stored or not, is judged on its
+  own text and pay; only its engagement type and location are used, and on
+  a stored job saved.
+- **`blocking` names missing information no setting can allow (#749).** In
+  `graduated` mode (which always needs a tier) and for a draft a submit
+  adapter needs, the refused job came back with an empty `blocking` list.
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on

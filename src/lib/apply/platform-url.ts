@@ -20,6 +20,7 @@ const PLATFORM_HOSTS: [suffix: string, platform: string][] = [
   ["ziprecruiter.com", "ziprecruiter"],
   ["dice.com", "dice"],
   ["glassdoor.com", "glassdoor"],
+  ["monster.com", "monster"],
 ];
 
 /**

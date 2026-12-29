@@ -5,6 +5,7 @@ import Link from "next/link";
 import { formatInZone, utcToZonedTime } from "@/lib/apply/zoned-time";
 import { ownerTimeZone } from "@/lib/config/owner-zone";
 import { readInPersonSettings } from "@/lib/in-person/settings";
+import { fairOpenings, type FairEmployer } from "@/lib/in-person/openings";
 import { inPersonView, type ListedEvent } from "@/lib/in-person/view";
 import { inPersonResults, listNetworkingGroups, type InPersonEvent } from "@/lib/store/in-person";
 import { NETWORKING_OUTCOMES } from "@/lib/store/networking";
@@ -12,6 +13,7 @@ import {
   addEventAction, addPersonMetAction, deleteGroupAction, editEventAction, importEventsAction, removePersonAction, saveGroupAction,
   saveSettingsAction, setFollowUpAction, setStageAction,
 } from "./actions";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +33,7 @@ const mapLink = (event: InPersonEvent) => {
 };
 const dateValue = (instant: string | null, zone: string) => instant ? utcToZonedTime(instant, zone).slice(0, 10) : "";
 
-function Facts({ event, zone }: { event: InPersonEvent; zone: string }) {
+function Facts({ event, zone }: { event: InPersonEvent & Partial<Pick<ListedEvent, "distanceNote">>; zone: string }) {
   const map = mapLink(event);
   return (
     <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
@@ -49,6 +51,7 @@ function Facts({ event, zone }: { event: InPersonEvent; zone: string }) {
         {event.paid && <span className="ml-2 rounded bg-brand-yellow/20 px-1.5 py-0.5 text-xs font-semibold">Paid · not booked by GigRadar</span>}
       </dd>
       {event.groupName && <><dt className="text-brand-text-dim">Group</dt><dd>{event.groupName}</dd></>}
+      {event.distanceNote && <><dt className="text-brand-text-dim">Distance</dt><dd>{event.distanceNote}</dd></>}
     </dl>
   );
 }
@@ -130,6 +133,12 @@ function EventFields({ event, zone }: { event?: InPersonEvent; zone: string }) {
       <label className="flex items-center gap-2 self-end text-sm">
         <input name="paid" type="checkbox" defaultChecked={event?.paid} className="h-5 w-5" /> Paid event
       </label>
+      <label className="flex items-center gap-2 self-end text-sm">
+        <input name="careerFair" type="checkbox" defaultChecked={event?.kind === "career-fair"} className="h-5 w-5" /> Career fair or hiring event
+      </label>
+      <label className="text-sm sm:col-span-2">Employers attending (comma separated, for a career fair)
+        <input name="employers" maxLength={4000} defaultValue={event?.employers.join(", ")} className={control} />
+      </label>
       <label className="text-sm sm:col-span-2">Notes
         <textarea name="notes" maxLength={4000} defaultValue={event?.notes ?? undefined} className={control} />
       </label>
@@ -137,15 +146,40 @@ function EventFields({ event, zone }: { event?: InPersonEvent; zone: string }) {
   );
 }
 
-function EventCard({ event, zone, children }: { event: ListedEvent | InPersonEvent; zone: string; children?: React.ReactNode }) {
+function Employers({ employers }: { employers: FairEmployer[] }) {
+  const hiring = employers.filter((employer) => employer.openings.length);
+  return (
+    <div className="mt-2 text-sm">
+      <p><span className="text-brand-text-dim">Employers attending:</span> {employers.map((employer) => employer.name).join(", ")}</p>
+      {hiring.length > 0 ? (
+        <ul className="mt-1 list-inside list-disc">
+          {hiring.map((employer) => (
+            <li key={employer.name}>{employer.name}: {employer.openings.map((opening, i) => (
+              <span key={opening.key}>{i > 0 && ", "}<Link className="underline" href={`/gigs/${encodeURIComponent(opening.key)}`}>{opening.title}</Link></span>
+            ))}</li>
+          ))}
+        </ul>
+      ) : <p className="text-brand-text-dim">No local openings stored for these employers yet.</p>}
+    </div>
+  );
+}
+
+function EventCard({ event, zone, employers, children }: {
+  event: ListedEvent | InPersonEvent; zone: string; employers?: Map<number, FairEmployer[]>; children?: React.ReactNode;
+}) {
   const clashes = "clashes" in event ? event.clashes : [];
+  const attending = employers?.get(event.id) ?? [];
   return (
     <article className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="break-words text-lg font-semibold">{event.title}</h3>
-        <span className="rounded-full border border-brand-border px-2 py-0.5 text-xs">{STAGE_LABEL[event.stage]}</span>
+        <span className="flex gap-1">
+          {event.kind === "career-fair" && <span className="rounded-full border border-brand-accent px-2 py-0.5 text-xs">Career fair</span>}
+          <span className="rounded-full border border-brand-border px-2 py-0.5 text-xs">{STAGE_LABEL[event.stage]}</span>
+        </span>
       </div>
       <Facts event={event} zone={zone} />
+      {attending.length > 0 && <Employers employers={attending} />}
       {clashes.length > 0 && (
         <p className="mt-2 text-sm text-brand-red" role="note">
           Clashes with {clashes.map((clash) => `${clash.title} (${formatInZone(clash.startsAt, zone)})`).join("; ")}
@@ -237,6 +271,8 @@ export default async function InPersonPage({ searchParams }: { searchParams: Pro
   const settings = readInPersonSettings();
   const now = Date.now();
   const view = inPersonView({ now, settings });
+  const shown = [...(view.nextUp ? [view.nextUp] : []), ...view.comingUp, ...view.elsewhere, ...view.after, ...view.check, ...view.past];
+  const employers = fairOpenings(shown.filter((event) => event.kind === "career-fair"));
   const groups = listNetworkingGroups({ now });
   const results = inPersonResults({ now });
   const dayLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" });
@@ -246,170 +282,177 @@ export default async function InPersonPage({ searchParams }: { searchParams: Pro
     byDay.set(key, [...(byDay.get(key) ?? []), event]);
   }
   return (
-    <main className="mx-auto max-w-5xl space-y-8 p-4 text-brand-text sm:p-5">
-      <div className="space-y-1">
-        <h1 className="text-3xl font-semibold">In person</h1>
-        <p className="text-sm text-brand-text-dim">
-          Local events from found to followed up. Nothing is signed up for, paid or sent from here.
-          {view.thisMonth.goal != null && <> This month: {view.thisMonth.going} of {view.thisMonth.goal} events.</>}
-        </p>
-      </div>
-      {error && <p role="alert" className="rounded border border-brand-red p-3 text-sm">{error}</p>}
-      {saved && <p role="status" className="rounded border border-brand-border p-3 text-sm">{saved}</p>}
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-5xl space-y-8 p-4 text-brand-text sm:p-5">
+        <div className="space-y-1">
+          <h1 className="text-3xl font-semibold">In person</h1>
+          <p className="text-sm text-brand-text-dim">
+            Local events and career fairs from found to followed up. Nothing is signed up for, paid or sent from here.
+            {view.thisMonth.goal != null && <> This month: {view.thisMonth.going} of {view.thisMonth.goal} events.</>}
+          </p>
+        </div>
+        {error && <p role="alert" className="rounded border border-brand-red p-3 text-sm">{error}</p>}
+        {saved && <p role="status" className="rounded border border-brand-border p-3 text-sm">{saved}</p>}
 
-      <details className={card}>
-        <summary className="cursor-pointer font-semibold">+ Add an event</summary>
-        <p className="mt-2 text-sm text-brand-text-dim">Paste the link and fill in what the page says. The same event added twice stays one row.</p>
-        <form action={addEventAction} className="mt-3 grid gap-3 sm:grid-cols-2">
-          <EventFields zone={zone} />
-          <button className={`${primary} sm:col-span-2 sm:justify-self-start`}>Add event</button>
-        </form>
-      </details>
+        <details className={card}>
+          <summary className="cursor-pointer font-semibold">+ Add an event</summary>
+          <p className="mt-2 text-sm text-brand-text-dim">Paste the link and fill in what the page says. The same event added twice stays one row.</p>
+          <form action={addEventAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+            <EventFields zone={zone} />
+            <button className={`${primary} sm:col-span-2 sm:justify-self-start`}>Add event</button>
+          </form>
+        </details>
 
-      <details className={card}>
-        <summary className="cursor-pointer font-semibold">+ Import from a calendar feed or event page</summary>
-        <p className="mt-2 text-sm text-brand-text-dim">
-          Paste a community calendar feed (.ics text), or the page source of an event page you have open. gigradar fetches nothing and signs up for nothing.
-        </p>
-        <form action={importEventsAction} className="mt-3 grid gap-3">
-          <fieldset className="flex flex-wrap gap-4 text-sm">
-            <legend className="sr-only">What you are pasting</legend>
-            <label className="flex items-center gap-2"><input type="radio" name="format" value="ics" defaultChecked /> Calendar feed (.ics)</label>
-            <label className="flex items-center gap-2"><input type="radio" name="format" value="page" /> Event page source</label>
-          </fieldset>
-          <label className="text-sm">Feed or page address
-            <input name="sourceUrl" required maxLength={2000} placeholder="https://" className={control} />
-          </label>
-          <label className="text-sm">Pasted text
-            <textarea name="text" required rows={6} className={`${control} font-mono text-xs`} />
-          </label>
-          <button className={`${primary} justify-self-start`}>Import events</button>
-        </form>
-      </details>
+        <details className={card}>
+          <summary className="cursor-pointer font-semibold">+ Import from a calendar feed or event page</summary>
+          <p className="mt-2 text-sm text-brand-text-dim">
+            Paste a community calendar feed (.ics text), or the page source of an event page you have open. gigradar fetches nothing and signs up for nothing.
+          </p>
+          <form action={importEventsAction} className="mt-3 grid gap-3">
+            <fieldset className="flex flex-wrap gap-4 text-sm">
+              <legend className="sr-only">What you are pasting</legend>
+              <label className="flex items-center gap-2"><input type="radio" name="format" value="ics" defaultChecked /> Calendar feed (.ics)</label>
+              <label className="flex items-center gap-2"><input type="radio" name="format" value="page" /> Event page source</label>
+            </fieldset>
+            <label className="text-sm">Feed or page address
+              <input name="sourceUrl" required maxLength={2000} placeholder="https://" className={control} />
+            </label>
+            <label className="text-sm">Pasted text
+              <textarea name="text" required rows={6} className={`${control} font-mono text-xs`} />
+            </label>
+            <button className={`${primary} justify-self-start`}>Import events</button>
+          </form>
+        </details>
 
-      <section aria-labelledby="next-up" className="space-y-2">
-        <h2 id="next-up" className="text-xl font-semibold">Next up</h2>
-        {view.nextUp ? (
-          <EventCard event={view.nextUp} zone={zone}>
-            <p className="mt-3 rounded bg-brand-accent/10 p-2 text-sm"><strong>Now:</strong> {view.nextUp.nextAction}</p>
-          </EventCard>
-        ) : <p className="text-sm text-brand-text-dim">Nothing coming up. Add an event above.</p>}
-      </section>
-
-      <section aria-labelledby="coming-up" className="space-y-3">
-        <h2 id="coming-up" className="text-xl font-semibold">Coming up</h2>
-        {!view.comingUp.length && <p className="text-sm text-brand-text-dim">No events with a date and place ahead.</p>}
-        {[...byDay].map(([label, events]) => (
-          <div key={label} className="space-y-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-brand-text-dim">{label}</h3>
-            {events.map((event) => (
-              <EventCard key={event.id} event={event} zone={zone}>
-                {event.placeLabel && <p className="mt-2 text-xs text-brand-text-dim">In {event.placeLabel}</p>}
-              </EventCard>
-            ))}
-          </div>
-        ))}
-        <p className="text-xs text-brand-text-dim">Clashes are checked against your other Going events, interview rounds and GigRadar calendar holds. Your full calendar is not read yet.</p>
-        {view.elsewhere.length > 0 && (
-          <details className={card}>
-            <summary className="cursor-pointer font-semibold">Elsewhere ({view.elsewhere.length}): not in your area or travel cities</summary>
-            <div className="mt-3 space-y-2">{view.elsewhere.map((event) => <EventCard key={event.id} event={event} zone={zone} />)}</div>
-          </details>
-        )}
-      </section>
-
-      <section aria-labelledby="after" className="space-y-2">
-        <h2 id="after" className="text-xl font-semibold">After</h2>
-        {!view.after.length && <p className="text-sm text-brand-text-dim">No events waiting for who you met.</p>}
-        {view.after.map((event) => (
-          <EventCard key={event.id} event={event} zone={zone}><AfterForm event={event} zone={zone} /></EventCard>
-        ))}
-      </section>
-
-      {view.check.length > 0 && (
-        <section aria-labelledby="check" className="space-y-2">
-          <h2 id="check" className="text-xl font-semibold">Check this ({view.check.length})</h2>
-          <p className="text-sm text-brand-text-dim">An event needs a date and a place. These came without one; fill them in under Edit details, or pass.</p>
-          {view.check.map((event) => <EventCard key={event.id} event={event} zone={zone} />)}
+        <section aria-labelledby="next-up" className="space-y-2">
+          <h2 id="next-up" className="text-xl font-semibold">Next up</h2>
+          {view.nextUp ? (
+            <EventCard event={view.nextUp} zone={zone} employers={employers}>
+              <p className="mt-3 rounded bg-brand-accent/10 p-2 text-sm"><strong>Now:</strong> {view.nextUp.nextAction}</p>
+            </EventCard>
+          ) : <p className="text-sm text-brand-text-dim">Nothing coming up. Add an event above.</p>}
         </section>
-      )}
 
-      <section aria-labelledby="groups" className="space-y-2">
-        <h2 id="groups" className="text-xl font-semibold">Groups</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {groups.map((group) => (
-            <div key={group.id} className={card}>
-              <h3 className="font-semibold">{group.url ? <a className="underline" href={group.url} target="_blank" rel="noreferrer">{group.name}</a> : group.name}</h3>
-              <p className="text-sm">{group.schedule ?? "No usual schedule noted"}</p>
-              <p className="text-sm text-brand-text-dim">
-                Last attended: {group.lastAttended ? `${group.lastAttended.title}, ${formatInZone(group.lastAttended.startsAt, zone)}` : "none yet"}
-              </p>
-              {group.next && <p className="text-sm text-brand-text-dim">Next: {group.next.title}, {formatInZone(group.next.startsAt, zone)}</p>}
-              <details className="mt-2">
-                <summary className="cursor-pointer text-sm underline">Edit group</summary>
-                <form action={saveGroupAction} className="mt-2 grid gap-2">
-                  <input type="hidden" name="id" value={group.id} />
-                  <label className="text-sm">Name<input required name="name" maxLength={200} defaultValue={group.name} className={control} /></label>
-                  <label className="text-sm">Link<input name="url" type="url" defaultValue={group.url ?? undefined} className={control} /></label>
-                  <label className="text-sm">Usual schedule<input name="schedule" maxLength={300} defaultValue={group.schedule ?? undefined} className={control} /></label>
-                  <label className="text-sm">Notes<textarea name="notes" maxLength={2000} defaultValue={group.notes ?? undefined} className={control} /></label>
-                  <button className={`${button} justify-self-start`}>Save group</button>
-                </form>
-                <form action={deleteGroupAction} className="mt-2">
-                  <input type="hidden" name="id" value={group.id} />
-                  <button className="text-sm underline">Remove group</button>
-                </form>
-              </details>
+        <section aria-labelledby="coming-up" className="space-y-3">
+          <h2 id="coming-up" className="text-xl font-semibold">Coming up</h2>
+          {!view.comingUp.length && <p className="text-sm text-brand-text-dim">No events with a date and place ahead.</p>}
+          {[...byDay].map(([label, events]) => (
+            <div key={label} className="space-y-2">
+              <h3 className="text-sm font-semibold uppercase tracking-wide text-brand-text-dim">{label}</h3>
+              {events.map((event) => (
+                <EventCard key={event.id} event={event} zone={zone} employers={employers}>
+                  {event.placeLabel && <p className="mt-2 text-xs text-brand-text-dim">In {event.placeLabel}</p>}
+                </EventCard>
+              ))}
             </div>
           ))}
-        </div>
-        <details className={card}>
-          <summary className="cursor-pointer font-semibold">+ Add a group</summary>
-          <form action={saveGroupAction} className="mt-2 grid gap-2 sm:grid-cols-2">
-            <label className="text-sm">Name<input required name="name" maxLength={200} className={control} /></label>
-            <label className="text-sm">Link<input name="url" type="url" className={control} placeholder="https://" /></label>
-            <label className="text-sm">Usual schedule<input name="schedule" maxLength={300} className={control} placeholder="First Tuesday, 18:30" /></label>
-            <label className="text-sm">Notes<input name="notes" maxLength={2000} className={control} /></label>
-            <button className={`${button} sm:col-span-2 sm:justify-self-start`}>Add group</button>
-          </form>
-          <p className="mt-2 text-xs text-brand-text-dim">Set an event&apos;s Group to the same name to count it as attended here.</p>
-        </details>
-      </section>
+          <p className="text-xs text-brand-text-dim">Clashes are checked against your other Going events, interview rounds and GigRadar calendar holds. Your full calendar is not read yet.</p>
+          {view.elsewhere.length > 0 && (
+            <details className={card}>
+              <summary className="cursor-pointer font-semibold">Elsewhere ({view.elsewhere.length}): {settings.radiusMiles !== undefined ? `beyond your ${settings.radiusMiles} mi radius, or ` : ""}not in your area or travel cities</summary>
+              <div className="mt-3 space-y-2">{view.elsewhere.map((event) => <EventCard key={event.id} event={event} zone={zone} employers={employers} />)}</div>
+            </details>
+          )}
+        </section>
 
-      <section aria-labelledby="results" className="space-y-2">
-        <h2 id="results" className="text-xl font-semibold">Results</h2>
-        <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {([["Events attended", results.attended], ["People met", results.peopleMet], ["Follow-ups done", results.followUpsDone],
-            ["Follow-ups due", results.followUpsDue]] as const).map(([label, value]) => (
-            <div key={label} className={card}><dt className="text-sm text-brand-text-dim">{label}</dt><dd className="text-2xl font-semibold">{value}</dd></div>
+        <section aria-labelledby="after" className="space-y-2">
+          <h2 id="after" className="text-xl font-semibold">After</h2>
+          {!view.after.length && <p className="text-sm text-brand-text-dim">No events waiting for who you met.</p>}
+          {view.after.map((event) => (
+            <EventCard key={event.id} event={event} zone={zone} employers={employers}><AfterForm event={event} zone={zone} /></EventCard>
           ))}
-        </dl>
-        {results.leads.length > 0 ? (
-          <ul className="list-inside list-disc text-sm">
-            {results.leads.map((lead) => (
-              <li key={lead.id}>{lead.title}: {lead.outcome === "lead" ? "a call or client" : "an application"}
-                {lead.gigKey && <> · <Link className="underline" href={`/gigs/${encodeURIComponent(lead.gigKey)}`}>gig</Link></>}</li>
-            ))}
-          </ul>
-        ) : <p className="text-sm text-brand-text-dim">No call, gig or client from an event yet.</p>}
-        {view.past.length > 0 && (
-          <details className={card}>
-            <summary className="cursor-pointer font-semibold">Past and passed ({view.past.length})</summary>
-            <div className="mt-3 space-y-2">{view.past.map((event) => <EventCard key={event.id} event={event} zone={zone} />)}</div>
-          </details>
-        )}
-      </section>
+        </section>
 
-      <section aria-labelledby="settings" className={card}>
-        <h2 id="settings" className="text-xl font-semibold">Settings</h2>
-        <form action={saveSettingsAction} className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label className="text-sm">Your area<input name="area" maxLength={200} defaultValue={settings.area} className={control} placeholder="City or region" /></label>
-          <label className="text-sm">Travel cities (comma separated)<input name="travelCities" defaultValue={settings.travelCities?.join(", ")} className={control} /></label>
-          <label className="text-sm">Topics (comma separated)<input name="topics" defaultValue={settings.topics?.join(", ")} className={control} /></label>
-          <label className="text-sm">Events per month<input name="eventsPerMonth" type="number" min={0} max={60} defaultValue={settings.eventsPerMonth} className={control} /></label>
-          <button className={`${button} sm:col-span-2 sm:justify-self-start`}>Save settings</button>
-        </form>
-      </section>
-    </main>
+        {view.check.length > 0 && (
+          <section aria-labelledby="check" className="space-y-2">
+            <h2 id="check" className="text-xl font-semibold">Check this ({view.check.length})</h2>
+            <p className="text-sm text-brand-text-dim">An event needs a date and a place. These came without one; fill them in under Edit details, or pass.</p>
+            {view.check.map((event) => <EventCard key={event.id} event={event} zone={zone} employers={employers} />)}
+          </section>
+        )}
+
+        <section aria-labelledby="groups" className="space-y-2">
+          <h2 id="groups" className="text-xl font-semibold">Groups</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {groups.map((group) => (
+              <div key={group.id} className={card}>
+                <h3 className="font-semibold">{group.url ? <a className="underline" href={group.url} target="_blank" rel="noreferrer">{group.name}</a> : group.name}</h3>
+                <p className="text-sm">{group.schedule ?? "No usual schedule noted"}</p>
+                <p className="text-sm text-brand-text-dim">
+                  Last attended: {group.lastAttended ? `${group.lastAttended.title}, ${formatInZone(group.lastAttended.startsAt, zone)}` : "none yet"}
+                </p>
+                {group.next && <p className="text-sm text-brand-text-dim">Next: {group.next.title}, {formatInZone(group.next.startsAt, zone)}</p>}
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-sm underline">Edit group</summary>
+                  <form action={saveGroupAction} className="mt-2 grid gap-2">
+                    <input type="hidden" name="id" value={group.id} />
+                    <label className="text-sm">Name<input required name="name" maxLength={200} defaultValue={group.name} className={control} /></label>
+                    <label className="text-sm">Link<input name="url" type="url" defaultValue={group.url ?? undefined} className={control} /></label>
+                    <label className="text-sm">Usual schedule<input name="schedule" maxLength={300} defaultValue={group.schedule ?? undefined} className={control} /></label>
+                    <label className="text-sm">Notes<textarea name="notes" maxLength={2000} defaultValue={group.notes ?? undefined} className={control} /></label>
+                    <button className={`${button} justify-self-start`}>Save group</button>
+                  </form>
+                  <form action={deleteGroupAction} className="mt-2">
+                    <input type="hidden" name="id" value={group.id} />
+                    <button className="text-sm underline">Remove group</button>
+                  </form>
+                </details>
+              </div>
+            ))}
+          </div>
+          <details className={card}>
+            <summary className="cursor-pointer font-semibold">+ Add a group</summary>
+            <form action={saveGroupAction} className="mt-2 grid gap-2 sm:grid-cols-2">
+              <label className="text-sm">Name<input required name="name" maxLength={200} className={control} /></label>
+              <label className="text-sm">Link<input name="url" type="url" className={control} placeholder="https://" /></label>
+              <label className="text-sm">Usual schedule<input name="schedule" maxLength={300} className={control} placeholder="First Tuesday, 18:30" /></label>
+              <label className="text-sm">Notes<input name="notes" maxLength={2000} className={control} /></label>
+              <button className={`${button} sm:col-span-2 sm:justify-self-start`}>Add group</button>
+            </form>
+            <p className="mt-2 text-xs text-brand-text-dim">Set an event&apos;s Group to the same name to count it as attended here.</p>
+          </details>
+        </section>
+
+        <section aria-labelledby="results" className="space-y-2">
+          <h2 id="results" className="text-xl font-semibold">Results</h2>
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {([["Events attended", results.attended], ["People met", results.peopleMet], ["Follow-ups done", results.followUpsDone],
+              ["Follow-ups due", results.followUpsDue]] as const).map(([label, value]) => (
+              <div key={label} className={card}><dt className="text-sm text-brand-text-dim">{label}</dt><dd className="text-2xl font-semibold">{value}</dd></div>
+            ))}
+          </dl>
+          {results.leads.length > 0 ? (
+            <ul className="list-inside list-disc text-sm">
+              {results.leads.map((lead) => (
+                <li key={lead.id}>{lead.title}: {lead.outcome === "lead" ? "a call or client" : "an application"}
+                  {lead.gigKey && <> · <Link className="underline" href={`/gigs/${encodeURIComponent(lead.gigKey)}`}>gig</Link></>}</li>
+              ))}
+            </ul>
+          ) : <p className="text-sm text-brand-text-dim">No call, gig or client from an event yet.</p>}
+          {view.past.length > 0 && (
+            <details className={card}>
+              <summary className="cursor-pointer font-semibold">Past and passed ({view.past.length})</summary>
+              <div className="mt-3 space-y-2">{view.past.map((event) => <EventCard key={event.id} event={event} zone={zone} employers={employers} />)}</div>
+            </details>
+          )}
+        </section>
+
+        <section aria-labelledby="settings" className={card}>
+          <h2 id="settings" className="text-xl font-semibold">Settings</h2>
+          <form action={saveSettingsAction} className="mt-3 grid gap-3 sm:grid-cols-2">
+            <label className="text-sm">Your area<input name="area" maxLength={200} defaultValue={settings.area} className={control} placeholder="City or region" /></label>
+            <label className="text-sm">Travel cities (comma separated)<input name="travelCities" defaultValue={settings.travelCities?.join(", ")} className={control} /></label>
+            <label className="text-sm">Topics (comma separated)<input name="topics" defaultValue={settings.topics?.join(", ")} className={control} /></label>
+            <label className="text-sm">Events per month<input name="eventsPerMonth" type="number" min={0} max={60} defaultValue={settings.eventsPerMonth} className={control} /></label>
+            <label className="text-sm">Radius in miles (blank: your groups&apos; widest radius{settings.radiusSource === "groups" ? `, now ${settings.radiusMiles} mi` : ""})
+              <input name="radiusMiles" type="number" min={1} max={500} defaultValue={settings.radiusSource === "in-person" ? settings.radiusMiles : undefined} className={control} />
+            </label>
+            {!settings.home && <p className="text-xs text-brand-text-dim sm:col-span-2">Set a home base in your profile to measure how far events are.</p>}
+            <button className={`${button} sm:col-span-2 sm:justify-self-start`}>Save settings</button>
+          </form>
+        </section>
+      </main>
+    </>
   );
 }

@@ -45,7 +45,7 @@ export function imapConnectionFrom(source: SourceConfig): ImapConnection {
   const password = typeof source.settings?.imapPassword === "string" ? source.settings.imapPassword : "";
   const port = Number(source.settings?.imapPort ?? 993);
   if (!host || !user) throw new Error(`gigradar imap: source "${source.id}" needs a server and a username -- set them in /config.`);
-  if (!password || password.startsWith("env:")) throw new Error(`gigradar imap: source "${source.id}" has no app password set -- set it in /config.`);
+  if (!password || /^(env|portunus):/.test(password)) throw new Error(`gigradar imap: source "${source.id}" has no app password set -- set it in /config.`);
   if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`gigradar imap: source "${source.id}" has an invalid port.`);
   return { host, port, user, password };
 }

@@ -78,6 +78,7 @@ import {
   recordApplication,
   requeueAnswered,
   resolveNeedsAnswer,
+  scoreUnscoredGig,
   startApplyAttempt,
   submissionsOnDay,
   withTransaction,
@@ -391,8 +392,10 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
 
   // "manual" means gigradar does not apply for this gig at all: an
   // unattended fill that nobody is watching helps no one, so nothing opens.
-  const gig = getGig(item.gigKey, { db });
-  if (!gig) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  const found = getGig(item.gigKey, { db });
+  if (!found) return finish(stopped("skipped", `no gig with key "${item.gigKey}"`));
+  // A gig never scored is scored before it is judged (#749): a red word in its title counts here too.
+  const gig = scoreUnscoredGig(found, config, { db });
   const hold = postingHold(gig, config, { db });
   if (hold) return finish(stopped("blocked", hold));
   if (privatePayPriority(gig, config) < 0) return finish(stopped("skipped", "posted pay is below your configured pay floor"));

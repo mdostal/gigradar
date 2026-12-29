@@ -95,6 +95,14 @@ export interface Needs {
    * rule off.
    */
   locations?: string[];
+  /**
+   * How far from `Profile.homeBase` (in miles) an on-site or hybrid gig may
+   * be. The gate's `distance` rule (matching/gate.ts) measures the
+   * great-circle distance from the home base to the gig's `geo`. Remote gigs
+   * and gigs without coordinates always pass with an info reason, so the
+   * rule never drops a gig it cannot measure. Unset turns the rule off.
+   */
+  radiusMiles?: number;
 }
 
 /** GREEN/YELLOW/RED role-area classification — see matching/tiering.ts. */
@@ -363,7 +371,7 @@ export interface SourceConfig {
    * the scan never asks it for gigs, the inbox sweep reads it
    * (src/lib/inbox/imap-sweep.ts). Settings: `imapHost`, `imapPort`
    * (default 993), `imapUser`, and `imapPassword`, which must be an
-   * `"env:VAR"` reference.
+   * `"env:VAR"` or `"portunus:name"` reference.
    *
    * `"workday"` (#563): a Workday career site, routed to
    * `workdaySourceFor()` (src/lib/sources/workday-source.ts). Settings:
@@ -859,6 +867,14 @@ export interface Config {
    */
   memory?: MemoryConfig;
   /**
+   * The owner's plugin switches (PANT-3931), keyed by a `plugins.manifest.json`
+   * id such as `plugin.portunus`. Omitted, or a plugin missing here, means
+   * on: nothing changes for an install before this field existed. `url` is
+   * a plain service address that overrides the manifest's env var and
+   * default; never a secret. See `src/lib/plugins/manager.ts`.
+   */
+  plugins?: Record<string, { enabled?: boolean; url?: string }>;
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.
@@ -1296,6 +1312,14 @@ export interface ApplyConfig {
   pacing?: ApplyPacingConfig;
   /** Pre-apply rescoring, freshness boost, staleness decay, and low-fit eviction. */
   ranking?: ApplyRankingConfig;
+  /**
+   * How a job with no posted pay ranks in the apply queue (#657, #749).
+   * `neutral` (default): it is ranked on the rest of its fit, and under a
+   * private floor it stands with the jobs that clear it. `lowest`: the ranking
+   * before #657, where unknown pay counts as zero pay and ranks below the
+   * jobs that clear a floor.
+   */
+  unknownPay?: "neutral" | "lowest";
 }
 
 /**
@@ -1326,7 +1350,7 @@ export interface AutoFireDecision {
 export type SubmitRule =
   | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
-  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info" | "pay-floor";
 
 /** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
 export interface SubmitRefusal {
@@ -1356,6 +1380,37 @@ export interface CompAnomaly {
 }
 
 /** A normalized gig, whatever source it came from. */
+/** One way to apply for a local opening (Gig.howToApply), each carrying its evidence. */
+export type HowToApplyAction =
+  | {
+      kind: "apply-online";
+      /** The listing's own page, or the employer's apply link it names. */
+      url: string;
+    }
+  | {
+      kind: "contact";
+      channel: "email" | "phone";
+      /** The address or number exactly as the employer published it. */
+      value: string;
+      /** Who it reaches, as a role the employer named ("Hiring", "Front desk"); never a person's name. */
+      role?: string;
+      /** The page the contact was published on. */
+      publishedOn: string;
+    }
+  | {
+      kind: "walk-in";
+      /** The workplace address the listing or employer states. */
+      address: string;
+      /** A map search for that address, built from the address alone. */
+      mapUrl: string;
+      /** The role to ask for at the counter ("the store manager"); never a person's name. */
+      askFor: string;
+      /** Why walking in is reasonable here: the listing says so, or the kind of workplace takes walk-ins. */
+      why: string;
+      /** A quieter time to stop by. Always an estimate, with what it rests on. */
+      offPeak?: { window: string; estimate: true; basis: string };
+    };
+
 export interface Gig {
   /** Current resume selection when returned by a resume-aware scan or read surface. */
   resumeChoice?: ResumeChoice;
@@ -1375,6 +1430,23 @@ export interface Gig {
    * `Needs.locations` (matching/gate.ts).
    */
   location?: string;
+  /**
+   * Coordinates of the workplace, when the source states them (a listing's
+   * own lat/lng, or a geocode the source itself supplies). Unset means the
+   * source gave none; never a guess. The gate's `distance` rule reads it for
+   * `Needs.radiusMiles`.
+   */
+  geo?: { lat: number; lng: number };
+  /**
+   * How to apply for a local, in-person opening (PANT-3982), when the source
+   * found evidence for each way. Built only by
+   * `local-openings/how-to-apply.ts` `buildHowToApply()`, which drops any
+   * action whose evidence is missing: apply online needs the listing's own
+   * URL, contact needs a contact the employer published (with the page it
+   * was published on), walk in needs a stated address and a reason to walk
+   * in. Unset for every other source.
+   */
+  howToApply?: HowToApplyAction[];
   contractToHire?: boolean;
   /**
    * A source's EXPLICIT engagement-type signal, when it has one (e.g.
@@ -1560,13 +1632,19 @@ export type GigAssessmentKind = "full" | "title-only";
 export const TITLE_ONLY_ASSESSMENT_REASON =
   "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
-/** How GigRadar reaches Sosia: `command` is run as `<command...> prove <skill>` and prints JSON. */
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove -- <skill>` and prints JSON. */
 export interface SosiaConfig {
   enabled: boolean;
-  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. */
-  command: string[];
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. Required when enabled. */
+  command?: string[];
   /** Per question; default 5000. */
   timeoutMs?: number;
+  /**
+   * Names of further environment variables the command gets. By default it
+   * gets only PATH, HOME, locale and temp settings and `SOSIA_*`, never the
+   * rest of GigRadar's environment.
+   */
+  env?: string[];
 }
 
 /**

@@ -11,6 +11,9 @@ useIsolatedGigradarHome();
 const EXPECTED = {
   list_gigs: READ_ONLY,
   get_gig: READ_ONLY,
+  list_local_leads: READ_ONLY,
+  dismiss_local_lead: WRITE_IDEMPOTENT,
+  read_local_openings_page: WRITE_IDEMPOTENT,
   explain_gate: READ_ONLY,
   get_daily_brief: READ_ONLY,
   get_status_summary: READ_ONLY,
@@ -278,9 +281,15 @@ const EXPECTED = {
   get_introduction_packet: READ_ONLY,
   record_referral_introduction: WRITE_IDEMPOTENT,
   update_referral_outcome: WRITE_IDEMPOTENT,
+  list_search_profiles: READ_ONLY,
+  add_search_profile: WRITE,
+  pause_search_profile: WRITE_IDEMPOTENT,
+  resume_search_profile: WRITE_IDEMPOTENT,
+  remove_search_profile: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  suggest_profile_matches: READ_ONLY,
 } as const;
 
-/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), removing In person links and groups (#727), and replacing or deleting a saved offer (#725) or a referral person (#659). */
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), removing In person links and groups (#727), replacing or deleting a saved offer (#725) or a referral person (#659), and removing a search profile with its data (#660). */
 const DESTRUCTIVE = new Set([
   "merge_gigs",
   "remove_resume",
@@ -292,6 +301,7 @@ const DESTRUCTIVE = new Set([
   "delete_offer",
   "save_referral_person",
   "remove_referral_person",
+  "remove_search_profile",
 ]);
 
 describe("tool annotations", () => {

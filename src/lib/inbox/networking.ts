@@ -4,7 +4,7 @@ import { parseAccounts } from "../accounts/registry.js";
 import { readRawConfig } from "../config/save.js";
 import { isAutomatedSender, parseSender } from "../people/inbox.js";
 import type { DbOption } from "../store/gigs.js";
-import { networkingDb, recordNetworkingOpportunity, type NetworkingInput } from "../store/networking.js";
+import { looksLikeCareerFair, networkingDb, recordNetworkingOpportunity, type NetworkingInput } from "../store/networking.js";
 import { currentMessageBody, type InboxMessage } from "./classify.js";
 import { parseCalendarInvite } from "./interview-invite.js";
 
@@ -12,6 +12,7 @@ export const NETWORKING_MAIL_KEYWORDS = [
   "intro", "introduction", "introduce", "introducing you", "networking event", "community event",
   "roundtable", "event invitation", "event registration", "new community post", "new member",
   "panel invitation", "panel discussion", "call for panelists", "podcast", "invited",
+  "career fair", "job fair", "hiring event",
 ];
 
 const kinds: ReadonlyArray<[NetworkingInput["kind"], RegExp]> = [
@@ -39,7 +40,11 @@ export function recordNetworkingMail(
   const candidates = messages.flatMap((message) => {
     if (message.sent || /^(?:re|fw|fwd|cancelled|canceled):/i.test(message.subject.trim())) return [];
     const body = currentMessageBody(message);
-    const kind = kinds.find(([, pattern]) => pattern.test(message.subject) || pattern.test(body.slice(0, 500)))?.[0];
+    // A career fair or hiring event (#461) is read from the subject only, and
+    // never from list mail without an invite: marketing mail is not an event.
+    const fair = looksLikeCareerFair(message.subject) && (!!message.calendar || !message.mailingList);
+    const kind = fair ? "career-fair" as const
+      : kinds.find(([, pattern]) => pattern.test(message.subject) || pattern.test(body.slice(0, 500)))?.[0];
     return kind ? [{ message, body, kind }] : [];
   });
   if (candidates.length) {
@@ -87,7 +92,7 @@ export function recordNetworkingMail(
           ? new Date(Date.parse(invite.startsAt) + 86_400_000).toISOString()
           : kind === "intro" ? undefined : null,
         // Mail without an invite proves only when it came, not when or where the event is (#727).
-        ...(kind === "event" ? { event: {
+        ...(kind === "event" || kind === "career-fair" ? { event: {
           dateKnown: !!invite?.startsAt, fromCalendar: !!invite?.startsAt,
           endsAt: invite?.endsAt ?? null, timeZone: invite?.timeZone ?? null, venue: invite?.location ?? null,
         } } : {}),

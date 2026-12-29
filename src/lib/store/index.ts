@@ -2,7 +2,7 @@
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
 export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { addToMatch, ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, isOutsideMatch, listAwaitingPageRead, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier, updateGigPosting, withPosting, getPostingDetails, withStoredPostingDetails } from "./gigs.js";
+export { addToMatch, ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, isOutsideMatch, listAwaitingPageRead, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier, scoreUnscoredGig, updateGigPosting, withPosting, getPostingDetails, withStoredPostingDetails } from "./gigs.js";
 export type { DbOption, GigPosting, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, backfillCompAnomalies, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";
@@ -16,10 +16,11 @@ export {
   recordAutoFireDecision,
   saveDraft,
   setDraftStatus,
+  stampDraftSosia,
 } from "./drafts.js";
 export { getInterviewPrep, listInterviewPrep, saveInterviewPrep } from "./prep.js";
-export { listSosiaDifferences, recordSosiaDifferences } from "./sosia-differences.js";
-export type { StoredSosiaDifference } from "./sosia-differences.js";
+export { listSosiaAsks, listSosiaDifferences, recordSosiaComparison, recordSosiaDifferences } from "./sosia-differences.js";
+export type { StoredSosiaAsk, StoredSosiaDifference } from "./sosia-differences.js";
 export { getLastScanCycle, recordScanCycle } from "./scan-cycles.js";
 export { linkSourceRunsToCycle, listSourceRuns, recordSourceRun } from "./source-runs.js";
 export type { SourceRunErrorClass, SourceRunInput, SourceRunOutcome, StoredSourceRun } from "./source-runs.js";

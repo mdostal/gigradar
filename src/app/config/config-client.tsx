@@ -12,6 +12,8 @@ import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import type { ConfigEdits } from "@/lib/config/save";
 import { KNOWN_SOURCES, SOURCES_OFFERING_GOOGLE_SSO, SOURCE_ORIGINS } from "@/lib/sources/origins";
 import { SOURCE_PRESETS, sourceConfigFromPreset } from "@/lib/sources/source-presets";
+import { combineFocusPresets, FOCUS_PRESETS, type FocusConflictNote } from "@/lib/config/focus-presets";
+import { ROLE_TEMPLATES } from "@/lib/config/role-templates";
 import type { Config, EngagementType, ResumeRecord, ResumeRule, RoleAreaConfig, SourceConfig, SubmitMode, SubmitPolicyConfig, SubmitPolicyOverride, Tier } from "@/lib/types";
 import { OpenInT3Link } from "../open-in-t3-link";
 import { AccountOffersBanner } from "./accounts-client";
@@ -109,6 +111,10 @@ interface DraftNeeds {
   engagementProfiles: DraftEngagementProfile[];
   freshStageOnly: boolean;
   remoteOnly: boolean;
+  /** PANT-3981: carried through unchanged so a save here never drops a saved list. */
+  locations?: string[];
+  /** PANT-3981: controlled-input string; blank = no distance rule. */
+  radiusMiles: string;
 }
 
 interface DraftRoleArea {
@@ -174,6 +180,8 @@ function draftGroupFrom(group: { id: string; label: string; needs: Config["group
       })),
       freshStageOnly: group.needs.freshStageOnly,
       remoteOnly: group.needs.remoteOnly,
+      ...(group.needs.locations !== undefined && { locations: group.needs.locations }),
+      radiusMiles: group.needs.radiusMiles?.toString() ?? "",
     },
     roleArea: {
       enabled: group.roleArea != null,
@@ -431,7 +439,7 @@ function sourceToDraft(source: SourceConfig): DraftSource {
 // load.ts guarantees it), so this renders byte-identically to Slice 1 for
 // that common case, just via a real (length-1) groups array instead of a
 // hardcoded [0] lookup.
-function configToDraft(config: Config): DraftConfig {
+export function configToDraft(config: Config): DraftConfig {
   return {
     profile: {
       name: config.profile.name,
@@ -605,6 +613,8 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
     })),
     freshStageOnly: g.needs.freshStageOnly,
     remoteOnly: g.needs.remoteOnly,
+    ...(g.needs.locations !== undefined && { locations: g.needs.locations }),
+    ...(g.needs.radiusMiles.trim() && { radiusMiles: draftNumber(g.needs.radiusMiles) }),
   };
 
   const roleArea: RoleAreaConfig | undefined = g.roleArea.enabled
@@ -625,7 +635,7 @@ function buildGroupEdits(g: DraftGroup): Record<string, unknown> {
   return { id: g.id, label: g.label, needs, roleArea, aiVerify: g.aiVerify, tierScoring };
 }
 
-function draftToEdits(draft: DraftConfig): ConfigEdits {
+export function draftToEdits(draft: DraftConfig): ConfigEdits {
   // NOT typed as `Profile`/`Needs` here on purpose: draftNumber() can return
   // the original (invalid) string for a blank/non-numeric field, which is
   // exactly what should reach ConfigSchema.safeParse() server-side to
@@ -1563,7 +1573,7 @@ function AutoFireRulesEditor({
  * thread through the MCP tools; the draft still carries those fields so a
  * save here writes them back unchanged.
  */
-export type FallbackSection = "connections" | "automation" | "llm";
+export type FallbackSection = "connections" | "automation" | "llm" | "focus";
 
 /**
  * Real bug, live-reproduced 2026-09-10 (owner's own BTG dogfood session):
@@ -1586,6 +1596,184 @@ export type FallbackSection = "connections" | "automation" | "llm";
  */
 export function isSourceSaved(initialSources: readonly SourceConfig[], sourceId: string): boolean {
   return initialSources.some((s) => s.id === sourceId);
+}
+
+/**
+ * PANT-3981: what picking focus presets does to the draft. Sources are
+ * unioned in (a saved row is enabled, a missing one is added), and the
+ * needs the presets set are written to every group; the conflict notes say
+ * which value won. Nothing is saved: the owner still clicks Save, which
+ * writes ordinary config. No mode is stored, and nothing here branches on
+ * a preset id. Exported for unit tests, like isSourceSaved().
+ */
+export function applyFocusPresets<D extends { sources: DraftSource[]; groups: DraftGroup[] }>(
+  draft: D,
+  presetIds: readonly string[],
+): { draft: D; notes: FocusConflictNote[]; roleTemplateIds: string[] } {
+  const combined = combineFocusPresets(presetIds);
+  const sources = draft.sources.map((s) => (combined.sourceIds.includes(s.id) && !s.isCustom && !s.isGmailDigest ? { ...s, enabled: true } : s));
+  for (const id of combined.sourceIds) {
+    if (!sources.some((s) => s.id === id)) sources.push({ id, enabled: true, isCustom: false, isGmailDigest: false, settings: [] });
+  }
+  const { remoteOnly, freshStageOnly, radiusMiles } = combined.needs;
+  const groups = draft.groups.map((g) => ({
+    ...g,
+    needs: {
+      ...g.needs,
+      ...(remoteOnly !== undefined && { remoteOnly }),
+      ...(freshStageOnly !== undefined && { freshStageOnly }),
+      ...(radiusMiles !== undefined && { radiusMiles: String(radiusMiles) }),
+    },
+  }));
+  return { draft: { ...draft, sources, groups }, notes: combined.notes, roleTemplateIds: combined.roleTemplateIds };
+}
+
+/** PANT-3981: merges a role template's lists into a group's role area (no duplicates) and turns it on. */
+export function applyRoleTemplate<G extends DraftGroup>(group: G, templateId: string): G {
+  const template = ROLE_TEMPLATES.find((t) => t.id === templateId);
+  if (!template) return group;
+  const merge = (current: string[], added: string[]) => [...current, ...added.filter((v) => !current.includes(v))];
+  return {
+    ...group,
+    roleArea: {
+      enabled: true,
+      coreTitles: merge(group.roleArea.coreTitles, template.config.coreTitles),
+      keywords: merge(group.roleArea.keywords, template.config.keywords),
+      redKeywords: merge(group.roleArea.redKeywords, template.config.redKeywords),
+    },
+  };
+}
+
+// First-run settings have a single blank group. Save needs a pay profile,
+// so collect the owner's limits separately from the generic presets.
+export function firstSearchProfile(unit: "hour" | "year", minimum: string, hours: string): DraftEngagementProfile {
+  return {
+    id: "initial", label: "All engagement types",
+    types: ["contract", "fractional", "contract-to-hire", "full-time"],
+    rateUnit: unit, minRate: minimum, highRate: minimum,
+    maxHours: hours, maxHoursAtHighRate: hours, privateFloor: "", askRate: "",
+  };
+}
+
+function FocusPresetPicker({ draft, setDraft, firstRun }: { firstRun: boolean; draft: DraftConfig; setDraft: (next: DraftConfig) => void }) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const [applied, setApplied] = useState<{ notes: FocusConflictNote[]; roleTemplateIds: string[] } | null>(null);
+  const selectedGroup = draft.groups.find((g) => g.id === draft.selectedGroupId) ?? draft.groups[0];
+  const pay = selectedGroup?.needs.engagementProfiles[0] ?? firstSearchProfile("hour", "", "");
+  function setPay(profile: DraftEngagementProfile) {
+    setDraft({
+      ...draft,
+      groups: draft.groups.map((g) => g === selectedGroup
+        ? { ...g, needs: { ...g.needs, engagementProfiles: [profile] } }
+        : g),
+    });
+  }
+  return (
+    <section className={sectionClass}>
+      <h2 className="text-lg font-semibold text-theme-text">What are you looking for?</h2>
+      <p className="mt-1 text-sm text-theme-text-dim">
+        Pick one or more. They fill in sources, search settings and role suggestions below; nothing is saved until you click
+        Save config, and you can change any of it afterwards.
+      </p>
+      <div className="mt-3 flex flex-col gap-2">
+        {FOCUS_PRESETS.map((preset) => (
+          <label key={preset.id} className="flex items-start gap-2 text-sm text-theme-text">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={picked.includes(preset.id)}
+              onChange={(e) => setPicked(e.target.checked ? [...picked, preset.id] : picked.filter((id) => id !== preset.id))}
+            />
+            <span>
+              <span className="font-medium">{preset.label}</span>
+              <span className="block text-xs text-theme-text-dim">{preset.description}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+      <button
+        type="button"
+        disabled={picked.length === 0}
+        className="mt-3 rounded-md border border-theme-surface-border px-3 py-1.5 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50"
+        onClick={() => {
+          const result = applyFocusPresets(draft, picked);
+          setDraft(result.draft);
+          setApplied({ notes: result.notes, roleTemplateIds: result.roleTemplateIds });
+        }}
+      >
+        Fill in from {picked.length > 1 ? "these" : "this"}
+      </button>
+      {applied && (
+        <div role="status" className="mt-3 flex flex-col gap-2 text-sm text-theme-text">
+          <p>Filled in. The search settings apply to every search group. Review below, then Save config.</p>
+          {applied.notes.map((note) => (
+            <p key={note.field} className="text-xs text-theme-text-dim">{note.message}</p>
+          ))}
+          {selectedGroup && applied.roleTemplateIds.length > 0 && (
+            <div>
+              <p className="text-xs text-theme-text-dim">Add role keywords to &ldquo;{selectedGroup.label}&rdquo;:</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {applied.roleTemplateIds.map((id) => {
+                  const template = ROLE_TEMPLATES.find((t) => t.id === id);
+                  if (!template) return null;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="rounded-md border border-theme-surface-border px-2 py-1 text-xs hover:bg-theme-surface-raised"
+                      onClick={() => setDraft({ ...draft, groups: draft.groups.map((g) => (g.id === selectedGroup.id ? applyRoleTemplate(g, id) : g)) })}
+                    >
+                      {template.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {firstRun && selectedGroup && (
+        <fieldset className="mt-4 flex flex-wrap gap-3 text-sm">
+          <legend>Starting pay limits for all engagement types</legend>
+          <label className={labelClass}>Pay period
+            <select className={inputClass} value={pay.rateUnit}
+              onChange={(e) => setPay(firstSearchProfile(e.target.value === "year" ? "year" : "hour", "", ""))}>
+              <option value="hour">Hourly</option>
+              <option value="year">Annual</option>
+            </select>
+          </label>
+          <label className={labelClass}>Minimum pay ($ per {pay.rateUnit})
+            <input className={inputClass} type="number" required min="0.01" step="0.01" value={pay.minRate}
+              onChange={(e) => setPay(firstSearchProfile(pay.rateUnit, e.target.value, pay.maxHours))} />
+          </label>
+          {pay.rateUnit === "hour" && (
+            <label className={labelClass}>Maximum weekly hours
+              <input className={inputClass} type="number" required min="1" max="168" value={pay.maxHours}
+                onChange={(e) => setPay(firstSearchProfile("hour", pay.minRate, e.target.value))} />
+            </label>
+          )}
+        </fieldset>
+      )}
+      {selectedGroup && (
+        <label className="mt-4 flex flex-col gap-1 text-sm text-theme-text">
+          Distance from your home base (miles, for on-site and hybrid work; blank = any)
+          <input
+            type="number"
+            min={1}
+            inputMode="numeric"
+            className="w-32 rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1"
+            value={selectedGroup.needs.radiusMiles}
+            onChange={(e) =>
+              setDraft({
+                ...draft,
+                groups: draft.groups.map((g) => (g.id === selectedGroup.id ? { ...g, needs: { ...g.needs, radiusMiles: e.target.value } } : g)),
+              })
+            }
+          />
+        </label>
+      )}
+    </section>
+  );
 }
 
 export function ConfigClient({
@@ -1813,10 +2001,14 @@ export function ConfigClient({
   // one real capture mechanism, two callers, never a second component.
   const [googleCaptureState, setGoogleCaptureState] = useState<CaptureUIState>({ status: "idle" });
   const [googleConnected, setGoogleConnected] = useState<boolean | undefined>(undefined);
+  // False once the status read says the Portunus plugin is switched off (PANT-3931): the Google block hides.
+  const [googlePortunusOn, setGooglePortunusOn] = useState(true);
 
   useEffect(() => {
     void getGoogleConnectionStatusAction().then((result) => {
-      if (result.ok) setGoogleConnected(result.data.connected);
+      if (!result.ok) return;
+      setGoogleConnected(result.data.connected);
+      setGooglePortunusOn(result.data.portunusOn);
     });
   }, []);
 
@@ -2058,6 +2250,8 @@ export function ConfigClient({
         </div>
       )}
 
+      {sections.includes("focus") && <FocusPresetPicker draft={draft} setDraft={setDraft} firstRun={initial.groups[0]?.needs.engagementProfiles.length === 0} />}
+
       {sections.includes("llm") && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">LLM API key</h2>
@@ -2153,7 +2347,7 @@ export function ConfigClient({
       </section>
       )}
 
-      {sections.includes("connections") && (
+      {sections.includes("connections") && googlePortunusOn && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Google connection</h2>
         <p className="mt-1 text-sm text-theme-text-dim">

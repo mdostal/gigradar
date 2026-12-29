@@ -1,0 +1,23 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Port Example Jobs Council//EN
+BEGIN:VEVENT
+UID:spring-fair-2026@jobs.example.test
+SUMMARY:Port Example Spring Career Fair
+DTSTART:20260318T100000Z
+DTEND:20260318T150000Z
+LOCATION:Harbor Hall\, 1 Quay Road\, Port Example
+GEO:40.01;-75.01
+URL:https://events.example.test/fairs/spring-2026?ref=feed
+CATEGORIES:Careers
+END:VEVENT
+BEGIN:VEVENT
+UID:far-expo-2026@jobs.example.test
+SUMMARY:Far Valley Hiring Expo
+DTSTART:20260320T100000Z
+DTEND:20260320T140000Z
+LOCATION:Expo Barn\, Far Valley
+GEO:41.5;-75.01
+CATEGORIES:Job Fair
+END:VEVENT
+END:VCALENDAR

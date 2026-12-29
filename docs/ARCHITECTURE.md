@@ -21,7 +21,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
-- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. a contract profile with a weekly-hours cap, or a salaried profile with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
+- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. a contract profile with a weekly-hours cap, or a salaried profile with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `radiusMiles` (PANT-3981: the gate's `distance` rule measures from `profile.homeBase` to a gig's `geo` coordinates. A remote gig, a gig with no coordinates, or a profile with no home base passes with an info reason. Only an on-site or hybrid gig beyond the radius fails), and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
 - **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
@@ -148,6 +148,91 @@ writes nothing.
 The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
 result log, needs-answer and consent stores" below.
+
+## Search profiles (`src/lib/profiles/`, `src/lib/store/profile-context.ts`, #660)
+
+One install can run separate job searches for more than one person. The
+install's own search is the default profile (id `owner`); a single-profile
+install works exactly as before, from the same paths.
+
+**Data.** Every other profile is one entry in `<data dir>/profiles.json`
+(id, label, status, created time and the consent record; encrypted at rest
+like `config.json`) and one directory `<data dir>/profiles/<id>/` holding
+that person's own `config.json` (profile, needs, rates, location, sources,
+submit policy, daily cap, kill switch), `.env`, local sessions, resumes,
+answers and `gigs.db` (gigs, drafts, applications, mail outcomes, statuses,
+dedupe and caps). The vault key and the LLM credential are install-wide.
+Sign-ins and mail tokens kept in a vault are keyed by profile too
+(`src/lib/auth/session-backend.ts`): Portunus entries use the account
+`gigradar` for the owner and `gigradar-profile-<id>` for everyone else, and
+Pantheon browser sessions use the tag `project=gigradar` for the owner and
+`project=gigradar-profile-<id>` for everyone else. The owner's keys are the
+ones a single-profile install already has.
+
+**Which profile a call runs for.** `activeProfileId()` reads, in order: a
+`runInProfile()` scope (AsyncLocalStorage), `GIGRADAR_PROFILE`, the
+dashboard's process-wide pick (`setProcessProfile()`), then `owner`. Every
+path helper (`getDefaultDataDir()`, config, env, sessions, resumes, answer
+memory) and the db connection follow it, so nothing in one profile's
+directory is read while another is active.
+
+**Isolation.** A non-default profile's `.env` is never written into
+`process.env`: `resolveEnvString()` reads it from a per-profile map, and
+the memory backend (`src/lib/memory/`) skips `process.env` there. A new profile copies only the
+owner's public sources (no sign-in, no `env:` setting, no mailbox or
+custom-LLM kind) and nothing else of the owner's. `suggestProfileMatches()`
+returns only another profile's id, label, score and tier.
+
+**Adding, pausing, removing.** `addProfile()` requires a consent record
+(what may be sent for the person) and starts the profile in `manual`
+submit mode with no auto-fire rules; the owner can change that per profile
+like any submit policy. A paused profile is skipped by scans and refused by
+`evaluateAutoFire()`. `removeProfile(id, confirm)` first removes every
+Portunus entry under the profile's account (if Portunus cannot be asked,
+nothing is deleted and the owner can retry), then deletes the profile's
+directory, so that person's data goes with it. Pantheon vault entries are
+read-only to gigradar; the operator removes a person's
+`project=gigradar-profile-<id>` entries in the vault.
+
+**Scans.** `runRadar()` for the owner then runs once per active other
+profile, each under `runInProfile()` with that profile's own config. A
+public board (no sign-in, no key in its settings: `sharedFetchKey()`) is
+fetched once and the listing is scored separately per profile; anything
+signed in or keyed is fetched by each profile itself. The run returns
+`profileRuns`. Scoring is the existing gate and score; the five-part
+score of #658 is not built yet.
+
+**Surfaces.** Every MCP tool takes an optional `searchProfile`
+(`src/mcp/profile-scope.ts`), defaults to `owner`, and once the install
+has more than one profile ends each result with a `Search profile:` line.
+The dashboard shows a switcher in the header when there is more than one
+profile and a "Search profiles" section in Settings.
+Because the pick is one value per process, every dashboard server action,
+and every API route the dashboard calls, starts with
+`enterProfile(await renderedProfile())` (`src/app/profile-binding.ts`).
+Each page renders a `RenderedProfileMarker` with the profile it was
+rendered for (pages render again on navigation; the root layout does not),
+and the tab adds that id as the header `x-gigradar-profile` to its own
+same-origin requests (`src/app/rendered-profile-client.ts`). The action
+runs for that profile even when another tab or a switch mid-action has
+picked someone else since; a header naming a removed profile is refused.
+Without the header the action runs for the pick at its start.
+`src/app/__tests__/profile-binding.test.ts` fails when a page, a server
+action or a dashboard API route skips this. The Pantheon adapter routes
+always run for the owner, and an OAuth callback runs for the profile that
+started the sign-in. Cached session readiness
+(`src/app/config/readiness-cache.ts`) is kept per profile and cleared on
+a switch, and the shared real Chrome session (`src/lib/auth/real-chrome.ts`)
+is one per profile. Removing a profile whose sources keep no sign-ins in
+Portunus goes on when Portunus cannot be asked.
+
+**Not yet.** The scheduler's auto-draft, auto-submit and notifications
+run for the owner's profile only, and its per-source backoff tracks the
+owner's sources only: every cycle scans each other profile's sources in
+full (`fanOut`). A single-source retry scans the owner's profile only. The dashboard's pick is one per server
+process and resets to `owner` on restart. `runRadar()`,
+`stageApplication()` and `attemptSubmit()` pin the profile active when they
+start (`pinProfile()`), so a switch only applies to work started after it.
 
 ## Tiering (`src/lib/matching/tiering.ts`)
 
@@ -304,7 +389,7 @@ a headless setup or to review the full shape at once:
    against the real `ConfigSchema` — so the template can't silently drift
    from what `loadConfig()` actually accepts.
 
-### Secrets: the `env:` reference convention
+### Secrets: the `env:` and [`portunus:`](portunus-secrets.md) reference conventions
 
 `SourceConfig.settings` (`src/lib/types.ts`) is documented as never holding
 raw secrets — only references. `src/lib/config/load.ts` is what enforces
@@ -1052,6 +1137,30 @@ complexity). Saving afterward goes through the existing, unmodified
 `ROLE_TEMPLATES` in `role-templates.ts` with a unique `id` — no other file
 needs to change, since `config-client.tsx`'s picker renders the array
 directly.
+
+### Focus presets (`src/lib/config/focus-presets.ts`, PANT-3981)
+
+A focus preset is a starting bundle with no special status. There are three:
+Fractional & Contract, Full-Time & Major Boards, and Local & In-Person. Each
+lists source ids, a few `Needs` defaults (`remoteOnly`, `freshStageOnly`,
+`radiusMiles`) and role-template ids. It holds no personal criteria. In
+Settings (also the first-run page), the "focus" section of `ConfigClient`
+lets the owner pick one or more presets. `combineFocusPresets()` merges
+them:
+
+- Sources and templates are unioned.
+- A `true` setting and the smallest radius win.
+- Picking Local & In-Person turns `remoteOnly` off, and the radius then
+  applies only to work that is not remote.
+- Each conflict yields a note, shown in the UI, saying which value won.
+
+`applyFocusPresets()` changes only the draft. Save writes ordinary config.
+For a blank first-run group, the owner supplies a minimum hourly or annual
+rate and, for hourly work, a weekly hours cap. Both rate tiers use the same
+limits across all engagement types. Existing pay profiles stay intact.
+No mode is stored, and no code branches on a preset id. Tests in
+`focus-presets.test.ts` enforce this: only `src/app/config` may import the
+module, and no other file names a preset id.
 - **`src/app/config/actions.ts`** — `saveConfigAction()`, a Server Action
   that wraps `saveConfig()` (`config-write-path` story) and reuses the exact
   `ActionResult<T>` + `revalidatePath()` convention `updateGigStatusAction`
@@ -1378,13 +1487,21 @@ failure).
 Step 2 of moving the twin out of GigRadar (Sosia's own
 `docs/ARCHITECTURE.md`, "Moving out of GigRadar"). With `Config.sosia`
 set to `{ enabled: true, command: [...] }`, `stageApplication()` puts every
-requirement the draft matched (`DraftContent.careerGraph`) to Sosia's
-`prove`, by running `<command...> prove <requirement>` and reading the JSON
-it prints. GigRadar never learns where a twin lives: the owner's command and
+skill the draft matched (`DraftContent.careerGraph`) to Sosia's `prove`, by
+running `<command...> prove -- <skill>` and reading the JSON it prints.
+GigRadar never learns where a twin lives: the owner's command and
 environment decide that.
 
-- **The draft does not change.** It is written from GigRadar's own graph
-  before Sosia is asked, and stays that way until the switch (so-15).
+- **The draft does not change, and is saved first.** It is written from
+  GigRadar's own graph and saved before Sosia is asked; afterwards only
+  `content.sosia` is stamped onto it (`stampDraftSosia()`), so an edit or
+  approval made meanwhile is kept. Nothing about asking Sosia (a slow
+  command, a failed log write) can fail staging: it is caught and logged by
+  the error's name only. GigRadar keeps its own answer until the switch
+  (so-15).
+- **Only skills are asked about.** `prove` looks up skills; a domain or
+  deployment requirement would always come back unknown, so requirements
+  that do not name a skill node of the career graph are left out.
 - **Differences are written down** in `sosia_differences`, one row per
   requirement where the answers disagree (`direct` against `proven`,
   `cross_knowledge` against `not proven yet`, `unknown` against `unknown`
@@ -1392,13 +1509,23 @@ environment decide that.
   things, or when Sosia holds a dispute or the owner's denial: the switch
   waits for two weeks without one of those. `listSosiaDifferences()` reads
   them.
-- **A Sosia that is down is said, not hidden.** All questions go out at
-  once (`timeoutMs`, default 5000, bounds the wait). If any fails, nothing is
-  compared and the draft carries `sosia.note`: "Sosia did not answer
-  (<reason>). GigRadar used its own answer." The reason never repeats
-  Sosia's output, which may hold the owner's material.
-- **Off is off.** Absent or `enabled: false`, nothing is asked and the
-  draft is byte-for-byte what it was.
+- **Every ask is written down** in `sosia_asks` (questions asked, answered,
+  differences, the reason any went unanswered; `listSosiaAsks()`), so a
+  Sosia that was down is told apart from one that agreed.
+- **A Sosia that is down is said, not hidden.** At most
+  `SOSIA_CONCURRENCY` (3) questions run at once and the first failure stops
+  new ones. `timeoutMs` (default 5000) is GigRadar's own timer per question:
+  when it runs out the answer is given up at once and the command's process
+  group is sent SIGKILL, which it cannot ignore. Answers that came back are
+  still compared; the draft carries `sosia.note` ("Sosia did not answer
+  (<reason>)…" or "Sosia answered N of M questions (<reason>)…"). The reason
+  never repeats Sosia's output, which may hold the owner's material. The T3
+  draft screen shows the note.
+- **The command gets a small environment**: PATH, HOME, locale and temp
+  settings, `SOSIA_*`, and the names listed in `Config.sosia.env`. Never the
+  rest of GigRadar's environment, which holds its secrets.
+- **Off is off.** Absent or `enabled: false` (which needs no command),
+  nothing is asked and the draft is byte-for-byte what it was.
 
 The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
 directly and does not ask Sosia.
@@ -1713,12 +1840,13 @@ process already exited on its own.
 
 ### `src/lib/auth/session-backend.ts`
 
-Portunus is the maintainer's own private, unpublished secrets-manager CLI —
-not a public tool you can install. This section documents an
-owner-selectable alternative to the local AES-256-GCM vault for storing a
+Portunus is a separate secrets-manager CLI (installed with pipx; its
+pinned version is in `plugins.manifest.json`, see "Plugins window" below).
+This section documents an owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
-(not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+(not broken, and never shown in the session UI) for users without
+Portunus installed, or with the Portunus plugin switched off in Settings →
+Plugins. The `SessionBackend` interface in `session-backend.ts`
 defines session reads and writes. The factories in `session-store.ts`
 implement the contract for local encrypted files, the Portunus CLI and
 the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
@@ -1947,6 +2075,14 @@ their one-click apply. Every listing is keyed by
 `jl`, Built In's numeric job id, and Wellfound's job id. The source, the
 tracker and the dedupe all read the same id.
 
+Monster (PANT-3981) is a source only, with no tracker or submit driver
+yet. Its id is the UUID in `/job-openings/<slug>--<uuid>`. Its
+robots.txt (read 2026-12-29) disallows the recommended and saved feeds, so
+it reads only `/jobs/search?q=` pages. [Monster’s terms](https://www.monster.com/inside/terms-of-use)
+prohibit automated extraction. Presets leave Monster off. Enable it separately
+only with permission from Monster. Its sign-in and profile addresses
+are guesses and have not been live-verified.
+
 - **Sources** (`job-board-sources.ts`; Wellfound in `wellfound.ts`).
   - Each is `auth: "browser-session"`, `browserPreferred` and
     `incremental`. It needs `settings.sessionStatePath` (a captured
@@ -2100,6 +2236,55 @@ read-only.
 
   All of these were written against invented fixtures. Confirm them
   against live pages before relying on them.
+
+## Local openings (`src/lib/sources/local-openings.ts`, `src/lib/local-openings/`, PANT-3982)
+
+The `local-openings` source reads openings from local employers' own careers
+pages. The Local / in-person focus preset turns it on. Its gigs are ordinary
+`Gig`s in the normal gig list; there is no separate tab.
+
+- **Which pages.** The owner lists them in the source's
+  `settings.pages`: `[{ "url", "category"?, "askFor"? }]`, or one page per
+  line as `url | category | ask for`. Core ships no employer list. Categories
+  are `hospitality`, `retail`, `trades`, `clinic`, `school` and
+  `small-business`.
+- **Adapters and their terms** (`local-openings/adapters.ts`). Each adapter
+  records the terms it read and the date it read them, and every gig and lead
+  it produces carries that note.
+  - `employer-page` checks robots.txt (user agent `gigradar`) before it
+    fetches a page, and fetches nothing robots.txt closes. It reads only the
+    schema.org `JobPosting` data the employer publishes for search engines.
+  - `owner-tab` reads a page the owner opened in their own browser tab and
+    handed over through the `read_local_openings_page` MCP tool
+    (`local-openings/owner-tab.ts`). gigradar makes no request of its own.
+  - Neither adapter reads Google Maps, Yelp or any other directory whose
+    terms forbid it. An official-API adapter (for example a public jobs API)
+    is a follow-up.
+- **A gig needs its own listing URL.** Postings without one, pages that
+  publish no posting data, and pages robots.txt closes go to the "check this"
+  list (`store/local-leads.ts`, table `local_leads`), never into gigs. The
+  MCP tools `list_local_leads` and `dismiss_local_lead` read and clear that
+  list.
+- **Distance.** The source keeps every opening a page states. The gate's
+  `distance` rule compares the posting's stated coordinates with the owner's
+  home base and `Needs.radiusMiles`, and records the reason.
+- **How to apply** (`local-openings/how-to-apply.ts`, `Gig.howToApply`,
+  stored in the `gigs.how_to_apply` column). Each action appears only when
+  its evidence is present:
+  - `apply-online`: the listing's URL or the apply link it names.
+  - `contact`: an email or phone number the employer published, with the
+    page it was published on. The role comes from the employer's own label,
+    never a person's name.
+  - `walk-in`: requires a stated street address on a non-remote posting,
+    and either listing text that invites applying in person or a category
+    where walk-ins are usual (`hospitality`, `retail`, `small-business`).
+    It adds a map search built from
+    the address alone, the role to ask for (the owner's `askFor` or a
+    category default such as "the store manager"), and why walking in is
+    reasonable. An off-peak window is always marked `estimate: true` and
+    gives its basis.
+  The MCP gig app's "How to apply" card and the fallback page's chips render
+  these actions and nothing else.
 
 ## Custom LLM sources (`llm-custom-sources` epic)
 
@@ -2397,7 +2582,7 @@ cycle; if that reload fails the cycle is skipped.
   The defaults keep earlier behavior: tier `block`, fit score `allow`,
   draft `block`, pay `allow`. Tier, fit score and pay are judged in
   `graduated` and `auto`. `graduated` always needs a tier, because its rule
-  is picked by tier. A missing draft can be allowed only on the draft
+  is picked by tier, so `tier: allow` has no effect there. A missing draft can be allowed only on the draft
   route, for `channel: "agent"`, outside `on-approval`. That channel is an
   agent filling the form itself, and also gigradar's own apply loop
   (`apply-loop.ts`), which fills the form from answer memory. A submit
@@ -2405,12 +2590,26 @@ cycle; if that reload fails the cycle is skipped.
   for missing information carries `missing: <kind>`. An allowed kind adds
   the note "allowed with missing information: ... (submitPolicy.missingInfo.X
   = allow)" to the `autofire_decisions` row. `check_submit` returns
-  `blocking` (kill switch, caps, already applied, mode, rejected draft)
-  apart from `missingInfo`. It takes `posting` (pay, description,
-  engagement type, location) that the agent has read, saves it on the
-  stored gig, and scores the gig again before it decides. A gig held as a
-  possible scam keeps its stored text and pay: an agent's reading never lifts
-  that hold.
+  `blocking` (kill switch, caps, already applied, mode, rejected draft, and
+  missing information no setting can allow: a tier in `graduated`, a draft
+  for a submit adapter) apart from `missingInfo`. It takes `posting` (pay,
+  description, engagement type, location) that the agent has read, saves it
+  on the stored gig, and scores the gig again before it decides. Pay given
+  this way goes through the same pay check as a scanned figure ("check
+  pay"), and a minimum above the maximum is refused. A gig held as a
+  possible scam keeps its stored text and pay, stored or not: an agent's
+  reading never lifts that hold. Only its engagement type and location are
+  saved, so a description that sets off the screen keeps a stored job held
+  until the next scan refreshes its text.
+- **Score first** (#749). `evaluateAutoFire()` and the apply loop score a
+  stored job that was never scored (`scoreUnscoredGig()`) before they judge
+  it, so `tier: allow` never passes a job whose title has a red keyword. A
+  posted pay below every private floor is refused (rule `pay-floor`) on
+  every route in every mode but `manual`.
+- **Rolling back** (#749). The config schema is strict: a build refuses the
+  whole config when it meets a key it does not know. Before going back to a
+  build older than `submitPolicy.missingInfo` (or `apply.unknownPay`),
+  remove that key from `config.json`, or the older build loads no config.
 - **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
   listing posts no figure is marked `payUnknown`. That marker is separate
   from the match band (where a gig with no rate counts as in-band) and from
@@ -2420,11 +2619,14 @@ cycle; if that reload fails the cycle is skipped.
   `fractionalPitch`; that is only a flag, and nothing is sent because of
   it. The marker comes from the stored rate, so it clears as soon as pay is
   saved (`check_submit` posting, `resolve_comp_anomaly`), and the gig is
-  scored again. Unknown pay does not lower a job in the queue ranking
-  (`scoreQueueCandidate`). The job is ranked on the rest of its fit, and
-  under a private floor it ranks with the jobs that clear it. A right-fit
-  role with no posted pay therefore ranks ahead of the same role at a known
-  low rate.
+  scored again. By default (`apply.unknownPay: "neutral"`) unknown pay does
+  not lower a job in the queue ranking (`scoreQueueCandidate`, and the
+  floor-only ranking in `queueRanking`). The job is ranked on the rest of its
+  fit, and under a private floor it ranks with the jobs that clear it. A
+  right-fit role with no posted pay therefore ranks ahead of the same role
+  at a known low rate. `apply.unknownPay: "lowest"` keeps the ranking from
+  before #657: unknown pay counts as zero pay, below the jobs that clear a
+  floor.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
   a slot under the cap, in one transaction) → the resume check (see
@@ -2883,7 +3085,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -4198,9 +4400,27 @@ MCP. Registration lives in the process that loads the adapter.
 Replies to applications are read from the owner's mailboxes. A mailbox is a
 `sources` row, so each has its own id, credentials and health.
 
+- **One Google grant, shared with the google-workspace MCP (#490).** The
+  scope set lives in `src/lib/auth/oauth-providers/gmail.ts`
+  (`gmailScopesFor`, `missingGmailScopes`). Settings shows each Gmail
+  mailbox's granted scope names (`gmailGrantOverview` in
+  `mailbox-setup.ts`; never tokens) and a Re-grant button when scopes are
+  missing. `scripts/google-workspace-mcp.ts` (`npm run
+  mcp:google-workspace`, pure parts in `src/lib/auth/google-workspace-mcp.ts`)
+  starts `uvx workspace-mcp` with the same client, resolved into the
+  child's environment only, and `--permissions` matching the grant. It
+  hands the stored sign-in to the MCP through a 0700 temp dir that is
+  removed when the MCP exits (and swept on the next start if the launcher
+  died): the one copy of a token outside gigradar's token store.
+  `gmail.compose`/`gmail.modify` can also send through the API, so "no
+  send" rests on the launcher leaving out send tools and on
+  `guard/send_guard.py`. Scheduling sends keep their own `gmail-send`
+  grant.
+
 - **Two kinds.** `kind: "gmail-digest"` reads Gmail with a per-source OAuth
-  token (`gmail.readonly`, or `gmail.modify` for a mailbox with receipt
-  filing on); every Gmail row shares one OAuth client
+  token (`gmail.readonly`, `gmail.compose` and `calendar.readonly`,
+  plus `gmail.modify` for a mailbox with receipt filing on; never
+  `gmail.send`, #490); every Gmail row shares one OAuth client
   (`env:GMAIL_OAUTH_CLIENT_ID` / `env:GMAIL_OAUTH_CLIENT_SECRET`).
   `kind: "imap-mailbox"` reads any provider over IMAP with TLS
   (`imapHost`, `imapPort`, `imapUser`, and `imapPassword` as an
@@ -4289,11 +4509,10 @@ per-mailbox setting and off unless the owner turns it on.
   and a `Message-ID` to find it by later), then `UID MOVE`, or copy, mark
   deleted and `UID EXPUNGE` on a server with `UIDPLUS` only. A server with
   neither moves nothing. Nothing is ever deleted from the mailbox.
-- **Scope only when on.** `gmailProviderFor(source)` asks Google for
-  `gmail.modify` only for a mailbox where `movesMail()` holds (filing on
-  and not a dry run); every other mailbox is connected with
-  `gmail.readonly`. A mailbox switched on after it was connected has a
-  read-only grant: filing checks the stored scope first, moves nothing and
+- **Scope only when on.** `gmailProviderFor(source)` adds
+  `gmail.modify` to the default grant only for a mailbox where
+  `movesMail()` holds (filing on and not a dry run). A mailbox switched on
+  after it was connected has no `gmail.modify`: filing checks the stored scope first, moves nothing and
   says to connect the mailbox to Google again. A dry run contacts no mail
   server.
 - **The log** (`mail_moves`, `src/lib/store/mail-moves.ts`). One row per
@@ -4564,14 +4783,17 @@ A staggered weekly check of every account in the registry, on unless
   an item's area and no longer raised it marks an open or approved item
   `resolved`; raised again, a resolved or applied item opens again.
   Reader-reported owner tasks and new-feature fixes are never resolved
-  this way (nothing shows them gone); they stay until marked. Approved
-  fixes stay on the brief's ready list until applied.
+  this way (nothing shows them gone); they stay until marked. Anyone with
+  the MCP tool can mark a fix `approved`, so the mark is not proof the
+  owner approved (#751): approved fixes are listed in the brief's
+  `markedApproved`, never in `ready`, and no step treats the mark as the
+  owner's approval.
 - **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
   `recordBoardCareCheck()` merges what the caller read with the stored
   snapshots (editor or preview, public or client), the profile audit and
   new platform watch items since the last check, then stores the check.
   The daily brief carries `boardCare` (what was fixed since yesterday,
-  approvals, ready facts, three owner tasks, today's sites and any site
+  approvals, ready facts, fixes marked approved, three owner tasks, today's sites and any site
   not checked in the last 7 days) when an account is registered. MCP:
   `get_board_care`, `record_board_care_check`,
   `set_board_care_item_status`.
@@ -5008,10 +5230,16 @@ looked up.
 - `readOfferLetter()` reads the numbers out of a letter's text with plain
   patterns and gives each one with the sentence it came from. It lists
   what is missing, such as the market price on the offer day. It calls no
-  model.
+  model. It reads at most `MAX_LETTER_LENGTH` (100,000) characters and
+  caps a written number at 20 digits and commas, so a huge paste returns
+  at once instead of holding the process (#751).
 - The store keeps an offer as a draft until the owner confirms it
   (`confirm_offer`). Only confirmed offers can be compared, and editing an
-  offer makes it a draft again. The letter text itself is never stored.
+  offer makes it a draft again. The letter's full text is never stored,
+  but the sentence each figure came from is: it is saved with the draft
+  in `found` (`found_json`) until the offer is deleted (#751). A read
+  (`list_offers`, `getOffer()`) never creates the table, and
+  `get_offer_comparison` refuses an offer listed twice.
 - `lookBackOffer()` values an old offer at the real price on each vest
   date. A vest with no price is listed, never guessed.
 
@@ -5740,6 +5968,74 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
   and extractable: it reads the graph only through
   `src/lib/experience-graph/` (pinned by its `boundary.test.ts`). Surfaces:
   `/profile/growth` and the MCP tool `get_skill_bridge`.
+
+## Plugins window and manifest (`src/lib/plugins/manager.ts`, `manifest.ts`, `portunus.ts`, PANT-3931)
+
+Settings → Plugins (`src/app/settings/plugins/`) lists every companion tool
+GigRadar can use: Portunus (sign-in sessions), Mnemosyne, Cardea,
+Rolodex and the funnel slots (DealFrame built in; HubSpot and Lavender
+planned, with no adapter yet). Each card shows the role, an official or
+community badge, the pinned and installed versions, the tested range, a
+live status and the setup steps. This is separate from the Assistants Dock
+registry (`registry.ts`), which reports what an assistant can do; the
+manager reports what is installed and at which version.
+
+- **`plugins.manifest.json`** (repo root, validated by `manifest.ts` with
+  zod) holds one entry per slot: how to probe it (`cli`, `http`,
+  `builtin`, `planned`), a semver `compatible` range, a `pinned` version
+  that must satisfy it, and an install command with `{pinned}` filled in
+  by `pinCommand()`. `semver.ts` is a small subset (`>=`, `<`, `^`, `~`,
+  `x`, space-joined AND, `||`); no dependency.
+- **Status.** `checkPlugin()` returns `connected`, `installed` (the CLI is
+  there but its service does not answer), `not-installed`,
+  `version-mismatch`, `error` or `disabled` (the owner switched it off; it
+  is not probed at all). Probes are injected for tests; the real ones are
+  bounded (CLI 5 s, health URL 2 s, no redirects) and never throw. An
+  http plugin is probed at `plugins[id].url`, else its env var, else its
+  default address; credentials are stripped before an address is shown.
+- **Loud mismatch.** The page shows an alert and the exact install command
+  for the pinned version on the card. At start the dashboard
+  (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without
+  awaiting it, and writes one `gigradar plugins: …` warning per mismatch
+  or failed check, with the pin command.
+- **The switch.** `Config.plugins[id].enabled` defaults to on (absent
+  entry); the window writes `enabled: false` and removes the entry again
+  when switched back on, so an untouched install has no `plugins` key.
+  For Portunus it is a real off: `portunusSwitchedOn()` stops the
+  keepalive's and inbox reads' implicit vault discovery (`storedSource()`)
+  and Capture Login's routing to the vault, and the config editor treats
+  Portunus as absent. The shared Google connection lives only in
+  Portunus, so with the plugin off `/config` hides that block, skips the
+  Google seed for A.Team and Wellfound, and the Google capture actions
+  refuse with a fixed sentence. For the other plugins it stops the check only; a
+  feature that uses one (Cardea for calendar placeholders, say) still
+  follows its own setting, and the card says so. The address field
+  likewise sets where the check goes. GigRadar never needs a plugin to
+  run.
+- **Portunus sessions without `.env`.** For each sign-in source the window
+  offers "Move to Portunus" and "Move back". `moveSession()` reads the
+  session from the current backend, writes it to the other, reads it back
+  and compares (key order ignored), and only then saves
+  `settings.sessionBackend`. A failure at any step leaves the source where
+  it was; errors are fixed sentences with no backend output, since that can
+  hold cookie text. The old copy is kept, so moving back needs no new
+  sign-in. Move back writes `sessionBackend: "local"` out, so a vault
+  record cannot reroute the source later. Portunus cannot be switched off
+  while a source still reads from it: an explicit setting, a disabled
+  source set to Portunus, or a session the keepalive found in the vault
+  (a `session_health` row with no local file and no setting, as
+  `storedSource()` decides). A vault-found session blocks the switch only
+  while Portunus is installed; otherwise the keepalive is not using it
+  either, and refusing would leave no way out. Each of those is listed with a Move back; a
+  vault session for a source config does not list moves back to its
+  default local file without a config change. Moving in is offered only
+  while Portunus is connected inside its tested range, and
+  `moveSessionAction` checks the same before it moves. Pantheon-vault
+  sources are left alone.
+- [Portunus config secrets](portunus-secrets.md) (PANT-4036) use
+  `portunus:name` in top-level source credential fields. Only loadConfig
+  resolves them. The window checks policy without fetching values.
+- The window shows install commands; it never runs them.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 

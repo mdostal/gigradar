@@ -447,6 +447,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
     signInUrl: "https://www.glassdoor.com/profile/login_input.htm",
   },
+  // PANT-3981: Monster, a browser-session board with no tracker yet. Both
+  // addresses are guesses NOT live-verified (monster.com answered 403).
+  {
+    id: "monster",
+    label: "Monster",
+    home: "https://www.monster.com/",
+    sourceIds: ["monster"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.monster.com/profile/detail", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://www.monster.com/profile/auth/login",
+  },
   // PANT-1965: free-tier long-tail boards, read-only (no board-side apply,
   // so no tracker). The feed boards need no account; the browser boards'
   // sign-in pages are guesses NOT live-verified.
@@ -558,6 +571,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     // Each tenant's candidate home, <tenant>.wdN.myworkdayjobs.com/<site>/userHome,
     // sends a signed-out visitor to /<site>/login (checked live 2026-12-05).
     // The tenants are on the one Workday account entry (`tenants`), not here.
+    programPages: [],
+    notificationPages: [],
+  },
+  // PANT-3982: local employers' own careers pages, which the owner lists in
+  // the local-openings source's settings. No account and no single site.
+  {
+    id: "local-openings",
+    label: "Local employers' careers pages",
+    // No home site of its own: this is the posting standard the adapters read.
+    home: "https://schema.org/JobPosting",
+    sourceIds: ["local-openings"],
+    trackerIds: [],
+    profilePages: [],
     programPages: [],
     notificationPages: [],
   },

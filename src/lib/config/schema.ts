@@ -4,7 +4,7 @@ import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
-import { BROKER_REF_PATTERN } from "./secret-fields.js";
+import { BROKER_REF_PATTERN, PORTUNUS_REF } from "./secret-fields.js";
 import { ROLE_FAMILIES } from "../apply/role-families.js";
 import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 2;
+export const CONFIG_SCHEMA_VERSION = 6;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -80,6 +80,7 @@ export const NeedsSchema = z.object({
   freshStageOnly: z.boolean(),
   remoteOnly: z.boolean(),
   locations: z.array(z.string().min(1)).optional(),
+  radiusMiles: z.number().positive().optional(),
 });
 
 /**
@@ -264,8 +265,8 @@ export const SourceConfigSchema = z.object({
 }).refine(
   // An IMAP mailbox's app password is a secret: config.json may only name the env var that holds it (#294).
   (source) => source.kind !== "imap-mailbox" || source.settings?.imapPassword === undefined ||
-    (typeof source.settings.imapPassword === "string" && /^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword)),
-  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference, never the password itself.', path: ["settings", "imapPassword"] },
+    (typeof source.settings.imapPassword === "string" && (/^env:[A-Za-z_][A-Za-z0-9_]*$/.test(source.settings.imapPassword) || PORTUNUS_REF.test(source.settings.imapPassword))),
+  { message: 'An IMAP mailbox\'s imapPassword must be an "env:VAR_NAME" reference or "portunus:name", never the password itself.', path: ["settings", "imapPassword"] },
 );
 
 /**
@@ -501,6 +502,7 @@ export const ApplyConfigSchema = z
     dailyDrainTime: z.string().regex(HH_MM_REGEX).optional(),
     pacing: ApplyPacingConfigSchema.optional(),
     ranking: ApplyRankingConfigSchema.optional(),
+    unknownPay: z.enum(["neutral", "lowest"]).optional(),
   })
   .strict();
 
@@ -710,9 +712,12 @@ export const ConfigObjectSchema = z.object({
   // so-07: see types.ts's Config.sosia doc comment.
   sosia: z.object({
     enabled: z.boolean(),
-    command: z.array(z.string().min(1)).min(1),
+    command: z.array(z.string().min(1)).min(1).optional(),
     timeoutMs: z.number().int().positive().max(60_000).optional(),
-  }).strict().optional(),
+    env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name")).optional(),
+  }).strict().refine((sosia) => !sosia.enabled || sosia.command !== undefined, {
+    message: "needs a command when enabled", path: ["command"],
+  }).optional(),
   historyImport: z.object({
     mailPlatforms: z.array(z.object({
       platform: z.string().trim().min(1),
@@ -767,6 +772,16 @@ export const ConfigObjectSchema = z.object({
       settings: z.record(z.string(), z.unknown()).optional(),
       timeoutMs: z.number().int().positive().max(60_000).optional(),
     })
+    .optional(),
+  // Plugin switches (PANT-3931): see types.ts's Config.plugins.
+  plugins: z
+    .record(
+      z.string().regex(/^plugin\.[a-z0-9]+(\.[a-z0-9]+)*$/, "Use a plugins.manifest.json id such as plugin.portunus"),
+      z.strictObject({
+        enabled: z.boolean().optional(),
+        url: z.url({ protocol: /^https?$/ }).refine((u) => !new URL(u).username && !new URL(u).password, "Keep credentials out of the address").optional(),
+      }),
+    )
     .optional(),
   // Accounts registry (PANT-1941): see types.ts's Config.accounts.
   accounts: z

@@ -44,6 +44,8 @@ export default defineConfig({
     // they use @playwright/test's own test()/expect(), incompatible with
     // vitest's runner. Exclude the whole directory alongside vitest's own
     // default node_modules exclusion.
-    exclude: [...configDefaults.exclude, "tests/e2e/**"],
+    // site/ is the docs site, a separate package with its own node --test
+    // suite (PANT-3932).
+    exclude: [...configDefaults.exclude, "tests/e2e/**", "site/**"],
   },
 });

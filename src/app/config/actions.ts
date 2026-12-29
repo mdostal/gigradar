@@ -21,12 +21,15 @@ import { customLlmSource } from "@/lib/sources/custom-llm-source";
 import { deleteRecipe } from "@/lib/sources/custom-source-recipe";
 import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { getPlatform } from "@/lib/accounts/platforms";
+import { portunusSwitchedOn } from "@/lib/plugins/manager";
 import { probedVaultSession } from "@/lib/store/session-health";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
-import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
+import { readSessionViaPortunus, portunusAccountFor } from "@/lib/auth/session-backend";
 import type { ActionResult } from "@/lib/actions/result";
 import type { ExtractProfileInput } from "@/lib/profile-ingestion/extract";
 import type { Config, Profile, ResumeRecord, SourceConfig, Tier } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 /**
  * Finds `sourceId`'s raw entry in `rawSources` and returns it as a
@@ -63,6 +66,7 @@ function rawSourceConfigFor(rawSources: unknown, sourceId: string): SourceConfig
  * load.ts's resolving reader.
  */
 export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Record<string, unknown>): Promise<ActionResult<Config>> {
+  enterProfile(await renderedProfile());
   forgetPageReadiness();
   // The dashboard is the owner's surface: a kill switch change made here is
   // stamped with owner provenance, the only provenance allowed to clear it.
@@ -122,6 +126,7 @@ export async function saveConfigAction(edits: ConfigEdits, autoFirePatch?: Recor
  * the capture proceeds exactly as it always has, just without a seed.
  */
 export async function startCaptureAction(sourceId: string): Promise<ActionResult<{ captureId: string }>> {
+  enterProfile(await renderedProfile());
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
 
@@ -135,9 +140,9 @@ export async function startCaptureAction(sourceId: string): Promise<ActionResult
   const allowedOrigins = resolveAllowedOrigins(sourceId, cfg);
 
   let seedStorageState: Awaited<ReturnType<typeof readSessionViaPortunus>> | undefined;
-  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId)) {
+  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId) && portunusSwitchedOn(() => raw)) {
     try {
-      seedStorageState = await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
+      seedStorageState = await readSessionViaPortunus("google", portunusAccountFor());
     } catch {
       // No saved Google connection yet (or Portunus unavailable) — proceed unseeded, exactly like today.
     }
@@ -209,7 +214,7 @@ function withSessionStatePath(
  */
 function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   const cfg = rawSourceConfigFor(rawSources, sourceId);
-  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && probedVaultSession(sourceId)) return "portunus";
+  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && portunusSwitchedOn() && probedVaultSession(sourceId)) return "portunus";
   return sessionBackendFrom(cfg);
 }
 
@@ -256,6 +261,7 @@ export async function finishCaptureAction(
   captureId: string,
   sourceId: string,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  enterProfile(await renderedProfile());
   forgetPageReadiness();
   const raw = readRawConfig();
   const sessionBackend = rawSessionBackendFor(raw.sources, sourceId);
@@ -295,6 +301,7 @@ export async function finishCaptureAction(
  * client in between.
  */
 export async function resolveEmbeddedCaptureLoginUrlAction(sourceId: string): Promise<ActionResult<{ loginUrl: string }>> {
+  enterProfile(await renderedProfile());
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
   const platform = getPlatform(sourceId);
@@ -325,6 +332,7 @@ export async function finishEmbeddedCaptureAction(
   sourceId: string,
   rawSession: RawEmbeddedStorageState,
 ): Promise<ActionResult<{ backend: "local"; path: string } | { backend: "portunus" }>> {
+  enterProfile(await renderedProfile());
   forgetPageReadiness();
   const raw = readRawConfig();
   const cfg = rawSourceConfigFor(raw.sources, sourceId);
@@ -364,6 +372,7 @@ export async function finishEmbeddedCaptureAction(
  * anywhere").
  */
 export async function cancelCaptureAction(captureId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     await cancelCapture(captureId);
     return actionOk(null);
@@ -389,6 +398,7 @@ export async function cancelCaptureAction(captureId: string): Promise<ActionResu
  * `getCapturePage()`/`checkCaptureReadiness()` ever run.
  */
 export async function checkCaptureReadinessAction(captureId: string, sourceId: string): Promise<ActionResult<CaptureReadiness>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) {
     return actionErr(new Error(MISSING_CREDENTIAL_ERROR));
@@ -442,6 +452,7 @@ export async function testCustomSourceExtractionAction(
   sessionStatePath: string | undefined,
   allowedOrigins?: string[],
 ): Promise<ActionResult<{ count: number; titles: string[] }>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   // A public Workday career site is read without an LLM.
   if (!credential && (customAuth === "browser-session" || !workdayBoardFromUrl(url))) {
@@ -518,6 +529,7 @@ const PROVIDER_API_KEY_VARS = {
  * credential-setup action, not part of the profile draft.
  */
 export async function setLlmApiKeyAction(formData: FormData): Promise<ActionResult<void>> {
+  enterProfile(await renderedProfile());
   const apiKey = formData.get("apiKey");
   if (typeof apiKey !== "string" || apiKey.trim() === "") {
     return actionErr(new Error("gigradar config: an API key is required — enter a value before saving."));
@@ -654,6 +666,7 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
     resumeSaveError?: string;
   }>
 > {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) {
     return actionErr(new Error(MISSING_CREDENTIAL_ERROR));
@@ -717,6 +730,7 @@ export async function extractProfileFromResumeAction(formData: FormData): Promis
  * resume rules still name.
  */
 export async function removeResumeAction(resumeId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     removeStoredResume(resumeId);
   } catch (e) {
@@ -742,6 +756,7 @@ export async function removeResumeAction(resumeId: string): Promise<ActionResult
  * exist right now for this pair (and group, if scoped).
  */
 export async function getAutoFireApprovedCountAction(sourceId: string, tier: Tier, groupId?: string): Promise<ActionResult<number>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(approvedCount(sourceId, tier, { groupId }));
   } catch (e) {
@@ -771,6 +786,7 @@ export async function getAutoFireApprovedCountAction(sourceId: string, tier: Tie
  * documents for its own identical case.
  */
 export async function startGmailOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
     // Read-only, unless this mailbox's owner turned receipt filing on (#295).
@@ -783,6 +799,7 @@ export async function startGmailOAuthAction(sourceId: string): Promise<ActionRes
 }
 
 export async function startGmailSendOAuthAction(sourceId: string): Promise<ActionResult<{ authorizationUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const { sources } = readRawConfig();
     if (!Array.isArray(sources) || !sources.some((source) => source?.id === sourceId && source?.kind === "gmail-digest")) {
@@ -797,6 +814,7 @@ export async function startGmailSendOAuthAction(sourceId: string): Promise<Actio
 }
 
 export async function disconnectGmailSendAction(sourceId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const source = rawSourceConfigFor(readRawConfig().sources, sourceId);
     await deleteTokenSet(GMAIL_SEND_PROVIDER, sourceId, sessionBackendFrom(source));
@@ -816,6 +834,7 @@ export async function disconnectGmailSendAction(sourceId: string): Promise<Actio
  * still follows this file's universal try/catch + `actionErr(e)` shape.
  */
 export async function disconnectGmailAction(sourceId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const raw = readRawConfig();
     const sc = rawSourceConfigFor(raw.sources, sourceId);
@@ -866,6 +885,7 @@ export interface ConnectedGmailSource {
  * offered as a source to copy a broken connection FROM.
  */
 export async function listConnectedGmailSourcesAction(excludeSourceId: string): Promise<ActionResult<ConnectedGmailSource[]>> {
+  enterProfile(await renderedProfile());
   try {
     const raw = readRawConfig();
     const sources = Array.isArray(raw.sources) ? raw.sources : [];
@@ -898,6 +918,7 @@ export async function listConnectedGmailSourcesAction(excludeSourceId: string): 
  * set via the same Settings editor every other per-source setting uses.
  */
 export async function assignGmailConnectionAction(fromSourceId: string, toSourceId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const raw = readRawConfig();
     const sources = Array.isArray(raw.sources) ? raw.sources : [];
@@ -937,6 +958,8 @@ export async function assignGmailConnectionAction(fromSourceId: string, toSource
  * (Google isn't a configured source; there's nothing to look up).
  */
 export async function startGoogleCaptureAction(): Promise<ActionResult<{ captureId: string }>> {
+  enterProfile(await renderedProfile());
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     const { captureId } = await startCapture("google", GOOGLE_SSO_LOGIN_URL, [...GOOGLE_SSO_ORIGINS]);
     return actionOk({ captureId });
@@ -958,7 +981,9 @@ export async function startGoogleCaptureAction(): Promise<ActionResult<{ capture
  * checks Portunus).
  */
 export async function finishGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   forgetPageReadiness();
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     await finishCapture(captureId, "portunus");
     return actionOk(null);
@@ -967,8 +992,12 @@ export async function finishGoogleCaptureAction(captureId: string): Promise<Acti
   }
 }
 
+/** The shared Google connection lives only in Portunus, so it needs the plugin on (PANT-3931). */
+const GOOGLE_NEEDS_PORTUNUS = "The Google connection is kept in Portunus. Switch the Portunus plugin on in Settings → Plugins to use it.";
+
 /** Wraps `cancelCapture(captureId)` for the Google connection flow — byte-identical semantics to `cancelCaptureAction()` above. */
 export async function cancelGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     await cancelCapture(captureId);
     return actionOk(null);
@@ -986,11 +1015,14 @@ export async function cancelGoogleCaptureAction(captureId: string): Promise<Acti
  * a status read for a UI badge, not a capability check that should block
  * anything.
  */
-export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean }>> {
+export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean; portunusOn: boolean }>> {
+  enterProfile(await renderedProfile());
+  // The Portunus plugin switched off (PANT-3931) is a real off: no read, and the page hides the Google block.
+  if (!portunusSwitchedOn()) return actionOk({ connected: false, portunusOn: false });
   try {
-    await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
-    return actionOk({ connected: true });
+    await readSessionViaPortunus("google", portunusAccountFor());
+    return actionOk({ connected: true, portunusOn: true });
   } catch {
-    return actionOk({ connected: false });
+    return actionOk({ connected: false, portunusOn: true });
   }
 }

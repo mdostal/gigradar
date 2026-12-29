@@ -875,3 +875,63 @@ describe("loadConfig: .env manual process.env-apply loop never logs a secret", (
     expect(allOutput).not.toContain("SUPER_SECRET_VAR=top-secret-value");
   });
 });
+
+describe("Portunus source credentials", () => {
+  const secret = "invented-secret-7721";
+  const source = { id: "demo", enabled: true, kind: "imap-mailbox", settings: { imapPassword: "portunus:demo" } };
+  beforeEach(() => {
+    // Fake the pipx layout. Poison both diagnostic streams even on success.
+    fs.writeFileSync(path.join(tmpDir, "portunus"), "#!/bin/sh\nexit 1", { mode: 0o700 });
+    fs.writeFileSync(path.join(tmpDir, "python"), `#!/bin/sh
+echo "$5 $7" >> "$XDG_DATA_HOME/calls"
+echo ${secret}
+echo ${secret} >&2
+case "$5" in
+  denied) echo ${secret} >&3; exit 41 ;;
+  demo) if [ "$7" = load ]; then printf %s ${secret} >&3; fi ;;
+  *) exit 42 ;;
+esac`, { mode: 0o700 });
+    vi.stubEnv("PATH", tmpDir);
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("keeps values out of logs, action errors, serialized settings and the decrypted file", async () => {
+    const { saveConfig, readRawConfig } = await import("../save.js");
+    const { actionErr } = await import("../../actions/result.js");
+    const { portunusHealth } = await import("../load.js");
+    const logs = (["warn", "log", "error"] as const).map(key => vi.spyOn(console, key).mockImplementation(() => {}));
+    writeEncryptedConfig(validConfig);
+    const denied = { id: "other", enabled: true, settings: { token: "portunus:denied" } };
+    expect(saveConfig({ sources: [source, denied] }).ok).toBe(true);
+    expect(readRawConfig().sources).toEqual([source, denied]);
+    expect(portunusHealth("token", "portunus:demo", true)).toBe("Access allowed");
+    const loaded = loadConfig();
+    expect(loaded.sources[0]!.settings!.imapPassword).toBe(secret);
+    expect(() => loaded.sources[1]!.settings!.token).toThrow("approval required");
+    const result = (() => {
+      try { return loaded.sources[1]!.settings!.token; } catch (error) { return actionErr(error); }
+    })();
+    expect(result).toEqual({ ok: false, error: "Portunus approval required. Run portunus approve denied" });
+    expect(JSON.stringify([loaded, result, logs.map(log => log.mock.calls)])).not.toContain(secret);
+    expect(decrypt(fs.readFileSync(getConfigPath(), "utf8"))).not.toContain(secret);
+    expect(fs.existsSync(getEnvPath())).toBe(false);
+    expect(fs.readFileSync(path.join(tmpDir, "calls"), "utf8")).toBe("demo check\ndemo load\ndenied load\n");
+  });
+
+  it("fails only the affected credential with no process when off", () => {
+    writeEncryptedConfig({ ...validConfig, sources: [source, ...validConfig.sources], plugins: { "plugin.portunus": { enabled: false } } });
+    const config = loadConfig();
+    expect(() => config.sources[0]!.settings!.imapPassword).toThrow("Portunus is off");
+    expect(config.sources[1]).toEqual(validConfig.sources[0]);
+    expect(fs.existsSync(path.join(tmpDir, "calls"))).toBe(false);
+  });
+
+  it("scopes another profile and refuses substitution into arbitrary text", async () => {
+    const { runInProfile } = await import("../../store/profile-context.js");
+    const { portunusHealth } = await import("../load.js");
+    expect(portunusHealth("url", "portunus:demo", true)).toMatch(/unsupported/);
+    expect(portunusHealth("token", "portunus:../demo", true)).toMatch(/Invalid/);
+    expect(runInProfile("test", () => portunusHealth("token", "portunus:demo", true))).toMatch(/denied/);
+    expect(fs.readFileSync(path.join(tmpDir, "calls"), "utf8")).toBe("gigradar-profile-test.demo check\n");
+  });
+});

@@ -46,10 +46,10 @@ const FAKE_RECIPE: CustomSourceRecipe = {
   derivedAt: "2026-01-01T00:00:00.000Z",
 };
 
-const FAKE_GIGS: Gig[] = [{ sourceId: "monster", externalId: "https://example.com/1", title: "Fractional CFO", url: "https://example.com/1" }];
+const FAKE_GIGS: Gig[] = [{ sourceId: "example-board", externalId: "https://example.com/1", title: "Fractional CFO", url: "https://example.com/1" }];
 
 function customSourceCfg(settings: Record<string, unknown> = {}): SourceConfig {
-  return { id: "monster", enabled: true, kind: "custom-llm", settings: { url: "https://example.com/jobs", ...settings } };
+  return { id: "example-board", enabled: true, kind: "custom-llm", settings: { url: "https://example.com/jobs", ...settings } };
 }
 
 function setUpFakeBrowser() {
@@ -66,7 +66,7 @@ describe("a Workday career site (#463)", () => {
   it("is read from Workday's endpoint with no credential, browser or recipe", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ total: 1, jobPostings: [job] }));
     const gigs = await customLlmSource.fetch(customSourceCfg({ url }), PROFILE);
-    expect(gigs).toMatchObject([{ sourceId: "monster", title: "Adjunct Instructor" }]);
+    expect(gigs).toMatchObject([{ sourceId: "example-board", title: "Adjunct Instructor" }]);
     expect(String(fetchMock.mock.calls[0]![0])).toBe("https://acme.wd5.myworkdayjobs.com/wday/cxs/acme/Careers/jobs");
     expect(launchMock).not.toHaveBeenCalled();
     expect(readRecipeMock).not.toHaveBeenCalled();
@@ -101,7 +101,7 @@ beforeEach(() => {
 
 describe("customLlmSource.fetch: settings.url", () => {
   it("throws a specific, actionable error (before ever launching a browser) when settings.url is missing", async () => {
-    const cfg: SourceConfig = { id: "monster", enabled: true, kind: "custom-llm", settings: {} };
+    const cfg: SourceConfig = { id: "example-board", enabled: true, kind: "custom-llm", settings: {} };
 
     await expect(customLlmSource.fetch(cfg, PROFILE, FAKE_CREDENTIAL)).rejects.toThrow(/missing settings\.url/);
     expect(launchMock).not.toHaveBeenCalled();
@@ -148,7 +148,7 @@ describe("customLlmSource.fetch: cache-hit fast path (no LLM derivation)", () =>
     const gigs = await customLlmSource.fetch(customSourceCfg(), PROFILE, FAKE_CREDENTIAL);
 
     expect(gigs).toBe(FAKE_GIGS);
-    expect(extractWithRecipeMock).toHaveBeenCalledWith(expect.anything(), "monster", FAKE_RECIPE);
+    expect(extractWithRecipeMock).toHaveBeenCalledWith(expect.anything(), "example-board", FAKE_RECIPE);
     expect(deriveRecipeAndExtractMock).not.toHaveBeenCalled();
     expect(writeRecipeMock).not.toHaveBeenCalled();
   });
@@ -174,8 +174,8 @@ describe("customLlmSource.fetch: cache-miss / stale-recipe fallback to LLM deriv
     const gigs = await customLlmSource.fetch(customSourceCfg(), PROFILE, FAKE_CREDENTIAL);
 
     expect(extractWithRecipeMock).not.toHaveBeenCalled();
-    expect(deriveRecipeAndExtractMock).toHaveBeenCalledWith(expect.anything(), "monster", undefined, FAKE_CREDENTIAL);
-    expect(writeRecipeMock).toHaveBeenCalledWith("monster", FAKE_RECIPE);
+    expect(deriveRecipeAndExtractMock).toHaveBeenCalledWith(expect.anything(), "example-board", undefined, FAKE_CREDENTIAL);
+    expect(writeRecipeMock).toHaveBeenCalledWith("example-board", FAKE_RECIPE);
     expect(gigs).toBe(FAKE_GIGS);
   });
 
@@ -189,7 +189,7 @@ describe("customLlmSource.fetch: cache-miss / stale-recipe fallback to LLM deriv
     const gigs = await customLlmSource.fetch(customSourceCfg(), PROFILE, FAKE_CREDENTIAL);
 
     expect(deriveRecipeAndExtractMock).toHaveBeenCalled();
-    expect(writeRecipeMock).toHaveBeenCalledWith("monster", freshRecipe);
+    expect(writeRecipeMock).toHaveBeenCalledWith("example-board", freshRecipe);
     expect(gigs).toBe(FAKE_GIGS);
   });
 
@@ -200,7 +200,7 @@ describe("customLlmSource.fetch: cache-miss / stale-recipe fallback to LLM deriv
 
     await customLlmSource.fetch(customSourceCfg({ hint: "this is a truck-driving jobs board" }), PROFILE, FAKE_CREDENTIAL);
 
-    expect(deriveRecipeAndExtractMock).toHaveBeenCalledWith(expect.anything(), "monster", "this is a truck-driving jobs board", FAKE_CREDENTIAL);
+    expect(deriveRecipeAndExtractMock).toHaveBeenCalledWith(expect.anything(), "example-board", "this is a truck-driving jobs board", FAKE_CREDENTIAL);
   });
 
   it("throws a specific error and never calls deriveRecipeAndExtract() when credential is missing and there's no usable cached recipe", async () => {
@@ -241,13 +241,13 @@ describe("customLlmSource.fetch: pagination is delegated to followPagination()",
     extractWithRecipeMock.mockResolvedValue(FAKE_GIGS);
     const paginatedGigs: Gig[] = [
       ...FAKE_GIGS,
-      { sourceId: "monster", externalId: "https://example.com/2", title: "Page 2 listing", url: "https://example.com/2" },
+      { sourceId: "example-board", externalId: "https://example.com/2", title: "Page 2 listing", url: "https://example.com/2" },
     ];
     followPaginationMock.mockResolvedValue(paginatedGigs);
 
     const gigs = await customLlmSource.fetch(customSourceCfg(), PROFILE, FAKE_CREDENTIAL);
 
-    expect(followPaginationMock).toHaveBeenCalledWith(expect.anything(), "monster", FAKE_RECIPE, FAKE_GIGS);
+    expect(followPaginationMock).toHaveBeenCalledWith(expect.anything(), "example-board", FAKE_RECIPE, FAKE_GIGS);
     expect(gigs).toBe(paginatedGigs);
   });
 
@@ -258,7 +258,7 @@ describe("customLlmSource.fetch: pagination is delegated to followPagination()",
 
     await customLlmSource.fetch(customSourceCfg(), PROFILE, FAKE_CREDENTIAL);
 
-    expect(followPaginationMock).toHaveBeenCalledWith(expect.anything(), "monster", FAKE_RECIPE, FAKE_GIGS);
+    expect(followPaginationMock).toHaveBeenCalledWith(expect.anything(), "example-board", FAKE_RECIPE, FAKE_GIGS);
   });
 });
 
@@ -280,7 +280,7 @@ describe("customLlmSource.fetch: settings.customAuth === \"browser-session\"", (
     expect(launchMock).not.toHaveBeenCalled();
     expect(withBrowserSessionMock).toHaveBeenCalledTimes(1);
     const [options] = withBrowserSessionMock.mock.calls[0] as [Record<string, unknown>, unknown];
-    expect(options.sourceId).toBe("monster");
+    expect(options.sourceId).toBe("example-board");
     expect(options.storageStatePathSetting).toBe("/fake/monster-session.json");
     expect(options.allowedOrigins).toEqual(["monster.com"]);
     expect(options.sessionBackend).toBe("local");
@@ -329,7 +329,7 @@ describe("customLlmSource.fetch: settings.customAuth === \"browser-session\"", (
 
     const gigs = await customLlmSource.fetch(authedCfg(), PROFILE, FAKE_CREDENTIAL);
 
-    expect(extractWithRecipeMock).toHaveBeenCalledWith(fakePage, "monster", FAKE_RECIPE);
+    expect(extractWithRecipeMock).toHaveBeenCalledWith(fakePage, "example-board", FAKE_RECIPE);
     expect(gigs).toBe(FAKE_GIGS);
   });
 });

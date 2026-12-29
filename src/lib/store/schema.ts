@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
   visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
+  how_to_apply      TEXT,               -- JSON HowToApplyAction[] for a local opening, each action only with evidence (PANT-3982), else NULL; see db.ts's ensureColumn()
   posting_details   TEXT,               -- JSON {pay?, engagementType?} an agent read on the live page (#657); a scan with neither keeps them; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
@@ -1533,6 +1534,19 @@ CREATE TABLE IF NOT EXISTS sosia_differences (
   asked_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
+
+-- PANT-3929 (#720): one row per staged draft Sosia was asked about, so a
+-- Sosia that was down (unanswered > 0) is told apart from one that agreed.
+CREATE TABLE IF NOT EXISTS sosia_asks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL,
+  asked INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  differences INTEGER NOT NULL,
+  reason TEXT,
+  asked_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_sosia_asks_asked ON sosia_asks(asked_at DESC);
 
 -- PANT-3920 (#722): the guided session (apply/guided/session.ts) as JSON.
 -- Labels, quotes and selectors only, never an answer value. \`revision\`

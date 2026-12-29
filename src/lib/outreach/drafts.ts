@@ -13,6 +13,8 @@ import { finishOutreach, getOutreach, refreshApproval, releaseApproval, requestA
 import { approvalOn } from "./marker.js";
 import { gmailConversation, outgoing, readConversation } from "./conversation.js";
 import { requireHonestLinks } from "./links.js";
+import { assessReply, historyNote, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
+import { readPersonHistory, type GmailReader } from "./history-read.js";
 
 export const OUTREACH_CHANNELS = ["gmail", "linkedin"] as const;
 
@@ -30,11 +32,27 @@ export interface DraftInput {
   gigKey?: string;
   /** What the agent read, or null when it looked and there is no conversation yet. */
   conversation: { id: string; messages: Conversation["messages"] } | null;
+  /** Other channels the agent read for this person (#671), such as LinkedIn or an IMAP mailbox, and those it could not read. */
+  history?: {
+    read?: Array<{ channel: string; account: string | null; messages: Array<Omit<HistoryMessage, "channel" | "account">> }>;
+    unread?: Array<ChannelKey & { reason: string }>;
+  };
+  /** The owner asked for this message, so it is filed even when the history says to wait or that no reply is needed. */
+  ownerAsked?: boolean;
   again?: boolean;
 }
 
 export interface DraftOptions extends DbOption {
   readGmail?: typeof readConnectedThread;
+  readMailbox?: GmailReader;
+}
+
+/** Thrown when the person's history says not to write now. Nothing was filed. */
+export class NoDraftError extends Error {
+  constructor(readonly assessment: ReplyAssessment) {
+    super(`${assessment.verdict === "wait" ? "Wait: no draft." : "No reply needed."} ${assessment.reasons.join(" ")} `
+      + "File it with ownerAsked=true only when the owner asked for this message.");
+  }
 }
 
 /** The thread straight from Gmail when this mailbox is connected, else undefined. */
@@ -103,13 +121,24 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   const message = outgoing({ channel, account, to, ...(cc.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains);
   const thread = await threadNow(config, channel, account, conversation, opts);
   requireNoScam(message, about, thread?.id, opts);
+  // The whole history with this person, on every channel, before anything is filed (#671).
+  const own = channel === "gmail" ? { channel: "email", account } : { channel: "linkedin", account };
+  const history = await readPersonHistory(config, {
+    to: [...to, ...(cc ?? [])],
+    read: [...(input.history?.read ?? []), ...(thread ? [{ ...own, messages: thread.messages }] : conversation === null ? [{ ...own, messages: [] }] : [])],
+    unread: input.history?.unread,
+    expected: [own],
+  }, { db: opts.db, readGmail: opts.readMailbox });
+  const assessment = assessReply(history, { ownerAsked: input.ownerAsked });
+  if (assessment.verdict !== "reply") throw new NoDraftError(assessment);
   // One request at a time for one conversation, or for one group of people without one.
   const ref = `${channel}:${sha256(canonicalJson([account.toLowerCase(), thread?.id ?? [...to].sort()])).slice(0, 24)}`;
   const row = await requestApproval(config, {
     source: "draft", ref, mode: "on-approval", thread, contactType, message, about,
-    why: `${why}\n${companies.length ? `Company: ${companies.join(", ")}.` : "The agent says there is no company behind this contact."}`,
+    why: `${why}\n${companies.length ? `Company: ${companies.join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`,
   }, { db: opts.db, again: input.again });
-  return view(row);
+  const { lastSpoke, read, unread } = history;
+  return { ...view(row), status: assessment.status, history: { lastSpoke, read, unread, reasons: assessment.reasons, checks: assessment.checks } };
 }
 
 function draft(id: number, opts: DbOption): OutreachRow {

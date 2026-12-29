@@ -23,6 +23,7 @@
     "test:e2e": "node --experimental-sqlite --import tsx ./node_modules/@playwright/test/cli.js test",
     "radar": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/runner.ts",
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
+    "mcp:google-workspace": "NODE_OPTIONS=--experimental-sqlite tsx scripts/google-workspace-mcp.ts",
     "scheduler": "NODE_OPTIONS=--experimental-sqlite tsx src/scheduler/index.ts",
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
@@ -50,7 +51,9 @@
     "memory:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-sync.ts",
     "t3:install": "tsx scripts/t3-install.ts",
     "brand:css": "node scripts/brand-css.mjs",
-    "brand:check": "node scripts/brand-css.mjs --check"
+    "brand:check": "node scripts/brand-css.mjs --check",
+    "docs:dev": "npm --prefix site run dev",
+    "docs:build": "npm --prefix site ci && npm --prefix site run build"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.39",
