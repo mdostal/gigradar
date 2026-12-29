@@ -214,7 +214,8 @@ All notable changes to this project are documented in this file.
 - **No formatted part swallowed by the one before it (PANT-3743, #768).**
   Each formatted part of a mail is read by itself, with a parser that follows
   the HTML standard (`parse5`). A broken or very large mail gets a note, and so
-  does anything that is not ordinary in a mail, such as a form or a frame.
+  does anything that is not ordinary in a mail, such as a form or a frame,
+  and any style that can show text of its own or is loaded from somewhere else.
   Descriptions of pictures that the text lacks are listed. A word, number or
   address that only the formatted version shows gives a note too. An attached
   mail no longer counts as the sender's own words. A mail with a part GigRadar did not read makes a

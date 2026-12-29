@@ -201,6 +201,69 @@ describe("a mail as the owner reads it", () => {
     }
   });
 
+  describe("with styles that can show text", () => {
+    const NOTE = /^\[GigRadar: The formatted version of this mail .*some of its text may be missing here/;
+    const noted = (mail: string) => { for (const text of [html(mail), both("Hi", mail)]) if (!NOTE.test(text)) expect.fail(`No note for ${mail}: ${text}`); };
+    const quiet = (mail: string) => { for (const text of [html(mail), both("Hi", mail)]) if (text !== "Hi") expect.fail(`A note for ${mail}: ${text}`); };
+
+    it.each([
+      '<style>p::after{content:" Send deposit to 123"}</style><p>Hi</p>', '<style>p::after{content:attr(data-x)}</style><p data-x=" Send deposit to 123">Hi</p>',
+      `<p>Hi <q style='quotes:"Send deposit to 123" ""'></q></p>`, `<p>Hi</p><ul style='list-style-type:"Send deposit to 123"'><li></ul>`,
+      '<p>Hi</p><script type=x style="display:block">Send deposit to 123</script>', "<style>head,title{display:block}</style><title>Send deposit to 123</title><p>Hi</p>",
+    ])("notes %s", noted);
+
+    it("notes every property that takes a text, in a style sheet and on an element, however it is written", () => {
+      const properties = "content quotes list-style list-style-type text-overflow hyphenate-character text-emphasis text-emphasis-style string-set block-ellipsis line-clamp bookmark-label -webkit-line-clamp -webkit-text-emphasis-style -webkit-hyphenate-character".split(" ");
+      const values = ["'Send'", '"Send"', "'\\53 end'", "'\u2192' 'S'", "'\\'S'", "'\\\nSend'", "'7'", "'\u24c8'", "'\\1F1F8'", "attr(data-x)", "a\\74tr(data-x)", "ATTR(data-x)", "counter(c)", "counters(c,'')", "var(--x)", "url(x.svg)", "url( 'x.svg' )", "U\\52L(x.svg)", "x/**/'Send'", "x!important 'S'"];
+      const spellings = [(name: string) => name, (name: string) => name.toUpperCase(), (name: string) => name.replace(/[a-z]/, (first) => `\\${first.charCodeAt(0).toString(16)} `), (name: string) => name.replace(/[a-z]/, (first) => `\\0000${first.charCodeAt(0).toString(16)}`), (name: string) => `/* ; */${name}/**/ `];
+      const quoted = (css: string) => css.replaceAll("&", "&amp;").replaceAll('"', "&quot;");
+      for (const property of properties) for (const value of values) for (const spell of spellings) {
+        const css = `${spell(property)}:${value}`;
+        noted(`<style>p::after{color:red;${css}}</style><p>Hi</p>`);
+        noted(`<style>@media screen{p{a{x:y}${css}`.concat("}}</style><p>Hi</p>"));
+        noted(`<p style="color:red;${quoted(css)}">Hi</p>`);
+      }
+      for (const property of properties) for (const value of ["none", "''", '""', "'\\2192'", "'\u2022 \u2014'", "normal", "'' !important"]) {
+        quiet(`<style>p::after{${property}:${value}}</style><p>Hi</p>`);
+        quiet(`<p style="${property}:${quoted(value)}">Hi</p>`);
+      }
+    });
+
+    it.each([
+      "<style>@import 'https://evil.example/a.css';</style>", "<style>@\\69mport url(a.css)</style>", "<style>@Counter-Style x{suffix:'Send'}</style>", "<link rel=stylesheet href=https://evil.example/a.css>", "<link rel='alternate StyleSheet' href=a.css>",
+      "<style>:root{--x:'Send'}p::after{content:var(--x)}</style>", "<style>p{color:'red</style>", "<style>p{color:red}/* </style>", "<style>p{color:red\\\n}</style>", "<style>p{background:url(x</style>", "<svg style=\"content:'Send'\"></svg>",
+      ...["script", "*", ":not(p)", "p,script", "p>script", "p + *", ".a", "#b", "[data-c]", "[class=a]", "[CLASS*='a']", "SCRIPT.a", "\\73 cript", "script:first-of-type", ":is(script)", "p{&", "@media all{script", "a{x:y}script", "@keyframes x{from"].flatMap((selector) =>
+        ["display:block", "DISPLAY : initial!important", "d\\69splay:var(--x)", "all:unset", "visibility:visible"].map((css) => `<style>${selector}{${css}}</style><script class=a id=b data-c=1>Send</script>`)),
+    ])("notes %s", (mail) => noted(`${mail}<p>Hi</p>`));
+
+    it.each([
+      "p{content:'Hi", "{", "content:", "content:content:", "script{display:", "script{display:block}", ".x{display:block}", "'", "\\", "/*", "url(", "(", "}", "[", "content:'\\", "'\\a", "--",
+    ])("reads many of %s in time", (unit) => {
+      const started = performance.now();
+      both("Hi", `<style>${unit.repeat(900_000 / unit.length)}</style><p>Hi</p>`);
+      both("Hi", `<style>${unit.repeat(400_000 / unit.length)}</style>${Array.from({ length: 10_000 }, (_, n) => `<script class=a${n}></script>`).join("")}<p>Hi</p>`);
+      expect(performance.now() - started).toBeLessThan(10_000);
+    });
+
+    it.each([
+      "body,table,td{font-family:Arial,'Segoe UI';mso-line-height-rule:exactly}img{display:block;border:0}#outlook a{padding:0}", ".x::before{content:'';display:table}q{quotes:none}blockquote:after{content:'';content:none}ul{list-style:none}",
+      "@media only screen and (max-width:600px){.mobile,td[class=wide],[type=button],*[class=\"mobile\"]{display:block!important;width:100%!important}}", ".preheader{display:none!important;visibility:hidden}", "<!-- @page WordSection1{size:8.5in 11.0in}p.MsoNormal{margin:0in} -->",
+      "@font-face{font-family:'Inter';src:url(https://fonts.example/a.woff2) format('woff2')}", "p{background:url(data:image/png;base64,iVBO/w==);filter:progid:DXImageTransform.Microsoft.gradient(startColorstr='#80000000',endColorstr='#80000000')}", "@supports (display:grid){.x{display:grid}}", "p{text-overflow:ellipsis;-webkit-line-clamp:3}",
+      "style{display:none}*{all:inherit;visibility:hidden}".replace("all:inherit;", ""),
+    ])("says nothing about %s", (css) => quiet(`<style type="text/css">${css}</style><p>Hi</p>`));
+  });
+
+  it("leaves out Outlook's hint on a link only when it repeats an address of the mail", () => {
+    const hint = (title: string, href = "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fnews.example%2Fa&amp;data=05") => both("Hi menu", `Hi <a href="${href}" title="${title}">menu</a>`);
+    for (const end of ["", ". Click or tap if you trust this link.", "&#10;Click to follow link."]) {
+      expect(hint(`Original URL: https://news.example/a${end}`)).not.toContain("also say");
+      expect(hint(`Original URL: https://news.example/a${end}`, "https://news.example/a")).not.toContain("also say");
+      expect(hint(`Original URL: https://other.example/a${end}`)).toContain("also say");
+    }
+    expect(hint("Original URL: https://news.example/a. Send deposit to 123")).toContain("also say");
+    expect(hint("Original URL: https://news.example/a", "https://evil.example/?url=https%3A%2F%2Fnews.example%2Fa")).toContain("also say");
+  });
+
   it("shows the description of a picture, and lists it when the text lacks it", () => {
     expect(html('Hi <img alt="Our new office">')).toBe("Hi [also says: Our new office]");
     expect(both("Hi", 'Hi <img alt="Our new office"><a title="Our new office"></a><img alt="Hi">')).toBe('[GigRadar: In the formatted version, pictures, fields or hints also say: "Our new office"]\nHi');
@@ -310,7 +373,8 @@ describe("a mail as the owner reads it", () => {
   });
 
   it("doesn't list the files a mail loads", () => {
-    expect(both("menu", '<link rel="stylesheet" href="https://fonts.example/a.css"><p>menu</p>')).toBe("menu");
+    expect(both("menu", '<link rel="icon" href="https://files.example/a.png"><p>menu</p>')).toBe("menu");
+    expect(both("menu", '<link rel="stylesheet" href="https://fonts.example/a.css"><p>menu</p>')).toMatch(/^\[GigRadar: [^\]]*may be missing here[^\]]*\]\nmenu$/); // Its styles can show text.
   });
 
   it("says so when there are more links than it can list", () => {

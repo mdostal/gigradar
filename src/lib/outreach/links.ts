@@ -1,6 +1,7 @@
 // Links in outreach that show one address and open another (PANT-3743): refused in a
 // draft, and written out in a mail the owner reads before deciding.
 import { defaultTreeAdapter, parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from "parse5";
+import { HAS_WORDS, stylesShowText, type HiddenElement } from "./css.js";
 
 const MAX_SHOWN = 200;
 const NAMED_SITE = /(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/giu;
@@ -236,6 +237,16 @@ function valuesInSource(html: string, names: string[]): string[] {
 const addressesInSource = (html: string) =>
   valuesInSource(html, LINK_ATTRIBUTES).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
 
+/** Whether a text is only the hint that Outlook puts on a link, with an address that a link of the mail opens, directly or behind Outlook's protection. */
+function repeatsLink(text: string, links: MailLink[]): boolean {
+  const address = /^Original URL: (\S+?)\.?(?: Click (?:or tap if you trust this|to follow) link\.)?$/.exec(text)?.[1];
+  const key = address && addressKey(address);
+  return Boolean(key) && links.some((link) => {
+    const url = URL.canParse(`https://${link.key}`) ? new URL(`https://${link.key}`) : undefined;
+    return link.key === key || (url?.hostname.endsWith(".safelinks.protection.outlook.com") && addressKey(url.searchParams.get("url") ?? "") === key);
+  });
+}
+
 /** The texts that do not stand in the shown one as they are. */
 export function notIn(shownText: string, texts: string[]): string[] {
   const spaced = (text: string) => ` ${text.replace(/[\s[\]"'()<>]+/g, " ").trim()} `;
@@ -258,6 +269,8 @@ const ORDINARY = new Set([...INLINE, ...(
   "table caption colgroup col thead tbody tfoot tr td th img picture source map area section article header footer main nav aside figure figcaption"
 ).split(" ")]);
 ["bdo", "data", "label"].forEach((name) => ORDINARY.delete(name));
+/** What browsers hide although it may hold words. The other hidden elements are empty, or always give a note. */
+const HIDDEN = new Set(["head", "title", "style", "script"]);
 /** What an icon is drawn with. */
 const DRAWING = new Set("svg g path circle ellipse rect line polyline polygon defs use symbol lineargradient radialgradient stop clippath mask title".split(" "));
 /** How many texts are looked up in the shown one. */
@@ -267,7 +280,6 @@ const MAX_HTML = 1_000_000;
 const MAX_TAG = 50_000;
 const MAX_ELEMENTS = 100_000;
 const MAX_DEPTH = 1_000;
-const HAS_WORDS = /[\p{L}\p{N}]/u;
 
 /** The parsed mail. Throws when it is too large or too deep, or when browsers would show none of its text. */
 function parseMail(html: string): { document: Tree.Document; endsIn: Set<string> } {
@@ -355,6 +367,23 @@ export function readHtmlMail(source: string): HtmlMail {
     return text.length === 1 && "value" in text[0]! ? collapse([text[0].value]) : undefined;
   };
   const icons = new Set<string>();
+  const sheets: string[] = [];
+  const ownStyles: { css: string; hidden: boolean }[] = [];
+  const hidden: HiddenElement[] = [];
+  let loadsStyles = false;
+  const styles = (node: Tree.ParentNode) => {
+    for (const child of node.childNodes) {
+      if (!("tagName" in child)) continue;
+      const isHidden = HIDDEN.has(child.tagName);
+      const style = attribute(child, "style");
+      if (style) ownStyles.push({ css: style, hidden: isHidden });
+      if (isHidden) hidden.push({ name: child.tagName, attributes: new Map(child.attrs.map(({ name, value }) => [name, value.toLowerCase()])) });
+      if (child.tagName === "style") sheets.push(child.childNodes.map((text) => "value" in text ? text.value : "").join(""));
+      if (child.tagName === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(attribute(child, "rel") ?? "")) loadsStyles = true;
+      styles(child);
+    }
+  };
+  styles(parsed.document);
 
   const read = (node: Tree.ChildNode, parent: string) => {
     if ("value" in node) return say(node.value);
@@ -397,6 +426,8 @@ export function readHtmlMail(source: string): HtmlMail {
   // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
   const news = notIn(collapse(words), [...icons]);
   if (news.length) { unclosed = true; say(` ${news.join(" ")}`); }
+  if (loadsStyles || stylesShowText(sheets, ownStyles, hidden)) unclosed = true;
+  extras = extras.filter((extra) => !repeatsLink(extra, links));
   const more = notIn(collapse(words), extras).map((extra) => ` [also says: ${extra}]`).join("");
   return { text: collapse(text) + more + unplaced(files), words: collapse(words), extras, links, unclosed };
 }
