@@ -1,0 +1,13 @@
+id: pr-07-what-to-learn-next
+epic: pricing-engine
+title: 'Tell Suada what a skill would add'
+status: pending
+methodology: tdd
+repo: gigradar, suada
+depends_on: [pr-03-market-range, pr-04-proof-and-overlap]
+description: 'For a skill the owner lacks or has at a lower level: how many jobs name it, how they pay, and which proven skills it would join.'
+acceptance_criteria:
+- 'Given a skill with too few jobs, when asked, then it says so and gives no money figure.'
+- 'Given a skill that completes a wanted combination, when ranked, then the reason names the combination.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md
