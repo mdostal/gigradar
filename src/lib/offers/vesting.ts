@@ -24,7 +24,7 @@ export function vestEvents(v: Vesting): VestEvent[] {
     if (v.yearPercents) {
       const year = Math.ceil(month / 12);
       const inYear = countPeriodsInYear(v, year);
-      fraction = v.yearPercents[year - 1] / 100 / inYear;
+      fraction = (v.yearPercents[year - 1] ?? 0) / 100 / inYear;
     } else {
       fraction = 1 / periods;
     }
@@ -52,8 +52,8 @@ function countPeriodsInYear(v: Vesting, year: number): number {
 
 /** Whole months from `from` to `to` (ISO dates); a partial month does not count. */
 export function monthsBetween(from: string, to: string): number {
-  const [fy, fm, fd] = from.split("-").map(Number);
-  const [ty, tm, td] = to.split("-").map(Number);
+  const [fy = 0, fm = 1, fd = 1] = from.split("-").map(Number);
+  const [ty = 0, tm = 1, td = 1] = to.split("-").map(Number);
   let months = (ty - fy) * 12 + (tm - fm);
   if (td < fd) months -= 1;
   return months;
@@ -61,7 +61,7 @@ export function monthsBetween(from: string, to: string): number {
 
 /** `date` plus `months` months, clamped to the end of a shorter month. */
 export function addMonths(date: string, months: number): string {
-  const [y, m, d] = date.split("-").map(Number);
+  const [y = 0, m = 1, d = 1] = date.split("-").map(Number);
   const total = y * 12 + (m - 1) + months;
   const ny = Math.floor(total / 12);
   const nm = (total % 12) + 1;

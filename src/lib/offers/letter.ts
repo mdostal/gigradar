@@ -45,8 +45,8 @@ function isoDate(s: string): string | undefined {
   if (iso) return iso[0];
   const long = s.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),?\s+(\d{4})\b/i);
   if (long) {
-    const m = MONTHS.indexOf(long[1].toLowerCase()) + 1;
-    return `${long[3]}-${String(m).padStart(2, "0")}-${long[2].padStart(2, "0")}`;
+    const m = MONTHS.indexOf(long[1]!.toLowerCase()) + 1;
+    return `${long[3]}-${String(m).padStart(2, "0")}-${long[2]!.padStart(2, "0")}`;
   }
   return undefined;
 }
@@ -54,7 +54,7 @@ function isoDate(s: string): string | undefined {
 function yearWord(s: string): number | undefined {
   const m = s.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th)\b/i) ?? s.match(/\byear\s+([1-4])\b/i);
   if (!m) return undefined;
-  const w = m[1].toLowerCase();
+  const w = m[1]!.toLowerCase();
   if (/^[1-4]$/.test(w)) return Number(w);
   return { first: 1, "1st": 1, second: 2, "2nd": 2, third: 3, "3rd": 3, fourth: 4, "4th": 4 }[w];
 }
@@ -72,7 +72,7 @@ export function readOfferLetter(text: string): LetterDraft {
     if (!offer.base) {
       const m = s.match(new RegExp(String.raw`(?:base salary|annual salary|base pay|annualized salary)[^$]{0,80}?` + MONEY, "i"));
       if (m) {
-        offer.base = fromLetter(money(m[1], m[2]));
+        offer.base = fromLetter(money(m[1]!, m[2]!));
         note("base", offer.base.value, s);
       }
     }
@@ -89,13 +89,13 @@ export function readOfferLetter(text: string): LetterDraft {
       const parts = [...s.matchAll(new RegExp(MONEY + String.raw`([^$]{0,60})`, "g"))];
       const signOn: { year: number; amount: Figure }[] = [];
       for (const p of parts) {
-        const year = yearWord(p[3]);
-        if (year) signOn.push({ year, amount: fromLetter(money(p[1], p[2])) });
+        const year = yearWord(p[3]!);
+        if (year) signOn.push({ year, amount: fromLetter(money(p[1]!, p[2]!)) });
       }
       if (signOn.length === 0 && parts.length > 0) {
-        const total = money(parts[0][1], parts[0][2]);
+        const total = money(parts[0]![1]!, parts[0]![2]!);
         const installments = s.match(/\b(two|three|2|3)\s+(?:equal\s+)?(?:installments|instalments|payments|parts)\b/i);
-        const n = installments ? (WORD_NUMBERS[installments[1].toLowerCase()] ?? Number(installments[1])) : 1;
+        const n = installments ? (WORD_NUMBERS[installments[1]!.toLowerCase()] ?? Number(installments[1]!)) : 1;
         for (let y = 1; y <= n; y++) {
           signOn.push({ year: y, amount: fromLetter(total / n, n > 1 ? `${n} equal yearly payments of ${total}` : undefined) });
         }
@@ -110,8 +110,8 @@ export function readOfferLetter(text: string): LetterDraft {
       const m = s.match(new RegExp(MONEY, "i"));
       if (m) {
         const year = yearWord(s) ?? 1;
-        offer.bonusGuaranteed = [{ year, amount: fromLetter(money(m[1], m[2])) }];
-        note(`bonusGuaranteed.year${year}`, money(m[1], m[2]), s);
+        offer.bonusGuaranteed = [{ year, amount: fromLetter(money(m[1]!, m[2]!)) }];
+        note(`bonusGuaranteed.year${year}`, money(m[1]!, m[2]!), s);
       }
     }
 
@@ -122,7 +122,7 @@ export function readOfferLetter(text: string): LetterDraft {
         notes.push(`target bonus is ${pct[1]}% of base: ${s}`);
         offer.bonusTarget = { value: Number(pct[1]), source: "letter", note: "percent of base" };
       } else if (amt) {
-        offer.bonusTarget = fromLetter(money(amt[1], amt[2]));
+        offer.bonusTarget = fromLetter(money(amt[1]!, amt[2]!));
         note("bonusTarget", offer.bonusTarget.value, s);
       }
     }
@@ -135,41 +135,41 @@ export function readOfferLetter(text: string): LetterDraft {
       const priceM = s.match(new RegExp(String.raw`(?:price|valued) of\s+` + MONEY + String.raw`\s*(?:per|a|/)\s*share`, "i"));
       const strikeM = s.match(new RegExp(String.raw`(?:exercise|strike) price[^$]{0,30}` + MONEY, "i"));
       let shares: number | undefined;
-      if (rsu) shares = money(rsu[1]);
-      else if (option) shares = money(option[1]);
-      else if (rsuValue && priceM) shares = Math.floor(money(rsuValue[1], rsuValue[2]) / money(priceM[1]));
+      if (rsu) shares = money(rsu[1]!);
+      else if (option) shares = money(option[1]!);
+      else if (rsuValue && priceM) shares = Math.floor(money(rsuValue[1]!, rsuValue[2]!) / money(priceM[1]!));
       if (shares !== undefined) {
         const grant: NonNullable<OfferInput["grants"]>[number] = {
           kind,
           company: "public",
-          shares: fromLetter(shares, rsuValue && !rsu ? `grant value ${money(rsuValue[1], rsuValue[2])} at the offer's share price` : undefined),
+          shares: fromLetter(shares, rsuValue && !rsu ? `grant value ${money(rsuValue[1]!, rsuValue[2]!)} at the offer's share price` : undefined),
           vesting: {},
         };
-        if (priceM) grant.offerPrice = fromLetter(money(priceM[1]));
-        if (strikeM) grant.strikePrice = fromLetter(money(strikeM[1]));
+        if (priceM) grant.offerPrice = fromLetter(money(priceM[1]!));
+        if (strikeM) grant.strikePrice = fromLetter(money(strikeM[1]!));
         grants.push(grant);
         note(`grant${grants.length}.shares`, shares, s);
-        if (priceM) note(`grant${grants.length}.offerPrice`, money(priceM[1]), s);
-        if (strikeM) note(`grant${grants.length}.strikePrice`, money(strikeM[1]), s);
+        if (priceM) note(`grant${grants.length}.offerPrice`, money(priceM[1]!), s);
+        if (strikeM) note(`grant${grants.length}.strikePrice`, money(strikeM[1]!), s);
       }
     }
 
-    if (/strike|exercise price/i.test(s) && grants.length > 0 && !grants[grants.length - 1].strikePrice) {
+    if (/strike|exercise price/i.test(s) && grants.length > 0 && !grants[grants.length - 1]!.strikePrice) {
       const m = s.match(new RegExp(String.raw`(?:exercise|strike) price[^$]{0,30}` + MONEY, "i"));
       if (m) {
-        grants[grants.length - 1].strikePrice = fromLetter(money(m[1]));
-        note(`grant${grants.length}.strikePrice`, money(m[1]), s);
+        grants[grants.length - 1]!.strikePrice = fromLetter(money(m[1]!));
+        note(`grant${grants.length}.strikePrice`, money(m[1]!), s);
       }
     }
 
     if (/\bvest/i.test(s) && grants.length > 0) {
-      const v = grants[grants.length - 1].vesting as Record<string, unknown>;
+      const v = grants[grants.length - 1]!.vesting as Record<string, unknown>;
       const years = s.match(/over\s+(?:a\s+)?(one|two|three|four|five|[1-5])[- ]years?/i);
-      if (years) v.totalMonths = (WORD_NUMBERS[years[1].toLowerCase()] ?? Number(years[1])) * 12;
+      if (years) v.totalMonths = (WORD_NUMBERS[years[1]!.toLowerCase()] ?? Number(years[1]!)) * 12;
       const cliff = s.match(/(one|two|six|twelve|[0-9]+)[- ](year|month)s?[- ]cliff/i) ?? s.match(/cliff of (one|six|twelve|[0-9]+) (year|month)s?/i);
       if (cliff) {
-        const n = { one: 1, two: 2, six: 6, twelve: 12 }[cliff[1].toLowerCase()] ?? Number(cliff[1]);
-        v.cliffMonths = cliff[2].toLowerCase() === "year" ? n * 12 : n;
+        const n = { one: 1, two: 2, six: 6, twelve: 12 }[cliff[1]!.toLowerCase()] ?? Number(cliff[1]!);
+        v.cliffMonths = cliff[2]!.toLowerCase() === "year" ? n * 12 : n;
       }
       if (/\bmonthly\b/i.test(s)) v.everyMonths = 1;
       else if (/\bquarterly\b/i.test(s)) v.everyMonths = 3;
@@ -182,7 +182,7 @@ export function readOfferLetter(text: string): LetterDraft {
     if (/privately held|private company|409a|preferred (?:stock|share|price)/i.test(s)) {
       for (const g of grants) g.company = "private";
       const pref = s.match(new RegExp(String.raw`preferred[^$]{0,40}` + MONEY, "i"));
-      if (pref && grants.length > 0) grants[grants.length - 1].preferredPrice = fromLetter(money(pref[1]));
+      if (pref && grants.length > 0) grants[grants.length - 1]!.preferredPrice = fromLetter(money(pref[1]!));
       notes.push(`private company stock: cannot be sold today; add an estimate of a common share's value: ${s}`);
     }
 

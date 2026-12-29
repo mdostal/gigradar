@@ -200,13 +200,13 @@ export function offerFourYears(
     rows.push(row("base", "Base salary", "cash", base, sourcesOf(offer.base, ...growthSources)));
 
     const guaranteed = zeros();
-    for (const b of offer.bonusGuaranteed) guaranteed[b.year - 1] += b.amount.value;
+    for (const b of offer.bonusGuaranteed) guaranteed[b.year - 1] = (guaranteed[b.year - 1] ?? 0) + b.amount.value;
     if (offer.bonusGuaranteed.length > 0) {
       rows.push(row("bonus-guaranteed", "Bonus, guaranteed", "cash", guaranteed, sourcesOf(...offer.bonusGuaranteed.map((b) => b.amount))));
     }
     if (offer.bonusTarget) {
       const target = offer.bonusTarget.value;
-      const aboveGuarantee = zeros().map((_, y) => Math.max(0, target * (1 + r) ** y - guaranteed[y]));
+      const aboveGuarantee = zeros().map((_, y) => Math.max(0, target * (1 + r) ** y - (guaranteed[y] ?? 0)));
       rows.push(
         row("bonus-target", "Bonus, target above the guarantee", "cash", aboveGuarantee, sourcesOf(offer.bonusTarget, ...growthSources), "not guaranteed"),
       );
@@ -214,7 +214,7 @@ export function offerFourYears(
 
     if (offer.signOn.length > 0) {
       const signOn = zeros();
-      for (const s of offer.signOn) signOn[s.year - 1] += s.amount.value;
+      for (const s of offer.signOn) signOn[s.year - 1] = (signOn[s.year - 1] ?? 0) + s.amount.value;
       rows.push(row("sign-on", "Sign-on", "cash", signOn, sourcesOf(...offer.signOn.map((s) => s.amount))));
     }
 
@@ -232,7 +232,7 @@ export function offerFourYears(
           const year = Math.max(1, Math.ceil(month / 12));
           const priceThen = price.value * (1 + g) ** (Math.max(0, month) / 12);
           const perShare = grant.kind === "rsu" ? priceThen : Math.max(0, priceThen - grant.strikePrice!.value);
-          years[year - 1] += grant.shares.value * e.fraction * perShare;
+          years[year - 1] = (years[year - 1] ?? 0) + grant.shares.value * e.fraction * perShare;
         }
       }
       const kind: RowKind = grant.company === "private" ? "private-equity" : "public-equity";
@@ -256,7 +256,7 @@ export function offerFourYears(
         privateEquity += rw.total;
         continue;
       }
-      rw.years.forEach((v, y) => (liquidYears[y] += v));
+      rw.years.forEach((v, y) => (liquidYears[y] = (liquidYears[y] ?? 0) + v));
       if (rw.kind === "cash") cash += rw.total;
       else publicEquity += rw.total;
     }

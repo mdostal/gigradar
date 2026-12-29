@@ -278,7 +278,7 @@ You may be eligible for annual refresh grants. Outside employment requires prior
     expect(d.offer.bonusTarget).toEqual({ value: 27_000, source: "letter", note: "15% of base" });
     expect(d.offer.signOn?.map((s) => s.amount.value)).toEqual([20_000, 10_000]);
     expect(d.offer.grants).toHaveLength(1);
-    const g = d.offer.grants![0];
+    const g = d.offer.grants![0]!;
     expect(g.kind).toBe("rsu");
     expect(g.shares).toEqual({ value: 2000, source: "letter" });
     expect(g.offerPrice).toEqual({ value: 95.5, source: "letter" });
@@ -293,7 +293,7 @@ You may be eligible for annual refresh grants. Outside employment requires prior
     const d = readOfferLetter(
       "You will be granted options to purchase 10,000 shares at an exercise price of $1.25 per share. The Company is privately held. The options vest over four years with a one-year cliff, monthly thereafter.",
     );
-    const g = d.offer.grants![0];
+    const g = d.offer.grants![0]!;
     expect(g.kind).toBe("option");
     expect(g.company).toBe("private");
     expect(g.strikePrice).toEqual({ value: 1.25, source: "letter" });

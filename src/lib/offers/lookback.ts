@@ -77,7 +77,7 @@ export function lookBackOffer(offer: Offer, prices: PricePoint[], asOf: string):
       }
       const perShare = g.kind === "rsu" ? point.price.value : Math.max(0, point.price.value - g.strikePrice!.value);
       const value = shares * perShare;
-      if (year <= YEARS) years[year - 1] += value;
+      if (year <= YEARS) years[year - 1] = (years[year - 1] ?? 0) + value;
       vests.push({ grant: name, date, year, shares, price: point.price.value, priceDate: point.date, value: round(value) });
     }
   });

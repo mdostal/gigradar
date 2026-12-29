@@ -37,8 +37,8 @@ describe("offer comparison tools", () => {
 
     const draft = parseJsonResult(await callTool("list_offers", {})) as { offers: { id: string; offer: { grants: unknown[] } }[] };
     const grants = draft.offers.find((o) => o.id === read.id)!.offer.grants as Record<string, unknown>[];
-    grants[0].marketPrice = { value: 100, source: "looked-up", lookedUpFrom: "test fixture quote", asOf: "2027-01-15" };
-    grants[0].offerDate = "2027-01-15";
+    grants[0]!.marketPrice = { value: 100, source: "looked-up", lookedUpFrom: "test fixture quote", asOf: "2027-01-15" };
+    grants[0]!.offerDate = "2027-01-15";
     parseJsonResult(await callTool("confirm_offer", { id: read.id, corrections: { grants } }));
     parseJsonResult(await callTool("confirm_offer", { id: typed.id }));
 
