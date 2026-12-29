@@ -1,0 +1,61 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-06-queue-fills-by-level
+round: 2
+pr: 721
+head: 88ad1dbfcbab548a4a0ab8fbc4b5710ca6ada6d7
+change_verdict: needs_optimization
+merge: "yes"
+audit: "audit-first walk: complete (9/9 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read)"
+earlier_findings:
+  F1: fixed. My own cases and two more are all left out under the right reason.
+  F2: fixed. Also for gigs without posted pay and for evicted rows.
+  F3: fixed, by key and by company, also for evicted rows.
+  F4: fixed. About 0.5 s of processor time instead of 9 to 12 s.
+  F5: fixed in the tool text and both docs.
+  F6: fixed for judging. A small rest stays with evicted rows, N3.
+  F7: fixed.
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  correctness: pass
+  convention-adherence: pass
+  performance: pass
+  clarity: fail  # improvement, N1
+  test-coverage: pass
+findings:
+  - id: N1
+    severity: improvement
+    category: clarity
+    where: src/lib/apply/queue-fill.ts:49, 153, 164-168
+    must_fix_before_merge: false
+    finding: >
+      A gig the owner put in a level by hand can drop out without a word. A pick with at least one existing group is already honoured, whatever the gig pays.
+      The new check applies only when the stored list is empty or names only deleted groups. Reproduced: a hand-placed gig with high pay whose title no group matches
+      was counted as `check-failed` and not named.
+    why: >
+      An empty list is the usual reason to place a gig by hand, so this is not a rare case. The vision says that real hard limits still reject, so leaving it out is right,
+      above all under `auto`. It also says that each fill reports what it left out with reasons, and grill finding C1 is about silent gaps. Nothing wrong is sent, and `enqueue_application` still queues the gig.
+    suggestion: >
+      Keep the rule and name the gig: put hand-placed gigs that no group takes into `topLeftOut`, before the best paid ones, with their reason.
+      Do not name those left out for a scam mark or a rejected draft. Before `queueFill` is switched on, or as a small follow-up.
+  - id: N2
+    severity: nit
+    category: correctness
+    where: src/lib/apply/queue-fill.ts:153
+    must_fix_before_merge: false
+    finding: "A gig whose matched group exists but no longer belongs to its source is added. This is F2 in a narrower form, until the next scan of the gig."
+    suggestion: "Compare with `resolveScopedGroups()` instead of all groups in the config."
+  - id: N3
+    severity: nit
+    category: clarity
+    where: docs/ARCHITECTURE.md, "Queue filling"
+    must_fix_before_merge: false
+    finding: "The text says that judging runs outside the write lock. Trying out evicted rows takes it, in a dry run too: 1.4 s with 200 evicted rows at load 60. The PR text gives 0.23 s as the longest lock; here it was 0.9 s without evicted rows."
+    suggestion: "Say that evicted rows are tried out under the lock and rolled back."
+answers:
+  hand_placed_gigs: "Honouring the pick when one of its groups still exists is what the code does already. For the rest, name it in the result (N1)."
+  copy_applied_during_the_fill: "Acceptable. The window is about a second, the claim finds the application and closes the row, and the batch skips it as a duplicate."
+  refactors: "Behaviour equals dev in 14 of 14 random queues. `refreshStoredMatch()` stores the same values as before, and only the fill passes `gigOf` to `buildRankKey()`."
+  counts: "Add up, and dry equals real, in 40 of 40 random fills."
