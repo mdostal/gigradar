@@ -26,7 +26,7 @@ Every tool carries MCP `annotations`, and clients use `readOnlyHint` to
 decide whether to ask before a call. **read-only** tools change nothing.
 **write** tools change local state. **write, idempotent** tools end in the
 same state if called twice. **write, open-world** tools also reach job
-sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
+sites or an LLM over the network. Tools that delete or overwrite data, such as `merge_gigs`, are marked destructive.
 `src/mcp/__tests__/annotations.test.ts` checks the registered annotations and verifies this table.
 
 | Tool | Annotations | What it does |
@@ -96,6 +96,9 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `audit_profiles` | read-only | Check the latest captures against configuration, cited career history, and other profiles. Returns findings and text for manual edits. |
 | `get_weekly_review` | read-only | Open the latest or a dated weekly account review in the MCP App. |
 | `set_weekly_review_action_status` | write, idempotent | Set a local weekly review action to open, done, or dismissed. |
+| `get_board_care` | read-only | The weekly board care rota (#661): each account's weekday, the sites due today (missed days caught up oldest first, never past the daily maximum), what was fixed, fixes waiting for approval with their exact text, confirmed facts the policy lets you apply, at most three owner-only tasks, sites not checked in 7 days, and each site's latest check. |
+| `record_board_care_check` | write | Check one site from what you read (session, editor, the public page as a client sees it, resume on file, inbox, new features, owner tasks, similar members as counts only) plus the stored snapshots and audit. Returns a status per area and the fixes with their mode. Never edits the board. |
+| `set_board_care_item_status` | write, idempotent | Mark a board care fix applied, approved or dismissed, or an owner task done or dismissed. |
 | `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
 | `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
 | `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
@@ -254,6 +257,13 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `verify_counterparty` | write | Run (or refresh) deterministic counterparty verification on a domain, URL, gig key, or inbox message ID (ledger cross-match, 7-day cached RDAP domain age & registrant country, link/template mismatches, virtual fintech bank addresses, outreach heuristics). Advisory by default. |
 | `set_scam_alert_disposition` | write, idempotent | Set user disposition on a counterparty verification: `dismissed` (Proceed Anyway), `blocked` (Opt-in Block), `clear`, or `record_scam` (also records a verified `scam_incidents` row by domain/entity). |
 | `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, channel and approach (`groupBy: "approach"`), plus deterministic diagnostic recommendations. |
+| `list_offers` | read-only | List the job offers saved for comparison: drafts (typed in or read from a letter) and offers the owner confirmed (`confirmedOnly`). |
+| `save_offer` | write, destructive | Save a typed-in offer as a draft. Every number is a figure `{value, source}` with source `letter`, `looked-up` (with `lookedUpFrom` and `asOf`) or `estimate`. Passing an existing `id` replaces it and makes it a draft again. |
+| `read_offer_letter` | write | Read an offer letter's text into a draft: base, start date, bonus, sign-on by year, RSUs or options with strike and vesting, private stock, refresh and side-work clauses, each labelled `letter` with its sentence. Returns `found`, `missing` (e.g. the market price on the offer day) and `notes`. The letter text is not stored. |
+| `confirm_offer` | write, idempotent, destructive | The owner confirms an offer, with optional top-level corrections. Fails, listing what is wrong, when the offer is incomplete; it then stays a draft. Only confirmed offers are compared. |
+| `get_offer_comparison` | read-only | Four-year totals of two or more confirmed offers with one formula, for no growth, expected growth and equity worth 0. Real vesting schedules, options above the strike only, private equity apart from cash (cannot be sold today), refresh grants only in writing, offer price checked against the market price on the offer day. Every row lists its sources; assumptions are listed per offer. |
+| `get_offer_look_back` | read-only | Value a confirmed offer's vests at real share prices given by the caller (latest price on or before each vest date). Vests with no price are listed, never guessed. |
+| `delete_offer` | write, idempotent, destructive | Delete a saved offer, draft or confirmed. |
 
 `get_status_summary`, `list_issues`, `open_today` and `get_source_health`
 include stuck applications between scheduler ticks. They derive the current
