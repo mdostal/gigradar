@@ -47,6 +47,7 @@ import {
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
+import { isFractionalPitchCandidate, isPayUnknown } from "../matching/pay-unknown.js";
 import { findDuplicateApplication, sameCompanyRole, type DuplicateApplication } from "./dedupe.js";
 import {
   DEFAULT_PLATFORM_RATE_LIMITS,
@@ -375,9 +376,13 @@ function previewBatch(config: ApplyConfigSource, input: { platform?: string; lim
       continue;
     }
     const levelLabel = config.apply?.priorityLevels?.find(l => l.id === levelId)?.label ?? null;
+    const gig = getGig(gigKey, snapshot);
+    // "check-pay" is a posted figure to verify; "unknown" (#657) means the listing posts none.
+    const pay = needsPayCheck(gig) ? "check-pay" as const : gig && isPayUnknown(gig) ? "unknown" as const : null;
     items.push({ gigKey, platform, title, company, url, levelId, levelLabel, rankKey,
       ...(slot === PAY_NOT_POSTED && { position: PAY_NOT_POSTED as typeof PAY_NOT_POSTED }),
-      ...(needsPayCheck(getGig(gigKey, snapshot)) && { pay: "check-pay" as const }) });
+      ...(pay && { pay }),
+      ...(gig && isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }) });
     plan?.take(gigKey, platform);
     selected.add(gigKey);
     selectedRoles.push(item);

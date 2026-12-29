@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { fakeVotum } from "../../votum/testing/fake-votum.js";
 import { setMarker } from "../../outreach/marker.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
@@ -48,11 +52,31 @@ describe("votumStatus", () => {
       expect(await votumStatus(() => ({ outreachApproval: { ...setting, enabled: false } }))).toMatchObject({ healthLabel: "off" });
       expect(await votumStatus(() => ({ outreachApproval: setting }))).toMatchObject({ health: "connected", healthLabel: "on" });
       await votum.stop();
+      // The answer is kept for some seconds.
+      expect(await votumStatus(() => ({ outreachApproval: setting }))).toMatchObject({ healthLabel: "on" });
+      vi.spyOn(Date, "now").mockReturnValue(Date.now() + 11_000);
       const down = await votumStatus(() => ({ outreachApproval: setting }));
       expect(down).toMatchObject({ health: "fail_closed", healthLabel: "can't be reached" });
       expect(down.statusDetail).toContain("nothing is sent");
     } finally {
+      vi.restoreAllMocks();
       await votum.close();
+    }
+  });
+
+  it("does not hold a page up when Votum hangs", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "votum-hangs-"));
+    const server = net.createServer(() => {});
+    const socket = path.join(dir, "votum.sock");
+    await new Promise<void>((done) => server.listen(socket, done));
+    try {
+      const started = performance.now();
+      const status = await votumStatus(() => ({ outreachApproval: { enabled: true, person: "alice@example.com", socket, openerFile: path.join(dir, "opener.token") } }));
+      expect(status).toMatchObject({ health: "fail_closed", healthLabel: "can't be reached" });
+      expect(performance.now() - started).toBeLessThan(1_200);
+    } finally {
+      server.close();
+      fs.rmSync(dir, { recursive: true });
     }
   });
 

@@ -5,6 +5,7 @@ import { deriveApplicationTags, type TagsProvenance } from "../accounts/applicat
 import type { PlatformAliases } from "../accounts/platforms.js";
 import type { Config, Gig } from "../types.js";
 import { listingIdentity } from "./listing-identity.js";
+import { payMarkers, type PayMarkerFields } from "../matching/pay-unknown.js";
 import { sourceForUrls, type SourceHosts } from "../sources/source-for-url.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
@@ -1139,6 +1140,27 @@ export function gigsWithRecordedApplication(gigKeys: string[], opts: DbOption = 
   return new Set(rows.map((row) => row.gig_key));
 }
 
+interface PayRow {
+  key: string;
+  rate_min: number | null;
+  rate_max: number | null;
+  rate_unit: string | null;
+  employment_type: string | null;
+  contract_to_hire: number | null;
+  comp_anomaly: string | null;
+}
+
+/** The gig fields payMarkers() reads, from the gig's stored columns. */
+function payFields(row: PayRow): PayMarkerFields {
+  return {
+    rate: row.rate_unit ? { min: row.rate_min ?? undefined, max: row.rate_max ?? undefined, unit: row.rate_unit as NonNullable<Gig["rate"]>["unit"] } : undefined,
+    employmentType: (row.employment_type as Gig["employmentType"] | null) ?? undefined,
+    contractToHire: row.contract_to_hire === null ? undefined : row.contract_to_hire === 1,
+    compAnomaly: row.comp_anomaly ? JSON.parse(row.comp_anomaly) : undefined,
+  };
+}
+
+/** Every recorded application, newest first, with its gig's unknown-pay markers (#657) and confirmation emails. */
 export function listApplications(opts: DbOption = {}) {
   const db = opts.db ?? getDb();
   const rows = db.prepare(`${APPLICATION_QUERY} ORDER BY submitted_at DESC, gig_key`).all() as unknown as ApplicationRow[];
@@ -1150,8 +1172,12 @@ export function listApplications(opts: DbOption = {}) {
     if (existing) existing.push(email);
     else emailsByGig.set(email.gig_key, [email]);
   }
+  const pay = new Map((db.prepare(`SELECT gigs.key, gigs.rate_min, gigs.rate_max, gigs.rate_unit, gigs.employment_type,
+    gigs.contract_to_hire, gigs.comp_anomaly FROM applications JOIN gigs ON gigs.key = applications.gig_key`)
+    .all() as unknown as PayRow[]).map((row) => [row.key, payMarkers(payFields(row))]));
   return rows.map((row) => ({
     ...toApplication(row),
+    ...pay.get(row.gig_key),
     emails: (emailsByGig.get(row.gig_key) ?? []).map((email) => ({
       id: JSON.stringify([email.mailbox, email.message_id]),
       subject: email.subject,

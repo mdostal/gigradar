@@ -1,8 +1,8 @@
 // A Gmail thread as the owner sees it when they are asked to approve a reply (PANT-3743).
-import { htmlToText } from "../profile-ingestion/extract.js";
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
-import { gmailMessageText, type GmailMessage } from "../sources/gmail-digest-source.js";
+import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
+import { readHtmlMail, sameWords } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
@@ -36,15 +36,27 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
 
 const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().slice(0, MAX_FROM) || "unknown";
 
+/** The mail as the owner reads it. Mail programs show the formatted version, so what only that one says or opens is told first. */
+function mailText(payload: GmailMessage["payload"]): string {
+  const { plain, html } = gmailMessageBodies(payload);
+  if (html === undefined) return plain ?? "";
+  const mail = readHtmlMail(html);
+  if (plain === undefined) return mail.text;
+  const notes = [
+    ...(sameWords(plain, mail.words) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
+    ...mail.misleading.slice(0, 10).map((link) => `In the formatted version, the link ${link}`),
+  ];
+  return [...notes.map((note) => `[GigRadar: ${note}]`), plain].join("\n");
+}
+
 /** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */
 export function gmailConversation(threadId: string, messages: GmailMessage[]): Conversation {
   const sent = messages.filter((message) => !message.labelIds?.includes("DRAFT"));
   return conversation(threadId, sha256(canonicalJson(sent.map(({ id }) => id).sort())), sent.map((message) => {
-    const { text, isHtml } = gmailMessageText(message.payload);
     return {
       from: oneLine(message.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value ?? ""),
       at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-      text: isHtml ? htmlToText(text) : text,
+      text: mailText(message.payload),
       mine: Boolean(message.labelIds?.includes("SENT")),
     };
   }));

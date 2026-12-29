@@ -1233,29 +1233,122 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
     if (flag.source !== "manual" && gig.compAnomaly) return gig.compAnomaly;
     gig.compAnomaly = flag;
     gig.rate = flag.correctedRate ?? flag.originalRate;
-    const { sources, groups } = opts.config;
-    const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
-    const scoped = groups.filter(g => !ids || ids.includes(g.id));
-    const populations: Record<string, number[]> = {};
-    const buckets = { ...gig.matchedRankBuckets };
-    for (const group of scoped) {
-      if (group.tierScoring?.kind === "percentile") populations[group.id] = listGroupScores(group.id, { db });
-      if (group.rankBuckets?.length && buckets[group.id]?.source !== "manual") {
-        const { bucket } = assignRankBucket(gig, group.rankBuckets);
-        buckets[group.id] = { bucket, source: "rule", confirmed: true };
-      }
-    }
-    const { matchedGroupIds } = rematchGroups(gig, opts.config, { db, populations });
-    db.prepare("UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=?, matched_rank_buckets=?, rank_bucket=? WHERE key=?").run(
-      JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit,
-      JSON.stringify(buckets), JSON.stringify(buckets[scoped[0]?.id ?? ""]) ?? null, key,
+    db.prepare("UPDATE gigs SET comp_anomaly=?, rate_min=?, rate_max=?, rate_unit=? WHERE key=?").run(
+      JSON.stringify(flag), gig.rate.min ?? null, gig.rate.max ?? null, gig.rate.unit, key,
     );
-    refreshQueuePay(db, key, effectiveAnnualPostedPay(gig));
-    if (gig.priorityLevelSource !== "manual") {
-      setPriorityLevel(key, { ...assignPriorityLevel({ ...gig, matchedGroupIds }, opts.config), source: "rule" }, { db });
-    }
+    rescoreStoredGig(gig, opts.config, db);
     return flag;
   });
+}
+
+/**
+ * Ranks a stored gig again after its posting changed (pay, text, engagement
+ * type, location): rank buckets set by rule, the group match (tier, score,
+ * band), the queue's pay and the priority level, unless the owner set it.
+ * `gig` already carries the new values; the caller stores them first.
+ */
+function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): void {
+  const { sources, groups } = config;
+  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+  const scoped = groups.filter(g => !ids || ids.includes(g.id));
+  const populations: Record<string, number[]> = {};
+  const buckets = { ...gig.matchedRankBuckets };
+  for (const group of scoped) {
+    if (group.tierScoring?.kind === "percentile") populations[group.id] = listGroupScores(group.id, { db });
+    if (group.rankBuckets?.length && buckets[group.id]?.source !== "manual") {
+      const { bucket } = assignRankBucket(gig, group.rankBuckets);
+      buckets[group.id] = { bucket, source: "rule", confirmed: true };
+    }
+  }
+  const { matchedGroupIds } = rematchGroups(gig, config, { db, populations });
+  db.prepare("UPDATE gigs SET matched_rank_buckets=?, rank_bucket=? WHERE key=?").run(
+    JSON.stringify(buckets), JSON.stringify(buckets[scoped[0]?.id ?? ""]) ?? null, gig.key,
+  );
+  refreshQueuePay(db, gig.key, effectiveAnnualPostedPay(gig));
+  if (gig.priorityLevelSource !== "manual") {
+    setPriorityLevel(gig.key, { ...assignPriorityLevel({ ...gig, matchedGroupIds }, config), source: "rule" }, { db });
+  }
+}
+
+/** Posting details an agent read on the live page (#657). Each one given replaces the stored value. */
+export interface GigPosting {
+  pay?: NonNullable<Gig["rate"]>;
+  description?: string;
+  engagementType?: NonNullable<Gig["employmentType"]>;
+  location?: string;
+}
+
+/** `gig` with the posting's details in place. Pure: for a gig that is not stored. */
+export function withPosting<T extends Gig>(gig: T, posting: GigPosting): T {
+  const description = posting.description?.trim() ? posting.description : undefined;
+  return {
+    ...gig,
+    ...(posting.pay && { rate: posting.pay }),
+    ...(description !== undefined && { description, assessment: "full" as const }),
+    ...(posting.engagementType && { employmentType: posting.engagementType }),
+    ...(posting.location?.trim() && { location: posting.location.trim() }),
+  };
+}
+
+/**
+ * Saves posting details an agent read on the live page (#657) and ranks the
+ * gig again, so a submit check decides on what the page says. Pay learned
+ * this way clears the unknown-pay marker. A pay figure the owner already
+ * judged (a manual pay flag) is kept: resolve_comp_anomaly decides that one.
+ * Returns the stored gig after the update; unchanged when nothing is new,
+ * unless `rescore` asks to rank it again anyway.
+ */
+export function updateGigPosting(key: string, posting: GigPosting, opts: DbOption & { config: Config; rescore?: boolean }): StoredGig {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const gig = getGig(key, { db });
+    if (!gig) throw new Error(`Unknown gig: ${key}`);
+    const keepPay = gig.compAnomaly?.source === "manual";
+    const next = withPosting(gig, keepPay ? { ...posting, pay: undefined } : posting);
+    const samePay = JSON.stringify(next.rate ?? null) === JSON.stringify(gig.rate ?? null);
+    if (samePay && next.description === gig.description && next.employmentType === gig.employmentType && next.location === gig.location) {
+      // Nothing new on the page; `rescore` still ranks a gig that was never scored.
+      if (opts.rescore) {
+        rescoreStoredGig(gig, opts.config, db);
+        return getGig(key, { db })!;
+      }
+      return gig;
+    }
+    // Pay read on the page replaces a heuristic pay flag on the old figure; a manual one was kept above.
+    const learnedPay = !samePay && !keepPay;
+    if (learnedPay && gig.compAnomaly) {
+      delete next.compAnomaly;
+      db.prepare("UPDATE gigs SET comp_anomaly = NULL WHERE key = ?").run(key);
+    }
+    const details = { ...getPostingDetails(key, { db }), ...(learnedPay && { pay: next.rate }), ...(posting.engagementType && { engagementType: posting.engagementType }) };
+    db.prepare("UPDATE gigs SET rate_min=?, rate_max=?, rate_unit=?, description=?, employment_type=?, location=?, assessment=?, posting_details=? WHERE key=?").run(
+      next.rate?.min ?? null, next.rate?.max ?? null, next.rate?.unit ?? null, next.description ?? null,
+      next.employmentType ?? null, next.location ?? null, next.assessment ?? null,
+      Object.keys(details).length ? JSON.stringify(details) : null, key,
+    );
+    rescoreStoredGig(next, opts.config, db);
+    return getGig(key, { db })!;
+  });
+}
+
+/** Pay and engagement type an agent read on the live page (#657), kept across scans whose listing shows neither. */
+export function getPostingDetails(key: string, opts: DbOption = {}): Pick<GigPosting, "pay" | "engagementType"> {
+  const row = (opts.db ?? getDb()).prepare("SELECT posting_details FROM gigs WHERE key = ?").get(key) as { posting_details: string | null } | undefined;
+  return row?.posting_details ? JSON.parse(row.posting_details) : {};
+}
+
+/**
+ * The scanned gig with what an agent read on the live page filled in where
+ * the listing shows nothing (#657): a board that posts no pay does not erase
+ * pay learned from the employer's page. A figure the listing posts wins.
+ */
+export function withStoredPostingDetails<T extends Gig>(gig: T, details: Pick<GigPosting, "pay" | "engagementType">): T {
+  const noFigure = gig.rate?.min == null && gig.rate?.max == null;
+  return {
+    ...gig,
+    ...(noFigure && details.pay && { rate: details.pay }),
+    ...(!gig.employmentType && details.engagementType && { employmentType: details.engagementType }),
+  };
 }
 
 /** Drops the gig's pay flag, so its posted pay counts again. The caller matches the gig and sets its level again. */
