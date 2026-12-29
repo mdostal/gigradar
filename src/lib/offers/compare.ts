@@ -2,7 +2,7 @@
 // totals every offer and every scenario, so all rows use the same formula.
 // Nothing here reads the network or the store: prices come in as Figures.
 import type { Figure, FigureSource, Grant, Offer } from "./schema.js";
-import { monthsBetween, vestEvents } from "./vesting.js";
+import { addMonths, offerMonth, vestEvents } from "./vesting.js";
 
 export const SCENARIOS = ["no-growth", "expected", "equity-zero"] as const;
 export type Scenario = (typeof SCENARIOS)[number];
@@ -125,8 +125,12 @@ export function referencePrice(
   }
 
   if (!g.marketPrice) {
+    if (!g.offerPrice) {
+      warnings.push(`${name}: no market price and no offer price, so the grant counts as 0.`);
+      return { price: null, warnings };
+    }
     warnings.push(`${name}: no market price looked up; valued at the offer's price, unchecked.`);
-    return { price: g.offerPrice ?? null, warnings };
+    return { price: g.offerPrice, warnings };
   }
   if (g.marketPrice.source !== "looked-up") {
     warnings.push(`${name}: the market price is labelled ${g.marketPrice.source}, not looked up.`);
@@ -180,9 +184,9 @@ export function offerFourYears(
         warnings.push(`${name}: the strike price is at or above today's share price; the options are worth 0 today.`);
       }
     }
-    const offset = g.vestStart ? monthsBetween(offer.startDate, g.vestStart) : 0;
+    const vestFrom = g.vestStart ?? offer.startDate;
     const after = vestEvents(g.vesting)
-      .filter((e) => offset + e.month > YEARS * 12)
+      .filter((e) => offerMonth(offer.startDate, addMonths(vestFrom, e.month)) > YEARS * 12)
       .reduce((a, e) => a + e.fraction, 0);
     if (after > 1e-9) warnings.push(`${name}: ${fmt(after * 100)}% of the grant vests after year ${YEARS} and is not counted.`);
     priced.push({ grant: g, name, price: ref.price });
@@ -224,10 +228,10 @@ export function offerFourYears(
 
     for (const { grant, name, price } of priced) {
       const years = zeros();
-      const offset = grant.vestStart ? monthsBetween(offer.startDate, grant.vestStart) : 0;
+      const vestFrom = grant.vestStart ?? offer.startDate;
       if (scenario !== "equity-zero" && price) {
         for (const e of vestEvents(grant.vesting)) {
-          const month = offset + e.month;
+          const month = offerMonth(offer.startDate, addMonths(vestFrom, e.month));
           if (month > YEARS * 12) continue;
           const year = Math.max(1, Math.ceil(month / 12));
           const priceThen = price.value * (1 + g) ** (Math.max(0, month) / 12);

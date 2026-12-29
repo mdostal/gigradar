@@ -5,7 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { compareOffers, FigureSchema, lookBackOffer, OfferSchema, readOfferLetter } from "../../lib/offers/index.js";
+import { compareOffers, FigureSchema, lookBackOffer, OfferDraftSchema, readOfferLetter } from "../../lib/offers/index.js";
 import {
   confirmOffer,
   confirmedOffer,
@@ -16,7 +16,7 @@ import {
 } from "../../lib/store/offers.js";
 import { READ_ONLY, WRITE, WRITE_IDEMPOTENT, runTool } from "../tool-kit.js";
 
-const offerFields = OfferSchema.partial();
+const offerFields = OfferDraftSchema;
 
 export function registerOfferTools(server: McpServer) {
   server.registerTool(
@@ -49,7 +49,8 @@ export function registerOfferTools(server: McpServer) {
         id: z.string().trim().min(1).optional().describe("Existing offer to replace."),
         offer: offerFields.describe("The offer: label, startDate, base, bonusTarget, bonusGuaranteed, signOn, benefits, sideWork, grants, growth."),
       },
-      annotations: WRITE,
+      // Replaces the stored offer when given its id.
+      annotations: { ...WRITE, destructiveHint: true },
     },
     ({ id, offer }) => runTool(() => saveOfferDraft({ id, origin: "typed", offer: offer as Record<string, unknown> })),
   );
@@ -89,7 +90,8 @@ export function registerOfferTools(server: McpServer) {
         id: z.string().trim().min(1).describe("Offer ID."),
         corrections: offerFields.optional().describe("Top-level fields to replace before confirming."),
       },
-      annotations: WRITE_IDEMPOTENT,
+      // Corrections replace the stored fields they name.
+      annotations: { ...WRITE_IDEMPOTENT, destructiveHint: true },
     },
     ({ id, corrections }) => runTool(() => confirmOffer(id, corrections as Record<string, unknown> | undefined)),
   );

@@ -52,10 +52,11 @@ function countPeriodsInYear(v: Vesting, year: number): number {
 
 /** Whole months from `from` to `to` (ISO dates); a partial month does not count. */
 export function monthsBetween(from: string, to: string): number {
-  const [fy = 0, fm = 1, fd = 1] = from.split("-").map(Number);
-  const [ty = 0, tm = 1, td = 1] = to.split("-").map(Number);
+  const [fy = 0, fm = 1] = from.split("-").map(Number);
+  const [ty = 0, tm = 1] = to.split("-").map(Number);
   let months = (ty - fy) * 12 + (tm - fm);
-  if (td < fd) months -= 1;
+  // Same rule as addMonths: Jan 31 plus one month is Feb 28, a whole month.
+  if (addMonths(from, months) > to) months -= 1;
   return months;
 }
 
@@ -68,4 +69,26 @@ export function addMonths(date: string, months: number): string {
   const last = new Date(Date.UTC(ny, nm, 0)).getUTCDate();
   const nd = Math.min(d, last);
   return `${String(ny).padStart(4, "0")}-${String(nm).padStart(2, "0")}-${String(nd).padStart(2, "0")}`;
+}
+
+/** Days from `from` to `to` (ISO dates). */
+export function daysBetween(from: string, to: string): number {
+  return (Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000;
+}
+
+/**
+ * Months from the offer's start to `date`, counting a partial month as a
+ * fraction: the first anniversary is 12 and the 20th of the next month is
+ * about 12.6. Offer year n holds months above 12(n-1) up to 12n.
+ */
+export function offerMonth(startDate: string, date: string): number {
+  const whole = monthsBetween(startDate, date);
+  const at = addMonths(startDate, whole);
+  if (at === date) return whole;
+  return whole + daysBetween(at, date) / daysBetween(at, addMonths(startDate, whole + 1));
+}
+
+/** The offer year (1 = the first twelve months) a date falls in; anything before the start counts in year 1. */
+export function offerYear(startDate: string, date: string): number {
+  return Math.max(1, Math.ceil(offerMonth(startDate, date) / 12));
 }

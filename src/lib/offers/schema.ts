@@ -133,4 +133,17 @@ export const OfferSchema = z.object({
   notes: z.string().optional(),
 });
 export type Offer = z.infer<typeof OfferSchema>;
+
+/**
+ * An offer being typed in or corrected: every field optional and no defaults
+ * filled in, so a partial save or correction never blanks a field it did not
+ * name (OfferSchema.partial() would still fill grants: [] and the like).
+ */
+export const OfferDraftSchema = OfferSchema.extend({
+  currency: z.string().trim().min(3).max(3).optional(),
+  bonusGuaranteed: z.array(YearAmountSchema).optional(),
+  signOn: z.array(YearAmountSchema).optional(),
+  sideWork: z.enum(SIDE_WORK).optional(),
+  grants: z.array(GrantSchema).optional(),
+}).partial();
 export type OfferInput = z.input<typeof OfferSchema>;
