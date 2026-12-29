@@ -3,23 +3,29 @@
 // nothing is researched, reserved or sent here, and caps and the submit
 // policy still decide every send. A result holds counts, titles and reasons,
 // never a pay figure.
+import { scamCheck } from "../forensics/screen.js";
+import { matchGroups } from "../matching/group-match.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { compareApplyRankKeys, listApplyQueue, reviveEvictedApplyItems } from "../store/apply-queue.js";
 import { getDb, withRolledBackSavepoint, withTransaction } from "../store/db.js";
 import { getDraft } from "../store/drafts.js";
-import { getGig, listGigs, type DbOption } from "../store/gigs.js";
+import { acceptedByAi, getGig, listGigs, type DbOption } from "../store/gigs.js";
 import type { StoredGig } from "../store/types.js";
 import type { Config } from "../types.js";
 import { enqueueGigForApply } from "./apply-loop.js";
+import { checkNotPaywalled } from "./autofire.js";
 import { findDuplicateApplication } from "./dedupe.js";
-import { queueEvictionReason, RED_EVICTION, refreshStoredMatch } from "./pacing.js";
+import { queueEvictionReason, recheckStoredMatch, RED_EVICTION, refreshStoredMatch, resolveScopedGroups } from "./pacing.js";
 import { buildRankKey, levelPosition, PAY_NOT_POSTED } from "./queue-ranking.js";
 
 /**
  * Why an open gig was not added. `check-failed` covers what the other reasons
- * do not: no group's needs let it through, pay below a private floor, a fit
- * score cleanup would evict, or a draft the owner rejected.
+ * do not: no group in the config takes it, pay below a private floor, a fit
+ * score cleanup would evict, a draft the owner rejected, a scam mark, a
+ * paywall without an employer link, or closed during the fill.
+ * `already-applied` is a lower bound: another board's copy is looked for only
+ * until `perRun` gigs are free, and for gigs `topLeftOut` would name.
  */
 export type LeftOutReason = "limit" | "no-position" | "level-not-chosen" | "red-title"
   | "already-applied" | "already-queued" | "check-failed";
@@ -66,29 +72,30 @@ export function fillApplyQueue(config: Config, opts: DbOption & { dryRun?: boole
   const dailyTarget = config.apply?.pacing?.dailyTarget;
   const perRun = config.apply?.queueFill?.perRun ?? (dailyTarget ? 2 * dailyTarget : DEFAULT_PER_RUN);
 
-  // Judging refreshes stored matches and tries out revivals, as cleanup does. None of that is kept.
-  const judged = withTransaction(db, () => withRolledBackSavepoint(db, () => judge(config, db, now)));
-  // Each check reads every application, so they run without the write lock: other programs must not wait for them.
-  for (const entry of judged) if (!entry.reason && isApplied(entry.gig, db, now)) entry.reason = "already-applied";
-
-  const wanted = judged.filter((entry) => !entry.reason).sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey));
-  for (const entry of wanted.slice(perRun)) entry.reason = "limit";
-  const chosen = wanted.slice(0, perRun);
+  const judged = judge(config, db, now);
+  const chosen: Judged[] = [];
+  // Each check reads every application: no more of them than needed, and none under the write lock.
+  for (const entry of judged.filter((e) => !e.reason).sort((a, b) => compareApplyRankKeys(a.rankKey, b.rankKey))) {
+    if (chosen.length === perRun) entry.reason = "limit";
+    else if (isApplied(entry.gig, db, now)) entry.reason = "already-applied";
+    else chosen.push(entry);
+  }
   const topLeftOut = nameTopLeftOut(judged, db, now);
   if (dryRun) return { dryRun, ...count(judged), topLeftOut };
 
   return withTransaction(db, () => {
-    const revived = new Set(reviveEvictedApplyItems(config, { db, now, gigKeys: new Set(chosen.filter((entry) => entry.revive).map(({ gig }) => gig.key)) })
-      .map((row) => row.gigKey));
+    // Another program may have changed a gig, its draft or its rows since it was judged. An application
+    // on another board's copy is not looked for again: the claim catches that one.
+    const again = new Map(judge(config, db, now, new Set(chosen.map(({ gig }) => gig.key))).map((entry) => [entry.gig.key, entry]));
     for (const entry of chosen) {
-      // Another program may have changed the gig or its rows since it was judged.
-      const gig = getGig(entry.gig.key, { db });
-      if (gig?.status !== "new") entry.reason = "check-failed";
-      else if (entry.revive) entry.reason = revived.has(gig.key) ? null : "already-queued";
-      else {
-        refreshStoredMatch(gig, config, db);
-        const { created } = enqueueGigForApply(gig.key, { db, now, config, allowDeferredOnCap: true });
-        if (!created) entry.reason = "already-queued";
+      const { key } = entry.gig;
+      Object.assign(entry, again.get(key) ?? { reason: getGig(key, { db })?.status === "applied" ? "already-applied" : "check-failed" });
+      if (entry.reason) continue;
+      if (entry.revive) {
+        reviveEvictedApplyItems(config, { db, now, gigKeys: new Set([key]) });
+      } else {
+        refreshStoredMatch(getGig(key, { db })!, config, db);
+        enqueueGigForApply(key, { db, now, config, allowDeferredOnCap: true });
       }
     }
     const result = { dryRun, ...count(judged), topLeftOut };
@@ -115,16 +122,18 @@ function count(judged: Judged[]): Pick<QueueFillResult, "added" | "leftOut"> {
 
 type Db = NonNullable<DbOption["db"]>;
 
-/** Every reason but `limit` and an application on record. */
-function judge(config: Config, db: Db, now: string): Judged[] {
+/** Every reason but `limit` and another board's application, for all open gigs or only `keys`. Keeps no change. */
+function judge(config: Config, db: Db, now: string, keys?: ReadonlySet<string>): Judged[] {
   const { levels, includePayNotPosted = true } = config.apply?.queueFill ?? {};
-  const buildKey = buildRankKey(config, { db, now });
   const queued = new Set(listApplyQueue({}, { db }).map((row) => row.gigKey));
-  const revivable = new Set(reviveEvictedApplyItems(config, { db, now }).map((row) => row.gigKey));
+  const revivable = new Set(withTransaction(db, () => withRolledBackSavepoint(db, () => reviveEvictedApplyItems(config, { db, now, gigKeys: keys })))
+    .map((row) => row.gigKey));
+  const isScam = scamCheck({ db });
+  const groupIds = new Set(config.groups.map((group) => group.id));
 
-  return listGigs({ status: "new", unavailable: false }, { db }).map((stored) => {
+  return listGigs({ status: "new", unavailable: false }, { db }).filter(({ key }) => !keys || keys.has(key)).map((stored) => {
     // The current criteria decide, not the tier and band of the last scan that saw the gig.
-    const gig = refreshStoredMatch(stored, config, db);
+    const gig = recheckStoredMatch(stored, config);
     const { slot, levelId } = levelPosition(gig, config);
     const draft = getDraft(gig.key, { db });
     const revive = revivable.has(gig.key);
@@ -135,19 +144,27 @@ function judge(config: Config, db: Db, now: string): Judged[] {
       if (draft?.status === "submitting" || draft?.status === "submitted") return "already-applied";
       if (slot === "none") return "no-position";
       if (levelId ? levels && !levels.includes(levelId) : !includePayNotPosted) return "level-not-chosen";
-      if (!revive) { // reviveEvictedApplyItems() has its own checks
-        if (draft?.status === "rejected") return "check-failed";
-        // An empty list means every group's needs turned it down. A level set by hand is the owner's own decision.
-        if (gig.matchedGroupIds?.length === 0 && gig.priorityLevelSource !== "manual") return "check-failed";
+      if (draft?.status === "rejected") return "check-failed";
+      if (!revive) { // reviveEvictedApplyItems() asked this with the row's own age
         const eviction = queueEvictionReason(gig, { createdAt: now, hasDraft: draft !== undefined }, config, Date.parse(now));
         if (eviction) return eviction === RED_EVICTION ? "red-title" : "check-failed";
       }
+      // No list means it was never matched. An empty one, or one of deleted groups, means no group takes it.
+      if (gig.matchedGroupIds && !gig.matchedGroupIds.some((id) => groupIds.has(id)) && !isTakenByHand(gig, config)) return "check-failed";
+      if (isScam(gig.company, "", gig.key) || !checkNotPaywalled(gig)) return "check-failed";
       return null;
     };
     const reason = findReason();
     const meta = { payTop: effectiveAnnualPostedPay(gig), hasDraft: draft !== undefined, createdAt: now };
-    return { gig, place: levelId ?? PAY_NOT_POSTED, rankKey: reason ? [] : buildKey(gig.key, false, meta), reason, revive };
+    const rankKey = reason ? [] : buildRankKey(config, { db, now, gigOf: () => gig })(gig.key, false, meta);
+    return { gig, place: levelId ?? PAY_NOT_POSTED, rankKey, reason, revive };
   });
+}
+
+/** The owner set the level, and a group in the config would match the gig if it were scanned now. */
+function isTakenByHand(gig: StoredGig, config: Config): boolean {
+  return gig.priorityLevelSource === "manual"
+    && matchGroups(gig, resolveScopedGroups(gig, config), config.profile).matchedGroupIds.some((id) => acceptedByAi(gig, id));
 }
 
 const isApplied = (gig: StoredGig, db: Db, now: string) =>
@@ -162,7 +179,7 @@ function nameTopLeftOut(judged: Judged[], db: Db, now: string): QueueFillResult[
   for (const { entry } of byPay) {
     if (named.length === TOP_LEFT_OUT) break;
     const { gig, reason } = entry;
-    if (reason !== "limit" && isApplied(gig, db, now)) entry.reason = "already-applied";
+    if (isApplied(gig, db, now)) entry.reason = "already-applied";
     else named.push({ gigKey: gig.key, title: gig.title, company: gig.company ?? null, reason: reason! });
   }
   return named;

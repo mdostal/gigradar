@@ -7,14 +7,23 @@ import type { Config, Gig } from "../types.js";
 
 export { scamMarks };
 
+/** knownScam() for many gigs: the marks are read once, now. */
+export function scamCheck(opts: DbOption) {
+  const marks = scamMarks(opts).map(m => ({ ...m, companyKey: canonicalCompanyKey(m.company) }));
+  return (company?: string, sender = "", gigKey?: string | null) => {
+    if (!marks.length) return false;
+    const key = canonicalCompanyKey(company);
+    const address = (sender.match(/<([^>]+)>/)?.[1] ?? sender).trim().toLowerCase();
+    return marks.some(m =>
+      (key && m.companyKey === key) ||
+      (gigKey && m.gigKey === gigKey) ||
+      (address && (address === m.handle || (m.domain && address.endsWith("@" + m.domain.toLowerCase())) ||
+        address === m.person?.toLowerCase())));
+  };
+}
+
 export function knownScam(opts: DbOption, company?: string, sender = "", gigKey?: string | null) {
-  const key = canonicalCompanyKey(company);
-  const address = (sender.match(/<([^>]+)>/)?.[1] ?? sender).trim().toLowerCase();
-  return scamMarks(opts).some(m =>
-    (key && canonicalCompanyKey(m.company) === key) ||
-    (gigKey && m.gigKey === gigKey) ||
-    (address && (address === m.handle || (m.domain && address.endsWith("@" + m.domain.toLowerCase())) ||
-      address === m.person?.toLowerCase())));
+  return scamCheck(opts)(company, sender, gigKey);
 }
 
 export function blockedReply(opts: DbOption, sender: string, key?: string | null, mail?: { account: string; threadId: string }) {

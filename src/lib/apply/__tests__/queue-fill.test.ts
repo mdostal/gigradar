@@ -3,6 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { openIsolatedDb } from "../../store/db.js";
+import { importIncidents } from "../../store/incident-log.js";
 import {
   enqueueApplication, getGig, listApplyQueue, markApplyItemNeedsCheck, recordApplication, recordScan, saveDraft, setDraftStatus, setPriorityLevel, setStatus,
 } from "../../store/index.js";
@@ -15,9 +16,11 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 
 /** What another program does while the fill checks for duplicates. */
 let meanwhile = () => {};
+let duplicateChecks = 0;
 vi.mock("../dedupe.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("../dedupe.js")>();
   return { ...original, findDuplicateApplication: (...args: Parameters<typeof original.findDuplicateApplication>) => {
+    duplicateChecks++;
     const run = meanwhile;
     meanwhile = () => {};
     run();
@@ -216,13 +219,64 @@ describe("fillApplyQueue", () => {
     expect(rescoreAndPruneApplyQueue(c, { db: t.db(), now }).evicted).toEqual([]);
   });
 
-  it("does not add a gig that no group's needs let through, unless the owner placed it by hand", () => {
+  it("adds a gig only when a group in the config takes it, also when it is in a level", () => {
     add("rejected", "top", { matchedGroupIds: [] });
-    const pinned = add("pinned", "top", { matchedGroupIds: [] });
-    setPriorityLevel(pinned, { levelId: "top", reasons: [], source: "manual" }, { db: t.db() });
-    add("unknown-group", "top", { matchedGroupIds: ["gone"] });
-    expect(fill()).toMatchObject({ added: { top: 2 }, leftOut: { "check-failed": 1 } });
-    expect(queued()).not.toContain("src:rejected");
+    add("deleted-group", "top", { matchedGroupIds: ["gone"] });
+    evicted("deleted-group-back", undefined, "top", { matchedGroupIds: ["gone"] });
+    add("one-left", "top", { matchedGroupIds: ["gone", "main"] });
+    add("never-matched");
+    expect(fill()).toMatchObject({ added: { top: 2 }, leftOut: { ...NONE, "check-failed": 3 } });
+    expect(queued().sort()).toEqual(["src:never-matched", "src:one-left"]);
+  });
+
+  it("adds a gig the owner placed by hand when a group in the config would take it now", () => {
+    const pin = (id: string, gig: Partial<Gig>) =>
+      setPriorityLevel(add(id, "top", gig), { levelId: "top", reasons: [], source: "manual" }, { db: t.db() });
+    const description = "TypeScript services.";
+    pin("taken", { matchedGroupIds: ["gone"], description });
+    pin("was-rejected", { matchedGroupIds: [], description });
+    pin("not-taken", { matchedGroupIds: ["gone"], description, rate: yearly(50_000) });
+    pin("ai-said-no", { matchedGroupIds: ["gone"], description, aiFlags: { main: { confirmed: false, reason: "Not this." } } as unknown as Gig["aiFlags"] });
+    expect(fill()).toMatchObject({ added: { top: 2 }, leftOut: { ...NONE, "check-failed": 2 } });
+    expect(queued().sort()).toEqual(["src:taken", "src:was-rejected"]);
+    // The try-out match is not kept.
+    expect(getGig("src:taken", { db: t.db() })?.matchedGroupIds).toEqual(["gone"]);
+  });
+
+  it("does not add a gig marked as a scam, by its key or its company", () => {
+    const mark = { occurredAt: now, channel: "mail", type: "x", verdict: "scam" };
+    importIncidents([
+      { ...mark, id: "1", gigKey: add("by-key", "top", { company: undefined }) },
+      { ...mark, id: "2", claimedOrg: "Example Bad, Inc." },
+    ].map((row) => JSON.stringify(row)).join("\n"), { db: t.db() });
+    add("by-company", "top", { company: "Example Bad" });
+    evicted("by-company-back", undefined, "top", { company: "Example Bad", title: "Principal Engineer" });
+    add("good");
+    expect(fill()).toMatchObject({ added: { top: 1 }, leftOut: { ...NONE, "check-failed": 3 }, topLeftOut: [] });
+    expect(queued()).toEqual(["src:good"]);
+  });
+
+  it("does not add a gig behind a paywall without an employer link", () => {
+    add("paywalled", "top", { paywalled: true });
+    add("employer-link", "top", { paywalled: true, applyUrl: "https://jobs.example.test/1" });
+    expect(fill()).toMatchObject({ added: { top: 1 }, leftOut: { ...NONE, "check-failed": 1 } });
+    expect(queued()).toEqual(["src:employer-link"]);
+  });
+
+  it("checks for duplicates down the order only until perRun gigs are free, and for what it names", () => {
+    applyElsewhere("top", { matchScore: 0.95 });
+    for (let i = 0; i < 40; i++) add(`g${i}`, "mid", { matchScore: 0.9 - i / 100 });
+    duplicateChecks = 0;
+    // The gig applied to elsewhere takes no place in the limit.
+    expect(fill(config({ enabled: true, perRun: 5 }))).toMatchObject({ added: { mid: 5 }, leftOut: { ...NONE, "already-applied": 1, limit: 35 } });
+    expect(queued()).toEqual([0, 1, 2, 3, 4].map((i) => `src:g${i}`));
+    expect(duplicateChecks).toBe(6 + 10);
+  });
+
+  it("does not name a gig over the limit that was applied to elsewhere", () => {
+    add("first", "top", { matchScore: 0.95 });
+    applyElsewhere("low", { rate: yearly(400_000) });
+    expect(fill(config({ enabled: true, perRun: 1 }))).toMatchObject({ added: { top: 1 }, leftOut: { ...NONE, "already-applied": 1 }, topLeftOut: [] });
   });
 
   it("does not add a gig whose draft the owner turned down", () => {
@@ -276,6 +330,57 @@ describe("fillApplyQueue", () => {
     } finally {
       other.close();
     }
+  });
+
+  it.each<[string, LeftOutReason, (key: string) => void]>([
+    ["its draft was rejected", "check-failed", (key) => { saveDraft(key, { coverText: "No.", answers: {} }, { db: t.db(), now }); setDraftStatus(key, "rejected", { db: t.db() }); }],
+    ["its draft is being sent", "already-applied", (key) => {
+      saveDraft(key, { coverText: "Yes.", answers: {} }, { db: t.db(), now });
+      t.db().prepare("UPDATE application_drafts SET status = 'submitting' WHERE gig_key = ?").run(key);
+    }],
+    ["the owner pinned it to no level", "no-position", (key) => setPriorityLevel(key, { levelId: null, reasons: [], source: "manual" }, { db: t.db() })],
+    ["it moved to a level that is not chosen", "level-not-chosen", (key) => setPriorityLevel(key, { levelId: "low", reasons: [], source: "manual" }, { db: t.db() })],
+    ["its listing went away", "check-failed", (key) => { t.db().prepare("UPDATE gigs SET unavailable_since = ? WHERE key = ?").run(now, key); }],
+    ["it was applied to", "already-applied", (key) => { recordApplication({ gigKey: key, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: now }, { db: t.db() }); }],
+    ["it was marked as a scam", "check-failed", (key) => { importIncidents(JSON.stringify({ id: "1", occurredAt: now, channel: "mail", type: "x", verdict: "scam", gigKey: key }), { db: t.db() }); }],
+    ["it got a parked row on another platform", "already-queued", (key) => {
+      enqueueApplication({ gigKey: key, platform: "elsewhere.test", url: "https://elsewhere.test/1", role: "x" }, { db: t.db(), now });
+      t.db().prepare("UPDATE apply_queue SET state = 'parked', last_status = 'skipped', last_note = 'not a fit' WHERE gig_key = ?").run(key);
+    }],
+  ])("judges a chosen gig again before adding it: %s", (_name, reason, change) => {
+    add("ok", "mid");
+    const key = add("changed");
+    // Not before the second check: the gig itself has passed its own by then.
+    meanwhile = () => { meanwhile = () => change(key); };
+    expect(fill(config({ enabled: true, levels: ["top", "mid"], includePayNotPosted: false })))
+      .toMatchObject({ added: { mid: 1 }, leftOut: { ...NONE, [reason]: 1 } });
+    expect(queued()).toEqual(["src:ok"]);
+  });
+
+  it("judges an evicted row again before bringing it back", () => {
+    add("ok", "mid");
+    const [rejected, pinned, scam] = [evicted("rejected"), evicted("pinned"), evicted("scam")];
+    meanwhile = () => {
+      saveDraft(rejected, { coverText: "No.", answers: {} }, { db: t.db(), now });
+      setDraftStatus(rejected, "rejected", { db: t.db() });
+      setPriorityLevel(pinned, { levelId: null, reasons: [], source: "manual" }, { db: t.db() });
+      importIncidents(JSON.stringify({ id: "1", occurredAt: now, channel: "mail", type: "x", verdict: "scam", gigKey: scam }), { db: t.db() });
+    };
+    // A row that would not come back counts as the row it is.
+    expect(fill()).toMatchObject({ added: { mid: 1 }, leftOut: { ...NONE, "already-queued": 2, "check-failed": 1 } });
+    expect(queued()).toEqual(["src:ok"]);
+  });
+
+  it("takes the write lock only to try out evicted rows and to write", () => {
+    // A stored tier that is out of date is not corrected by judging.
+    add("a", "top", { tier: "yellow" });
+    const exec = vi.spyOn(t.db(), "exec");
+    const changes = () => Number(t.db().prepare("SELECT total_changes() AS n").get()!.n);
+    const before = changes();
+    fill(config(), true);
+    expect(changes()).toBe(before);
+    expect(exec.mock.calls.filter(([sql]) => sql.startsWith("BEGIN"))).toHaveLength(1);
+    exec.mockRestore();
   });
 
   it("stores each real fill", () => {

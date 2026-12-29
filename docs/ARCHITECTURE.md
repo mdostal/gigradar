@@ -2858,13 +2858,16 @@ Each open gig is added or counted under the first reason that holds:
 | `no-position` | It is in no level and not in the "pay not posted" position. |
 | `level-not-chosen` | Its level is not in `queueFill.levels`, or `includePayNotPosted` is false. |
 | `red-title` | Cleanup would evict it for a red title word. |
-| `check-failed` | No group's needs let it through (unless the owner set its level by hand), cleanup would evict it for another reason, the owner rejected its draft, or it was closed during the fill. |
-| `already-applied` | `findDuplicateApplication()` finds an application, or its draft is being sent or was sent. The first case is checked only for gigs that would be added and for those `topLeftOut` would name. |
-| `limit` | `perRun` was reached. It gets its turn in a later fill. |
+| `check-failed` | One of: no group in the config takes it, because its stored match is empty or names only deleted groups (a level set by hand counts only when a configured group would match it now); it is marked as a scam, by key or company; it is behind a paywall without an employer link; the owner rejected its draft; cleanup would evict it for another reason; or it was closed during the fill. |
+| `already-applied` | Its draft is being sent or was sent, or `findDuplicateApplication()` finds an application, also on another board. A lower bound: the second case is checked down the order only until `perRun` gigs are free, and for gigs `topLeftOut` would name. |
+| `limit` | `perRun` was reached. It gets its turn in a later fill. It is not yet checked for an application on another board, unless `topLeftOut` names it. |
 
 `topLeftOut` names the ten best paid gigs left out for `limit`, `level-not-chosen`,
-`red-title` or `no-position`, without figures. The duplicate checks run outside the
-write lock, because each reads every application. Real fills are stored in
+`red-title` or `no-position`, without figures. Judging and the duplicate checks run
+outside the write lock. The write transaction then judges the chosen gigs again with
+the same function, so a gig that changed meanwhile is counted under its new reason
+and not added. An application recorded meanwhile on another board's copy is caught by
+the claim. Real fills are stored in
 `queue_fill_runs`, and `get_level_readiness` shows the last one. A fill that fails
 changes nothing, raises one issue and leaves the scan as it was; the next one that
 works closes the issue.

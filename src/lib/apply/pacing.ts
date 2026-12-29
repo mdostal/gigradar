@@ -418,7 +418,7 @@ export function scoreQueueCandidate(
   return floorPriority * 100 + draftBonus + weighted - stalePenalty;
 }
 
-function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
+export function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
   const groups = config.groups ?? [];
   if (groups.length === 0) return [];
   const source = config.sources?.find((s) => s.id === gig.sourceId);
@@ -426,8 +426,8 @@ function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupCo
   return groups.filter((g) => scopedGroupIds.includes(g.id));
 }
 
-/** Works out a stored gig's tier (keyword groups) and bands again from the current config, and stores what changed. */
-export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
+/** Works out a stored gig's tier (keyword groups) and bands again from the current config. Writes nothing. */
+export function recheckStoredMatch(gig: StoredGig, config: ApplyPolicyConfig): StoredGig {
   const scopedGroups = resolveScopedGroups(gig, config);
   const primaryGroup = scopedGroups[0];
   if (!primaryGroup) return gig;
@@ -436,7 +436,6 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
   if (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword") {
     refreshed.tier = recheckedTier(gig.description, gig.tier,
       classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
-    if (refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
   }
 
   const groupBands: Record<string, MatchBand> = {};
@@ -445,10 +444,18 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
   }
   const flatBand = groupBands[primaryGroup.id]!;
   if (flatBand !== gig.matchBand || JSON.stringify(groupBands) !== JSON.stringify(gig.matchedGroupBands ?? {})) {
-    setMatchBand(gig.key, flatBand, groupBands, { db });
     refreshed.matchBand = flatBand;
     refreshed.matchedGroupBands = groupBands;
   }
+  return refreshed;
+}
+
+/** recheckStoredMatch(), and stores what changed. */
+export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
+  const refreshed = recheckStoredMatch(gig, config);
+  if (refreshed.tier && refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
+  // A new object only when the bands changed.
+  if (refreshed.matchedGroupBands !== gig.matchedGroupBands) setMatchBand(gig.key, refreshed.matchBand!, refreshed.matchedGroupBands!, { db });
   return refreshed;
 }
 

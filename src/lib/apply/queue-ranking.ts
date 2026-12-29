@@ -46,10 +46,10 @@ export function levelPosition(gig: StoredGig | undefined, config: ApplyConfigSou
   return isPayUnknown(gig) ? { rank: levels.length - before + 1, levelId: null, slot: PAY_NOT_POSTED } : none;
 }
 
-export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
+export function buildRankKey(config: ApplyConfigSource, opts: RankingOptions & { gigOf?: (key: string) => StoredGig | undefined } = {}): NonNullable<ClaimApplyItemInput["rankKey"]> {
   const nowMs = new Date(opts.now ?? Date.now()).getTime();
   return (key, needsCheck, meta) => {
-    const gig = getGig(key, opts);
+    const gig = opts.gigOf ? opts.gigOf(key) : getGig(key, opts);
     return [
       needsCheck ? 1 : 0,
       gig && privatePayPriority(gig, config) < 0 ? 0 : 1,
