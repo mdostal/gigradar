@@ -14,7 +14,9 @@ import {
   readSosiaSwitch,
   SOSIA_OWNED_TABLES,
   sosiaOwnsCareerRecords,
+  sosiaFactsClient,
   sosiaRequirements,
+  type SosiaBears,
   type SosiaFactsClient,
 } from "../switch.js";
 
@@ -124,12 +126,21 @@ describe("checkSosiaSwitch", () => {
 });
 
 describe("sosiaRequirements", () => {
-  const client = (named: Awaited<ReturnType<SosiaFactsClient["named"]>>, proven: Record<string, "proven" | "unknown"> = {}) => {
+  const client = (
+    named: Awaited<ReturnType<SosiaFactsClient["named"]>>,
+    proven: Record<string, "proven" | "unknown"> = {},
+    transfers: Record<string, SosiaBears["transfers"]> = {},
+  ) => {
     const asked: string[] = [];
     return {
       asked,
       named: async (text: string) => { asked.push(`named:${text.length}`); return named; },
       prove: async (skill: string) => { asked.push(skill); return { skill, answer: proven[skill] ?? "unknown", link: "sosia:fact/40" } as const; },
+      bears: async (name: string): Promise<SosiaBears> => {
+        asked.push(`bears:${name}`);
+        const found = transfers[name] ?? [];
+        return { answer: found.length ? "transfers" : "unknown", transfers: found };
+      },
     };
   };
 
@@ -164,7 +175,46 @@ describe("sosiaRequirements", () => {
   });
 
   it("throws when Sosia does not answer, so the draft stops", async () => {
-    await expect(sosiaRequirements(["Kiln firing"], { named: usage, prove: usage })).rejects.toBeInstanceOf(SosiaUnavailableError);
+    await expect(sosiaRequirements(["Kiln firing"], { named: usage, prove: usage, bears: usage })).rejects.toBeInstanceOf(SosiaUnavailableError);
+  });
+
+  it("gives what transfers to a requirement Sosia does not prove as cross-knowledge, never direct (PANT-4259)", async () => {
+    const welding = { from: "Brazing", fromKind: "skill", to: "Welding", edge: 12, rationale: "Same torch work on joints", confirmed: true };
+    const sosia = client(
+      [
+        { skill: "Kiln Firing", answer: "proven", link: "sosia:fact/1", confirmed: true, evidence: [{ link: "sosia:evidence/1", says: "Ran the kilns.", stance: "affirms", counts: true }] },
+        { skill: "Welding", answer: "not proven yet", link: "sosia:fact/2" },
+      ],
+      {},
+      { "Kiln Firing": [{ ...welding, to: "Kiln Firing" }], Welding: [welding] },
+    );
+    expect(await sosiaRequirements(["Studio Lead", "Kiln firing, welding, glazing"], sosia)).toEqual([
+      expect.objectContaining({ requirement: "Kiln Firing", status: "direct", crossKnowledge: [] }),
+      { requirement: "Welding", status: "cross_knowledge", direct: [], crossKnowledge: [{ edgeId: 12, from: "Brazing", fromKind: "skill", to: "Welding", rationale: "Same torch work on joints", ownerConfirmed: true }] },
+    ]);
+    // Only what Sosia did not prove is asked again.
+    expect(sosia.asked).toEqual(["named:41", "bears:Welding"]);
+  });
+
+  it("asks bears about a domain the listing points to", async () => {
+    const sosia = client([], {}, { Healthcare: [{ from: "Lab software", fromKind: "project", to: "Healthcare", edge: 3, rationale: "Patient sample records", confirmed: false }] });
+    const requirements = await sosiaRequirements(["Clinic tools", "Software for clinical patient records"], sosia);
+    expect(requirements.find((r) => r.requirement === "Healthcare")).toMatchObject({ status: "cross_knowledge", crossKnowledge: [{ edgeId: 3, from: "Lab software", ownerConfirmed: false }] });
+  });
+
+  it("drafts without cross-knowledge from a Sosia that has no bears yet, and stops when bears fails otherwise", async () => {
+    const older = { ...client([{ skill: "Welding", answer: "not proven yet", link: "sosia:fact/2" }]), bears: usage };
+    expect(await sosiaRequirements(["Welding"], older)).toEqual([{ requirement: "Welding", status: "unknown", direct: [], crossKnowledge: [] }]);
+    const broken = { ...older, bears: () => Promise.reject(new SosiaUnavailableError("it returned an answer GigRadar could not read")) };
+    await expect(sosiaRequirements(["Welding"], broken)).rejects.toBeInstanceOf(SosiaUnavailableError);
+  });
+
+  it("reads `sosia bears` through the command, and nothing it does not know", async () => {
+    const answer = { skill: "Welding", answer: "transfers", held: 0, transfers: [{ from: "Brazing", fromKind: "skill", link: "sosia:fact/9", fromAnswer: "proven", to: "Welding", edge: 12, relation: "transfers_to", rationale: "Torch work", confirmed: true }] };
+    const script = `process.argv[1] === 'bears' && process.argv[2] === '--' ? console.log(JSON.stringify(${JSON.stringify(answer)})) : process.exit(2)`;
+    expect(await sosiaFactsClient({ enabled: true, command: fakeSosia(script) }).bears("Welding")).toEqual({ answer: "transfers", transfers: [{ from: "Brazing", fromKind: "skill", to: "Welding", edge: 12, rationale: "Torch work", confirmed: true }] });
+    const odd = "console.log(JSON.stringify({ answer: 'no', transfers: [] }))";
+    await expect(sosiaFactsClient({ enabled: true, command: fakeSosia(odd) }).bears("Welding")).rejects.toBeInstanceOf(SosiaUnavailableError);
   });
 });
 

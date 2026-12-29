@@ -169,7 +169,7 @@ describe("stageApplication once Sosia owns the career facts (so-25)", () => {
   const listing: MatchResult = { ...match, gig: { ...gig, description: "We need kiln firing and welding." } };
   const facts = (named: SosiaFactsClient["named"]): SosiaFactsClient & { asked: string[] } => {
     const asked: string[] = [];
-    return { asked, named: async (text) => { asked.push(`named:${text}`); return named(text); }, prove: async (skill) => { asked.push(skill); return { answer: "unknown" }; } };
+    return { asked, named: async (text) => { asked.push(`named:${text}`); return named(text); }, prove: async (skill) => { asked.push(skill); return { answer: "unknown" }; }, bears: async (name) => { asked.push(`bears:${name}`); return { answer: "unknown", transfers: [] }; } };
   };
 
   it("drafts from Sosia's answers, not GigRadar's tables, and does not compare", async () => {
@@ -182,7 +182,7 @@ describe("stageApplication once Sosia owns the career facts (so-25)", () => {
       { skill: "Welding", answer: "not proven yet", link: "sosia:fact/8" },
     ]);
     const result = await stageApplication(listing, makeConfig({ enabled: true, command: ["sosia"] }), credential, { db }, undefined, sosia, { ...owns, client });
-    expect(client.asked).toEqual(["named:Studio Lead\nWe need kiln firing and welding."]);
+    expect(client.asked).toEqual(["named:Studio Lead\nWe need kiln firing and welding.", "bears:Welding"]);
     expect(mockGenerateDraft.mock.calls[0]![14]).toEqual([
       { requirement: "Kiln Firing", status: "direct", crossKnowledge: [], direct: [{ nodeId: 7, kind: "skill", name: "Kiln Firing", evidence: [{ source: "sosia:evidence/1", passage: "Fired the studio's kilns for two years.", ownerConfirmed: true }] }] },
       { requirement: "Welding", status: "unknown", direct: [], crossKnowledge: [] },
