@@ -2,7 +2,7 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
-import { addressesIn, readHtmlMail, sameWords, type HtmlMail, type MailLink } from "./links.js";
+import { addressesIn, readHtmlMail, saysTheSame, type HtmlMail, type MailLink } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
@@ -86,7 +86,7 @@ function mailText(payload: GmailMessage["payload"]): string {
     ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp) }]),
   ];
   for (const { version, mail } of versions) {
-    if (mail.unclosed) notes.push(`The ${version} of this mail has a broken tag that can hide the text after it. Open the thread to read it.`);
+    if (mail.unclosed) notes.push(`The ${version} of this mail is broken or too large, so some of its text may be missing here. Open the thread to read it.`);
   }
   // Without plain text, the first version is the text, with every link written out.
   const [first, ...others] = plain === undefined ? versions : [undefined, ...versions];
@@ -94,7 +94,7 @@ function mailText(payload: GmailMessage["payload"]): string {
   const words = plain ?? first?.mail.words ?? "";
   const known = new Set([...addressesIn(text), ...(first?.mail.links ?? []).map(({ key }) => key)]);
   for (const { version, mail } of others.filter((other) => other !== undefined)) {
-    if (!sameWords(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+    if (!saysTheSame(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
   }
   const links = others.flatMap((other) => other ? other.mail.links.map((link) => ({ ...link, version: other.version })) : []);
   notes.push(...linkNotes(links.filter((link) => link.misleading || !known.has(link.key))));

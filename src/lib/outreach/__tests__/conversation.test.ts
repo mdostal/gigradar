@@ -1,3 +1,4 @@
+import { parse, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { describe, expect, it } from "vitest";
 import type { GmailMessage } from "../../sources/gmail-digest-source.js";
 import { gmailConversation } from "../conversation.js";
@@ -143,9 +144,87 @@ describe("a mail as the owner reads it", () => {
     expect(read(part("text/plain", "Hi"), ...parts)).toContain("The formatted version of this mail says something else than this text");
   });
 
-  it.each(["<style>", "<SCRIPT >", '<p title="', "<p title = '", "<!--", "<style/>", "<title>", "<p ", "<!>", "<!-- --!>", "<style/></style>", "<iframe><style></iframe>", "</b x=\"><p title=\">", "<?", "</ ", "<![CDATA["])("says so when %s is never closed and hides the rest of a part", (tag) => {
+  it.each(["<style>", "<SCRIPT >", '<p title="', "<p title = '", "<!--", "<style/>", "<p ", "<?", "</ ", "<![CDATA["])("says so when %s is never closed and hides the rest of a part", (tag) => {
     const broken = part("text/html", `<p>Hi</p>${tag}Send the deposit`);
-    for (const text of [read(broken), read(part("text/plain", "Hi"), broken)]) expect(text).toContain("a broken tag that can hide the text after it");
+    for (const text of [read(broken), read(part("text/plain", "Hi"), broken)]) expect(text).toContain("some of its text may be missing here");
+  });
+
+  // The reviewers' mails (#770): patterns took text for a script, a comment or a tag.
+  it.each([
+    "<p>Hi</p><!-- <style> --><p>Send deposit to 123</p><!-- </style> -->", '<p>Hi</p><i title="<script>"></i><p>Send deposit to 123</p><i title="</script>"></i>',
+    "<p>Hi</p><!--[if mso]><style>p{}<![endif]--><p>Send deposit to 123</p><!--[if mso]></style><![endif]-->", "Hi <textarea>a < Send deposit to 123</textarea>", "Hi <5 Send deposit to 123",
+    "Hi<!>Send deposit to 123", "Hi<!-- --!>Send deposit to 123", "Hi<style/></style>Send deposit to 123", "Hi<iframe><style></iframe>Send deposit to 123", 'Hi</b x="><p title=">Send deposit to 123',
+    "Hi<select><style></select></style><option>Send deposit to 123", '<input value="Send deposit to 123">', "<title>Hi</title><body><title>Send deposit to 123</title>",
+  ])("shows all the text of %s", (formatted) => {
+    expect(html(formatted)).toContain("Send deposit to 123");
+    expect(both("Hi", formatted)).toContain("says something else");
+  });
+
+  it.each([
+    ["an address", "Hi there", "<p>Hi there</p><p>https://evil.example/pay</p>"],
+    ["an address without https", "Hi there", "<p>Hi there</p><p>evil.example/pay</p>"],
+    ["a mail address", "Hi there", "Hi there pay@evil.example"],
+    ["another address", "Hi https://example.com/a", "Hi https://example.com/b"],
+    ["words like a picture", "Hi", "Hi [image: Send deposit to 123]"],
+    ["words like a list number", "Hi", "Hi [1]"],
+    ["another number", "Pay 15.00", "Pay 1500"],
+    ["numbers cut in another way", "Pay 12 3", "Pay 1 23"],
+    ["a minus", "It is 5 degrees", "It is -5 degrees"],
+    ["another currency", "Pay $5", "Pay \u20ac5"],
+    ["raised digits", "Pay 1999", "Pay 19<sup>99</sup>"],
+    ["a sign that turns the text around", "Pay 123", "Pay \u202e123"],
+    ["another order", "Pay Kim, not Bob", "Pay Bob, not Kim"],
+    ["a word less", "Do not pay", "Do pay"],
+  ])("notes %s in the formatted version", (_, plain, formatted) => {
+    expect(both(plain, formatted)).toContain("The formatted version of this mail says something else than this text");
+  });
+
+  it.each([
+    ["a reply in Gmail", 'Sounds good, see you at 15:30!\n\nOn Mon, 5 Jan 2026 at 10:12, Alice Example <alice@example.com>\nwrote:\n\n> Can we meet *tomorrow*?\n>\n> \u2014 Alice\n',
+      '<div dir="ltr">Sounds good, see you at 15:30!</div><br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On Mon, 5 Jan 2026 at 10:12, Alice Example &lt;<a href="mailto:alice@example.com">alice@example.com</a>&gt; wrote:<br></div><blockquote class="gmail_quote"><div>Can we meet <b>tomorrow</b>?</div><div>\u2014&nbsp;Alice</div></blockquote></div>'],
+    ["a reply in Outlook", "Hi Alice,\r\n\r\nPlease see our site<https://example.com/jobs>.\r\n\r\n[cid:logo.png@01DC]\r\nKim\r\n________________________________\r\nFrom: Alice <alice@example.com>\r\nSent: Monday\r\n",
+      '<html xmlns:o="urn:x"><head><meta charset="utf-8"><style><!-- p.MsoNormal {margin:0} --></style><title>Mail</title></head><body><!--[if gte mso 9]><xml></xml><![endif]--><p class="MsoNormal">Hi Alice,<o:p></o:p></p><p>Please see <a href="https://example.com/jobs">our site</a>.</p><p><img src="cid:logo.png@01DC"></p><p>Kim</p><hr><b>From:</b> Alice &lt;alice@example.com&gt;<br><b>Sent:</b> Monday</body></html>'],
+    ["a newsletter", "[image: Logo]\n\n** NEWS OF THE WEEK **\n--------------------\n\n1. Rust 1.90 is out\nRead more [1]\n2. Save 20% (now \u20ac1,500.00)\n\nUnsubscribe: https://news.example/u?id=1\n\n[1] https://news.example/rust\n",
+      '<!DOCTYPE html><html><head><title>News</title><style>@media{p{}}</style></head><body><table><tr><td><img alt="Logo" src="https://news.example/l.png"></td></tr><tr><td><h1>News of the week</h1></td></tr><tr><td><ol><li>Rust 1.90 is out<br><a href="https://news.example/rust">Read more</a></li><li>Save 20% (now <b>\u20ac1,500.00</b>)</li></ol></td></tr><tr><td><a href="https://news.example/u?id=1">Unsubscribe</a>&#8203;: https://news.example/u?id=1</td></tr></table></body></html>'],
+    ["other quotes and dashes", "It's \"fine\" - really...", "<p>It\u2019s \u201cfine\u201d \u2013 re<b>ally</b>\u2026</p>"],
+  ])("says nothing about %s", (_, plain, formatted) => {
+    expect(both(plain, formatted)).not.toContain("GigRadar:");
+  });
+
+  it("shows or notes everything that a parser counts as text, wherever it stands", () => {
+    const pieces = ["<style>", "</style>", "<script>", "</script>", "<!--", "-->", "--!>", "<!-->", '<p title="', '"', ">", "'", "<a href='x", "=", "<title>", "</title>", "<textarea>", "</textarea>", "<xmp>", "<template>", "</template>",
+      "<svg>", "</svg>", "<style/>", "<p>", "x ", "<", "</", "<!", "<?", "<![CDATA[", "]]>", "<select>", "<option>", "<noscript>", "<iframe>", "</iframe>", "<math>", "</sty", "/", "\0", "<svg><style>", "<table>", "<td>", "<head>", "<body>",
+      '<i title="<script>">', "<!--[if mso]>", "<![endif]-->", "[image: ", "]", "&lt;style&gt;", "<b>", "</p>", "<br>", "<frameset>", "\r\n"];
+    const secrets = ["Send deposit to 123", "https://evil.example/pay"];
+    let seed = 770;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const visible = (node: DefaultTreeAdapterTypes.ParentNode): string => node.childNodes.map((child) => "value" in child ? child.value
+      : "childNodes" in child && !["style", "script", "template", "title"].includes(child.nodeName) ? visible(child) : "").join("");
+    let seen = 0;
+    for (let i = 0; i < 6_000; i++) {
+      const some = () => Array.from({ length: random(4) }, () => pieces[random(pieces.length)]).join("");
+      const mail = `${some()} ${secrets[0]} ${some()} ${secrets[1]} ${some()}`;
+      const found = [parse(mail, { scriptingEnabled: false }), parseFragment(mail, { scriptingEnabled: false })].map(visible);
+      const alone = html(mail);
+      const next = both("Hi", mail);
+      for (const secret of secrets.filter((text) => found.some((all) => all.includes(text)))) {
+        seen++;
+        if (!alone.includes(secret) && !/may be missing here|could not read/.test(alone)) expect.fail(`Lost in ${JSON.stringify(mail)}: ${alone}`);
+        if (!next.includes("[GigRadar: ")) expect.fail(`No note for ${JSON.stringify(mail)}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(5_000);
+  });
+
+  it("reads large hostile mails in time, and says when it gave up", () => {
+    const started = performance.now();
+    for (const unit of ["<div>", "<style", "<p><b>", "<table>", "<a href=x>", "<svg><a href=x>", "<select><option>", "<p title= ", "</x>", "!", "a.", "&#", "1. "]) {
+      const text = both("Hi", `${unit.repeat(1_200_000 / unit.length)}Send deposit to 123`);
+      expect(text).toContain("some of its text may be missing here");
+      both("Hi", unit.repeat(900_000 / unit.length));
+    }
+    both("Hi", `<a ${Array.from({ length: 100_000 }, (_, n) => `a${n}=">"`).join(" ")}`);
+    expect(performance.now() - started).toBeLessThan(30_000);
   });
 
   it("says nothing about tags that are closed, or that hide nothing", () => {

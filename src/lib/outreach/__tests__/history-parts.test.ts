@@ -38,10 +38,18 @@ describe("a mail in the history with parts that are not shown", () => {
     expect(assessment.status).toBe("ready");
   });
 
+  it("reads all of a formatted mail, and takes a separate invitation or a contact card for complete", async () => {
+    const { history } = await historyOf([part("text/html", "<p>Offer <5 Please stop writing to me</p>")]);
+    expect(history.messages[0]!.text).toContain("Please stop writing to me");
+    const files = [{ mimeType: "text/calendar", filename: "invite.ics", body: { attachmentId: "a1" } }, { ...part("text/vcard", "BEGIN:VCARD"), filename: "kim.vcf" }];
+    expect((await historyOf([part("text/plain", "See you then"), ...files])).history.complete).toBe(true);
+    expect((await historyOf([part("text/html", "<p>Hi</p><!-- Please stop")])).history.complete).toBe(false);
+  });
+
   it("reads each formatted part by itself, and leaves an unsent draft out of it", async () => {
     const { history } = await historyOf([part("text/html", '<p>Hi</p><p title="'), part("text/html", "<p>Please stop</p>")]);
     expect(history.messages[0]!.text).toContain("Please stop");
-    expect(history.complete).toBe(true);
+    expect(history.complete).toBe(false); // The first part ends in an open tag.
     expect((await historyOf([attachedMail], ["DRAFT"])).history.complete).toBe(true);
   });
 });

@@ -262,8 +262,8 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 /** The text parts GigRadar reads of a message. Every other text part is in `hidden`. */
 const READ_PARTS = ["text/plain", "text/html", "text/x-amp-html"];
 
-/** A text part that was not read. `empty`: Gmail sent it without its text. */
-export interface HiddenPart { type: string; empty: boolean }
+/** A text part that was not read. */
+export interface HiddenPart { type: string }
 
 /**
  * A message's own text: every plain part, every formatted part and every
@@ -283,14 +283,14 @@ export function gmailMessageBodies(payload: GmailMessagePart | undefined): { pla
     const type = part.mimeType?.toLowerCase() ?? "";
     const { data, attachmentId, size } = part.body ?? {};
     if (type.startsWith("message/")) {
-      hidden.push({ type, empty: false });
+      hidden.push({ type });
       return;
     }
     // An empty part has nothing to leave out.
     if (/^text\/|^application\/xhtml/.test(type) && (data || attachmentId || size)) {
       if (data && !part.filename && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
       else if (!data && !part.filename && type !== "text/plain" && texts[type]) unreadHtml = true;
-      else hidden.push({ type, empty: !data });
+      else hidden.push({ type });
     }
     part.parts?.forEach(walk);
   };

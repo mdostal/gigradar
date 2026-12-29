@@ -10,6 +10,7 @@ import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
 import { partNotes } from "./conversation.js";
+import { readHtmlMail } from "./links.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
@@ -42,9 +43,10 @@ const header = (message: GmailMessage, name: string) => message.payload?.headers
 
 function mailMessage(account: string, message: GmailMessage): HistoryMessage {
   const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(message.payload);
-  const text = (plain ?? (html.length ? html : amp).map((part) => part.replace(/<[^>]*>/g, " ")).join("\n")).trim();
-  // An invitation next to the text says nothing new. Anything else that was not read could be the answer itself (#768).
-  const partial = !text ? unreadHtml || hidden.length > 0 : hidden.some(({ type, empty }) => empty || type !== "text/calendar");
+  const mails = plain === undefined ? (html.length ? html : amp).map(readHtmlMail) : [];
+  const text = (plain ?? mails.map(({ words }) => words).join("\n")).trim();
+  // An invitation or a contact card next to the text says nothing new. Anything else that was not read could be the answer itself (#768).
+  const partial = mails.some(({ unclosed }) => unclosed) || (!text ? unreadHtml || hidden.length > 0 : hidden.some(({ type }) => !/^text\/(?:calendar|(?:x-)?vcard)$/.test(type)));
   const draft = Boolean(message.labelIds?.includes("DRAFT"));
   return {
     channel: "email", account,

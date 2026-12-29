@@ -212,8 +212,10 @@ All notable changes to this project are documented in this file.
   part GigRadar did not read. A long site name is never cut, and a draft with
   `site:pw@other.example` or a `%` in a site without `https://` is refused.
 - **No formatted part swallowed by the one before it (PANT-3743, #768).**
-  Each formatted part of a mail is read by itself, and a broken tag that can
-  hide the text after it gets a note. An attached mail no longer counts as
+  Each formatted part of a mail is read by itself, with a parser that follows
+  the HTML standard (`parse5`). A broken or very large mail gets a note, and
+  so does every word, number or address that only the formatted version
+  shows. An attached mail no longer counts as
   the sender's own words. A mail with a part GigRadar did not read makes a
   draft to that person incomplete. More disguised addresses without
   `https://` are refused in drafts.
