@@ -9,7 +9,7 @@ import { mailboxAddress } from "../outbound/recipient.js";
 import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
-import { extraNotes, partNotes } from "./conversation.js";
+import { extraNotes, oneLine, partNotes } from "./conversation.js";
 import { notIn, readHtmlMail, saysTheSame, workForOneMail } from "./links.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
@@ -56,7 +56,7 @@ function mailMessage(account: string, message: GmailMessage): HistoryMessage {
   const draft = Boolean(message.labelIds?.includes("DRAFT"));
   return {
     channel: "email", account,
-    from: header(message, "from").replace(/[\r\n]+/g, " ").slice(0, 320) || "unknown",
+    from: oneLine(header(message, "from")),
     at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
     text: [...[...partNotes({ unreadHtml, hidden }), ...(differs ? [DIFFERS] : []), ...extraNotes("formatted version", extras)].map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
     mine: draft || Boolean(message.labelIds?.includes("SENT")),
@@ -65,7 +65,7 @@ function mailMessage(account: string, message: GmailMessage): HistoryMessage {
 }
 
 export interface GmailReader {
-  (source: SourceConfig, emails: string[], signal: AbortSignal): Promise<{ account: string; messages: GmailMessage[] }>;
+  (source: SourceConfig, emails: string[], signal: AbortSignal): Promise<{ account: string; messages: GmailMessage[]; /** The mailbox has older ones that were not read. */ more?: boolean }>;
 }
 
 /** Everything to and from these addresses in one Gmail mailbox, drafts included, newest {@link MAX_MAIL}. */
@@ -73,7 +73,7 @@ export const readGmailMailbox: GmailReader = async (source, emails, signal) => {
   const token = await getGmailAccessToken(source);
   const { emailAddress } = await gmailApiFetch("/profile", token, signal) as { emailAddress?: string };
   const q = emails.map((email) => `from:${email} OR to:${email} OR cc:${email}`).join(" OR ");
-  const list = await gmailApiFetch(`/messages?${new URLSearchParams({ q, maxResults: String(MAX_MAIL) })}`, token, signal) as { messages?: { id: string }[] };
+  const list = await gmailApiFetch(`/messages?${new URLSearchParams({ q, maxResults: String(MAX_MAIL) })}`, token, signal) as { messages?: { id: string }[]; nextPageToken?: string };
   const ids = (list.messages ?? []).map(({ id }) => id);
   const messages: GmailMessage[] = new Array(ids.length);
   let next = 0;
@@ -83,7 +83,7 @@ export const readGmailMailbox: GmailReader = async (source, emails, signal) => {
       messages[index] = await gmailApiFetch(`/messages/${encodeURIComponent(ids[index]!)}?format=full`, token, signal) as GmailMessage;
     }
   }));
-  return { account: emailAddress?.toLowerCase() ?? source.id, messages: messages.reverse() };
+  return { account: emailAddress?.toLowerCase() ?? source.id, messages: messages.reverse(), more: Boolean(list.nextPageToken) };
 };
 
 /** One read per mailbox the owner connected. A mailbox GigRadar can't read comes back as an error with the reason. */
@@ -96,8 +96,11 @@ export async function readMailboxes(config: Config, emails: string[], readGmail:
     }
     if (emails.length === 0) continue;
     try {
-      const { account, messages } = await readGmail(source, emails, AbortSignal.timeout(60_000));
-      reads.push({ channel: "email", account, messages: messages.map((message) => mailMessage(account, message)) });
+      const { account, messages, more } = await readGmail(source, emails, AbortSignal.timeout(60_000));
+      reads.push({
+        channel: "email", account, messages: messages.map((message) => mailMessage(account, message)),
+        ...(more ? { newest: MAX_MAIL } : {}),
+      });
     } catch (error) {
       // The reason only, never the error text: it may quote what Google sent back.
       reads.push({ channel: "email", account: source.id, error: isSignInError(error) ? "The mailbox's sign-in no longer works." : "The mailbox could not be read." });

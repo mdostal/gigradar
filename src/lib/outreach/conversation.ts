@@ -1,43 +1,72 @@
 // A Gmail thread as the owner sees it when they are asked to approve a reply (PANT-3743).
+import { shorten, startOf, whoAndWhen } from "./history.js";
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
 import { visibleAt, visibleFrom } from "./visible.js";
 import { addressesIn, notIn, readHtmlMail, saysTheSame, workForOneMail, type HtmlMail, type MailLink, type Work } from "./links.js";
 
-/** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
+/** Votum's limits for a whole conversation. The characters count `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
+const MAX_MESSAGES = 1_000;
+/** With less room than this, a message is left out and not cut to a few words. */
+const MIN_ROOM = 1_000;
+/** Room for the line that says who wrote the earlier messages, and when. */
+const LEFT_ROOM = 1_000;
+const MAX_FROM = 320;
 /** How much of a message may be notes about its links. */
 const MAX_LINK_NOTES = 10_000;
-const CUT = "\n[GigRadar cut this message here. Open the thread to read the rest.]";
 
 type Entry = Conversation["messages"][number];
 
-/** The newest messages that fit, oldest first. Only the newest one is ever cut, and it says so. */
-function newest(messages: Entry[]): Entry[] {
+const cutLine = (hidden: number, length: number) => `\n[GigRadar cut this message here: ${hidden} of ${length} characters are not shown. Open the thread to read the rest.]`;
+const sizeOf = ({ from, at, text }: Entry) => from.length + at.length + text.length;
+
+/**
+ * The newest messages that fit, oldest first. A long one is cut to half of the
+ * room that is left, or to more when the earlier ones need less. So one long
+ * mail can't push out the others. The first line says from whom and from when
+ * the messages are that don't fit. `note` only has the numbers.
+ */
+function newest(all: Entry[]): Pick<Conversation, "messages" | "note"> {
+  const messages = all.map((message) => ({ ...message, from: visibleFrom(message.from), at: visibleAt(message.at), text: message.text.trim() ? message.text : "[no text]" }));
+  const recent = messages.slice(-MAX_MESSAGES);
+  let before = recent.reduce((sum, message) => sum + sizeOf(message), 0);
+  if (recent.length === messages.length && before <= MAX_CONVERSATION) return { messages };
   const kept: Entry[] = [];
-  let room = MAX_CONVERSATION;
-  for (const message of [...messages].reverse()) {
-    const entry = { ...message, text: message.text.trim() ? message.text : "[no text]" };
-    const head = visibleFrom(entry.from).length + visibleAt(entry.at).length; // As Votum gets them.
-    if (head + entry.text.length > room) {
-      if (kept.length > 0) break;
-      entry.text = entry.text.slice(0, room - head - CUT.length) + CUT;
+  let cut = 0;
+  let room = MAX_CONVERSATION - LEFT_ROOM;
+  for (const message of recent.reverse()) {
+    before -= sizeOf(message);
+    const share = Math.max(Math.floor(room / 2), room - before, Math.min(room, MIN_ROOM));
+    if (sizeOf(message) > share) {
+      if (room < MIN_ROOM) break;
+      const { length } = message.text;
+      const start = startOf(message.text, share - sizeOf({ ...message, text: cutLine(length, length) }));
+      message.text = start + cutLine(length - start.length, length);
+      cut++;
     }
-    room -= head + entry.text.length;
-    kept.unshift(entry);
-    if (kept.length === 1_000) break;
+    room -= sizeOf(message);
+    kept.unshift(message);
   }
-  return kept;
+  const left = all.slice(0, all.length - kept.length); // `whoAndWhen` writes out hidden characters itself.
+  const one = left.length === 1;
+  const missing = `${left.length} earlier ${one ? "message" : "messages"} of this conversation ${one ? "is" : "are"} not shown`;
+  if (left.length) kept[0]!.text = `[GigRadar: ${missing}: ${whoAndWhen(left)}. Open the thread to read ${one ? "it" : "them"}.]\n${kept[0]!.text}`;
+  const note = [
+    ...(left.length ? [`${missing}. The first line of the conversation says from whom and from when.`] : []),
+    ...(cut ? [`${cut} ${cut === 1 ? "message" : "messages"} of this conversation ${cut === 1 ? "is" : "are"} cut, with a line at the end that says so.`] : []),
+  ].join(" ");
+  return { messages: kept, note };
 }
 
 function conversation(id: string, state: string, messages: Entry[]): Conversation {
   if (messages.length === 0) throw new Error("This conversation has no messages.");
-  return { id, state, unanswered: messages.at(-1)!.mine, messages: newest(messages) };
+  return { id, state, unanswered: messages.at(-1)!.mine, ...newest(messages) };
 }
 
-/** Sender or time on one line, still with its hidden characters. They are written out when it goes to Votum. */
-const oneLine = (text: string) => text.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "") || "unknown";
+/** Sender or time on one line, still with its hidden characters. They are written out for the owner only. */
+export const oneLine = (text: string, max = MAX_FROM) => shorten(text.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, ""), max) || "unknown";
 
 /** A link of one version of the mail: the formatted one or the AMP one. */
 type VersionLink = MailLink & { version: string };
@@ -113,18 +142,25 @@ function mailText(payload: GmailMessage["payload"]): string {
   return noted(text);
 }
 
-/** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */
-export function gmailConversation(threadId: string, messages: GmailMessage[]): Conversation {
-  const sent = messages.filter((message) => !message.labelIds?.includes("DRAFT"));
-  return conversation(threadId, sha256(canonicalJson(sent.map(({ id }) => id).sort())), sent.map((message) => {
-    return {
-      from: oneLine(message.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value ?? ""),
-      at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-      text: mailText(message.payload),
-      mine: Boolean(message.labelIds?.includes("SENT")),
-    };
+const sent = (messages: GmailMessage[]) => messages.filter((message) => !message.labelIds?.includes("DRAFT"));
+
+/** Every message of a Gmail thread as the owner reads it, without unsent drafts. */
+export function gmailMessages(messages: GmailMessage[]): Entry[] {
+  return sent(messages).map((message) => ({
+    from: oneLine(message.payload?.headers?.find((h) => h.name.toLowerCase() === "from")?.value ?? ""),
+    at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
+    text: mailText(message.payload),
+    mine: Boolean(message.labelIds?.includes("SENT")),
   }));
 }
+
+/** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */
+export function gmailConversation(threadId: string, messages: GmailMessage[], read = gmailMessages(messages)): Conversation {
+  return conversation(threadId, sha256(canonicalJson(sent(messages).map(({ id }) => id).sort())), read);
+}
+
+/** The messages an agent read on a page, with sender and time on one line each. */
+export const pageMessages = (messages: Entry[]): Entry[] => messages.map((message) => ({ ...message, from: oneLine(message.from), at: oneLine(message.at, 40) }));
 
 /**
  * A conversation an agent read on a page. The times are left out of the state:
@@ -132,7 +168,7 @@ export function gmailConversation(threadId: string, messages: GmailMessage[]): C
  */
 export function readConversation(id: string, messages: Entry[]): Conversation {
   const words = messages.map(({ from, text, mine }) => ({ from: oneLine(from), mine, text: text.replace(/\s+/g, " ").trim() }));
-  return conversation(id, sha256(canonicalJson(words)), messages.map((message) => ({ ...message, from: oneLine(message.from), at: oneLine(message.at) })));
+  return conversation(id, sha256(canonicalJson(words)), pageMessages(messages));
 }
 
 /** The message exactly as it will go out, so that the owner approves that text and not an earlier one. */

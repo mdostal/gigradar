@@ -65,10 +65,11 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
     if (method === "POST" && url === "/v1/ballots") {
       const old = ballots.get(body.ballotId);
       if (old) return { status: 201, json: resultOf(old) };
-      const said: { from: string; at: string }[] = body.thread?.messages ?? [];
+      const said: { from: string; at: string; text: string }[] = body.thread?.messages ?? [];
+      const tooLong = body.about.why.length > 2_000 || said.length > 1_000 || said.reduce((sum, { from, at, text }) => sum + from.length + at.length + text.length, 0) > 40_000;
       const { why } = body.about;
-      if (why.length > 2_000 || /[^\P{Cc}\n]|[\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(why)) return refuse(400, "invalid-input");
-      if (said.some(({ from, at }) => from.length > 320 || at.length > 40 || /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(from + at))) return refuse(400, "invalid-input");
+      if (/[^\P{Cc}\n]|[\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(why) || said.some(({ from, at }) => /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(from + at))) return refuse(400, "invalid-input");
+      if (tooLong || said.some(({ from, at, text }) => from.length > 320 || at.length > 40 || !text.trim() || /\p{Cs}/u.test(text))) return refuse(400, "invalid-input");
       const threadId = body.thread?.id ?? null;
       const subject = { ...body.subject, revision: sha256(canonicalJson({ message: body.message, threadId })) };
       for (const other of ballots.values()) if (other.subject.id === subject.id && !other.used) other.over = "superseded";

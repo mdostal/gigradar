@@ -8,13 +8,13 @@ import type { DbOption } from "../store/gigs.js";
 import { getGig } from "../store/index.js";
 import { linkedinProfileHandle } from "../store/people.js";
 import type { Config } from "../types.js";
-import { NO_THREAD, sha256, canonicalJson, type ContactType, type Conversation, type OutgoingMessage } from "../votum/client.js";
+import { MAX_WHY, NO_THREAD, sha256, canonicalJson, type ContactType, type Conversation, type OutgoingMessage } from "../votum/client.js";
 import { finishOutreach, getOutreach, refreshApproval, releaseApproval, requestApproval, type OutreachRow } from "./approval.js";
 import { approvalOn } from "./marker.js";
-import { gmailConversation, outgoing, readConversation } from "./conversation.js";
+import { gmailConversation, gmailMessages, outgoing, pageMessages, readConversation } from "./conversation.js";
 import { visibleName, visibleText } from "./visible.js";
 import { requireHonestLinks } from "./links.js";
-import { assessReply, historyNote, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
+import { assessReply, factsOf, historyNote, shorten, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
 import { readPersonHistory, type GmailReader } from "./history-read.js";
 
 export const OUTREACH_CHANNELS = ["gmail", "linkedin"] as const;
@@ -68,10 +68,13 @@ export async function readConnectedThread(config: Config, account: string, threa
   return undefined;
 }
 
-async function threadNow(config: Config, channel: string, account: string, read: DraftInput["conversation"], opts: DraftOptions): Promise<Conversation | null> {
+/** The conversation as it is now: `thread` as it fits into the owner's request, and `messages` with all of it. */
+async function threadNow(config: Config, channel: string, account: string, read: DraftInput["conversation"], opts: DraftOptions): Promise<{ thread: Conversation; messages: Conversation["messages"] } | null> {
   if (!read) return null;
   const gmail = channel === "gmail" ? await (opts.readGmail ?? readConnectedThread)(config, account, read.id) : undefined;
-  return gmail ? gmailConversation(read.id, gmail) : readConversation(read.id, read.messages);
+  if (!gmail) return { thread: readConversation(read.id, read.messages), messages: pageMessages(read.messages) };
+  const messages = gmailMessages(gmail);
+  return { thread: gmailConversation(read.id, gmail, messages), messages };
 }
 
 function requireOn(config: Config, { db }: DbOption) {
@@ -120,13 +123,14 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   const companies = [...new Set([company, gig?.company].filter((name): name is string => Boolean(name)))];
   const about = { companies, gigKeys: gigKey ? [gigKey] : [] };
   const message = outgoing({ channel, account, to, ...(cc.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains);
-  const thread = await threadNow(config, channel, account, conversation, opts);
+  const now = await threadNow(config, channel, account, conversation, opts);
+  const thread = now?.thread ?? null;
   requireNoScam(message, about, thread?.id, opts);
   // The whole history with this person, on every channel, before anything is filed (#671).
   const own = channel === "gmail" ? { channel: "email", account } : { channel: "linkedin", account };
   const history = await readPersonHistory(config, {
     to: [...to, ...(cc ?? [])],
-    read: [...(input.history?.read ?? []), ...(thread ? [{ ...own, messages: thread.messages }] : conversation === null ? [{ ...own, messages: [] }] : [])],
+    read: [...(input.history?.read ?? []), ...(now ? [{ ...own, messages: now.messages }] : conversation === null ? [{ ...own, messages: [] }] : [])],
     unread: input.history?.unread,
     expected: [own],
   }, { db: opts.db, readGmail: opts.readMailbox });
@@ -134,9 +138,12 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   if (assessment.verdict !== "reply") throw new NoDraftError(assessment);
   // One request at a time for one conversation, or for one group of people without one.
   const ref = `${channel}:${sha256(canonicalJson([account.toLowerCase(), thread?.id ?? [...to].sort()])).slice(0, 24)}`;
+  const facts = `\n${companies.length ? `Company: ${companies.map((name) => visibleName(name, 100)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`;
   const row = await requestApproval(config, {
     source: "draft", ref, mode: "on-approval", thread, contactType, message, about,
-    why: `${visibleText(why)}\n${companies.length ? `Company: ${companies.map((name) => visibleName(name, 200)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`,
+    // Only the agent's own reason is ever shortened, and it shows. What GigRadar found out stays.
+    why: `${shorten(visibleText(why), Math.max(MAX_WHY - facts.length, 100))}${facts}`,
+    facts: factsOf(history, assessment),
   }, { db: opts.db, again: input.again });
   const { lastSpoke, read, unread } = history;
   return { ...view(row), status: assessment.status, history: { lastSpoke, read, unread, reasons: assessment.reasons, checks: assessment.checks } };
@@ -167,7 +174,7 @@ export async function releaseDraft(config: () => Config, id: number, input: { co
   // Again and as late as possible: somebody may have been marked since the owner approved it.
   const { about } = draft(id, opts);
   requireNoScam(row.opening.message, about ?? row.about, row.opening.thread?.id, opts);
-  const release = await releaseApproval(config(), row, now?.state ?? NO_THREAD, opts);
+  const release = await releaseApproval(config(), row, now?.thread.state ?? NO_THREAD, opts);
   if (!release.ok) return { released: false as const, ...view(draft(id, opts)) };
   const { message, threadId, usedAt } = release;
   return {

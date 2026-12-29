@@ -48,6 +48,10 @@ or too large to read in full gets its own note, and so does one with anything th
 is part of some emoji. So two names can't look the same because of one. In the text of a message they stay as they are, and Votum warns about them. The addresses a message
 goes to are never changed: a hidden character in one is refused.
 
+**Long conversations:** Votum takes 1,000 messages and 40,000 characters. When a conversation is longer, the request shows the newest messages and cuts long ones, so that
+one long mail can't push out the others. Each cut message ends with a line that says how much is missing. The reason for asking says how many earlier messages are
+not shown, and the first line of the conversation from whom they are and from when to when. You find them in the thread. The message that goes out is never cut.
+
 **Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
 decode them into another address than the one the scam check saw.
 
@@ -78,6 +82,8 @@ Before `file_outreach` asks anybody, GigRadar builds one history of the person a
 - The answer says who spoke last, on which channel and when (`history.lastSpoke`), and which channels were read.
 - A mail with a part that GigRadar did not read, such as an attached mail or text, or with a formatted version that says something else, also makes the draft `incomplete`. An invitation or a contact card next to a text doesn't.
 - A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
+- The history has limits: the newest 50 mails of each Gmail mailbox, 200 messages, and the start of a long one (4,000 characters). What is left out is named in the note on the approval screen (`NOT IN FULL:`) and in `history.reasons`. This alone doesn't make the draft `incomplete`.
+- Filing the same draft again gives the same request. But when what it says about the history has changed, such as a channel that can't be read any more, it is replaced by a new one, also if you had already approved it. A refused draft is not asked again because of that.
 - When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
 - Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.
 

@@ -214,7 +214,12 @@ All notable changes to this project are documented in this file.
 - **A hidden character in a name no longer stops a draft (PANT-3743, #771).** Votum
   refused a request when the sender's name had one, as in some emoji. The owner
   now sees it written out, such as `[U+200D]`, so two names can't look the same.
-  Addresses are never changed.
+  Addresses are never changed. Filing a draft again now makes a new request when
+  the facts about the history changed.
+- **Nothing left out of an approval request without a word (PANT-3743).** A very
+  long mail could push the earlier ones out of the request. Now long mails share
+  the room, and the request says what is cut or not shown, from whom and from
+  when. The history before a draft names its limits too.
 
 - **No mail made to hold GigRadar up (PANT-3743, #771).** Crafted mails could
   keep GigRadar busy for minutes, in the owner's view of a mail and in the inbox
