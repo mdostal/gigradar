@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Search profiles (#660).** One install can run separate job searches
+  for more than one person. Each profile has its own needs, rates,
+  location, sources, resumes, answers, sign-ins, submit policy, daily cap,
+  kill switch and store; the owner's own search stays the default and
+  single-profile installs are unchanged. A new profile starts in manual
+  submit mode and records what the person agreed may be sent for them.
+  A public board is fetched once per scan and scored per profile.
+  Removing a profile deletes its data. Every MCP tool takes an optional
+  `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
+  `pause_search_profile`, `resume_search_profile`,
+  `remove_search_profile` and `suggest_profile_matches`, a header
+  switcher and a Settings section. Scheduled auto-draft, auto-submit and
+  notifications still run for the owner's profile only.
+
 - **Offer comparison (#725).** Compares two or more job offers over four
   years with one formula, in three cases: no growth, expected growth and
   equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).

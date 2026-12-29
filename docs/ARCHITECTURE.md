@@ -149,6 +149,59 @@ The same module holds the apply loop's persistence (the apply queue, the
 result log, the needs-answer inbox and the consent log); see "Apply queue,
 result log, needs-answer and consent stores" below.
 
+## Search profiles (`src/lib/profiles/`, `src/lib/store/profile-context.ts`, #660)
+
+One install can run separate job searches for more than one person. The
+install's own search is the default profile (id `owner`); a single-profile
+install works exactly as before, from the same paths.
+
+**Data.** Every other profile is one entry in `<data dir>/profiles.json`
+(id, label, status, created time and the consent record; encrypted at rest
+like `config.json`) and one directory `<data dir>/profiles/<id>/` holding
+that person's own `config.json` (profile, needs, rates, location, sources,
+submit policy, daily cap, kill switch), `.env`, sessions, resumes, answers
+and `gigs.db` (gigs, drafts, applications, mail outcomes, statuses,
+dedupe and caps). The vault key and the LLM credential are install-wide.
+
+**Which profile a call runs for.** `activeProfileId()` reads, in order: a
+`runInProfile()` scope (AsyncLocalStorage), `GIGRADAR_PROFILE`, the
+dashboard's process-wide pick (`setProcessProfile()`), then `owner`. Every
+path helper (`getDefaultDataDir()`, config, env, sessions, resumes, answer
+memory) and the db connection follow it, so nothing in one profile's
+directory is read while another is active.
+
+**Isolation.** A non-default profile's `.env` is never written into
+`process.env`: `resolveEnvString()` reads it from a per-profile map, and
+the memory backend (`src/lib/memory/`) skips `process.env` there. A new profile copies only the
+owner's public sources (no sign-in, no `env:` setting, no mailbox or
+custom-LLM kind) and nothing else of the owner's. `suggestProfileMatches()`
+returns only another profile's id, label, score and tier.
+
+**Adding, pausing, removing.** `addProfile()` requires a consent record
+(what may be sent for the person) and starts the profile in `manual`
+submit mode with no auto-fire rules; the owner can change that per profile
+like any submit policy. A paused profile is skipped by scans and refused by
+`evaluateAutoFire()`. `removeProfile(id, confirm)` deletes the profile's
+directory, so that person's data goes with it.
+
+**Scans.** `runRadar()` for the owner then runs once per active other
+profile, each under `runInProfile()` with that profile's own config. A
+public board (no sign-in, no key in its settings: `sharedFetchKey()`) is
+fetched once and the listing is scored separately per profile; anything
+signed in or keyed is fetched by each profile itself. The run returns
+`profileRuns`. Scoring is the existing gate and score; the five-part
+score of #658 is not built yet.
+
+**Surfaces.** Every MCP tool takes an optional `searchProfile`
+(`src/mcp/profile-scope.ts`), defaults to `owner`, and once the install
+has more than one profile ends each result with a `Search profile:` line.
+The dashboard shows a switcher in the header when there is more than one
+profile and a "Search profiles" section in Settings.
+
+**Not yet.** The scheduler's auto-draft, auto-submit and notifications
+run for the owner's profile only. The dashboard's pick is one per server
+process and resets to `owner` on restart.
+
 ## Tiering (`src/lib/matching/tiering.ts`)
 
 A pure function, sibling to `gate.ts`, that classifies a gated gig as
