@@ -39,7 +39,7 @@ describe("event page (schema.org JSON-LD)", () => {
     expect(breakfast).toMatchObject({
       title: "Harbor Founders Breakfast", startsAt: "2026-03-10T08:00:00.000Z", endsAt: "2026-03-10T09:30:00.000Z",
       venue: "Pier Room", address: "4 Dock Lane, Port Example, XE", organizer: "Harbor Founders",
-      cost: "EUR 15", paid: true, platform: "events.example.test", sourceRef: "page:https://events.example.test/harbor/breakfast|2026-03-10T08:00:00.000Z",
+      cost: "EUR 15", paid: true, platform: "events.example.test", sourceRef: "page:https://events.example.test/harbor/breakfast",
     });
     expect(crit).toMatchObject({ title: "Remote Design Crit", startsAt: "2026-03-11T17:00:00.000Z", venue: null, cost: "Free", paid: false,
       notes: expect.stringContaining("Online") });
@@ -51,13 +51,23 @@ describe("event page (schema.org JSON-LD)", () => {
     const page = (events: object[]) => `<script type="application/ld+json">${JSON.stringify(events)}</script>`;
     const listed = parseEventPage(page([
       { "@type": "Event", name: "Venue Quiz", startDate: "2026-03-12T19:00:00Z", location: { "@type": "Place", name: "Cellar" } },
-      { "@type": "Event", name: "Venue Jazz", startDate: "2026-03-13T19:00:00Z", location: { "@type": "Place", name: "Cellar" } },
+      { "@type": "Event", name: "Venue Jazz", startDate: "2026-03-12T20:00:00Z", location: { "@type": "Place", name: "Cellar" } },
     ]), "https://venue.example.test/whats-on");
     expect(new Set(listed.map((e) => e.sourceRef)).size).toBe(2);
     const opts = { db: temp.db(), now: Date.parse(at(0)) };
     const result = importEvents([...listed, { ...listed[0]!, title: "No date", sourceRef: "page:bad", startsAt: "soon" }], opts);
     expect(result).toMatchObject({ added: 2, failed: [{ title: "No date", error: expect.stringContaining("start") }] });
     expect(listInPersonEvents(opts)).toHaveLength(2);
+  });
+
+  it("keeps an event with its own link as one row when it moves to another day", () => {
+    const page = (start: string) => `<script type="application/ld+json">${JSON.stringify({
+      "@type": "Event", name: "Rust Hack Night", startDate: start, url: "https://events.example.test/rust/42",
+      location: { "@type": "Place", name: "Loft" } })}</script>`;
+    const opts = { db: temp.db(), now: Date.parse(at(0)) };
+    importEvents(parseEventPage(page("2026-03-10T18:00:00Z"), PAGE), opts);
+    expect(importEvents(parseEventPage(page("2026-03-12T18:00:00Z"), PAGE), opts)).toMatchObject({ added: 0, merged: 1 });
+    expect(listInPersonEvents(opts)).toHaveLength(1);
   });
 
   it("keeps the page, feed and hand-added versions of one event as one row", () => {

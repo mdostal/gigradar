@@ -284,9 +284,12 @@ export function updateNetworkingOpportunity(
     // An event's stage follows a status this tool set, unless the two still agree (#727).
     // Closing an event here closes its follow-up, so it is Followed up; reopening
     // a followed-up one puts it back at Went.
-    const { stage } = db.prepare("SELECT stage FROM networking_opportunities WHERE id = ?").get(id) as { stage: string | null };
+    // A row with no stage yet reads it from its status (stageFromStatus).
+    const { stage: saved } = db.prepare("SELECT stage FROM networking_opportunities WHERE id = ?").get(id) as { stage: string | null };
+    const stage = saved ?? stageFromStatus({ status, outcome });
     const derived = status === "done" ? "followed-up" : status === "dismissed" ? "passed" : stage === "followed-up" ? "went" : "found";
-    if (row.kind === "event" && stage && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
+    const statusSet = input.status !== undefined || input.outcome !== undefined;
+    if (row.kind === "event" && statusSet && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
       db.prepare(`UPDATE networking_opportunities SET stage = ?,
         pass_reason = CASE WHEN ? = 'passed' THEN coalesce(pass_reason, 'Dismissed with update_networking_opportunity') END WHERE id = ?`)
         .run(derived, derived, id);

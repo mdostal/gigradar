@@ -164,8 +164,9 @@ export function parseEventPage(html: string, pageUrl: string, opts: { timeZone?:
         organizer: clip(isObject(organizer) ? str(organizer.name) : str(organizer)),
         ...costOf(node.offers),
         ...(online && !place.venue && !place.address ? { notes: "Online event: no place to go." } : {}),
-        // A venue page can list several events under its own address.
-        sourceRef: `page:${canonicalEventUrl(url) ?? url}|${startsAt}${ownUrl ? "" : `|${title}`}`.slice(0, 500), platform,
+        // An event's own link names it (and keeps it when rescheduled); a venue
+        // page lists several events, and dates, under its own address.
+        sourceRef: (ownUrl ? `page:${canonicalEventUrl(ownUrl) ?? ownUrl}` : `page:${canonicalEventUrl(url) ?? url}|${startsAt}|${title}`).slice(0, 500), platform,
       });
     }
   }

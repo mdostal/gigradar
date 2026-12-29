@@ -179,6 +179,16 @@ describe("In person events", () => {
     expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "passed", passReason: expect.stringContaining("Dismissed") });
   });
 
+  it("moves an event with no stage yet when the older tool marks it done", () => {
+    const opts = { db: temp.db() };
+    const { event } = addInPersonEvent({ title: "Ops Supper", startsAt: at(DAY), venue: "Depot" }, opts);
+    temp.db().prepare("UPDATE networking_opportunities SET stage = NULL WHERE id = ?").run(event.id);
+    updateNetworkingOpportunity(event.id, { followUpAt: at(2 * DAY) }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "found" });
+    updateNetworkingOpportunity(event.id, { status: "done", outcome: "met" }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "followed-up" });
+  });
+
   it("keeps the stage in step when the older networking tool changes status", () => {
     const opts = { db: temp.db() };
     const { event } = addInPersonEvent({ title: "Ops Meetup", startsAt: at(DAY), venue: "Depot" }, opts);

@@ -45,22 +45,23 @@ const placeTokens = (e: EventIdentity) => eventTitleTokens([e.venue, e.address].
 const TWO_HOURS = 2 * 3_600_000;
 
 /**
- * Same link (after canonicalEventUrl) and, when both start times are known,
- * within two hours: a series or a venue page shares one link across dates.
- * Or: both start times known, within two hours, no two known places with no
- * word in common, and at least two thirds of the distinctive words of the
- * longer title shared.
+ * The same title (at least two thirds of the distinctive words of the
+ * longer one shared), and either: the same link (after canonicalEventUrl)
+ * with start times within two hours or one unknown, since a series or a venue
+ * page shares one link across dates and events; or both start times known,
+ * within two hours, and no two known places with no word in common.
  */
 export function sameEvent(a: EventIdentity, b: EventIdentity): boolean {
   const close = a.dateKnown && b.dateKnown && Math.abs(Date.parse(a.date) - Date.parse(b.date)) <= TWO_HOURS;
+  const left = eventTitleTokens(a.title);
+  const right = eventTitleTokens(b.title);
+  const shared = [...left].filter((t) => right.has(t)).length;
+  const sameTitle = shared > 0 && shared / Math.max(left.size, right.size) >= 2 / 3;
   const urlA = canonicalEventUrl(a.url);
-  if (urlA && urlA === canonicalEventUrl(b.url)) return close || !a.dateKnown || !b.dateKnown;
+  if (urlA && urlA === canonicalEventUrl(b.url)) return sameTitle && (close || !a.dateKnown || !b.dateKnown);
   if (!close) return false;
   const placeA = placeTokens(a);
   const placeB = placeTokens(b);
   if (placeA.size && placeB.size && ![...placeA].some((t) => placeB.has(t))) return false;
-  const left = eventTitleTokens(a.title);
-  const right = eventTitleTokens(b.title);
-  const shared = [...left].filter((t) => right.has(t)).length;
-  return shared > 0 && shared / Math.max(left.size, right.size) >= 2 / 3;
+  return sameTitle;
 }

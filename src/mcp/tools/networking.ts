@@ -121,7 +121,7 @@ function registerInPersonTools(server: McpServer): void {
 
   server.registerTool("add_in_person_event", {
     title: "Add an In person event",
-    description: "Record a local event from a pasted link or by hand, at stage Found. The same event already known (same link, a source ref on record, or same start within two hours with the same title words) stays one row: empty fields are filled, nothing the owner typed is overwritten, and merged is true. This only records; it never signs up or pays.",
+    description: "Record a local event from a pasted link or by hand, at stage Found. The same event already known (a source ref on record, or the same title words with the same link or a start within two hours and no conflicting place) stays one row: empty fields are filled, nothing the owner typed is overwritten, and merged is true. This only records; it never signs up or pays.",
     inputSchema: {
       title: text.max(250),
       starts_at: instant.describe("Start as an ISO instant with offset."),
