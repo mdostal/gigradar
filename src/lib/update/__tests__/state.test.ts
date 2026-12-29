@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { takeUpdateRequest, UPDATE_REQUEST_FILE, UPDATE_REQUEST_TAKEN_FILE, updateInFlight, writeUpdateRequest } from "../state.js";
+import { readUpdateState, takeUpdateRequest, UPDATE_STATE_FILE, UPDATE_REQUEST_FILE, UPDATE_REQUEST_TAKEN_FILE, updateInFlight, writeUpdateRequest } from "../state.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -43,6 +43,19 @@ describe("update requests", () => {
     expect(takeUpdateRequest(dir)).toEqual({ invalid: true });
     fs.writeFileSync(path.join(dir, UPDATE_REQUEST_FILE), JSON.stringify({ action: "delete-everything", requestedAt: "x" }));
     expect(takeUpdateRequest(dir)).toEqual({ invalid: true });
+  });
+
+  it("refuses a request while an update runs, and treats a run the updater never finished as failed", () => {
+    const dir = root();
+    const running = { status: "running" as const, from: "0.1.0", to: "0.2.0", at: "2026-12-01T10:00:00Z", message: "Updating." };
+    expect(() => writeUpdateRequest(dir, request, running)).toThrow(/already waiting or running/);
+    fs.writeFileSync(path.join(dir, UPDATE_STATE_FILE), JSON.stringify(running));
+    expect(readUpdateState(dir, new Date("2026-12-01T11:00:00Z"))?.status).toBe("running");
+    const left = readUpdateState(dir, new Date("2026-12-01T14:00:00Z"));
+    expect(left?.status).toBe("failed");
+    expect(updateInFlight(dir, left)).toBe(false);
+    writeUpdateRequest(dir, request, left);
+    expect(fs.existsSync(path.join(dir, UPDATE_REQUEST_FILE))).toBe(true);
   });
 
   it("counts a running update as in flight", () => {

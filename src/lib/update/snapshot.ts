@@ -76,6 +76,14 @@ export class SnapshotError extends Error {
   }
 }
 
+/** The store or a file was already replaced when the restore failed: the data is part old, part new. */
+export class PartialRestoreError extends Error {
+  constructor(id: string, cause: unknown) {
+    super(`snapshot ${id} was only partly put back (${cause instanceof Error ? cause.message : String(cause)}); restore it again`);
+    this.name = "PartialRestoreError";
+  }
+}
+
 function sqlite(): typeof import("node:sqlite") {
   return nodeRequire("node:sqlite") as typeof import("node:sqlite");
 }
@@ -273,13 +281,17 @@ export function restoreSnapshot(location: SnapshotLocation, id: string): Snapsho
 
   fs.mkdirSync(path.dirname(location.dbPath), { recursive: true });
   replaceFile(path.join(dir, STORE_COPY), location.dbPath);
-  // The old WAL and shared-memory files belong to the replaced store.
-  for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${location.dbPath}${suffix}`, { force: true });
-  for (const file of record.files) {
-    const dest = path.join(location.dataDir, file.name);
-    if (file.kept) continue;
-    if (file.sha256 === null) fs.rmSync(dest, { force: true });
-    else replaceFile(path.join(dir, "files", file.name), dest);
+  try {
+    // The old WAL and shared-memory files belong to the replaced store.
+    for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${location.dbPath}${suffix}`, { force: true });
+    for (const file of record.files) {
+      const dest = path.join(location.dataDir, file.name);
+      if (file.kept) continue;
+      if (file.sha256 === null) fs.rmSync(dest, { force: true });
+      else replaceFile(path.join(dir, "files", file.name), dest);
+    }
+  } catch (error) {
+    throw new PartialRestoreError(id, error);
   }
   return record;
 }

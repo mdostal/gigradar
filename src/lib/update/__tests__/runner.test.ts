@@ -159,6 +159,17 @@ describe("runUpdate", () => {
     expect(host.log.at(-1)).toBe("start");
   });
 
+  it("keeps credentials in a failed clone's URL out of the result", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.prepare = async () => {
+      throw new Error("Command failed: git clone --branch v0.2.0 https://someone:example-token@example.invalid/gigradar.git /install/releases/0.2.0");
+    };
+    const result = await runUpdate(host);
+    expect(result.status).toBe("failed");
+    expect(result.message).not.toContain("example-token");
+    expect(result.message).toContain("https://***@example.invalid/gigradar.git");
+  });
+
   it("lifts the hold and changes nothing when the programs do not stop", async () => {
     const host = new FakeHost([release("0.2.0")]);
     host.holdAndStop = async () => {
@@ -260,6 +271,21 @@ describe("runRestore", () => {
     expect(result.status).toBe("restore-failed");
     expect(host.currentVersion()).toBe("0.2.0");
     expect(host.log).toEqual(["stop", "switch 0.1.0", "switch 0.2.0", "start"]);
+  });
+
+  it("keeps the snapshot's code when the store was already put back", async () => {
+    const host = new FakeHost([]);
+    host.codeDir = "/install/releases/0.2.0";
+    host.restore = async () => {
+      const error = new Error("snapshot snap-1 was only partly put back (ENOSPC); restore it again");
+      error.name = "PartialRestoreError";
+      throw error;
+    };
+    const result = await runRestore(host, snapshot, { codeDir: "/install/releases/0.1.0" });
+    expect(result.status).toBe("restore-failed");
+    expect(result.message).toContain("restore it again");
+    expect(host.currentVersion()).toBe("0.1.0");
+    expect(host.log).toEqual(["stop", "switch 0.1.0", "start"]);
   });
 
   it("waits for running work like an update", async () => {

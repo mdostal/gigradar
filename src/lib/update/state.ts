@@ -11,6 +11,9 @@ export const UPDATE_REQUEST_FILE = "update-request.json";
 /** Where the updater unit moves the request before anything else runs, so a failing start cannot fire again and again. */
 export const UPDATE_REQUEST_TAKEN_FILE = "update-request.taken.json";
 
+/** As long as the updater unit may run (TimeoutStartSec); a "running" state older than this was left by an updater that died. */
+export const UPDATE_RUN_LIMIT_MS = 3 * 60 * 60 * 1000;
+
 export const UpdateRequestSchema = z.strictObject({
   action: z.enum(["update", "restore"]),
   /** Update: the version to move to. Default: the newest on offer. */
@@ -50,9 +53,13 @@ function readJson(file: string): unknown {
   }
 }
 
-export function readUpdateState(dataDir: string): UpdateState | null {
+export function readUpdateState(dataDir: string, now: Date = new Date()): UpdateState | null {
   const value = readJson(path.join(dataDir, UPDATE_STATE_FILE)) as UpdateState | null;
-  return value && typeof value.status === "string" && typeof value.message === "string" ? value : null;
+  if (!value || typeof value.status !== "string" || typeof value.message !== "string") return null;
+  if (value.status === "running" && !(now.getTime() - Date.parse(value.at) < UPDATE_RUN_LIMIT_MS)) {
+    return { ...value, status: "failed", message: "The updater stopped without a result (it was stopped or crashed). Check the running version; Restore puts the latest snapshot back if needed." };
+  }
+  return value;
 }
 
 export function writeUpdateState(dataDir: string, state: UpdateState): void {
@@ -73,11 +80,23 @@ export function stateFromResult(result: UpdateResult): UpdateState {
   };
 }
 
-/** Leaves a request for the updater service. Refuses while one is waiting. */
-export function writeUpdateRequest(serviceRoot: string, request: UpdateRequest): void {
+/** Leaves a request for the updater service. Refuses while one waits or runs (`last` is the state from `readUpdateState`). */
+export function writeUpdateRequest(serviceRoot: string, request: UpdateRequest, last: UpdateState | null = null): void {
+  if (updateInFlight(serviceRoot, last)) throw new Error("An update or restore is already waiting or running.");
+  const parsed = UpdateRequestSchema.parse(request);
   const file = path.join(serviceRoot, UPDATE_REQUEST_FILE);
-  if (fs.existsSync(file) || fs.existsSync(path.join(serviceRoot, UPDATE_REQUEST_TAKEN_FILE))) throw new Error("An update or restore is already waiting to run.");
-  writeJson(file, UpdateRequestSchema.parse(request));
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.mkdirSync(serviceRoot, { recursive: true });
+  fs.writeFileSync(tmp, `${JSON.stringify(parsed, null, 2)}\n`, { mode: 0o600 });
+  // A link, not a rename: it fails when another request got there first.
+  try {
+    fs.linkSync(tmp, file);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("An update or restore is already waiting or running.");
+    throw error;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
 }
 
 export type TakenRequest = { request: UpdateRequest } | { invalid: true } | null;

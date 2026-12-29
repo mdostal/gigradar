@@ -86,8 +86,13 @@ const DEFAULT_WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_POLL_MS = 15 * 1000;
 const SNAPSHOT_ATTEMPTS = 3;
 
+/** Drops credentials from URLs (`https://user:token@host`), which a failed git command prints. */
+export function redactUrls(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/@\s]+@/gi, "$1***@");
+}
+
 function describe(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return redactUrls(error instanceof Error ? error.message : String(error));
 }
 
 async function waitForIdle(host: UpdateHost, waitMs: number, pollMs: number): Promise<BusyWork[]> {
@@ -244,9 +249,11 @@ export async function runRestore(host: UpdateHost, snapshot: SnapshotListing, op
     }
     return result("restored", `Restored the snapshot from ${snapshot.createdAt}; ${snapshot.fromVersion} runs on the data from then.`);
   } catch (error) {
-    // The data was not put back (a restore checks the snapshot before it
-    // touches anything), so the code it runs with goes back too.
-    if (switchedFrom) await host.switchTo(switchedFrom).catch(() => undefined);
+    // Most failures come before the data is touched (a restore checks the
+    // snapshot first), so the code goes back too. Once the store was
+    // replaced, the snapshot's code stays: it matches the store.
+    const partial = error instanceof Error && error.name === "PartialRestoreError";
+    if (switchedFrom && !partial) await host.switchTo(switchedFrom).catch(() => undefined);
     await host.release().catch(() => undefined);
     return result("restore-failed", `The restore of snapshot ${snapshot.id} failed: ${describe(error)}`, { problems: [describe(error)] });
   }

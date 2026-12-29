@@ -12,7 +12,9 @@ WorkingDirectory=/pantheon/state/gigradar/current
 # fire again on the same file until it hits the start limit.
 ExecStartPre=-/bin/mv -f /pantheon/state/gigradar/update-request.json /pantheon/state/gigradar/update-request.taken.json
 ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh update
-# However the updater ends (timeout, crash, stop), the programs may start again.
-ExecStopPost=/bin/rm -f /pantheon/state/gigradar/update.hold
-# Building a release and waiting for a running scan both take time.
-TimeoutStartSec=2h
+# However the updater ends (timeout, crash, stop), the programs may start
+# again and the card may ask again.
+ExecStopPost=/bin/rm -f /pantheon/state/gigradar/update.hold /pantheon/state/gigradar/update-request.taken.json
+# Building a release and waiting for running work both take time. Keep in
+# step with UPDATE_RUN_LIMIT_MS (src/lib/update/state.ts).
+TimeoutStartSec=3h

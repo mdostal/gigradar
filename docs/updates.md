@@ -144,8 +144,19 @@ does not erase it. While an update or restore waits or runs, the card
 offers no buttons.
 
 A hold is never left behind: every outcome lifts it, the unit's
-`ExecStopPost` removes it when the updater is killed, and `run.sh` removes
-a hold whose pid no longer runs.
+`ExecStopPost` removes it (and a taken request) when the updater is
+killed, and `run.sh` removes a hold whose pid no longer runs. The updater
+writes a result however it ends; a "running" state older than the unit's
+3-hour limit reads as failed, so the card never waits for good. The
+dashboard refuses a second request while one waits or runs.
+
+A restore that fails before it touches the data puts the code back too.
+One that fails halfway (the store already replaced) keeps the snapshot's
+code, which matches the store, and asks to restore again. Error messages
+drop credentials from URLs (`https://user:token@host`).
+
+Known gap: an MCP session stays open during an update, so a scan it starts
+after the snapshot is lost if the update rolls back.
 
 MCP servers are stdio processes owned by their client. New sessions wait
 at the hold and start on the new code; a session already open keeps the
