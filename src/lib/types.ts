@@ -573,6 +573,12 @@ export interface MarketForensicsConfig {
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
   /**
+   * The In person tab (#727): the owner's area and the cities they travel
+   * to (matched as words against an event's place), the topics they go
+   * for, and how many events a month they aim for. All optional.
+   */
+  inPerson?: { area?: string; travelCities?: string[]; topics?: string[]; eventsPerMonth?: number };
+  /**
    * More names and hosts for platforms, keyed by platform id (PANT-3110):
    * how this owner's application channels spell a board the registry does
    * not know by that name. Used when tagging an application's discovery
@@ -1318,7 +1324,7 @@ export interface AutoFireDecision {
 
 /** The rules a submit decision can refuse on (PANT-3141). */
 export type SubmitRule =
-  | "gig" | "parked" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
   | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
 

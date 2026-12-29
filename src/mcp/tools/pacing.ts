@@ -49,7 +49,7 @@ export function registerPacingTools(server: McpServer): void {
 
   server.registerTool("reserve_apply_slots", {
     title: "Reserve application slots",
-    description: "Reserve the next gigs from list_apply_batch in order before applying. Slots expire after 30 minutes. Without a daily target both lists are empty and no reservation is required.",
+    description: "Reserve the next gigs from list_apply_batch in order before applying. Slots expire after 30 minutes. A gig started without an outcome gets no slot until someone looked for proof of a send. Without a daily target both lists are empty and no reservation is required.",
     inputSchema: {
       platform: z.string().regex(/^[a-z0-9][a-z0-9.-]{0,199}$/),
       gigKeys: z.array(z.string().trim().min(1)).min(1).max(20),

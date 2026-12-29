@@ -19,7 +19,8 @@ describe("NAV_LINKS", () => {
       { href: "/inbox", label: "Inbox" },
       { href: "/pipeline", label: "Pipeline" },
       { href: "/engagements", label: "Engagements" },
-      { href: "/avenues", label: "Other Avenues" },
+      { href: "/in-person", label: "In person" },
+  { href: "/avenues", label: "Other Avenues" },
       { href: "/profile", label: "Profile" },
       { href: "/settings", label: "Settings" },
     ]);

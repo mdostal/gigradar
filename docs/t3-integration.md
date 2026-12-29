@@ -213,6 +213,18 @@ session the app shows "The agent session isn't running. Start it, then
 press again."; a declined consent shows "Not sent." T3 asks for consent
 once per click.
 
+### Apply in core's order from a thread
+
+The `gigradar-apply` skill takes its order only from `list_apply_batch`, by
+priority level and then by core's private rank key, asks `check_submit`, and
+reserves a slot with `reserve_apply_slots` before it opens a posting. A gig that an
+earlier run started without an outcome waits until someone looked for proof of a send. A platform limit stated on a
+page is recorded with `record_platform_limit` or `report_browser_apply` and
+lowers that platform's budget. The skill stops when the build that answers is too
+old or stale, and `cutover` in `get_level_readiness` says whether the day's
+work came from core. See "Which build answers" and "A day from core" in
+[ARCHITECTURE.md](ARCHITECTURE.md).
+
 ### Work together on a stuck application
 
 From Today choose **All N on Boards**, or use `open_board_health` to see
@@ -276,6 +288,67 @@ The submit policy decides every send, as everywhere else: the run goes
 through `evaluateAutoFire()` and `attemptSubmit()`, so the kill switch,
 daily cap, dry run and audit log apply. A run nobody steps for 10 minutes
 is stopped and recorded as a failed attempt. At most 4 runs at once.
+
+### A signed-out board (#670)
+
+A browser run that finds a board signed out reports `blocked` with reason
+`sign-in`. The first such report on a platform returns `ownerAction` and
+`signedOut: { since, alreadyReported: false }`: ask the owner once. Until
+the board is signed in again, every later sign-in report on that platform
+returns `alreadyReported: true` and no `ownerAction`, `get_apply_overview`
+shows the platform's `signedOutSince`, and `list_apply_batch` skips its
+gigs with the reason `signed out`, so later paced slots move on to other
+boards instead of asking again. The stretch ends with the next `started`,
+`filled` or `needs-answer` report on the platform, or a `signed-in` report
+(`report_browser_apply` with `result: { status: "signed-in" }`) once the
+agent sees the board signed in. A stretch also lapses 24 hours after the
+report that opened it: the platform leaves the skip list and the next
+sign-in block asks the owner again.
+
+Which report opened a stretch is decided in arrival order and fixed once
+stored, so a retry with the same `reportId` answers the same way and a
+block observed earlier but delivered late does not ask again. Repeat
+sign-in blocks raise no stuck notification of their own: the owner gets
+one per stretch, and every blocked gig is still listed with the stuck
+applications. The state is read from the browser reports
+(`src/lib/apply/signed-out.ts`); nothing else is stored.
+
+### Filling a stored password into the T3 tab: what is still missing
+
+The goal: an agent fills a password stored in Portunus into the visible T3
+tab, on sites with a strict content security policy too, without the value
+reaching the agent, the page's scripts, a log or the clipboard.
+
+What exists (Portunus, not gigradar): `portunus browser fill` (MCP:
+`portunus_browser_fill`) types a stored value over the Chrome DevTools
+protocol, checks the page's origin against the origins a human allowed with
+`portunus browser allow`, and returns only a character count. Typing over
+DevTools does not run page script, so a content security policy should not
+block it; that is not tested yet.
+
+What is missing, outside this repo:
+
+1. **A way for Portunus to reach the T3 preview tab.** T3's preview browser
+   offers no DevTools endpoint (nothing answers on 9222). An open debugging
+   port would let any local program drive the signed-in browser, so this
+   needs a narrow, authenticated bridge in T3 that exposes only the preview
+   tab. That is an upstream T3 change.
+2. **Allowed origins per sign-in entry.** A human sets them in Portunus for
+   each board.
+
+Rules for the agent once the bridge exists:
+
+- Fill only with `portunus_browser_fill`, never `preview_act` or
+  `preview_evaluate` with the value, never the clipboard. `html()` already
+  leaves password inputs out of what it reads back.
+- An origin mismatch is a refusal: do not retry elsewhere; report the
+  sign-in block as above.
+- Press Sign in only when the fill reported a character count above zero.
+- After signing in, report `signed-in`.
+
+The loopback handoff helper stays refused on strict sites (they block calls
+to 127.0.0.1), so until the bridge lands the signed-out report above is the
+path: the owner is asked once and signs in by hand.
 
 ## GigRadar as a T3 plugin (PANT-2014)
 
