@@ -51,7 +51,7 @@ export const SOSIA_CONCURRENCY = 3;
  */
 const BASE_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
 
-export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
+export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
   const wanted = new Set([...BASE_ENV, ...(config.env ?? [])].map((name) => name.toUpperCase()));
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(from)) {
@@ -148,15 +148,23 @@ function matters(gigradar: KnowledgeStatus, sosia: SosiaAnswer): boolean {
   return sosia === "disputed" || sosia === "denied by the owner" || (gigradar === "direct") !== (sosia === "proven");
 }
 
-/** The requirements a staged draft matched, with GigRadar's own status for each (from `DraftContent.careerGraph`). */
-export function draftRequirements(content: DraftContent): Array<{ requirement: string; status: KnowledgeStatus }> {
+/**
+ * The requirements a staged draft matched, with GigRadar's own status for
+ * each (from `DraftContent.careerGraph`). `isSkill`, when given, keeps only
+ * the skills: Sosia's `prove` looks up skills, so a domain or deployment
+ * would always come back unknown and log a difference that is not one.
+ */
+export function draftRequirements(
+  content: DraftContent,
+  isSkill: (requirement: string) => boolean = () => true,
+): Array<{ requirement: string; status: KnowledgeStatus }> {
   const graph = content.careerGraph;
   if (!graph) return [];
   const seen = new Map<string, KnowledgeStatus>();
   for (const requirement of graph.direct) seen.set(requirement, "direct");
   for (const { to } of graph.crossKnowledge) if (!seen.has(to)) seen.set(to, "cross_knowledge");
   for (const requirement of graph.unknown) if (!seen.has(requirement)) seen.set(requirement, "unknown");
-  return [...seen].map(([requirement, status]) => ({ requirement, status }));
+  return [...seen].filter(([requirement]) => isSkill(requirement)).map(([requirement, status]) => ({ requirement, status }));
 }
 
 /**

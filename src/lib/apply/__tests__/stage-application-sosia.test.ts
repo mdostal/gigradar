@@ -16,6 +16,7 @@ vi.mock("../draft.js", async (importOriginal) => {
 });
 
 import { closeDb, getDb, getDraft, listSosiaAsks, listSosiaDifferences, setDraftStatus } from "../../store/index.js";
+import { upsertCareerNode } from "../../store/career-graph.js";
 import { stageApplication } from "../runner.js";
 
 let tmpDir: string;
@@ -36,6 +37,7 @@ beforeEach(() => {
   db.prepare(
     "INSERT INTO gigs (key, source_id, external_id, title, url, status, first_seen, last_seen) VALUES (?, 'braintrust', '1', ?, ?, 'new', ?, ?)",
   ).run(key, gig.title, gig.url, "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+  for (const name of ["Kiln Firing", "Welding"]) upsertCareerNode({ kind: "skill", name }, { db });
   mockGenerateDraft.mockReset();
   mockGenerateDraft.mockResolvedValue(drafted);
 });
@@ -125,6 +127,18 @@ describe("stageApplication asks Sosia (so-07)", () => {
     expect(listSosiaAsks({ db })).toEqual([
       { gigKey: key, asked: 2, answered: 0, differences: 0, reason: "the configured command was not found", askedAt: expect.any(String) },
     ]);
+  });
+
+  it("asks only about skills: Sosia does not look up domains or deployments", async () => {
+    upsertCareerNode({ kind: "domain", name: "Ceramics Retail" }, { db });
+    upsertCareerNode({ kind: "deployment", name: "Studio Cloud" }, { db });
+    mockGenerateDraft.mockResolvedValueOnce({
+      ...drafted, careerGraph: { direct: ["Kiln Firing", "Ceramics Retail"], crossKnowledge: [], unknown: ["Studio Cloud", "Welding", "healthcare"] },
+    });
+    const sosia = sosiaSays({ "Kiln Firing": "proven" });
+    await stageApplication(match, makeConfig({ enabled: true, command: ["sosia"] }), credential, { db }, undefined, sosia);
+    expect(sosia.asked.sort()).toEqual(["Kiln Firing", "Welding"]);
+    expect(listSosiaDifferences({ db })).toEqual([]);
   });
 
   it("asks nothing when the draft matched no requirement", async () => {

@@ -27,6 +27,7 @@ import { assignPriorityLevel } from "../matching/priority-level.js";
 import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, recordSosiaComparison, resolveGigKey, saveDraft, stampDraftSosia, withStoredPostingDetails } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
+import { listCareerNodes } from "../store/career-graph.js";
 import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
@@ -756,6 +757,12 @@ export interface ApplicationDraft {
   status: "draft";
 }
 
+/** so-07: whether a requirement names a skill node of the career graph (requirements are named after their node). */
+function careerSkillNames(storeOpts: DbOption): (requirement: string) => boolean {
+  const skills = new Set(listCareerNodes({ kind: "skill" }, storeOpts).map((node) => node.name.toLowerCase()));
+  return (requirement) => skills.has(requirement.toLowerCase());
+}
+
 /**
  * Stages a real application draft for `r.gig` and persists it (status
  * `"draft"`) via `saveDraft()`. Two guardrails fire BEFORE any LLM call is
@@ -829,7 +836,7 @@ export async function stageApplication(
   // so-07: behind the setting, ask Sosia the same questions and write down
   // where it differs. The draft stays GigRadar's own either way, and is
   // already saved: nothing about asking Sosia can lose it or fail staging.
-  const requirements = config.sosia?.enabled ? draftRequirements(content) : [];
+  const requirements = config.sosia?.enabled ? draftRequirements(content, careerSkillNames(storeOpts)) : [];
   if (requirements.length) {
     try {
       const comparison = await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!));
