@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
   visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
+  posting_details   TEXT,               -- JSON {pay?, engagementType?} an agent read on the live page (#657); a scan with neither keeps them; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
@@ -294,6 +295,7 @@ CREATE TABLE IF NOT EXISTS outreach_messages (
   source_ref TEXT NOT NULL,
   mode TEXT NOT NULL CHECK (mode IN ('on-approval', 'auto')),
   opening TEXT NOT NULL,             -- JSON, exactly as Votum gets it
+  about TEXT,                        -- JSON, the companies and gigs named for a draft, for the scam check at the release
   subject_hash TEXT,
   state TEXT NOT NULL CHECK (state IN ('filing', 'waiting', 'approved', 'refused', 'ended', 'releasing', 'released', 'sent', 'failed', 'unknown')),
   reason TEXT,

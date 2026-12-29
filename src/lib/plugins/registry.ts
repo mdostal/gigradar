@@ -34,6 +34,25 @@ export interface PluginRegistrySnapshot {
   checkedAt: string;
 }
 
+const HEALTH_KEPT_MS = 10_000;
+const HEALTH_WAIT_MS = 200;
+type Health = Awaited<ReturnType<typeof votumHealth>>;
+const healthSeen = new Map<string, { at: number; answer: Promise<Health>; last?: Health }>();
+
+/** Every page asks this. So the answer is kept for some seconds, and a Votum that hangs holds a page up only for a moment. */
+async function quickHealth(socket: string): Promise<Health> {
+  let seen = healthSeen.get(socket);
+  if (!seen || Date.now() - seen.at > HEALTH_KEPT_MS) {
+    const asked: { at: number; answer: Promise<Health>; last?: Health } = { at: Date.now(), answer: votumHealth(socket) };
+    void asked.answer.then((health) => { asked.last = health; });
+    healthSeen.set(socket, seen = asked);
+  }
+  if (seen.last) return seen.last;
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<Health>((done) => { timer = setTimeout(() => done({ ok: false, why: "Votum has not answered yet." }), HEALTH_WAIT_MS); });
+  return Promise.race([seen.answer, late]).finally(() => clearTimeout(timer));
+}
+
 /** Off, on, lost, or can't be reached: read from the setting and from Votum's own /health (PANT-3743). */
 export async function votumStatus(readConfig: () => Record<string, unknown> = peekRawConfig, opts: DbOption = {}):
   Promise<Pick<PluginSlotDescriptor, "health" | "healthLabel" | "statusDetail">> {
@@ -50,7 +69,7 @@ export async function votumStatus(readConfig: () => Record<string, unknown> = pe
     return { health: "fail_closed", healthLabel: "needs repair", statusDetail: (e as Error).message };
   }
   if (!approval.on) return { health: "unconfigured", healthLabel: "off", statusDetail: "Off. Replies follow the reply policy, and Votum is not asked." };
-  const health = await votumHealth(approval.setting!.socket);
+  const health = await quickHealth(approval.setting!.socket);
   return health.ok
     ? { health: "connected", healthLabel: "on", statusDetail: "On, and Votum answers. Outreach goes out only after the owner approved that text with a passkey." }
     : { health: "fail_closed", healthLabel: "can't be reached", statusDetail: `On, but nothing is sent. ${health.why}` };

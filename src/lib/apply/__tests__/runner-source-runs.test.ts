@@ -8,6 +8,7 @@ import { PartialSourceFetchError, registerSource } from "../../sources/source.js
 import { VerificationChallengeError } from "../../sources/verification-challenge.js";
 import { SessionAuthError } from "../../auth/browser-session.js";
 import { closeDb, getDb, linkSourceRunsToCycle, listSourceRuns, recordScanCycle } from "../../store/index.js";
+import { GmailApiError } from "../../sources/gmail-digest-source.js";
 import { classifySourceError, runRadar } from "../runner.js";
 
 // #505: one source_runs row per enabled source per runRadar() call. Fixture
@@ -186,5 +187,7 @@ describe("classifySourceError", () => {
     expect(classifySourceError(new Error("x: fetch failed: HTTP 500 Internal"))).toEqual({ outcome: "failed", errorClass: "http-error" });
     expect(classifySourceError(Object.assign(new Error("x"), { outcome: "needs-sign-in" }))).toEqual({ outcome: "needs-sign-in", errorClass: "sign-in" });
     expect(classifySourceError("a string")).toEqual({ outcome: "failed", errorClass: "error" });
+    // #487: a Gmail API refusal is a real failure, not a headless page's 403.
+    expect(classifySourceError(new GmailApiError(403, "insufficientPermissions"))).toEqual({ outcome: "failed", errorClass: "error" });
   });
 });

@@ -1,7 +1,8 @@
 # Outreach approval
 
 With this on, outreach goes out only after you approved that exact text with your passkey, through
-[Votum](https://github.com/mdostal/votum). It is **off by default**, and then nothing changes. Votum's side of the contract is
+[Votum](https://github.com/mdostal/votum). It is **off by default**, and then replies and drafts go the same way as
+without it. Votum's side of the contract is
 `docs/contracts/message-send.md` in its repository.
 
 **Every way something leaves GigRadar, with it on:**
@@ -20,6 +21,16 @@ With this on, outreach goes out only after you approved that exact text with you
 
 The kill switch, the reply policy, the scam check and the send log come first, as before.
 
+**The scam check for an agent's message** runs when it is filed and again right before the release, so a mark you set after your approval still stops it. It covers:
+
+- every recipient. A LinkedIn profile counts in all its spellings, and a name without an address is refused;
+- the company and the gig. The agent has to name the company or say that there is none, and you see which in the request. It can't check that claim;
+- a conversation that GigRadar labelled as a likely scam.
+
+**Links that look like another one** are refused in an agent's message: HTML links, a Markdown label that names another site, a name in front of the site
+(`https://example.com@other.example`) and sites in look-alike letters. In a mail you got, the request shows the real address after each link whose label says something
+else. If a mail has a plain and a formatted version that differ, the request says so. Both only work when GigRadar reads the thread itself.
+
 ## What it promises
 
 - Only Votum's answer to `use` allows sending, only that message, and only once.
@@ -33,7 +44,7 @@ The kill switch, the reply policy, the scam check and the send log come first, a
 
 ## Tools for agents
 
-1. `file_outreach`: recipient, account, subject, text, why, contact type and the conversation. The same draft gives the same request.
+1. `file_outreach`: recipient with an address, account, subject, text, why, contact type, company (or `null`) and the conversation. The same draft gives the same request.
 2. `check_outreach`: waiting, approved, refused with the reason, and so on.
 3. `release_outreach`: once, with the conversation as it is now. Only `released: true` allows sending.
 4. `record_outreach_result`: `sent`, `failed` or `unknown`.
@@ -111,6 +122,8 @@ Keep this order.
    ```json
    {"socket": "<log>.service/votum.sock", "tokenFile": "<path>/reader.token", "sites": ["mail.google.com"]}
    ```
+   That folder is `~/.local/state/gigradar/send-guard` (or under `XDG_STATE_HOME`), unless the hook's command sets `SEND_GUARD_STATE`. If the installed guard already uses
+   another folder, keep it by setting `SEND_GUARD_STATE` to it.
    Add `|mcp__gigradar__release_outreach` to the matcher of its `PostToolUse` hook. Without the file or the matcher, everything stays blocked.
 6. Send one trial message to yourself through Gmail in the browser.
 

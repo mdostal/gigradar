@@ -866,7 +866,14 @@ export function setRelationshipContext(personId: number, input: RelationshipCont
  */
 export function linkedinProfileHandle(value: string): string {
   const match = /(?:^|\/\/|\.)linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/i.exec(value.trim());
-  return match ? `linkedin.com/in/${decodeURIComponent(match[1]!).toLowerCase()}` : value.trim().toLowerCase();
+  if (!match) return value.trim().toLowerCase();
+  let name = match[1]!;
+  try {
+    name = decodeURIComponent(name);
+  } catch {
+    // A broken %-code stays as it is written.
+  }
+  return `linkedin.com/in/${name.toLowerCase()}`;
 }
 
 export interface NetworkConnectionInput {
