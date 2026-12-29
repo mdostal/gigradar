@@ -141,6 +141,11 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **Posting text no longer lifts a scam hold (#657).** `check_submit` kept
+  the posting details an agent passed in place of the stored text, which is
+  what the scam check reads. A clean description could release a job held as
+  a possible scam. A held job now keeps its stored text and pay.
+
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open
   and closed applications together, and the tracker labelled every row on
