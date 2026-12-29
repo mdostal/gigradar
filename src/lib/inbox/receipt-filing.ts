@@ -99,6 +99,13 @@ class GmailNoPermissionError extends Error {
   }
 }
 
+/** Thrown when Gmail rate-limits a write: the rest of the batch waits for the next sweep, uncounted. */
+class GmailRateLimitedError extends Error {
+  constructor() {
+    super("gigradar receipts: Gmail asked gigradar to slow down. The remaining receipts will be filed at the next sweep.");
+  }
+}
+
 /**
  * True for a Gmail 403 that says the grant lacks a scope. A rate limit or
  * another refusal (`forbidden`, a domain policy) is not: connecting again
@@ -151,6 +158,9 @@ async function fileGmail(batch: Batch, candidates: readonly ReceiptCandidate[], 
       batch.note(candidate, { state: "moved", locator: labelId });
     } catch (e) {
       if (isNoPermission(e)) throw new GmailNoPermissionError();
+      // Gmail asked to slow down: nothing is wrong with this message or the
+      // ones after it. Stop here so none of them loses an attempt (#751).
+      if (e instanceof GmailApiError && e.rateLimited) throw new GmailRateLimitedError();
       if (e instanceof GmailApiError && e.httpStatus === 404) batch.note(candidate, { state: "kept", detail: "The message is no longer in the mailbox." });
       else batch.note(candidate, { state: "failed", detail: sayable(e), countAttempt: true });
     }
