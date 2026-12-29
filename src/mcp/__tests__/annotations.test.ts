@@ -181,6 +181,9 @@ const EXPECTED = {
   audit_profiles: READ_ONLY,
   get_weekly_review: READ_ONLY,
   set_weekly_review_action_status: WRITE_IDEMPOTENT,
+  get_board_care: READ_ONLY,
+  record_board_care_check: WRITE,
+  set_board_care_item_status: WRITE_IDEMPOTENT,
   import_source_snapshot: WRITE_IDEMPOTENT,
   check_board_setup: WRITE_OPEN_WORLD,
   generate_prep_packet: WRITE,
@@ -240,10 +243,17 @@ const EXPECTED = {
   verify_counterparty: WRITE_OPEN_WORLD,
   set_scam_alert_disposition: WRITE_IDEMPOTENT,
   get_analytics_scoreboard: READ_ONLY,
+  list_offers: READ_ONLY,
+  save_offer: { ...WRITE, destructiveHint: true },
+  read_offer_letter: WRITE,
+  confirm_offer: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  get_offer_comparison: READ_ONLY,
+  get_offer_look_back: READ_ONLY,
+  delete_offer: { ...WRITE_IDEMPOTENT, destructiveHint: true },
 } as const;
 
-/** Tools that discard data: the gig merge, and deleting a stored resume (PANT-1558). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post"]);
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725). */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "save_offer", "confirm_offer", "delete_offer"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

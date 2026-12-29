@@ -51,6 +51,7 @@ import { registerCalendarPlaceholderTools } from "./tools/calendar-placeholders.
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerBoardHealthTools } from "./tools/board-health.js";
+import { registerBoardCareTools } from "./tools/board-care.js";
 import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
@@ -66,6 +67,7 @@ import { registerT3ApplyTools } from "./tools/t3-apply.js";
 import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 import { registerForensicsTools } from "./tools/forensics.js";
 import { registerAnalyticsTools } from "./tools/analytics.js";
+import { registerOfferTools } from "./tools/offers.js";
 import { setCurrentClientName, startProcessHeartbeat } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -130,6 +132,7 @@ export function createServer(): McpServer {
   registerCalendarPlaceholderTools(server);
   registerOpsTools(server);
   registerBoardHealthTools(server);
+  registerBoardCareTools(server);
   registerConfigTools(server);
   registerAccountTools(server);
   registerMemoryTools(server);
@@ -145,6 +148,7 @@ export function createServer(): McpServer {
   registerTailoredResumeTools(server);
   registerForensicsTools(server);
   registerAnalyticsTools(server);
+  registerOfferTools(server);
   registerApps(server);
   return server;
 }
