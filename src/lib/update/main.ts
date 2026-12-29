@@ -19,7 +19,8 @@ function fromArgs(argv: string[]): UpdateRequest {
   const snapshotId = value("--restore");
   return {
     action: snapshotId ? "restore" : "update",
-    target: value("--target"),
+    // The release tag (`v0.60.0`) names the same version.
+    target: value("--target")?.replace(/^v/i, ""),
     confirmBreaking: argv.includes("--confirm-breaking"),
     snapshotId,
     requestedAt: new Date().toISOString(),

@@ -38,11 +38,19 @@ describe("readFeed", () => {
     expect(planUpdate("0.1.0", releases)).toBeNull();
   });
 
-  it("refuses a feed whose version carries a path, even with a validly signed manifest", () => {
+  it("never offers an entry whose version carries a path, even with a validly signed manifest, and counts it as breaking", () => {
     // The signature covers the manifest text only; the entry's version becomes a folder and a tag.
-    for (const version of ["0.60.0/../../data", "0.60.0/x", "../0.60.0", "0.60.0+build", " 0.60.0", "v0.60.0"]) {
-      expect(() => readFeed({ releases: [{ ...entry("0.60.0"), version }] }, publicKey), version).toThrow();
+    for (const version of ["0.60.0/../../data", "0.60.0/x", "../0.60.0", "0.60.0+build"]) {
+      const releases = readFeed({ releases: [{ ...entry("0.60.0"), version }, entry("0.61.0")] }, publicKey);
+      expect(releases[0], version).toMatchObject({ manifest: null, verified: false });
+      expect(planUpdate("0.59.0", releases, "0.60.0"), version).toBeNull();
+      expect(planUpdate("0.59.0", releases), version).toMatchObject({ target: "0.61.0", kind: "breaking" });
     }
+  });
+
+  it("reads a tag name as its version", () => {
+    const releases = readFeed({ releases: [{ ...entry("0.2.0"), version: "v0.2.0" }] }, publicKey);
+    expect(releases[0]).toMatchObject({ version: "0.2.0", verified: true });
   });
 
   it("throws on a document that is not a feed", () => {

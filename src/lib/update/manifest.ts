@@ -194,10 +194,16 @@ export function planUpdate(current: string, releases: FetchedRelease[], target?:
   // it becomes a folder name and a tag.
   const newest = target === undefined ? offered.at(-1) : offered.find((version) => sameVersion(version, target));
   if (!newest) return null;
-  const steps = onChannel(current, releases)
+  // A release whose version cannot be read cannot be placed in order: it may
+  // lie in the range, so every update counts it as a breaking step.
+  const readable = (release: FetchedRelease) => isReleaseVersion(normalizeVersion(release.version));
+  const steps = onChannel(current, releases.filter(readable))
     .filter((release) => compareVersions(release.version, current) > 0 && compareVersions(release.version, newest) <= 0)
     .sort((a, b) => compareVersions(a.version, b.version))
     .map((release) => toStep(current, release));
+  for (const release of releases.filter((release) => !readable(release))) {
+    steps.push({ version: JSON.stringify(release.version), kind: "breaking", notes: "", problems: ["is a release whose version cannot be read"], dataReversible: false });
+  }
   // The schema only goes up. A release that records a lower one than an
   // earlier release has a wrong manifest, and the health check would expect
   // the wrong number.

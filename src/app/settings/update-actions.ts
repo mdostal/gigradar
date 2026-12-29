@@ -11,11 +11,12 @@ import { readUpdateState, writeUpdateRequest } from "@/lib/update/state";
 
 export async function requestUpdateAction(input: { target: string; confirmBreaking: boolean }): Promise<ActionResult<null>> {
   try {
-    if (!isReleaseVersion(input.target)) throw new Error(`${JSON.stringify(input.target)} is not a release version.`);
+    const target = input.target.replace(/^v/i, "");
+    if (!isReleaseVersion(target)) throw new Error(`${JSON.stringify(input.target)} is not a release version.`);
     const layout = serviceLayout();
     writeUpdateRequest(layout.root, {
       action: "update",
-      target: input.target,
+      target,
       confirmBreaking: input.confirmBreaking,
       requestedAt: new Date().toISOString(),
     }, readUpdateState(layout.location.dataDir));

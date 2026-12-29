@@ -158,8 +158,10 @@ One that fails halfway (the store already replaced) keeps the snapshot's
 code, which matches the store, and asks to restore again. Error messages
 drop credentials from URLs (`https://user:token@host`).
 
-Known gap: an MCP session stays open during an easy update, so a scan it
-starts after the snapshot is lost if the update rolls back.
+Known gap: an open MCP session can still write after the snapshot is
+taken (during an easy update until the update ends, during a breaking one
+until the session is ended at the stop). A scan it starts, or a draft or
+memory it saves, in that window is lost if the update rolls back.
 
 MCP servers are stdio processes owned by their client. New sessions wait
 at the hold and start on the new code. During an easy update a session
@@ -185,6 +187,13 @@ where `signature` is an ed25519 signature over the manifest text, checked
 against `release/manifest-signing-key.pem` in the running checkout. A
 manifest that does not verify counts as breaking and is never offered.
 
+The entry's `version` is not covered by the signature, and the version
+becomes a folder name and a git tag. So the updater uses the signed
+manifest's version, never the feed's string. An entry whose version is not
+a plain version (`0.60.0`, `0.60.0-dev.3`; a leading `v` is dropped) is
+never offered and makes every update breaking. Update requests, `--target`
+and the build step refuse anything else too.
+
 ## Dashboard card (`/settings#updates`)
 
 Shows the running version, the newest version on offer, the last result
@@ -196,8 +205,8 @@ While an unexpired snapshot exists, Restore puts the latest one back.
 
 - CI publishing the signed feed with each release, the check results
   filled in by the pipeline, and committing the public key at
-  `release/manifest-signing-key.pem`. Until then nothing verifies, so the
-  card offers no update.
+  `release/manifest-signing-key.pem` (#756). Until then nothing verifies,
+  so the card offers no update.
 - The desktop updater (`src-tauri/src/updater.rs`) reading the same
-  manifest and snapshot.
+  manifest and snapshot (#757).
 - Pruning old `releases/<version>` folders.

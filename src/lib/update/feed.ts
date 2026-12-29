@@ -17,9 +17,7 @@ export const RELEASE_KEY_FILE = path.join("release", "manifest-signing-key.pem")
 const FeedSchema = z.object({
   releases: z.array(
     z.object({
-      // Not covered by the signature, and it becomes a folder name and a tag:
-      // a feed with anything but a plain version is refused as a whole.
-      version: z.string().refine(isReleaseVersion, { message: "not a release version" }),
+      version: z.string().min(1),
       manifest: z.string().nullable().optional(),
       signature: z.string().nullable().optional(),
     }),
@@ -55,11 +53,19 @@ function parse(text: string): unknown {
 /** Turns a feed document into releases for the planner. Throws only when the document itself is unreadable. */
 export function readFeed(document: unknown, key: crypto.KeyObject | null): FetchedRelease[] {
   const feed = FeedSchema.parse(document);
-  return feed.releases.map((entry) => ({
-    version: entry.version,
-    manifest: entry.manifest == null ? null : parse(entry.manifest),
-    verified: entry.manifest != null && verified(entry.manifest, entry.signature, key),
-  }));
+  return feed.releases.map((entry) => {
+    // The entry's version is not covered by the signature. A tag name
+    // (`v0.60.0`) counts as its version; anything else (a path, `+build`)
+    // keeps no manifest, so it is never offered and makes an update that
+    // skips it breaking, without hiding the other releases.
+    const version = entry.version.trim().replace(/^v/i, "");
+    if (!isReleaseVersion(version)) return { version: entry.version, manifest: null, verified: false };
+    return {
+      version,
+      manifest: entry.manifest == null ? null : parse(entry.manifest),
+      verified: entry.manifest != null && verified(entry.manifest, entry.signature, key),
+    };
+  });
 }
 
 export async function fetchFeed(url: string, key: crypto.KeyObject | null, fetcher: typeof fetch = fetch, timeoutMs = 20_000): Promise<FetchedRelease[]> {
