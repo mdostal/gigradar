@@ -23,6 +23,7 @@ describe("a mail in the history with parts that are not shown", () => {
     ["an attached mail below a text", [part("text/plain", "See below"), attachedMail]],
     ["an attached text", [part("text/plain", "See below"), { ...part("text/plain", "Please stop"), filename: "note.txt" }]],
     ["a text that comes separately", [{ mimeType: "text/plain", body: { attachmentId: "a1" } }]],
+    ["a formatted version that says something else", [part("text/plain", "Hi"), part("text/html", "<p>Please stop writing to me</p>")]],
     ["only an invitation", [part("text/calendar", "BEGIN:VCALENDAR")]],
   ])("is not complete with %s", async (_, parts) => {
     const { history, assessment } = await historyOf(parts);
@@ -33,7 +34,7 @@ describe("a mail in the history with parts that are not shown", () => {
   });
 
   it("stays complete when the mail has its text and an invitation or a version for AMP", async () => {
-    const { history, assessment } = await historyOf([part("text/plain", "See you then"), part("text/calendar", "BEGIN:VCALENDAR"), part("text/x-amp-html", "<p>See you then</p>")]);
+    const { history, assessment } = await historyOf([part("text/plain", "See you then"), part("text/html", "<p>See <b>you</b> then</p>"), part("text/calendar", "BEGIN:VCALENDAR"), part("text/x-amp-html", "<p>See you then</p>")]);
     expect(history.messages[0]!.text).toContain("See you then");
     expect(assessment.status).toBe("ready");
   });

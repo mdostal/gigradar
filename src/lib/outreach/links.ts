@@ -170,7 +170,7 @@ export interface HtmlMail {
   words: string;
   /** Everything that opens an address. */
   links: MailLink[];
-  /** A tag, comment or script is never closed, or GigRadar gave up on the mail: some of it may be missing here. */
+  /** A tag, comment or script is never closed, browsers may read a part in another way, or GigRadar gave up on the mail: some of it may be missing here. */
   unclosed: boolean;
 }
 
@@ -224,6 +224,9 @@ function addressesInSource(html: string): string[] {
 /** Elements that stand inside a line. All others, also unknown ones, have a space around them. */
 const INLINE = new Set("a abbr acronym b bdi bdo big cite code data del dfn em font i ins kbd label mark nobr q s samp small span strike strong time tt u var wbr".split(" "));
 const NEVER_SHOWN = new Set(["script", "style", "template"]);
+/** Browsers and our parser read what is in these in different ways, and ordinary mails have no words there. Words in them always give a note (#770). */
+const READ_DIFFERENTLY = new Set(["math", "svg", "select", "template"]);
+const MAX_ICON_TITLES = 100;
 /** Ordinary mails stay far below these. Beyond them a hostile one could take minutes. */
 const MAX_HTML = 1_000_000;
 const MAX_TAG = 50_000;
@@ -241,6 +244,7 @@ function parseMail(html: string): { document: Tree.Document; endsIn: Set<string>
     const level = (depth.get(parent) ?? 0) + 1;
     if (level > MAX_DEPTH) throw new Error("The mail is too deep.");
     depth.set(node, level);
+    if ("content" in node) depth.set(node.content as object, level);
   };
   const document = parse(html, {
     scriptingEnabled: false, sourceCodeLocationInfo: true,
@@ -297,14 +301,39 @@ export function readHtmlMail(source: string): HtmlMail {
   };
   bases(parsed.document);
 
-  const read = (node: Tree.ChildNode, parent: string) => {
+  /** Whether there are words in it, also in comments. The parser drops tags in a `<select>`, so that one is looked up in the source. */
+  const holdsWords = (node: Tree.ChildNode | Tree.DocumentFragment): boolean => {
+    if ("value" in node || "data" in node) return HAS_WORDS.test("value" in node ? node.value : node.data);
+    if (node.nodeName === "select") {
+      const { startTag, endTag } = (node as Tree.Element).sourceCodeLocation ?? {};
+      if (HAS_WORDS.test(html.slice(startTag?.endOffset, endTag?.startOffset).replace(/<\/?(?:option|optgroup|hr)(?=[\s/>])(?![^<>]*label)[^<>]*>/gi, ""))) return true;
+    }
+    return ("content" in node && holdsWords(node.content)) || ("childNodes" in node && node.childNodes.some(holdsWords));
+  };
+  /** The title of an icon that has no other words. */
+  const iconTitle = (node: Tree.Element) => {
+    const [title, ...others] = node.childNodes.filter(holdsWords);
+    if (node.tagName !== "svg" || title?.nodeName !== "title" || others.length) return "";
+    const parts = (title as Tree.Element).childNodes.map((child) => "value" in child ? child.value : undefined);
+    return parts.includes(undefined) ? "" : collapse(parts as string[]);
+  };
+  const icons = new Set<string>();
+
+  const read = (node: Tree.ChildNode, parent: string, checked = false) => {
     if ("value" in node) return say(node.value);
     if ("data" in node) {
+      if (node.data.startsWith("[CDATA[") && HAS_WORDS.test(node.data)) unclosed = true;
       const end = node.sourceCodeLocation!.endOffset;
       return leaveOut(node.data, end < html.length || (html.endsWith(">") && !parsed.endsIn.has("eof-in-comment")));
     }
     if (!("tagName" in node)) return;
     const name = node.tagName;
+    if (!checked && !unclosed && READ_DIFFERENTLY.has(name)) {
+      checked = true;
+      const icon = iconTitle(node);
+      if (icon) { icons.add(icon); return; }
+      if (holdsWords(node)) unclosed = true;
+    }
     if (NEVER_SHOWN.has(name) || (name === "title" && parent === "head")) {
       const { startTag, endTag } = node.sourceCodeLocation ?? {};
       return leaveOut(startTag ? html.slice(startTag.endOffset) : "", Boolean(endTag));
@@ -314,7 +343,7 @@ export function readHtmlMail(source: string): HtmlMail {
     if (block) say(" ");
     const start = words.length;
     if (name === "input" && attribute(node, "type")?.toLowerCase() !== "hidden") say(attribute(node, "value") || attribute(node, "placeholder") || "");
-    for (const child of node.childNodes) read(child, name);
+    for (const child of node.childNodes) read(child, name, checked);
     if (/^(?:a|area|form|button|input)$/.test(name)) {
       for (const written of LINK_ATTRIBUTES.map((key) => attribute(node, key))) {
         if (!written) continue;
@@ -329,6 +358,10 @@ export function readHtmlMail(source: string): HtmlMail {
     if (block) say(" ");
   };
   for (const node of parsed.document.childNodes) read(node, "");
+  // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
+  const all = ` ${collapse(words)} `;
+  const news = icons.size > MAX_ICON_TITLES ? [...icons] : [...icons].filter((icon) => !all.includes(` ${icon} `));
+  if (news.length) { unclosed = true; say(` ${news.join(" ")}`); }
   return { text: collapse(text) + unplaced(files), words: collapse(words), links, unclosed };
 }
 

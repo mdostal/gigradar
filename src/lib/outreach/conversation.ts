@@ -86,7 +86,7 @@ function mailText(payload: GmailMessage["payload"]): string {
     ...(amp.length === 0 ? [] : [{ version: AMP, mail: readParts(amp) }]),
   ];
   for (const { version, mail } of versions) {
-    if (mail.unclosed) notes.push(`The ${version} of this mail is broken or too large, so some of its text may be missing here. Open the thread to read it.`);
+    if (mail.unclosed) notes.push(`The ${version} of this mail is broken, unusual or too large, so some of its text may be missing here. Open the thread to read it.`);
   }
   // Without plain text, the first version is the text, with every link written out.
   const [first, ...others] = plain === undefined ? versions : [undefined, ...versions];

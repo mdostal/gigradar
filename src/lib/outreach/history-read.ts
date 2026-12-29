@@ -10,7 +10,7 @@ import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
 import { partNotes } from "./conversation.js";
-import { readHtmlMail } from "./links.js";
+import { readHtmlMail, saysTheSame } from "./links.js";
 import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
@@ -41,18 +41,22 @@ export function recipients(addresses: string[], opts: DbOption = {}) {
 
 const header = (message: GmailMessage, name: string) => message.payload?.headers?.find((h) => h.name.toLowerCase() === name)?.value ?? "";
 
+const DIFFERS = "The formatted version of this mail says something else than this text. Open the thread to read it.";
+
 function mailMessage(account: string, message: GmailMessage): HistoryMessage {
   const { plain, html, amp, unreadHtml, hidden } = gmailMessageBodies(message.payload);
-  const mails = plain === undefined ? (html.length ? html : amp).map(readHtmlMail) : [];
-  const text = (plain ?? mails.map(({ words }) => words).join("\n")).trim();
+  const mails = (html.length ? html : amp).map(readHtmlMail);
+  const formatted = mails.map(({ words }) => words).join("\n");
+  const text = (plain ?? formatted).trim();
+  const differs = plain !== undefined && mails.length > 0 && !saysTheSame(plain, formatted);
   // An invitation or a contact card next to the text says nothing new. Anything else that was not read could be the answer itself (#768).
-  const partial = mails.some(({ unclosed }) => unclosed) || (!text ? unreadHtml || hidden.length > 0 : hidden.some(({ type }) => !/^text\/(?:calendar|(?:x-)?vcard)$/.test(type)));
+  const partial = differs || mails.some(({ unclosed }) => unclosed) || (!text ? unreadHtml || hidden.length > 0 : hidden.some(({ type }) => !/^text\/(?:calendar|(?:x-)?vcard)$/.test(type)));
   const draft = Boolean(message.labelIds?.includes("DRAFT"));
   return {
     channel: "email", account,
     from: header(message, "from").replace(/[\r\n]+/g, " ").slice(0, 320) || "unknown",
     at: message.internalDate ? new Date(Number(message.internalDate)).toISOString() : "unknown time",
-    text: [...partNotes({ unreadHtml, hidden }).map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
+    text: [...[...partNotes({ unreadHtml, hidden }), ...(differs ? [DIFFERS] : [])].map((note) => `[GigRadar: ${note}]`), text].join("\n").trim(),
     mine: draft || Boolean(message.labelIds?.includes("SENT")),
     ...(draft ? { draft } : {}), ...(partial ? { partial } : {}),
   };

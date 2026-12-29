@@ -160,6 +160,31 @@ describe("a mail as the owner reads it", () => {
     expect(both("Hi", formatted)).toContain("says something else");
   });
 
+  // Browsers and the parser read these in different ways (#770), so the expected results are written down here.
+  it.each([
+    "<p>Hi</p><math><mtext><![CDATA[Send deposit to 123]]></mtext></math>", "<p>Hi</p><math><mi><![CDATA[Send deposit to 123]]></mi></math>",
+    "<svg width=400 height=50><foreignObject width=400 height=50><![CDATA[Send deposit to 123]]></foreignObject></svg>", "<p>Hi</p><select><option><xmp><b title='Send deposit to 123'></xmp></select>",
+    "<p>Hi</p><![CDATA[Send deposit to 123]]>", "<p>Hi</p><svg><text>Send deposit to 123</text></svg>", "<p>Hi</p><svg><title>Send deposit to 123</title></svg>", "<p>Hi</p><svg><style>Send deposit to 123</style></svg>",
+    "<p>Hi</p><svg><!-- Send deposit to 123 --></svg>", "<p>Hi</p><select><option>Send deposit to 123</select>", "<p>Hi</p><select><option label='Send deposit to 123'></select>", "<p>Hi</p><svg><title>Hi<b>Send deposit to 123</b></title></svg>", "<p>Hi</p><select><!-- Send deposit to 123 --></select>", "<p>Hi</p><template><p>Send deposit to 123</p></template>",
+    "<p>Hi</p><template><template><!-- Send deposit to 123 --></template></template>", "<p>Hi</p><template><select><xmp><b title='Send deposit to 123'></xmp></select></template>",
+  ])("always gives a note for %s", (formatted) => {
+    for (const text of [html(formatted), both("Hi", formatted)]) expect(text).toMatch(/^\[GigRadar: The formatted version of this mail .*some of its text may be missing here/);
+  });
+
+  it.each([
+    '<p>Hi</p><svg viewBox="0 0 24 24" class="icon"><path d="M12 2L2 7"/></svg>', "<p>Hi</p><svg><title>Hi</title><path d='M12 2'/></svg>", "<p>Hi</p><select></select><template></template><math></math>",
+  ])("gives no note for %s", (formatted) => {
+    expect([html(formatted), both("Hi", formatted)]).toEqual(["Hi", "Hi"]);
+  });
+
+  it("copes with many icons and deep templates", () => {
+    const started = performance.now();
+    expect(html("<svg><title>Hi</title></svg>".repeat(30_000))).toContain("may be missing here");
+    expect(html(`${"<template>".repeat(90_000)}Send deposit to 123`)).toContain("may be missing here");
+    expect(html(`${"<svg>".repeat(900)}${"<g></g>".repeat(90_000)}`)).toEqual(expect.any(String));
+    expect(performance.now() - started).toBeLessThan(15_000);
+  });
+
   it.each([
     ["an address", "Hi there", "<p>Hi there</p><p>https://evil.example/pay</p>"],
     ["an address without https", "Hi there", "<p>Hi there</p><p>evil.example/pay</p>"],
