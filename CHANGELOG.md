@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Board care (#661).** On by default: every account in the registry gets
+  a weekday (spread evenly, at most three a day, new accounts on the
+  lightest day; the owner can move, pause or skip a site), missed days
+  are caught up oldest first under the same maximum, and one check per
+  site covers sign-in, whether clients can see the profile (the public
+  page against the editor), location, the resume on file, availability,
+  roles, setup steps, images, new features, inbox and matches. Confirmed
+  facts can be applied under `boardCare.fixPolicy`; everything else waits
+  for approval with its exact text, and paid upgrades are left out under
+  `boardCare.freeOnly`. Similar members are compared as counts only.
+  The daily brief gains a `boardCare` section. MCP: `get_board_care`,
+  `record_board_care_check`, `set_board_care_item_status`.
+
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out
