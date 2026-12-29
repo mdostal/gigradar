@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { formatCountdown } from "../update-notifier";
+import { breakingSummary, confirmBreakingLabel } from "@/lib/update/plan-text";
+import { formatCountdown, noticeFor } from "../update-notifier";
 
 // This repo has no React Testing Library / DOM-rendering test infra
 // (nav-header.test.ts's own comment explains why -- the exported-plain-
@@ -35,5 +36,43 @@ describe("formatCountdown", () => {
     const now = Date.parse("2026-01-01T00:00:00.000Z");
     const deadline = now + 1 * 60 * 1000 + 3 * 1000; // 1m03s
     expect(formatCountdown(deadline, now)).toBe("1m 03s");
+  });
+});
+
+describe("noticeFor (#757)", () => {
+  const now = Date.parse("2026-01-01T00:00:00.000Z");
+
+  it("an easy update keeps the countdown with Restart now and Snooze", () => {
+    const notice = noticeFor({ status: "ReadyToInstall", version: "0.61.0", deadline_ms: now + 42_000 }, now);
+    expect(notice?.text).toBe("Update v0.61.0 ready — restarting in 42s to install.");
+    expect(notice?.buttons.map((b) => b.command)).toEqual(["install_update", "snooze_update"]);
+  });
+
+  it("a breaking update shows the plan's reasons and asks with the Update card's words", () => {
+    const notice = noticeFor(
+      { status: "NeedsConfirmation", version: "0.61.0", summary: breakingSummary("0.61.0"), reasons: ["0.60.0 is a breaking release: Drops the old store."] },
+      now,
+    );
+    expect(notice).toEqual({
+      text: "Updating to 0.61.0 is breaking. A snapshot is taken first, and you can restore it.",
+      details: ["0.60.0 is a breaking release: Drops the old store."],
+      buttons: [{ label: confirmBreakingLabel("0.61.0"), command: "confirm_update" }],
+      dismissible: true,
+    });
+  });
+
+  it("a failed health check offers Restore for its snapshot", () => {
+    const notice = noticeFor({ status: "HealthFailed", version: "0.61.0", problems: ["/api/health answers 500"], snapshot_id: "snap-1" }, now);
+    expect(notice?.details).toEqual(["/api/health answers 500"]);
+    expect(notice?.buttons).toEqual([{ label: "Restore", command: "restore_update_snapshot", args: { snapshotId: "snap-1" } }]);
+  });
+
+  it("says what it waits for, and shows nothing while checking or up to date", () => {
+    expect(noticeFor({ status: "Waiting", version: "0.61.0", message: "Waiting to restart: a scan is running." }, now)?.text).toBe(
+      "Waiting to restart: a scan is running. Update v0.61.0 installs once it is done.",
+    );
+    expect(noticeFor({ status: "Checking" }, now)).toBeNull();
+    expect(noticeFor({ status: "UpToDate" }, now)).toBeNull();
+    expect(noticeFor({ status: "Error", message: "offline" }, now)).toBeNull();
   });
 });
