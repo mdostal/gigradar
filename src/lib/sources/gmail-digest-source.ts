@@ -259,18 +259,34 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
   return walk(payload) ?? fallback;
 }
 
-/** A message's own text, plain text first, and whether it is still HTML. */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; unreadHtml: boolean } {
+/** The text parts GigRadar reads of a message. Every other text part is counted in `leftOut`. */
+const READ_PARTS = ["text/plain", "text/html", "text/x-amp-html"];
+
+/**
+ * A message's own text: every plain part, every formatted part and every
+ * AMP part (`text/x-amp-html`, which Gmail shows for senders it approved),
+ * each joined in order, as mail programs show them one below the other.
+ * `unreadHtml`: a formatted part that Gmail keeps apart (`attachmentId`).
+ * `leftOut`: how many other text parts were not read, such as a text part
+ * with a file name or a plain part that Gmail keeps apart (PANT-4066).
+ */
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; amp?: string; unreadHtml: boolean; leftOut: number } {
   const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
-  const all = parts(payload).filter((part) => !part.filename);
-  const read = (mimeType: string) => all.filter((part) => part.mimeType === mimeType && part.body?.data)
-    .map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
-  const html = read("text/html");
+  const text = parts(payload).filter((part) => part.mimeType?.toLowerCase().startsWith("text/"));
+  const type = (part: GmailMessagePart) => part.mimeType!.toLowerCase();
+  const readable = (part: GmailMessagePart) => !part.filename && Boolean(part.body?.data) && READ_PARTS.includes(type(part));
+  const read = (mimeType: string) => {
+    const found = text.filter((part) => readable(part) && type(part) === mimeType).map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
+    return found.length ? found.join("\n") : undefined;
+  };
+  const apartHtml = (part: GmailMessagePart) => !part.filename && !part.body?.data && Boolean(part.body?.attachmentId) && type(part) !== "text/plain" && READ_PARTS.includes(type(part));
   return {
-    plain: read("text/plain")[0],
-    // Mail programs show every formatted part, one below the other.
-    html: html.length ? html.join("\n") : undefined,
-    unreadHtml: all.some((part) => part.mimeType === "text/html" && !part.body?.data && Boolean(part.body?.attachmentId)),
+    plain: read("text/plain"),
+    html: read("text/html"),
+    amp: read("text/x-amp-html"),
+    unreadHtml: text.some(apartHtml),
+    // An empty part has nothing to leave out.
+    leftOut: text.filter((part) => !readable(part) && !apartHtml(part) && (part.body?.data || part.body?.attachmentId)).length,
   };
 }
 

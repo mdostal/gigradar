@@ -25,6 +25,9 @@ describe("the one address of a recipient", () => {
     '"kim@example.com"@example.com', '<"jane doe"@example.com>', "jane(x)@example.com", "jane@exam(x)ple.com", "jane@example.com(x)jane", '"Jane"jane@example.com',
     // Line breaks and other control signs.
     "jane@example.com\r\nBcc: kim@example.com", "jane@example.com\nBcc: kim@example.com", "jane@example.com\r\n Bcc: kim@example.com", "Jane\rBcc: kim@example.com <jane@example.com>", "jane@example.com\0", "jane\u0085@example.com",
+    // Encoded words that a mail program decodes into another address (PANT-4066).
+    "=?utf-8?q?scam=40evil.example=3e=20?=x@good.example", "<=?utf-8?q?scam=40evil.example?=@good.example>", "Jane <=?utf-8?b?c2NhbUBldmlsLmV4YW1wbGU=?=@good.example>",
+    "x@=?utf-8?q?evil.example?=", "=?utf-8?q?=3cscam=40evil.example=3e?= <jane@example.com>", "=?utf-8?b?PHNjYW1AZXZpbC5leGFtcGxlPg==?= <jane@example.com>",
     // Letters that only look right.
     "j\u0430ne@example.com", "jane@ex\u0430mple.com", "jane\uff20example.com", "Jane \uff1cjane@example.com\uff1e", "jane\u200b@example.com",
   ])("refuses %j", (value) => expect(mailboxAddress(value)).toBeUndefined());

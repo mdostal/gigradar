@@ -38,30 +38,49 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
 
 const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().slice(0, MAX_FROM) || "unknown";
 
+/** A link of one version of the mail: the formatted one or the AMP one. */
+type VersionLink = MailLink & { version: string };
+
 /** One line for each link, the misleading ones first. Never leaves one out without saying so. */
-function linkNotes(links: MailLink[]): string[] {
+function linkNotes(links: VersionLink[]): string[] {
   const lines = [...new Set([...links.filter((link) => link.misleading), ...links.filter((link) => !link.misleading)]
-    .map(({ label, shown }) => `In the formatted version, ${label ? `the link "${label}"` : "a link"} opens ${shown}`))];
+    .map(({ label, shown, version }) => `In the ${version}, ${label ? `the link "${label}"` : "a link"} opens ${shown}`))];
   let room = MAX_LINK_NOTES;
   const fit = lines.findIndex((line) => (room -= line.length) < 0);
   if (fit < 0) return lines;
-  return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted version are not listed here. Open the thread to see them.`];
+  return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted versions are not listed here. Open the thread to see them.`];
 }
 
-/** The mail as the owner reads it. Mail programs show the formatted version, so what only that one says or opens is told first. */
+const FORMATTED = "formatted version";
+const AMP = "AMP version (Gmail shows it for some senders)";
+
+/**
+ * The mail as the owner reads it. Mail programs show the formatted version,
+ * so what only that one says or opens is told first. So is what only the
+ * AMP version says or opens, and every text part GigRadar did not read.
+ */
 function mailText(payload: GmailMessage["payload"]): string {
-  const { plain, html, unreadHtml } = gmailMessageBodies(payload);
-  const unread = unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : [];
-  const noted = (notes: string[], text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
-  if (html === undefined) return noted(unread, plain ?? "");
-  const mail = readHtmlMail(html);
-  if (plain === undefined) return noted(unread, mail.text);
-  const inText = addressesIn(plain);
-  return noted([
-    ...unread,
-    ...(sameWords(plain, mail.words) ? [] : ["The formatted version of this mail says something else than this text. Open the thread to read it."]),
-    ...linkNotes(mail.links.filter((link) => link.misleading || !inText.has(link.key))),
-  ], plain);
+  const { plain, html, amp, unreadHtml, leftOut } = gmailMessageBodies(payload);
+  const notes = [
+    ...(unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : []),
+    ...(leftOut ? [`GigRadar did not read ${leftOut === 1 ? "one more part" : `${leftOut} more parts`} of this mail with text, such as an attached file. Open the thread to read ${leftOut === 1 ? "it" : "them"}.`] : []),
+  ];
+  const noted = (text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
+  const versions = [
+    ...(html === undefined ? [] : [{ version: FORMATTED, mail: readHtmlMail(html) }]),
+    ...(amp === undefined ? [] : [{ version: AMP, mail: readHtmlMail(amp) }]),
+  ];
+  // Without plain text, the first version is the text, with every link written out.
+  const [first, ...others] = plain === undefined ? versions : [undefined, ...versions];
+  const text = plain ?? first?.mail.text ?? "";
+  const words = plain ?? first?.mail.words ?? "";
+  const known = new Set([...addressesIn(text), ...(first?.mail.links ?? []).map(({ key }) => key)]);
+  for (const { version, mail } of others.filter((other) => other !== undefined)) {
+    if (!sameWords(words, mail.words)) notes.push(`The ${version} of this mail says something else than this text. Open the thread to read it.`);
+  }
+  const links = others.flatMap((other) => other ? other.mail.links.map((link) => ({ ...link, version: other.version })) : []);
+  notes.push(...linkNotes(links.filter((link) => link.misleading || !known.has(link.key))));
+  return noted(text);
 }
 
 /** The state covers every message id, so any new or removed message changes it. Unsent drafts do not count. */

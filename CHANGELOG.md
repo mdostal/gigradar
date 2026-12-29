@@ -205,6 +205,13 @@ All notable changes to this project are documented in this file.
 
 ### Fixed
 
+- **No hidden mail parts or encoded recipients (PANT-4066, #768).** A
+  recipient with an encoded word in its address, or an encoded name that
+  holds an address, is refused. The owner now sees every plain part of a
+  mail, the links that only its AMP version has, and a note for every text
+  part GigRadar did not read. A long site name is never cut, and a draft with
+  `site:pw@other.example` or a `%` in a site without `https://` is refused.
+
 - **One recipient for every message (PANT-3743, #750).** The scam check, the
   owner's approval and the sending now read a recipient with the same code,
   and anything that isn't exactly one address is refused. Before, a sender

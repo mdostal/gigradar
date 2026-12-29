@@ -89,6 +89,14 @@ export function requireHonestLinks(text: string): void {
     if (authority!.includes("@")) refuse("an address with a name in front of the site");
     if (/[^\x00-\x7f]|%/.test(authority!.replace(SENTENCE_END, ""))) refuse("an address whose site is not written in plain letters");
   }
+  // The same without `https://`: a mail program may still make a link of it (PANT-4066).
+  for (const [word] of text.matchAll(/[^\s<>()[\]{}"'`]+/g)) {
+    const site = word.replace(/^[a-z][a-z0-9+-]*:[/\\]*/i, "").split(/[/\\?#]/)[0]!.replace(SENTENCE_END, "");
+    const named = /[a-z0-9-]\.[a-z]{2,}/i;
+    const before = site.slice(0, site.lastIndexOf("@"));
+    if (site.includes("@") && (/[a-z0-9-]\.[a-z]{2,}\.?:/i.test(before) || /^www\./i.test(before))) refuse("an address with a name in front of the site");
+    if (site.includes("%") && named.test(site)) refuse("an address whose site is not written in plain letters");
+  }
   if (FAKE_SLASH.test(text)) refuse("an address with a sign that only looks like a slash");
   for (const { label, address } of markdownLinks(text)) {
     if (namesAnotherSite(readable(label), address)) refuse("a link whose label names another address");
@@ -156,9 +164,29 @@ export interface HtmlMail {
 
 const cut = (text: string) => text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
 
+/**
+ * An address as `shown()` writes it, cut to a readable length but never
+ * inside its site: a long site name must still end with the real site
+ * (PANT-4066). For a mail address the domain is kept.
+ */
+function cutAddress(href: string, address: string): string {
+  if (address.length <= MAX_SHOWN || !URL.canParse(href)) return cut(address);
+  const url = new URL(href);
+  if (url.protocol === "mailto:") {
+    const at = url.pathname.lastIndexOf("@");
+    const local = url.pathname.slice(0, Math.max(at, 0));
+    return `${local.length > MAX_SHOWN ? `${local.slice(0, MAX_SHOWN)}…` : local}${url.pathname.slice(Math.max(at, 0))}${cut(address.slice(url.pathname.length))}`;
+  }
+  const origin = url.host ? `${url.protocol}//${url.host}` : "";
+  if (!origin || !address.startsWith(origin)) return cut(address);
+  const rest = address.slice(origin.length);
+  const room = Math.max(MAX_SHOWN - origin.length, 20);
+  return `${origin}${rest.length > room ? `${rest.slice(0, room)}…` : rest}`;
+}
+
 function mailLink(label: string, href: string): MailLink {
   const address = shown(href);
-  return { label: cut(label), shown: cut(address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
+  return { label: cut(label), shown: cutAddress(href, address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
 }
 
 const LINK_ATTRIBUTES = ["href", "xlink:href", "action", "formaction"];
