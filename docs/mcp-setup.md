@@ -283,6 +283,23 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `get_offer_comparison` | read-only | Four-year totals of two or more confirmed offers with one formula, for no growth, expected growth and equity worth 0. Real vesting schedules, options above the strike only, private equity apart from cash (cannot be sold today), refresh grants only in writing, offer price checked against the market price on the offer day. Every row lists its sources; assumptions are listed per offer. |
 | `get_offer_look_back` | read-only | Value a confirmed offer's vests at real share prices given by the caller (latest price on or before each vest date). Vests with no price are listed, never guessed. |
 | `delete_offer` | write, idempotent, destructive | Delete a saved offer, draft or confirmed. |
+| `list_refer_out` | read-only | The gigs marked "refer out" with the best matching people for each, scored on the five parts from that person's side with reasons; people a hard limit excludes listed apart; what still blocks sharing each person. Gigs the owner applied to only with `includeApplied`; employers that refuse third-party submissions skipped. |
+| `suggest_refer_out` | read-only | Gigs the owner passed on (`ignored`), still listed, not marked, not applied to, from employers that do not refuse referrals. |
+| `get_shared_refer_out_list` | read-only | The refer-out list for showing to someone else: title, company, link, number of matching people and best score. Never a gig the owner applied to, a name, a fee or a note. |
+| `mark_refer_out` | write, idempotent | Put a gig on the refer-out list (`passed`, `match-gap` or `manual`). Refused when the employer refuses third-party submissions, and for a gig the owner applied to unless `allowApplied`. |
+| `unmark_refer_out` | write, idempotent | Take a gig off the refer-out list; its note and introductions stay as history. |
+| `list_referral_people` | read-only | The people who agreed to be matched: skills, work types, rate range, locations, consent. |
+| `save_referral_person` | write, destructive | Save a person for refer out, with `consent {at, how}` (their yes to being matched; refused without it). An existing `id` replaces that person. |
+| `remove_referral_person` | write, idempotent, destructive | Remove a person and every introduction kept about them. |
+| `set_employer_referral_policy` | write, idempotent | Record whether an employer `accepts` (with terms), `refuses` or is `unknown` on third-party introductions. |
+| `draft_referral_inquiry` | write | Draft the note asking the employer whether they accept introductions and on what terms. Names nobody; never sent by GigRadar. |
+| `approve_referral_inquiry` | write, idempotent | The owner approves the drafted note. Editing it later makes it a draft again. |
+| `record_referral_inquiry_sent` | write, idempotent | Record that the owner sent the approved note. Refused for a note that is not approved. |
+| `record_referral_reply` | write | Record the employer's answer: `accepts` with terms (`agreed` once agreed), or `refuses`, which marks the employer. |
+| `record_referral_role_consent` | write, idempotent | Record a person's yes to a specific role (`at`, `how`), or that they withdrew it. |
+| `get_introduction_packet` | read-only | A person's name, skills, work types and resume text for one role. Refused until the person said yes to that role and the employer agreed to terms. |
+| `record_referral_introduction` | write, idempotent | Record the introduction date. Refused on the same conditions as `get_introduction_packet`. |
+| `update_referral_outcome` | write, idempotent | Outcome, fee amount, currency, fee status and note of an introduction that was made. |
 
 `get_status_summary`, `list_issues`, `open_today` and `get_source_health`
 include stuck applications between scheduler ticks. They derive the current

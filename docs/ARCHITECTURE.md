@@ -5005,6 +5005,75 @@ MCP tools: `list_offers`, `save_offer`, `read_offer_letter`,
 `confirm_offer`, `get_offer_comparison`, `get_offer_look_back`,
 `delete_offer`.
 
+## Refer out (`src/lib/referrals/`, `src/lib/store/referrals.ts`, #659)
+
+Some good gigs are not right for the owner: they pass on them, or a gig
+scores well on everything except match. Refer out matches those gigs to
+people in the owner's network who agreed to be matched. GigRadar never
+contacts anyone: it drafts, gates and keeps records.
+
+- **The list.** A gig goes on the list with `markGigReferOut()`, with a
+  reason: `passed`, `match-gap` or `manual`. `suggestReferOut()` offers
+  gigs the owner passed on (status `ignored`). `match-gap` is set by the
+  caller for now: suggesting those gigs needs the owner-side five-part
+  score (#658), which will use the same `combineFiveParts()`. Gigs the
+  owner applied to (status `applied`/`interview`, a recorded application,
+  or an outcome other than `expired_unapplied` on a closed gig) are refused
+  unless `allowApplied`, and are hidden from `listReferOut()` unless
+  `includeApplied`. `sharedReferOutList()` is the view for showing to
+  someone else. It never shows an applied gig, a name, a fee or a note.
+- **People.** Each person has skills, work types (fractional, interim,
+  contract, full-time), an optional rate range, locations, remote-only
+  and resume text. Saving one needs `consent {at, how}`, their recorded
+  yes to being matched. Removing a person also deletes every
+  introduction kept about them.
+- **Matching.** `scorePersonForGig()` scores a gig from the person's side
+  on the five parts (compensation, the job, type of work, company,
+  match) and combines them with `combineFiveParts()`
+  (`src/lib/matching/five-part.ts`). A part the posting does not answer
+  is unknown, not zero: it is left out, the rest is scaled to 100 and
+  each unknown part takes 3 points off. With fewer than three known parts
+  the total is capped at 40. Each part carries a reason. A hard limit
+  (location outside the person's places, remote-only against an on-site
+  gig) excludes the person instead of scoring them low.
+- **Employers that refuse.** `postingRefusesAgencies()` finds the
+  sentence where a posting refuses agency or third-party submissions.
+  The owner's recorded stance (`set_employer_referral_policy`) wins over
+  the posting text. An employer that refuses, or replies that it does,
+  is marked; its gigs are skipped and cannot be marked.
+- **The note to the employer.** `draftReferralInquiry()` drafts a note
+  asking whether the employer accepts introductions and on what terms.
+  It names nobody. The owner must approve it before it can be recorded
+  as sent; editing it makes it a draft again, and a sent note cannot be
+  changed. The owner sends it themselves. The store cannot tell who calls
+  `approve_referral_inquiry`; its description tells agents to call it
+  only after the owner approved that exact text.
+- **Sharing a person.** `introductionPacket()` and `recordIntroduction()`
+  are refused until both hold: the person said yes to this specific role
+  (`record_referral_role_consent`) and the employer agreed to terms.
+  `shareBlockers()` lists what is still missing for each match.
+  Withdrawing the person's yes, new terms that are not agreed yet, or a
+  refusal from the employer block sharing again.
+- **Records.** Per gig: the employer's terms and when they were agreed.
+  Per person and gig: the role consent, the introduction date, the
+  outcome (pending, interviewing, hired, declined, no-response) and the
+  fee (amount, currency, status none/agreed/invoiced/paid).
+
+Out of scope: contracts, invoicing and recruiting-licence rules.
+**Before charging a fee, check the rules where you and the employer are:
+some places require a licence or registration to place candidates for a
+fee, and a fee needs a written agreement with the employer.** GigRadar
+only records what was agreed.
+
+MCP tools: `list_refer_out`, `suggest_refer_out`,
+`get_shared_refer_out_list`, `mark_refer_out`, `unmark_refer_out`,
+`list_referral_people`, `save_referral_person`, `remove_referral_person`,
+`set_employer_referral_policy`, `draft_referral_inquiry`,
+`approve_referral_inquiry`, `record_referral_inquiry_sent`,
+`record_referral_reply`, `record_referral_role_consent`,
+`get_introduction_packet`, `record_referral_introduction`,
+`update_referral_outcome`.
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
