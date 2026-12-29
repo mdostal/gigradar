@@ -1064,7 +1064,7 @@ describe("what a batch says", () => {
   describe("a gig started without an outcome", () => {
     const pacing = { dailyTarget: 5 };
     const config = cfg({ priorityLevels, pacing });
-    const report = (id: string, minute: number, result: { status: "started" } | { status: "blocked"; reason: "other" }) =>
+    const report = (id: string, minute: number, result: { status: "started" } | { status: "blocked"; reason: "captcha" }) =>
       reportBrowserApply({ reportId: id + minute, platform: "greenhouse", observedAt: at(minute), gigKey: "src:" + id, ...result }, { db, now: at(minute), config });
     const reserve = (id: string, minute: number) =>
       reserveApplySlots({ platform: "greenhouse", gigKeys: ["src:" + id], lane: "run" }, { db, config, now: at(minute) });
