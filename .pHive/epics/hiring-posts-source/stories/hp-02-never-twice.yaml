@@ -1,7 +1,7 @@
 id: hp-02-never-twice
 epic: hiring-posts-source
 title: "Before a draft it is clear whether we already wrote, and what was sent gets a follow-up"
-status: pending
+status: in_progress
 complexity: medium
 methodology: tdd
 depends_on:
