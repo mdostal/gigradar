@@ -868,7 +868,7 @@ describe("priority claim and batch", () => {
     const batch = listApplyBatch(config, {}, { db, now });
     expect(batch.items.map(i => i.gigKey)).toEqual(["src:first"]);
     expect(batch.skipped).toContainEqual({ gigKey: "src:none", reason: "unleveled: held by config" });
-    expect(batch.budgets).toEqual([{ platform, cap: 1, remaining: 1, holdUntil: null }]);
+    expect(batch.budgets).toEqual([{ platform, cap: 1, remaining: 1, holdUntil: null, signedOutSince: null }]);
     expect(nextApplyItem({ platform, config, now }, { db }).item?.gigKey).toBe("src:first");
     expect(nextApplyItem({ platform, config, now }, { db }).item).toBeNull();
   });

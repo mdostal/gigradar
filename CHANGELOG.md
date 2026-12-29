@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A signed-out board is reported once (#670).** The first sign-in
+  block a browser run reports on a platform asks the owner; later ones on
+  the same platform return `signedOut.alreadyReported: true` without an
+  owner action, `list_apply_batch` skips the platform's gigs (`signed out`)
+  and `get_apply_overview` shows `signedOutSince`, until a started, filled,
+  needs-answer or new `signed-in` report, or for 24 hours at most. Repeat
+  blocks raise no stuck notification of their own. `docs/t3-integration.md` records
+  what is still missing to fill a Portunus password into the T3 tab.
+
 - **Refer out (#659).** Good gigs the owner passes on, or that score well
   on everything except match, can be marked "refer out" and matched to
   people in the owner's network. Each person needs a recorded yes to being
