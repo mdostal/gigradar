@@ -200,7 +200,9 @@ profile and a "Search profiles" section in Settings.
 
 **Not yet.** The scheduler's auto-draft, auto-submit and notifications
 run for the owner's profile only. The dashboard's pick is one per server
-process and resets to `owner` on restart.
+process and resets to `owner` on restart. `runRadar()`,
+`stageApplication()` and `attemptSubmit()` pin the profile active when they
+start (`pinProfile()`), so a switch only applies to work started after it.
 
 ## Tiering (`src/lib/matching/tiering.ts`)
 

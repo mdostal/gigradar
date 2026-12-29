@@ -30,7 +30,7 @@ import { recordSourceRun } from "../store/source-runs.js";
 import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
 import { activeOtherProfiles } from "../profiles/registry.js";
-import { isDefaultProfileActive, runInProfile } from "../store/profile-context.js";
+import { isDefaultProfileActive, pinProfile, runInProfile } from "../store/profile-context.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
@@ -280,7 +280,11 @@ export async function importSourceSnapshot(
  * never module-scope — same discipline `stageApplication()`'s own
  * `credential` parameter already established.
  */
-export async function runRadar(
+export function runRadar(...args: Parameters<typeof runRadarPinned>): ReturnType<typeof runRadarPinned> {
+  return pinProfile(() => runRadarPinned(...args));
+}
+
+async function runRadarPinned(
   config: Config,
   storeOpts: RecordScanOptions = {},
   /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
@@ -852,7 +856,11 @@ export interface ApplicationDraft {
  * itself; it only ever forwards `credential` straight through to
  * `generateDraft()`.
  */
-export async function stageApplication(
+export function stageApplication(...args: Parameters<typeof stageApplicationPinned>): ReturnType<typeof stageApplicationPinned> {
+  return pinProfile(() => stageApplicationPinned(...args));
+}
+
+async function stageApplicationPinned(
   r: MatchResult,
   config: Config,
   credential: LlmCredential,

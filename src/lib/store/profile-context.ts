@@ -52,6 +52,14 @@ export function runInProfile<T>(profileId: string, fn: () => T): T {
 }
 
 /**
+ * Runs `fn` for the profile active now, so a later dashboard switch does not
+ * move work already under way (a scan, a draft, a submission) to another profile.
+ */
+export function pinProfile<T>(fn: () => T): T {
+  return runInProfile(activeProfileId(), fn);
+}
+
+/**
  * Sets the profile for this whole process outside any runInProfile() scope.
  * Only the dashboard's switcher calls this; the MCP server and the scheduler
  * never do, so they default to the owner's profile.

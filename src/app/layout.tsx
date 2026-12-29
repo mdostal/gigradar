@@ -66,7 +66,7 @@ export function extractGroupSummaries(rawConfig: Record<string, unknown>): { id:
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  // First: it settles which search profile every read below is for.
+  // Resets a stale pick to the owner's; the page itself renders alongside, not after.
   const searchProfiles = readSearchProfileNav();
   const openIssues = listIssues({ open: true });
   const raw = readRawConfig();

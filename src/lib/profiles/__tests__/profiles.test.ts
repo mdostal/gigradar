@@ -14,7 +14,7 @@ import { sessionStatePathFor } from "../../auth/session-capture.js";
 import { getResumeDir, saveResume } from "../../documents/resume-store.js";
 import { closeDb, getDb, getGig, listGigs, recordScan } from "../../store/index.js";
 import { getDefaultDataDir } from "../../store/path.js";
-import { activeProfileId, DEFAULT_PROFILE_ID, runInProfile } from "../../store/profile-context.js";
+import { activeProfileId, DEFAULT_PROFILE_ID, pinProfile, runInProfile, setProcessProfile } from "../../store/profile-context.js";
 import type { Gig, SourceConfig } from "../../types.js";
 import { addProfile, isProfilePaused, listProfiles, pauseProfile, removeProfile, resumeProfile, shareableSources } from "../registry.js";
 import { suggestProfileMatches } from "../suggest.js";
@@ -231,6 +231,24 @@ describe("removing a profile", () => {
     const again = addFriend();
     expect(again.id).toBe(friend.id);
     expect(() => runInProfile(again.id, () => resolveEnvString("env:FIXTURE_FRIEND_TOKEN", "test"))).toThrow(/FIXTURE_FRIEND_TOKEN/);
+  });
+});
+
+describe("switching profiles on the dashboard", () => {
+  it("does not move work already under way", async () => {
+    saveOwnerConfig();
+    const friend = addFriend();
+    try {
+      const seen = pinProfile(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        return activeProfileId();
+      });
+      setProcessProfile(friend.id);
+      expect(await seen).toBe(DEFAULT_PROFILE_ID);
+      expect(activeProfileId()).toBe(friend.id);
+    } finally {
+      setProcessProfile(DEFAULT_PROFILE_ID);
+    }
   });
 });
 
