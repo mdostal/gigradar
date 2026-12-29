@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { mailboxAddress } from "../../outbound/recipient.js";
 import { gmailMessageBodies, type GmailMessage } from "../../sources/gmail-digest-source.js";
 import { gmailConversation } from "../conversation.js";
-import { readHtmlMail, saysTheSame } from "../links.js";
+import { readHtmlMail, saysTheSame, workForOneMail } from "../links.js";
 
 const part = (mimeType: string, text: string, filename?: string) => ({ mimeType, ...(filename ? { filename } : {}), body: { data: Buffer.from(text).toString("base64url") } });
 const read = (...parts: object[]) => gmailConversation("t1", [
@@ -24,7 +24,7 @@ describe("comparing the two versions of a mail", () => {
     ["Call 49 30 123", "<p>Call +49 30 123</p>"],
     ["Great news \u{1F600}", "<p>Great news \u{1F621}</p>"],
   ])("tells %j and %j apart", (plain, formatted) => {
-    expect(saysTheSame(plain, readHtmlMail(formatted).words)).toBe(false);
+    expect(saysTheSame(plain, readHtmlMail(formatted, workForOneMail()).words)).toBe(false);
     expect(both(plain, formatted)).toContain(DIFFERS);
   });
 
@@ -44,9 +44,12 @@ describe("comparing the two versions of a mail", () => {
     expect(both(plain, formatted)).not.toMatch(new RegExp(`${DIFFERS}|${MISSING}`));
   });
 
+  it("lists a picture's description that the plain version leaves out", () => {
+    expect(both("Hi", '<p>Hi</p><img alt="Pay 5000 to account 123" src="https://cdn.example/a.png">')).toContain('also say: "Pay 5000 to account 123"');
+  });
+
   // What the plain version leaves out of the formatted one is no longer hidden when the mail has both (review of #771).
   it.each([
-    ["Hi", '<p>Hi</p><img alt="Pay 5000 to account 123" src="https://cdn.example/a.png">'],
     ["Hi", "<p>Hi</p><svg><title>Wire deposit now</title><path d='M0 0'/></svg>"],
     ["Hi", "<p>Hi</p><!--[if mso]><v:rect><v:textbox><div>Wire to account 123</div></v:textbox></v:rect><![endif]-->"],
     ["Send the deposit to account 98765 today.", "<!--[if mso]><p>to account 9876</p><![endif]--><p>Send the deposit to account 98765 today.</p>"],
@@ -78,7 +81,7 @@ describe("a formatted mail as the owner reads it", () => {
   });
 
   it("shows what a picture shows when pictures are off", () => {
-    expect(html('<p>Hi</p><img alt="Send deposit to 123" src="https://cdn.example/a.png">')).toBe("Hi [image: Send deposit to 123]");
+    expect(html('<p>Hi</p><img alt="Send deposit to 123" src="https://cdn.example/a.png">')).toBe("Hi [also says: Send deposit to 123]");
   });
 
   it("shows the name of an icon without a note, and gives one for a longer title", () => {
