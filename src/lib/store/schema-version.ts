@@ -59,8 +59,17 @@ export function recordStoreSchema(db: DatabaseSync): void {
   const upsert = db.prepare(
     "INSERT INTO store_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value)",
   );
-  upsert.run("schema_version", STORE_SCHEMA.version);
-  upsert.run("oldest_reader", STORE_SCHEMA.oldestReader);
+  // One transaction: a crash between the two marks would leave oldest_reader
+  // missing for good, because the next open sees a version and writes nothing.
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    upsert.run("schema_version", STORE_SCHEMA.version);
+    upsert.run("oldest_reader", STORE_SCHEMA.oldestReader);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
 }
 
 /** Every table and its columns, sorted, for the release contract. */
