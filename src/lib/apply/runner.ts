@@ -287,8 +287,11 @@ export function runRadar(...args: Parameters<typeof runRadarPinned>): ReturnType
 async function runRadarPinned(
   config: Config,
   storeOpts: RecordScanOptions = {},
-  /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config; prefetched?: SharedFetches } = {},
+  /**
+   * `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source.
+   * `fanOut`: with `fullConfig`, still scan the other search profiles (#660). A full scan always does.
+   */
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config; prefetched?: SharedFetches; fanOut?: boolean } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -764,8 +767,10 @@ async function runRadarPinned(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  // The scheduler's cycle passes fullConfig too; the other profiles still run, each with its full own config.
-  const fanOut = !storeOpts.db && !runOpts.snapshot && !runOpts.prefetched && isDefaultProfileActive();
+  // A scan of only some sources (fullConfig given: a single-source retry) leaves the other profiles alone,
+  // unless the caller asks for them: the scheduler's cycle does.
+  const fanOut =
+    !storeOpts.db && !runOpts.snapshot && !runOpts.prefetched && (!runOpts.fullConfig || runOpts.fanOut === true) && isDefaultProfileActive();
   const profileRuns = fanOut ? await runOtherProfiles(capturedFetches, runOpts.credential) : [];
   return { results, passed, errors, newlyInsertedKeys, sourceRunIds, ...(profileRuns.length > 0 && { profileRuns }) };
 }

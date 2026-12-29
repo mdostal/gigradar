@@ -101,11 +101,13 @@ it("fetches a public board once and scores it per profile, each in its own store
   expect(ownerCopy!.matchedGroupIds ?? []).toEqual([]);
 });
 
-it("fans out from the scheduler's cycle too, which passes the full config", async () => {
+it("fans out from the scheduler's cycle, but not from a single-source retry", async () => {
   const friend = setUp();
   const config = loadConfig();
-  const run = await runRadar(config, {}, { fullConfig: config });
-  expect(run.profileRuns).toEqual([expect.objectContaining({ profileId: friend, ok: true, passed: 1 })]);
+  const retry = await runRadar(config, {}, { fullConfig: config });
+  expect(retry.profileRuns ?? []).toEqual([]);
+  const cycle = await runRadar(config, {}, { fullConfig: config, fanOut: true });
+  expect(cycle.profileRuns).toEqual([expect.objectContaining({ profileId: friend, ok: true, passed: 1 })]);
 });
 
 it("skips a paused profile", async () => {

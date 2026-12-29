@@ -199,7 +199,9 @@ The dashboard shows a switcher in the header when there is more than one
 profile and a "Search profiles" section in Settings.
 
 **Not yet.** The scheduler's auto-draft, auto-submit and notifications
-run for the owner's profile only. The dashboard's pick is one per server
+run for the owner's profile only, and its per-source backoff tracks the
+owner's sources only: every cycle scans each other profile's sources in
+full (`fanOut`). A single-source retry scans the owner's profile only. The dashboard's pick is one per server
 process and resets to `owner` on restart. `runRadar()`,
 `stageApplication()` and `attemptSubmit()` pin the profile active when they
 start (`pinProfile()`), so a switch only applies to work started after it.
