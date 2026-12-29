@@ -52,7 +52,7 @@ describe("checkSessionReadiness: sources that don't need login at all", () => {
   });
 
   it("returns no-login-needed for a custom-llm source with customAuth omitted", async () => {
-    const cfg: SourceConfig = { id: "monster", enabled: true, kind: "custom-llm", settings: { url: "https://example.com" } };
+    const cfg: SourceConfig = { id: "example-board", enabled: true, kind: "custom-llm", settings: { url: "https://example.com" } };
     expect(await checkSessionReadiness(cfg)).toBe("no-login-needed");
   });
 });
