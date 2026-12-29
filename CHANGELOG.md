@@ -215,6 +215,12 @@ All notable changes to this project are documented in this file.
   With outreach approval on, drafts with more kinds of disguised links are
   refused, and the request lists every link that only a mail's formatted
   version has.
+- **No hidden part of a mail, and no encoded recipient (PANT-3743, #768).**
+  The request for approval shows every plain part of a mail and names each
+  text part it doesn't show. A recipient with another address in encoded
+  words is refused, also for automatic replies. A long site name keeps its
+  end, and drafts with a name in front of a site are refused without
+  `https://` too.
 
 - **Small review findings (#751).** Receipt filing stops at a Gmail rate
   limit without counting an attempt against any waiting message, so

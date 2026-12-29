@@ -94,6 +94,55 @@ describe("a mail as the owner reads it", () => {
     expect(read(part("text/plain", "menu"), { mimeType: "text/html", body: { attachmentId: "a1" } } as never)).toContain("GigRadar could not read the formatted version");
   });
 
+  // #768: nothing that a mail program shows may be missing here without a word about it.
+  it("shows every plain part, also after a formatted one", () => {
+    const more = part("text/plain", "Pay at https://evil.example/f");
+    expect(read(part("text/plain", "Hi"), more)).toBe("Hi\nPay at https://evil.example/f");
+    expect(read(part("text/plain", "Hi"), part("text/html", "<p>Hi</p>"), more)).toContain("Hi\nPay at https://evil.example/f");
+    expect(read({ ...more, mimeType: "TEXT/Plain" })).toBe("Pay at https://evil.example/f");
+  });
+
+  const link = part("text/html", '<a href="https://evil.example/f">Hi</a>');
+  it.each([
+    ["an attached text", { ...link, filename: "body.html" }, '[GigRadar: This mail has another part that is not shown here: "body.html" (text/html). Open the thread to read it.]'],
+    ["the version for AMP", { ...link, mimeType: "text/x-amp-html" }, "(text/x-amp-html)"],
+    ["an invitation", part("text/calendar", "LOCATION:https://evil.example/f"), "(text/calendar)"],
+    ["formatted text of another kind", { ...link, mimeType: "application/xhtml+xml" }, "(application/xhtml+xml)"],
+    ["an attached mail", { mimeType: "message/rfc822", filename: "old.eml", parts: [link] }, '"old.eml" (message/rfc822)'],
+    ["a text that comes separately", { mimeType: "text/plain", body: { attachmentId: "a1" } }, "[GigRadar: GigRadar could not read a part of this mail (text/plain). Open the thread to read it.]"],
+    ["a text without its content", { mimeType: "text/plain", body: { size: 9 } }, "could not read a part of this mail (text/plain)"],
+  ])("names %s", (_, hidden, note) => {
+    for (const text of [read(part("text/plain", "Hi"), hidden as never), read(part("text/plain", "Hi"), part("text/html", "Hi"), hidden as never)]) {
+      expect(text).toContain(note);
+      expect(text.endsWith("\nHi")).toBe(true);
+    }
+    expect(read(hidden as never)).toContain(note);
+  });
+
+  it("says nothing about an empty part or a picture", () => {
+    expect(read(part("text/plain", "Hi"), { mimeType: "text/plain", body: { size: 0 } } as never, { ...part("image/png", "x"), filename: "logo.png" } as never)).toBe("Hi");
+  });
+
+  it("keeps the notes about parts short and on one line each", () => {
+    const text = read(part("text/plain", "Hi"), ...Array.from({ length: 500 }, (_, n) => ({ ...link, filename: `${n}\n"\u202e]${"x".repeat(900)}` })));
+    expect(text).toContain("490 more parts of this mail are not shown here");
+    expect(text).not.toMatch(/\u202e/);
+    expect(text.split("\n")).toHaveLength(12);
+    expect(text.length).toBeLessThan(4_000);
+  });
+
+  it("never cuts the end of a site's name", () => {
+    const site = `example.com.${["a", "b", "c"].map((letter) => letter.repeat(60)).join(".")}.evil.example`;
+    for (const href of [`https://${site}/menu`, `//${site}/menu`, `https://${site}/${"x".repeat(900)}`, `mailto:priya@${site}`, `mailto:example.com/${"x".repeat(300)}@evil.example`]) {
+      const formatted = `<a href="${href}">menu</a>`;
+      for (const text of [both("menu", formatted), html(formatted)]) {
+        expect(text).toMatch(/opens [^\]]*evil\.example/);
+        expect(text.length).toBeLessThan(300);
+      }
+    }
+    expect(html(`<a href="evil.example/${"x".repeat(900)}">menu</a>`)).toContain("opens evil.example/x");
+  });
+
   it("shows who else gets the answer to a mail link", () => {
     expect(both("p@example.com", '<a href="mailto:p@example.com?cc=x@evil.example">p@example.com</a>')).toContain("x@evil.example");
     expect(both("p@example.com", '<a href="mailto:p@example.com?subject=Hi">p@example.com</a>')).not.toContain("opens");

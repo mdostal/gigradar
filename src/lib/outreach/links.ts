@@ -43,6 +43,21 @@ const FAKE_SLASH = /[a-z0-9-]\.[a-z]{2,}[\u1735\u2044\u2215\u2216\u2571\u2572\u2
 const HTML_TAG = /<\/?(?:a|applet|area|audio|base|button|embed|form|frame|iframe|image|img|input|link|map|math|meta|object|picture|script|source|style|svg|template|textarea|title|track|video)(?![\w@.:-])/i;
 const HTML_ATTRIBUTE = /\bhref\s*=|<[a-z][^<]*[\s"'/](?:action|background|cite|data|formaction|ping|poster|src|srcset|style|xlink:href|on[a-z]+)\s*=/i;
 
+const START = String.raw`(?<![^\s(<["'*_])`;
+const SITE = String.raw`(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}`;
+/**
+ * A name in front of the site without `https://`, which mail programs link too
+ * (#768): `good.example:x@evil.example`, `www.good.example@evil.example`,
+ * `good.example@evil.example/login` and `good.example%2f.evil.example`. A mail
+ * address alone, also after `mailto:`, is none.
+ */
+const BARE_NAME = new RegExp([
+  String.raw`(?<![\p{L}\p{N}.-])${SITE}:[^\s@/\\?#]*@`,
+  String.raw`${START}www\.[^\s@/\\?#(<["'*_]*@`,
+  String.raw`${START}(?!mailto:)[^\s@/\\?#(<["'*_]+@${SITE}(?::\d|[/\\]|[?#][\p{L}\p{N}])`,
+  String.raw`${START}${SITE}(?::\d+)?%[0-9a-f]{2}`,
+].join("|"), "iu");
+
 /** Every pair of brackets that belong together, as the places of `[` and `]`. */
 function brackets(text: string): [number, number][] {
   const pairs: [number, number][] = [];
@@ -89,6 +104,7 @@ export function requireHonestLinks(text: string): void {
     if (authority!.includes("@")) refuse("an address with a name in front of the site");
     if (/[^\x00-\x7f]|%/.test(authority!.replace(SENTENCE_END, ""))) refuse("an address whose site is not written in plain letters");
   }
+  if (BARE_NAME.test(text)) refuse("an address with a name in front of the site");
   if (FAKE_SLASH.test(text)) refuse("an address with a sign that only looks like a slash");
   for (const { label, address } of markdownLinks(text)) {
     if (namesAnotherSite(readable(label), address)) refuse("a link whose label names another address");
@@ -156,9 +172,16 @@ export interface HtmlMail {
 
 const cut = (text: string) => text.length > MAX_SHOWN ? `${text.slice(0, MAX_SHOWN)}…` : text;
 
+/** Cut like `cut()`, but never at the end of the site: that part says who it belongs to. */
+function cutAddress(address: string): string {
+  const site = (/^(?:[a-z][a-z0-9+.-]*:)?[/\\]{2,}[^/\\?#]*/i.exec(address) ?? /^[^?]*@[^?]*/.exec(address) ?? [""])[0];
+  if (site.length <= MAX_SHOWN) return cut(address);
+  return `…${site.slice(-MAX_SHOWN)}${address.length > site.length ? "…" : ""}`;
+}
+
 function mailLink(label: string, href: string): MailLink {
   const address = shown(href);
-  return { label: cut(label), shown: cut(address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
+  return { label: cut(label), shown: cutAddress(address), key: addressKey(address) ?? address, misleading: namesAnotherSite(label, href) };
 }
 
 const LINK_ATTRIBUTES = ["href", "xlink:href", "action", "formaction"];

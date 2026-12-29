@@ -23,7 +23,7 @@ The kill switch, the reply policy, the scam check and the send log come first, a
 
 **One recipient, read in one way.** The scam check, the request you see and the sending all use the same bare address, such as `jane@example.com` for
 `"Doe, Jane" <jane@example.com>`. A recipient that isn't exactly one address is refused before anything is asked or sent: two addresses, a list, a group, a line
-break, or a name with a comma and no quotes. This also holds for automatic replies with approval off. Such a reply stays a draft, and you answer by hand.
+break, a name with a comma and no quotes, or another address in encoded words (`=?utf-8?q?…?=`). This also holds for automatic replies with approval off. Such a reply stays a draft, and you answer by hand.
 
 **The scam check for an agent's message** runs when it is filed and again right before the release, so a mark you set after your approval still stops it. It covers:
 
@@ -36,9 +36,10 @@ or Greek letters inside a Latin word. It does **not** find these, because they c
 Greek, a subdomain of a marked domain, or another tag when the mark itself has one (`reply+a@` and `reply+b@` can be two people behind one relay).
 
 **Links that look like another one** are refused in an agent's message: HTML that links, loads or sends something, a Markdown label that names another site (also with the
-address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes) and sites with look-alike letters or slashes.
+address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes, and `example.com:x@other.example` without `https://`) and sites with look-alike letters or slashes.
 In a mail you got, the request shows the real address after each link whose label says something else. If a mail has a plain and a formatted version, the request lists
-every link address that only the formatted one has, and says so if the words differ. Both only work when GigRadar reads the thread itself. Pictures, frames and other
+every link address that only the formatted one has, and says so if the words differ. Every plain part is shown. A text part that isn't shown, such as an attached
+text or mail, an invitation or a version for AMP, is named, and so is one that GigRadar could not read. Other attachments are not named. All of this only works when GigRadar reads the thread itself. Pictures, frames and other
 content that a mail only loads are not listed.
 
 ## What it promises

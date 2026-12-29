@@ -1,6 +1,6 @@
 // A Gmail thread as the owner sees it when they are asked to approve a reply (PANT-3743).
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
-import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
+import { gmailMessageBodies, type GmailMessage, type HiddenPart } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
 import { addressesIn, readHtmlMail, sameWords, type MailLink } from "./links.js";
 
@@ -9,6 +9,7 @@ const MAX_CONVERSATION = 40_000;
 const MAX_FROM = 320;
 /** How much of a message may be notes about its links. */
 const MAX_LINK_NOTES = 10_000;
+const MAX_PART_NOTES = 10;
 const CUT = "\n[GigRadar cut this message here. Open the thread to read the rest.]";
 
 type Entry = Conversation["messages"][number];
@@ -48,10 +49,21 @@ function linkNotes(links: MailLink[]): string[] {
   return [...lines.slice(0, fit), `${lines.length - fit} more links of the formatted version are not listed here. Open the thread to see them.`];
 }
 
+/** One line for each text part that the owner doesn't see here. */
+function partNotes(parts: HiddenPart[]): string[] {
+  const short = (text: string) => oneLine(text.replace(/[\p{Cf}"[\]]/gu, "")).slice(0, 100);
+  const lines = parts.slice(0, MAX_PART_NOTES).map(({ type, name, unread }) =>
+    unread && type === "text/html" ? "GigRadar could not read the formatted version of this mail. Open the thread to read it."
+      : unread ? `GigRadar could not read a part of this mail (${short(type)}). Open the thread to read it.`
+        : `This mail has another part that is not shown here: ${name ? `"${short(name)}" ` : ""}(${short(type)}). Open the thread to read it.`);
+  const more = parts.length - lines.length;
+  return more > 0 ? [...lines, `${more} more parts of this mail are not shown here. Open the thread to read them.`] : lines;
+}
+
 /** The mail as the owner reads it. Mail programs show the formatted version, so what only that one says or opens is told first. */
 function mailText(payload: GmailMessage["payload"]): string {
-  const { plain, html, unreadHtml } = gmailMessageBodies(payload);
-  const unread = unreadHtml ? ["GigRadar could not read the formatted version of this mail. Open the thread to read it."] : [];
+  const { plain, html, hidden } = gmailMessageBodies(payload);
+  const unread = partNotes(hidden);
   const noted = (notes: string[], text: string) => [...notes.map((note) => `[GigRadar: ${note}]`), text].join("\n");
   if (html === undefined) return noted(unread, plain ?? "");
   const mail = readHtmlMail(html);

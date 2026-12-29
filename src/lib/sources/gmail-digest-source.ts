@@ -92,7 +92,7 @@ export interface GmailMessagePart {
   headers?: Array<{ name: string; value: string }>;
   mimeType?: string;
   /** `data` is inline base64url; a part stored as an attachment has only `attachmentId`. */
-  body?: { data?: string; attachmentId?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   filename?: string;
   parts?: GmailMessagePart[];
 }
@@ -259,19 +259,31 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
   return walk(payload) ?? fallback;
 }
 
-/** A message's own text, plain text first, and whether it is still HTML. */
-export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; unreadHtml: boolean } {
-  const parts = (part: GmailMessagePart | undefined): GmailMessagePart[] => part ? [part, ...(part.parts ?? []).flatMap(parts)] : [];
-  const all = parts(payload).filter((part) => !part.filename);
-  const read = (mimeType: string) => all.filter((part) => part.mimeType === mimeType && part.body?.data)
-    .map((part) => Buffer.from(part.body!.data!, "base64url").toString("utf8"));
-  const html = read("text/html");
-  return {
-    plain: read("text/plain")[0],
-    // Mail programs show every formatted part, one below the other.
-    html: html.length ? html.join("\n") : undefined,
-    unreadHtml: all.some((part) => part.mimeType === "text/html" && !part.body?.data && Boolean(part.body?.attachmentId)),
+/** A text part that is in neither body: attached, of another kind, or `unread` because Gmail sent no content. */
+export interface HiddenPart { type: string; name: string; unread: boolean }
+
+/** A message's own text, plain and formatted, and every other text part it has, so that none is left out silently (#768). */
+export function gmailMessageBodies(payload: GmailMessagePart | undefined): { plain?: string; html?: string; hidden: HiddenPart[] } {
+  const texts: Record<string, string[]> = { "text/plain": [], "text/html": [] };
+  const hidden: HiddenPart[] = [];
+  const walk = (part: GmailMessagePart) => {
+    const type = (part.mimeType || "text/plain").toLowerCase();
+    const { data, attachmentId, size } = part.body ?? {};
+    const name = part.filename ?? "";
+    if (type.startsWith("message/")) {
+      hidden.push({ type, name, unread: false }); // Another mail. Its text is not what this sender wrote.
+      return;
+    }
+    if (/^text\/|^application\/xhtml/.test(type) && (data || attachmentId || size)) {
+      if (data && !name && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
+      else hidden.push({ type, name, unread: !data && !name });
+    }
+    part.parts?.forEach(walk);
   };
+  if (payload) walk(payload);
+  // Mail programs show every part, one below the other.
+  const all = (type: string) => texts[type]!.length ? texts[type]!.join("\n") : undefined;
+  return { plain: all("text/plain"), html: all("text/html"), hidden };
 }
 
 /**
