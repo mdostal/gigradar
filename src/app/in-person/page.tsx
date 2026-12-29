@@ -272,8 +272,7 @@ export default async function InPersonPage({ searchParams }: { searchParams: Pro
   const now = Date.now();
   const view = inPersonView({ now, settings });
   const shown = [...(view.nextUp ? [view.nextUp] : []), ...view.comingUp, ...view.elsewhere, ...view.after, ...view.check, ...view.past];
-  const employers = fairOpenings(shown.filter((event) => event.kind === "career-fair"),
-    { home: settings.home, radiusMiles: settings.radiusMiles });
+  const employers = fairOpenings(shown.filter((event) => event.kind === "career-fair"));
   const groups = listNetworkingGroups({ now });
   const results = inPersonResults({ now });
   const dayLabel = new Intl.DateTimeFormat("en-US", { timeZone: zone, weekday: "long", month: "long", day: "numeric" });

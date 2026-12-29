@@ -110,7 +110,7 @@ describe("sweepImapFollowups", () => {
       { message_id: "imap-7-12", mail_outcome: "other" },
     ]);
     expect(db.prepare("SELECT stage FROM applications WHERE gig_key = 'exampleboard:r1'").get()).toEqual({ stage: "rejected" });
-    expect(server.commands.find((c) => c.startsWith("UID SEARCH"))).toMatch(/^UID SEARCH SINCE 4-Nov-2025 OR TEXT "application" OR TEXT "interview" .* TEXT "please reply" .* TEXT "roundtable" .* TEXT "invited"$/);
+    expect(server.commands.find((c) => c.startsWith("UID SEARCH"))).toMatch(/^UID SEARCH SINCE 4-Nov-2025 OR TEXT "application" OR TEXT "interview" .* TEXT "please reply" .* TEXT "roundtable" .* TEXT "invited" .* TEXT "hiring event"$/);
 
     // A second source for the same mailbox is skipped in the same pass, and a later pass re-reads neither message.
     const before = server.commands.length;
