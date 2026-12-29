@@ -4726,6 +4726,44 @@ person.
 
 See [hiring-posts.md](hiring-posts.md).
 
+## Offer comparison (`src/lib/offers/`, `src/lib/store/offers.ts`, #725)
+
+Compares two or more job offers over four years and shows every
+assumption behind the numbers. The math is pure: it makes no network
+calls and reads no config. Share prices come in as figures the caller
+looked up.
+
+- Every number is a `Figure` `{value, source}`. The source is `letter`,
+  `looked-up` or `estimate`. A `looked-up` figure must also carry
+  `lookedUpFrom` and `asOf`, or the schema refuses it. Defaults the core
+  fills in (3% raise, 5% share price growth) are labelled `estimate`.
+- One formula for every row (`FORMULA` in `compare.ts`), in three cases:
+  no growth, expected growth, and equity worth 0. Rows: base, guaranteed
+  bonus, target bonus above the guarantee, sign-on by the year it is paid,
+  benefits, and one row per grant.
+- Equity vests on the real schedule (`vestEvents()`): the cliff,
+  monthly/quarterly/yearly periods, and back-loaded year percents.
+  Options count only above the strike. A public grant is valued at the
+  market price, not the offer price. The tool warns when the two differ
+  by more than the tolerance, or when the market price is not from the
+  offer day. A private grant uses the common-share value, never the
+  preferred price. It is counted apart from cash as "cannot be sold
+  today" and left out of the total. A refresh grant counts only when it
+  is in writing.
+- `readOfferLetter()` reads the numbers out of a letter's text with plain
+  patterns and gives each one with the sentence it came from. It lists
+  what is missing, such as the market price on the offer day. It calls no
+  model.
+- The store keeps an offer as a draft until the owner confirms it
+  (`confirm_offer`). Only confirmed offers can be compared, and editing an
+  offer makes it a draft again. The letter text itself is never stored.
+- `lookBackOffer()` values an old offer at the real price on each vest
+  date. A vest with no price is listed, never guessed.
+
+MCP tools: `list_offers`, `save_offer`, `read_offer_letter`,
+`confirm_offer`, `get_offer_comparison`, `get_offer_look_back`,
+`delete_offer`.
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
