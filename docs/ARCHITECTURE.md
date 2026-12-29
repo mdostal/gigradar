@@ -21,7 +21,7 @@ gigradar is a **tool suite to find and interact with engagements**, not just a s
 ## Contracts (`src/lib/types.ts` is the source of truth)
 
 - **`Profile`** — who you are: roles (priority order), skills, timezone, optional home base.
-- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. a contract profile with a weekly-hours cap, or a salaried profile with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
+- **`Needs`** — your hard gate: `engagementProfiles` (a list of named rate/hours thresholds per engagement type — e.g. a contract profile with a weekly-hours cap, or a salaried profile with none — a gig can match more than one profile, see `EngagementProfile` in `types.ts`), plus `freshStageOnly`, `remoteOnly`, and an optional `radiusMiles` (PANT-3981: the gate's `distance` rule measures from `profile.homeBase` to a gig's `geo` coordinates. A remote gig, a gig with no coordinates, or a profile with no home base passes with an info reason. Only an on-site or hybrid gig beyond the radius fails), and an optional `locations` list (regions you work from; a gig whose stated `location` names none of them fails, a placeless "Remote" / "3 Locations" or unstated one passes; a US name also covers US states by name and "City, ST" codes, every other region matches only as written — `matching/gate.ts`'s `locationVerdict()`). Supersedes an older flat `minRate`/`highRate`/`maxHours`/`maxHoursAtHighRate`/`allowContractToHire` shape, still auto-migrated on read (`config/load.ts`'s `migrateNeedsEngagementProfiles()`).
 - **`Source`** — `{ id, label, auth, fetch(cfg, profile, apiKey?) → Gig[] }`. Registered via `registerSource`. The optional `apiKey` is forwarded to every adapter uniformly; only `kind: "custom-llm"`/`"gmail-digest"` sources read it (see the `llm-custom-sources`/`email-digest-ingestion` epics). An optional `fetchWithCoverage(cfg, profile, credential?) → { gigs, complete }` also says whether the source read every page (`complete` true, false, or null when it can't tell); the runner calls it instead of `fetch()` when present and stores `complete` on that scan's `source_runs` row (#505).
 - **`Gig`** — normalized listing; **`url` is always a real per-listing page, never a search URL**; `stage` set where the source exposes it; optional `tier` stamped by the tiering module.
 - **`MatchResult`** — `{ gig, pass, reasons[], score, tier? }`. Always explainable.
@@ -1052,6 +1052,27 @@ complexity). Saving afterward goes through the existing, unmodified
 `ROLE_TEMPLATES` in `role-templates.ts` with a unique `id` — no other file
 needs to change, since `config-client.tsx`'s picker renders the array
 directly.
+
+### Focus presets (`src/lib/config/focus-presets.ts`, PANT-3981)
+
+A focus preset is a starting bundle with no special status. There are three:
+Fractional & Contract, Full-Time & Major Boards, and Local & In-Person. Each
+lists source ids, a few `Needs` defaults (`remoteOnly`, `freshStageOnly`,
+`radiusMiles`) and role-template ids. It holds no personal criteria. In
+Settings (also the first-run page), the "focus" section of `ConfigClient`
+lets the owner pick one or more presets. `combineFocusPresets()` merges
+them:
+
+- Sources and templates are unioned.
+- A `true` setting and the smallest radius win.
+- Picking Local & In-Person turns `remoteOnly` off, and the radius then
+  applies only to work that is not remote.
+- Each conflict yields a note, shown in the UI, saying which value won.
+
+`applyFocusPresets()` changes only the draft. Save writes ordinary config.
+No mode is stored, and no code branches on a preset id. Tests in
+`focus-presets.test.ts` enforce this: only `src/app/config` may import the
+module, and no other file names a preset id.
 - **`src/app/config/actions.ts`** — `saveConfigAction()`, a Server Action
   that wraps `saveConfig()` (`config-write-path` story) and reuses the exact
   `ActionResult<T>` + `revalidatePath()` convention `updateGigStatusAction`
@@ -1946,6 +1967,12 @@ their one-click apply. Every listing is keyed by
 `jk`, ZipRecruiter `jid` or `/k/l/<id>`, Dice's job-detail id, Glassdoor
 `jl`, Built In's numeric job id, and Wellfound's job id. The source, the
 tracker and the dedupe all read the same id.
+
+Monster (PANT-3981) is a source only, with no tracker or submit driver
+yet. Its id is the UUID in `/job-openings/<slug>--<uuid>`. Its
+robots.txt (read 2026-12-29) disallows the recommended and saved feeds, so
+it reads only `/jobs/search?q=` pages. Its sign-in and profile addresses
+are guesses and have not been live-verified.
 
 - **Sources** (`job-board-sources.ts`; Wellfound in `wellfound.ts`).
   - Each is `auth: "browser-session"`, `browserPreferred` and
