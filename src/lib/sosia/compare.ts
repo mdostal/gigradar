@@ -10,7 +10,7 @@
 // Sosia is reached through the command the owner configures (their own
 // install, their own SOSIA_HOME in their own environment); nothing here
 // knows where a twin lives or reads one.
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { z } from "zod";
 import type { DraftContent, SosiaConfig } from "../types.js";
 import type { KnowledgeStatus } from "../career-graph/query.js";
@@ -36,10 +36,29 @@ export interface SosiaDifference {
 }
 
 export type SosiaComparison =
-  | { status: "asked"; asked: number; differences: SosiaDifference[] }
+  | { status: "asked"; asked: number; differences: SosiaDifference[]; unanswered?: number; reason?: string }
   | { status: "unavailable"; reason: string };
 
 const DEFAULT_TIMEOUT_MS = 5000;
+const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
+/** Questions in flight at once, so one draft never starts a dozen processes. */
+export const SOSIA_CONCURRENCY = 3;
+
+/**
+ * The environment the command gets: what a process needs to start, Sosia's
+ * own `SOSIA_*` settings and the names the owner lists in `Config.sosia.env`.
+ * Never the rest of GigRadar's environment, which holds its secrets.
+ */
+const BASE_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
+
+export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const wanted = new Set([...BASE_ENV, ...(config.env ?? [])].map((name) => name.toUpperCase()));
+  const env: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(from)) {
+    if (value !== undefined && (wanted.has(name.toUpperCase()) || name.startsWith("SOSIA_"))) env[name] = value;
+  }
+  return env;
+}
 
 /** A message about Sosia being unreachable. Carries no output of Sosia's, which may hold the owner's material. */
 export class SosiaUnavailableError extends Error {
@@ -49,29 +68,69 @@ export class SosiaUnavailableError extends Error {
   }
 }
 
-/** Runs `<command> prove <skill>` and reads the JSON it prints. */
+/**
+ * Runs `<command> prove -- <skill>` and reads the JSON it prints. The wait
+ * is GigRadar's own timer: when it runs out the answer is given up at once
+ * and the command (its whole process group, where the platform has one) is
+ * sent SIGKILL, which it cannot ignore.
+ */
 export function sosiaCommandClient(config: SosiaConfig): SosiaClient {
-  const [file, ...args] = config.command;
+  const [file, ...args] = config.command ?? [];
   const timeout = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const env = sosiaEnvironment(config);
+  const groups = process.platform !== "win32";
   return {
     prove: (skill) =>
       new Promise((resolve, reject) => {
-        execFile(file!, [...args, "prove", skill], { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-          if (error) {
-            const code = (error as NodeJS.ErrnoException).code;
-            if (error.killed || error.signal) return reject(new SosiaUnavailableError(`timed out after ${timeout} ms`));
-            if (code === "ENOENT") return reject(new SosiaUnavailableError("the configured command was not found"));
-            return reject(new SosiaUnavailableError(`the command exited with code ${String(code ?? "unknown")}`));
-          }
-          let parsed: unknown;
+        if (!file) return reject(new SosiaUnavailableError("no command is configured"));
+        let settled = false;
+        const settle = (outcome: () => void) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          outcome();
+        };
+        const child = spawn(file, [...args, "prove", "--", skill], { env, detached: groups, stdio: ["ignore", "pipe", "ignore"] });
+        const kill = () => {
           try {
-            parsed = JSON.parse(stdout);
+            if (groups && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+            else child.kill("SIGKILL");
           } catch {
-            return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
+            // Already gone.
           }
-          const proof = ProofSchema.safeParse(parsed);
-          if (!proof.success) return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
-          resolve(proof.data);
+        };
+        const timer = setTimeout(() => {
+          kill();
+          settle(() => reject(new SosiaUnavailableError(`timed out after ${timeout} ms`)));
+        }, timeout);
+        const chunks: Buffer[] = [];
+        let size = 0;
+        child.stdout!.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_OUTPUT_BYTES) {
+            kill();
+            return settle(() => reject(new SosiaUnavailableError("it returned an answer GigRadar could not read")));
+          }
+          chunks.push(chunk);
+        });
+        child.on("error", (error: NodeJS.ErrnoException) => {
+          settle(() => reject(new SosiaUnavailableError(error.code === "ENOENT" ? "the configured command was not found" : "the command could not be started")));
+        });
+        // A grandchild still holding stdout delays "close"; GigRadar's timer still ends the wait.
+        child.on("close", (code, signal) => {
+          settle(() => {
+            if (signal) return reject(new SosiaUnavailableError(`the command was stopped by ${signal}`));
+            if (code !== 0) return reject(new SosiaUnavailableError(`the command exited with code ${String(code ?? "unknown")}`));
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+            } catch {
+              return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
+            }
+            const proof = ProofSchema.safeParse(parsed);
+            if (!proof.success) return reject(new SosiaUnavailableError("it returned an answer GigRadar could not read"));
+            resolve(proof.data);
+          });
         });
       }),
   };
@@ -101,33 +160,55 @@ export function draftRequirements(content: DraftContent): Array<{ requirement: s
 }
 
 /**
- * Asks Sosia about every requirement, all at once so a Sosia that is down
- * costs one timeout, not one per requirement. Any failed question makes the
- * whole comparison unavailable: half an answer is not compared.
+ * Asks Sosia about every requirement, `SOSIA_CONCURRENCY` at a time. The
+ * first failed question stops new ones from going out, so a Sosia that is
+ * down costs one round of timeouts, not one per requirement. The answers
+ * that did come back are still compared; `unanswered` says how many did not.
  */
 export async function compareWithSosia(
   requirements: ReadonlyArray<{ requirement: string; status: KnowledgeStatus }>,
   client: SosiaClient,
 ): Promise<SosiaComparison> {
-  const results = await Promise.allSettled(requirements.map(({ requirement }) => client.prove(requirement)));
-  const failed = results.find((result) => result.status === "rejected");
-  if (failed) {
-    const reason = failed.reason instanceof SosiaUnavailableError ? failed.reason.message : "it could not be asked";
-    return { status: "unavailable", reason };
-  }
+  const proofs: Array<SosiaProof | undefined> = new Array(requirements.length);
+  let failure: unknown;
+  let failed = false;
+  let next = 0;
+  const worker = async () => {
+    while (!failed && next < requirements.length) {
+      const index = next++;
+      try {
+        proofs[index] = await client.prove(requirements[index]!.requirement);
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SOSIA_CONCURRENCY, requirements.length) }, worker));
+  const reason = failure instanceof SosiaUnavailableError ? failure.message : "it could not be asked";
+  const answered = proofs.filter((proof) => proof !== undefined).length;
+  if (failed && answered === 0) return { status: "unavailable", reason };
   const differences: SosiaDifference[] = [];
   requirements.forEach(({ requirement, status }, index) => {
-    const proof = (results[index] as PromiseFulfilledResult<SosiaProof>).value;
-    if (agrees(status, proof.answer)) return;
+    const proof = proofs[index];
+    if (!proof || agrees(status, proof.answer)) return;
     differences.push({ requirement, gigradar: status, sosia: proof.answer, ...(proof.link ? { link: proof.link } : {}), matters: matters(status, proof.answer) });
   });
-  return { status: "asked", asked: requirements.length, differences };
+  return { status: "asked", asked: answered, differences, ...(failed ? { unanswered: requirements.length - answered, reason } : {}) };
 }
 
 /** What a draft records about asking Sosia. */
 export function sosiaNote(comparison: SosiaComparison): NonNullable<DraftContent["sosia"]> {
   if (comparison.status === "unavailable") {
     return { asked: 0, differences: 0, note: `Sosia did not answer (${comparison.reason}). GigRadar used its own answer.` };
+  }
+  if (comparison.unanswered) {
+    const total = comparison.asked + comparison.unanswered;
+    return {
+      asked: comparison.asked,
+      differences: comparison.differences.length,
+      note: `Sosia answered ${comparison.asked} of ${total} questions (${comparison.reason}). GigRadar used its own answer.`,
+    };
   }
   return { asked: comparison.asked, differences: comparison.differences.length };
 }
