@@ -1273,6 +1273,21 @@ function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): voi
   }
 }
 
+/**
+ * A gig never scored (no tier, no fit score) is scored now from what is
+ * stored (#749), so no submit path judges it as unscored: a red word in its
+ * title or known pay under a private floor counts before anything is sent.
+ * Returns the gig as stored afterwards; a scored gig is returned unchanged.
+ */
+export function scoreUnscoredGig(gig: StoredGig, config: Config, opts: DbOption = {}): StoredGig {
+  if (gig.tier !== undefined || gig.matchScore !== undefined) return gig;
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    rescoreStoredGig(gig, config, db);
+    return getGig(gig.key, { db })!;
+  });
+}
+
 /** Posting details an agent read on the live page (#657). Each one given replaces the stored value. */
 export interface GigPosting {
   pay?: NonNullable<Gig["rate"]>;

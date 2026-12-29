@@ -1326,7 +1326,7 @@ export interface AutoFireDecision {
 export type SubmitRule =
   | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
-  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info" | "pay-floor";
 
 /** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
 export interface SubmitRefusal {
