@@ -27,11 +27,24 @@ function withoutNames(value: string): string | undefined {
   return quoted || comments ? undefined : left;
 }
 
+/** Encoded words (RFC 2047) of a name, decoded byte by byte. Enough to see an address or a bracket in them. */
+function decodedWords(name: string): string {
+  return name.replace(/=\?[^?\s]+\?([bq])\?([^?\s]*)\?=/gi, (word, kind: string, text: string) => {
+    if (kind.toLowerCase() === "q") return text.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    try {
+      return atob(text);
+    } catch {
+      return word;
+    }
+  });
+}
+
 /**
  * The address of a recipient such as `jane@example.com` or
  * `"Doe, Jane" <jane@example.com>`, in small letters. Undefined unless it
  * names exactly one: a second address, a list, a group or a line break is
- * refused, and so is what a mail server could read in another way. A quoted
+ * refused, and so is what a mail server could read in another way, such as
+ * an encoded word (`=?utf-8?q?...?=`) in the address. A quoted
  * name or a comment may hold anything, because no mail goes there. Use only
  * the returned address from here on, never the value it came from.
  */
@@ -41,7 +54,11 @@ export function mailboxAddress(value: string): string | undefined {
   if (text === undefined || /[^\P{Cc}\t]|[,;:\\)]/u.test(text)) return undefined;
   const [, name = "", inside] = /^([^<>]*)<([^<>]*)>\s*$/.exec(text) ?? [];
   const address = (inside ?? text).trim().toLowerCase();
-  if (!ADDRESS.test(address)) return undefined;
+  // An encoded word belongs in a name only. In the address a mail program may decode it into another one (PANT-4066).
+  if (!ADDRESS.test(address) || address.includes("=?")) return undefined;
+  // Nor may a name hide an address or a bracket in an encoded word.
+  const decoded = decodedWords(name);
+  if (decoded !== name && /[<>@]/.test(decoded)) return undefined;
   // Many programs write the address as the name too. Another one there is a second recipient or a trick.
   const others = name.split(/\s+/).filter((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{]+|['\]}]+$/g, "") !== address);
   return others.length ? undefined : address;
