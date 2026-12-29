@@ -2,6 +2,7 @@ import { activeLease } from "../../lib/store/stuck-work.js";
 import { platformForUrl } from "../../lib/apply/platform-url.js";
 import { reservationPlan } from "../../lib/store/apply-reservations.js";
 import { evaluateCompanyCap } from "../../lib/apply/company-caps.js";
+import { postingHold } from "../../lib/forensics/screen.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
 import type { MissingInfo, ScamAlertSummary } from "../../lib/types.js";
 import { payMarkers } from "../../lib/matching/pay-unknown.js";
@@ -282,7 +283,7 @@ export interface CheckSubmitResult {
   payUnknown?: true;
   /** A full-time role with unknown pay: a candidate to pitch as fractional. Only a flag; nothing is sent for it. */
   fractionalPitch?: true;
-  /** True when posting details were given and changed the stored gig, which was then ranked again. */
+  /** True when posting details were given and changed the stored gig, which was then ranked again. False for a gig held as a possible scam: its stored text stays. */
   postingSaved?: boolean;
   /** The route judged: `draft` (a stored draft is sent) or `browser` (the agent fills the form). */
   route: SubmitRoute;
@@ -368,7 +369,9 @@ export function checkSubmit(input: CheckSubmitInput | string): CheckSubmitResult
   // A gig never scored is scored now, from what is stored.
   const before = requireGig("check_submit", key!);
   const unscored = before.tier === undefined && before.matchScore === undefined;
-  const stored = posting || unscored ? updateGigPosting(key!, posting ?? {}, { config, rescore: unscored }) : before;
+  // The scam check judges the stored text and pay, so an agent's reading never replaces those of a job it holds.
+  const details = posting && !postingHold(before, config) ? posting : undefined;
+  const stored = details || unscored ? updateGigPosting(key!, details ?? {}, { config, rescore: unscored }) : before;
   const postingSaved = posting ? postingChanged(before, stored) : undefined;
   const judged = judgeSubmit(stored, config, check, reasons, dryRun, route);
   const verdict = postingSaved === undefined ? judged : { ...judged, postingSaved };
