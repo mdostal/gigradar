@@ -1,0 +1,29 @@
+name: universal-work-modes
+title: "Setup focus presets, local openings, career fairs and Pages use-case tabs (GitHub #461)"
+tracker:
+  github: https://github.com/mdostal/gigradar/issues/461
+  multica: PANT-3896
+methodology: classic
+version_bump: minor
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+docs:
+  plan: docs/plan.md
+  grill: docs/grill-record.md
+stories:
+  - id: focus-presets-and-board-gaps
+    stage: 1
+    depends_on: []
+  - id: local-openings-how-to-apply
+    stage: 2
+    depends_on: [focus-presets-and-board-gaps]
+  - id: local-career-fairs
+    stage: 2
+    depends_on: [focus-presets-and-board-gaps, "PANT-3912 (GitHub #727, In person tab)"]
+  - id: pages-use-case-tabs
+    stage: 3
+    depends_on: [focus-presets-and-board-gaps, local-openings-how-to-apply, local-career-fairs, "PANT-3912"]
+out_of_scope:
+  - "Section 3 networking profile and meetups radar: GitHub #727 / PANT-3912, its own ticket."
+  - "Portunus session import (#462, #602): a dependency for live signed-in reads, not built here. Fixtures stand in."
