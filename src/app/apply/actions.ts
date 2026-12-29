@@ -17,6 +17,8 @@ import { listCoverLetterSettings, saveCoverLetterSettings } from "@/lib/store/co
 import { listAvoidedDraftPhrases } from "@/lib/store/draft-learning";
 import type { Config } from "@/lib/types";
 import { coverLetterPosting, coverLetterResume, coverLetterSettings, readCoverLetterConfig } from "./cover-letter-context";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 function positiveInt(value: FormDataEntryValue | null, what: string): number {
   const n = Number(value);
@@ -26,6 +28,7 @@ function positiveInt(value: FormDataEntryValue | null, what: string): number {
 
 /** Saves the owner's answer to answer memory, closes the question and requeues what waited on it. */
 export async function answerNeededAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   const id = positiveInt(formData.get("id"), "needs-answer");
   const answer = String(formData.get("answer") ?? "").trim();
   if (!answer) throw new Error("Type an answer first.");
@@ -37,6 +40,7 @@ export async function answerNeededAction(formData: FormData): Promise<void> {
 
 /** Closes a question without answering it. The applications waiting on it stay parked. */
 export async function dismissNeededAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   dismissNeedsAnswer(positiveInt(formData.get("id"), "needs-answer"));
   revalidatePath("/apply");
 }
@@ -46,12 +50,14 @@ export async function dismissNeededAction(formData: FormData): Promise<void> {
  * have been sent, pressing this is the owner saying it was not.
  */
 export async function requeueApplyItemAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   requeueApplication(positiveInt(formData.get("id"), "apply queue"));
   revalidatePath("/apply");
 }
 
 /** The owner sent it by hand, or checked the site and it went through: recorded, never sent again. */
 export async function markSentAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   markApplicationSent(positiveInt(formData.get("id"), "apply queue"));
   revalidatePath("/apply");
   revalidatePath("/applied");
@@ -59,6 +65,7 @@ export async function markSentAction(formData: FormData): Promise<void> {
 
 /** Turns per-application resume tailoring on or off (`apply.tailorResumePerApplication`). */
 export async function setResumeTailoringAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   const apply = (readRawConfig() as { apply?: Config["apply"] }).apply;
   const saved = saveConfig({ apply: { ...apply, tailorResumePerApplication: formData.get("enabled") === "true" } });
   if (!saved.ok) throw new Error(saved.error);
@@ -66,6 +73,7 @@ export async function setResumeTailoringAction(formData: FormData): Promise<void
 }
 
 export async function saveLetterSettingsAction(formData: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   const choice = formData.get("override");
   const settings = coverLetterSettingsSchema.parse({
     override: choice === "" ? null : choice,
@@ -80,6 +88,7 @@ export async function saveLetterSettingsAction(formData: FormData): Promise<void
 }
 
 export async function draftCoverLetterAction(id: number): Promise<{ text?: string; error?: string; warnings?: string[] }> {
+  enterProfile(await renderedProfile());
   const item = getApplyItem(id);
   if (!item || item.state === "done") return { error: "This application is no longer in the queue." };
 

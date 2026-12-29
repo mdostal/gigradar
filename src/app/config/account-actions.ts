@@ -9,6 +9,8 @@ import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { removeAccount, upsertAccount } from "@/lib/accounts/registry";
 import type { AccountConfig } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 function refresh(): void {
   revalidatePath("/");
@@ -16,6 +18,7 @@ function refresh(): void {
 
 /** Adds an account, or replaces the one with the same id. */
 export async function saveAccountAction(account: AccountConfig): Promise<ActionResult<AccountConfig[]>> {
+  enterProfile(await renderedProfile());
   const result = upsertAccount(account);
   if (!result.ok) return actionErr(new Error(`gigradar accounts: ${result.error}`));
   refresh();
@@ -24,6 +27,7 @@ export async function saveAccountAction(account: AccountConfig): Promise<ActionR
 
 /** Removes the account with `id`; removing one that is not there changes nothing. */
 export async function removeAccountAction(id: string): Promise<ActionResult<AccountConfig[]>> {
+  enterProfile(await renderedProfile());
   const result = removeAccount(id);
   if (!result.ok) return actionErr(new Error(`gigradar accounts: ${result.error}`));
   if (result.removed) refresh();

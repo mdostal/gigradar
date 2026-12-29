@@ -505,6 +505,23 @@ describe("Ignore reason strip", () => {
     ]);
   });
 
+  it("Shortlist opened for another search profile (#660) sends every call to that profile", async () => {
+    const m = mount("shortlist");
+    m.app.ontoolresult?.({
+      structuredContent: SHORTLIST,
+      content: [{ type: "text", text: "2 gigs" }, { type: "text", text: "Search profile: Kim Fixture (kim-fixture)" }],
+    });
+    const sel = m.root().querySelector("td[data-label=Status] select") as unknown as HTMLSelectElement;
+    sel.value = "ignored";
+    sel.dispatchEvent(new (sel.ownerDocument.defaultView as unknown as typeof globalThis).Event("change"));
+    byText(m.root(), "Not a fit", ".chip").click();
+    stripIgnore(m.root()).click();
+    await flush();
+    expect(m.app.calls).toEqual([
+      { name: "update_gig_status", arguments: { key: "boarda:1", status: "ignored", reason: "Not a fit", searchProfile: "kim-fixture" } },
+    ]);
+  });
+
   it("Shortlist: a bulk ignore sends one reason for every selected key", async () => {
     const m = render("shortlist", SHORTLIST);
     const all = m.root().querySelector("th.c-check input") as unknown as HTMLInputElement;

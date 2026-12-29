@@ -4,6 +4,7 @@
 // handlers are testable without a running Next server.
 import { AdapterError } from "./adapter.js";
 import { OPERATOR_TOKEN_HEADER, authorize, type AuthDeps } from "./auth.js";
+import { DEFAULT_PROFILE_ID, runInProfile } from "../store/profile-context.js";
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -15,11 +16,22 @@ function json(body: unknown, status = 200): Response {
  * 500 whose body says only that the adapter failed — the detail goes to the
  * server log, never the response, matching this repo's "never leak error
  * detail that could echo a secret" rule.
+ *
+ * Pantheon is the owner's integration, so every request runs for the
+ * owner's search profile (#660), whichever profile the dashboard shows.
  */
 export async function handlePantheonRequest(
   request: Request,
   handler: () => Promise<{ body: unknown; status?: number }> | { body: unknown; status?: number },
   deps: AuthDeps = {},
+): Promise<Response> {
+  return runInProfile(DEFAULT_PROFILE_ID, () => handleForOwner(request, handler, deps));
+}
+
+async function handleForOwner(
+  request: Request,
+  handler: () => Promise<{ body: unknown; status?: number }> | { body: unknown; status?: number },
+  deps: AuthDeps,
 ): Promise<Response> {
   const auth = await authorize(request.headers.get(OPERATOR_TOKEN_HEADER), deps);
   if (!auth.ok) return json({ error: auth.error }, auth.status);

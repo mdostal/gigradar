@@ -40,6 +40,8 @@ import {
 import type { ActionResult } from "@/lib/actions/result";
 import type { LlmCredential } from "@/lib/config/env-store";
 import type { ApplyProfileConfig, Profile } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 const MISSING_API_KEY_ERROR =
   "No Anthropic API key configured — set one in Config before starting an assisted session.";
@@ -92,6 +94,7 @@ export async function startAssistSessionAction(
   mode: AssistMode,
   gigKey?: string,
 ): Promise<ActionResult<{ sessionId: string }>> {
+  enterProfile(await renderedProfile());
   const cfg = { id: sourceId, enabled: true, settings: rawSourceSettingsFor(sourceId) ?? {} };
   const sessionBackend = sessionBackendFrom(cfg);
 
@@ -135,6 +138,7 @@ export async function resolveEmbeddedAssistSessionAction(
   sourceId: string,
   gigKey?: string,
 ): Promise<ActionResult<{ profileUrl: string; storageState: StorageState }>> {
+  enterProfile(await renderedProfile());
   const cfg = { id: sourceId, enabled: true, settings: rawSourceSettingsFor(sourceId) ?? {} };
   const sessionBackend = sessionBackendFrom(cfg);
 
@@ -168,6 +172,7 @@ export async function resolveEmbeddedAssistSessionAction(
  * orphaned loop state.
  */
 export async function endAssistSessionAction(sessionId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   clearLoop(sessionId);
   try {
     await endAssistSession(sessionId);
@@ -190,6 +195,7 @@ function readProfileAndApplyProfile(): { profile: Profile; applyProfile: ApplyPr
 }
 
 export async function suggestProfileFieldsAction(sessionId: string): Promise<ActionResult<FieldSuggestion[]>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) {
     return actionErr(new Error(MISSING_API_KEY_ERROR));
@@ -222,6 +228,7 @@ export async function suggestProfileFieldsAction(sessionId: string): Promise<Act
  * what makes this a thin wrapper rather than a second implementation.
  */
 export async function suggestEmbeddedProfileFieldsAction(snapshot: string): Promise<ActionResult<FieldSuggestion[]>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) {
     return actionErr(new Error(MISSING_API_KEY_ERROR));
@@ -269,6 +276,7 @@ function readAssistLoopInputs(
 }
 
 export async function advanceLoopTurnAction(sessionId: string): Promise<ActionResult<LoopEvent>> {
+  enterProfile(await renderedProfile());
   const inputs = readAssistLoopInputs(sessionId);
   if ("error" in inputs) return actionErr(new Error(inputs.error));
 
@@ -286,6 +294,7 @@ export async function resolveApprovalAction(
   approve: boolean,
   editedValue?: string,
 ): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const page = getAssistSessionPage(sessionId);
     await resolveApproval(sessionId, playwrightAssistPageDriver(page), approve, editedValue);
@@ -296,6 +305,7 @@ export async function resolveApprovalAction(
 }
 
 export async function answerHumanAction(sessionId: string, answer: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     answerHuman(sessionId, answer);
     return actionOk(null);
@@ -330,6 +340,7 @@ export async function decideEmbeddedLoopTurnAction(
   mode: "guided" | "full-auto",
   backend: "dom" | "vision" = "dom",
 ): Promise<ActionResult<LoopEvent>> {
+  enterProfile(await renderedProfile());
   const credential = resolveLlmCredential();
   if (!credential) return actionErr(new Error(MISSING_API_KEY_ERROR));
   const profileData = readProfileAndApplyProfile();
@@ -345,6 +356,7 @@ export async function decideEmbeddedLoopTurnAction(
 
 /** Completes a `need_snapshot` turn -- the client has already read a fresh embedded-pane snapshot (snapshotEmbeddedWebview(), a client-side Tauri IPC call) and hands it back here. */
 export async function provideEmbeddedSnapshotAction(sessionId: string, snapshot: string): Promise<ActionResult<LoopEvent>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(provideSnapshot(sessionId, snapshot));
   } catch (e) {
@@ -354,6 +366,7 @@ export async function provideEmbeddedSnapshotAction(sessionId: string, snapshot:
 
 /** embedded-vision-automation-mode story. The visual counterpart to provideEmbeddedSnapshotAction() -- completes a `need_visual_snapshot` turn with a screenshot (captureEmbeddedVisionScreenshot(), a client-side Tauri IPC call) instead of an ARIA snapshot. */
 export async function provideEmbeddedVisualSnapshotAction(sessionId: string, imageDataUrl: string): Promise<ActionResult<LoopEvent>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(provideVisualSnapshot(sessionId, imageDataUrl));
   } catch (e) {
@@ -363,6 +376,7 @@ export async function provideEmbeddedVisualSnapshotAction(sessionId: string, ima
 
 /** Completes a `need_execution` turn (full-auto mode) -- the client has already executed the click/fill against the embedded pane and reports the real outcome string back here. */
 export async function provideEmbeddedActionOutcomeAction(sessionId: string, outcome: string): Promise<ActionResult<LoopEvent>> {
+  enterProfile(await renderedProfile());
   try {
     return actionOk(provideActionOutcome(sessionId, outcome));
   } catch (e) {
@@ -388,6 +402,7 @@ export async function resolveEmbeddedApprovalAction(
     needsExecution?: { tool: "click" | "fill"; ref: string; value?: string } | { tool: "click_at" | "fill_at"; x: number; y: number; value?: string };
   }>
 > {
+  enterProfile(await renderedProfile());
   try {
     const result = await resolveApproval(sessionId, null, approve, editedValue);
     return actionOk(result ?? {});
@@ -398,6 +413,7 @@ export async function resolveEmbeddedApprovalAction(
 
 /** Ends an embedded-pane guided/full-auto loop -- clears its history (clearLoop(), the same function the real-chrome path's endAssistSessionAction() already calls). No browser/session resource to close for this path at all. */
 export async function endEmbeddedLoopSessionAction(sessionId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   clearLoop(sessionId);
   return actionOk(null);
 }
@@ -415,6 +431,7 @@ export async function endEmbeddedLoopSessionAction(sessionId: string): Promise<A
 // ---------------------------------------------------------------------------
 
 export async function getSessionScreenshotAction(sessionId: string): Promise<ActionResult<{ dataUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const page = getAssistSessionPage(sessionId);
     const screenshot = await page.screenshot({ type: "jpeg", quality: 70 });
@@ -451,6 +468,7 @@ async function screenshotDataUrl(page: Page): Promise<string> {
  * available on the held Page, no raw CDP needed.
  */
 export async function clickSessionAtAction(sessionId: string, xRatio: number, yRatio: number): Promise<ActionResult<{ dataUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const page = getAssistSessionPage(sessionId);
     const viewport = page.viewportSize();
@@ -466,6 +484,7 @@ export async function clickSessionAtAction(sessionId: string, xRatio: number, yR
 
 /** Types into whatever element currently has focus on the real page — matches normal keyboard-typing semantics (the human is expected to click a field first, same as using a real browser). */
 export async function typeIntoSessionAction(sessionId: string, text: string): Promise<ActionResult<{ dataUrl: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const page = getAssistSessionPage(sessionId);
     await page.keyboard.type(text);

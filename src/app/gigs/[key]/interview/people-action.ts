@@ -2,8 +2,11 @@
 
 import { rememberPerson } from "@/lib/people";
 import { getGig } from "@/lib/store";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export async function saveRelationshipNote(key: string, _previous: string, form: FormData): Promise<string> {
+  enterProfile(await renderedProfile());
   const gig = getGig(key);
   if (!gig) return "Application unavailable.";
 

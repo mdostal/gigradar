@@ -1,6 +1,7 @@
 import { computeSkillBridge, findArchetype, type SkillBridgeItem, type SkillBridgeReport } from "@/lib/career-growth/skill-bridge";
 import { readRawConfig } from "@/lib/config/save";
 import type { Config } from "@/lib/types";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 
 // Single-user local app, no CDN — see src/app/page.tsx's header comment.
 export const dynamic = "force-dynamic";
@@ -87,35 +88,38 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
     report = computeSkillBridge({ title: title?.trim() || undefined, text });
   }
   return (
-    <main className="mx-auto max-w-4xl p-6">
-      <h1 className="text-2xl font-semibold">Career growth</h1>
-      <p className="my-2 text-sm opacity-75">
-        What a target role asks for, sorted by what your career graph can back: verified, rusty, bridged from experience you have, or not
-        known yet.
-      </p>
-      {!!archetypes.length && (
-        <form className="my-3 flex gap-2">
-          <select name="archetype" defaultValue={archetype ?? ""} aria-label="Archetype" className="border p-1">
-            {archetypes.map((a) => (
-              <option key={a.name} value={a.name}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-4xl p-6">
+        <h1 className="text-2xl font-semibold">Career growth</h1>
+        <p className="my-2 text-sm opacity-75">
+          What a target role asks for, sorted by what your career graph can back: verified, rusty, bridged from experience you have, or not
+          known yet.
+        </p>
+        {!!archetypes.length && (
+          <form className="my-3 flex gap-2">
+            <select name="archetype" defaultValue={archetype ?? ""} aria-label="Archetype" className="border p-1">
+              {archetypes.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+            <button type="submit" className="border px-3 py-1">
+              Compare with archetype
+            </button>
+          </form>
+        )}
+        <form className="my-3">
+          <input name="title" defaultValue={title ?? ""} placeholder="Role title (optional)" aria-label="Role title" className="w-full border p-1" />
+          <textarea name="text" defaultValue={text ?? ""} rows={6} placeholder="Paste a job description" aria-label="Job description" className="my-1 w-full border p-1" />
           <button type="submit" className="border px-3 py-1">
-            Compare with archetype
+            Compare with job description
           </button>
         </form>
-      )}
-      <form className="my-3">
-        <input name="title" defaultValue={title ?? ""} placeholder="Role title (optional)" aria-label="Role title" className="w-full border p-1" />
-        <textarea name="text" defaultValue={text ?? ""} rows={6} placeholder="Paste a job description" aria-label="Job description" className="my-1 w-full border p-1" />
-        <button type="submit" className="border px-3 py-1">
-          Compare with job description
-        </button>
-      </form>
-      {problem && <p className="text-theme-tier-red">{problem}</p>}
-      {report && <Report report={report} />}
-    </main>
+        {problem && <p className="text-theme-tier-red">{problem}</p>}
+        {report && <Report report={report} />}
+      </main>
+    </>
   );
 }

@@ -6,6 +6,24 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Search profiles (#660).** One install can run separate job searches
+  for more than one person. Each profile has its own needs, rates,
+  location, sources, resumes, answers, sign-ins, submit policy, daily cap,
+  kill switch and store; the owner's own search stays the default and
+  single-profile installs are unchanged. A new profile starts in manual
+  submit mode and records what the person agreed may be sent for them.
+  A public board is fetched once per scan and scored per profile.
+  Sign-ins and mail tokens kept in Portunus or Pantheon are keyed by
+  profile as well (the owner's keys are unchanged). Removing a profile
+  deletes its data, including its Portunus entries. A dashboard action
+  runs for the profile its page shows, even from a stale tab, and a
+  mail sign-in is stored for the profile that started it. Every MCP tool takes an optional
+  `searchProfile`; adds `list_search_profiles`, `add_search_profile`,
+  `pause_search_profile`, `resume_search_profile`,
+  `remove_search_profile` and `suggest_profile_matches`, a header
+  switcher and a Settings section. Scheduled auto-draft, auto-submit and
+  notifications still run for the owner's profile only.
+
 - **A signed-out board is reported once (#670).** The first sign-in
   block a browser run reports on a platform asks the owner; later ones on
   the same platform return `signedOut.alreadyReported: true` without an
