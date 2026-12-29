@@ -49,10 +49,13 @@ export function assertStoreReadable(db: DatabaseSync): void {
 
 /**
  * Records this code's schema. Never lowers a recorded value: an older reader
- * that may still open newer data leaves the newer marks in place.
+ * that may still open newer data leaves the newer marks in place. Writes
+ * nothing when the marks are already there, so an open never waits for
+ * another writer just to record them.
  */
 export function recordStoreSchema(db: DatabaseSync): void {
-  db.exec(META_SQL);
+  const stored = readStoredSchema(db);
+  if (stored && stored.version >= STORE_SCHEMA.version && stored.oldestReader >= STORE_SCHEMA.oldestReader) return;
   const upsert = db.prepare(
     "INSERT INTO store_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value)",
   );
