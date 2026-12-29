@@ -261,6 +261,19 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `get_offer_comparison` | read-only | Four-year totals of two or more confirmed offers with one formula, for no growth, expected growth and equity worth 0. Real vesting schedules, options above the strike only, private equity apart from cash (cannot be sold today), refresh grants only in writing, offer price checked against the market price on the offer day. Every row lists its sources; assumptions are listed per offer. |
 | `get_offer_look_back` | read-only | Value a confirmed offer's vests at real share prices given by the caller (latest price on or before each vest date). Vests with no price are listed, never guessed. |
 | `delete_offer` | write, idempotent, destructive | Delete a saved offer, draft or confirmed. |
+| `list_search_profiles` | read-only | List the search profiles on this install: the owner's own (`owner`, the default) and one per other person whose search it runs, with status and what each person agreed may be sent for them. |
+| `add_search_profile` | write | Add a separate search for another person (their own profile, needs, sources, resumes, answers, store). Starts in `manual` submit mode with no auto-fire rules; requires `mayShare`, what the person agreed may be sent. Copies only the owner's public, sign-in-free sources. |
+| `pause_search_profile` | write, idempotent | Pause another person's search: scans skip it and nothing is submitted for it. Data stays. |
+| `resume_search_profile` | write, idempotent | Resume a paused search profile. |
+| `remove_search_profile` | write, idempotent, destructive | Remove a search profile and delete all of that person's data. `confirm` must repeat the id. |
+| `suggest_profile_matches` | read-only | Score one gig of the active profile against every other active profile's needs; returns only each profile's id, label, score, tier and whether it fits there better. |
+
+Every tool takes an optional `searchProfile`: the `id` of a search profile
+from `list_search_profiles`. It defaults to the owner's own profile. When
+the install runs more than one search, every result ends with a line naming
+the profile it ran for (`Search profile: <label> (<id>)`). A profile's
+answers, resumes, sessions and keys are only read while that profile is
+active, so a tool run for one person never sees another's.
 
 `get_status_summary`, `list_issues`, `open_today` and `get_source_health`
 include stuck applications between scheduler ticks. They derive the current

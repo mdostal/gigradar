@@ -239,10 +239,16 @@ const EXPECTED = {
   get_offer_comparison: READ_ONLY,
   get_offer_look_back: READ_ONLY,
   delete_offer: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  list_search_profiles: READ_ONLY,
+  add_search_profile: WRITE,
+  pause_search_profile: WRITE_IDEMPOTENT,
+  resume_search_profile: WRITE_IDEMPOTENT,
+  remove_search_profile: { ...WRITE_IDEMPOTENT, destructiveHint: true },
+  suggest_profile_matches: READ_ONLY,
 } as const;
 
-/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725). */
-const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "save_offer", "confirm_offer", "delete_offer"]);
+/** Tools that discard or overwrite data: the gig merge, deleting a stored resume (PANT-1558), replacing or deleting a saved offer (#725), removing a search profile with its data (#660). */
+const DESTRUCTIVE = new Set(["merge_gigs", "remove_resume", "update_hiring_post", "save_offer", "confirm_offer", "delete_offer", "remove_search_profile"]);
 
 describe("tool annotations", () => {
   it("every tool carries its expected annotations, title and description", async () => {

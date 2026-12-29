@@ -66,6 +66,8 @@ import { registerTailoredResumeTools } from "./tools/tailored-resumes.js";
 import { registerForensicsTools } from "./tools/forensics.js";
 import { registerAnalyticsTools } from "./tools/analytics.js";
 import { registerOfferTools } from "./tools/offers.js";
+import { registerSearchProfileTools } from "./tools/search-profiles.js";
+import { scopeToolsToSearchProfile } from "./profile-scope.js";
 import { setCurrentClientName, startProcessHeartbeat } from "../lib/status/code-freshness.js";
 
 // Registers every built-in source's side-effecting registerSource() call —
@@ -112,6 +114,8 @@ const SERVER_VERSION = "1.0.0";
  */
 export function createServer(): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
+  // Before any tool registers: every tool takes an optional searchProfile (#660).
+  scopeToolsToSearchProfile(server);
   registerGigTools(server);
   registerDraftTools(server);
   registerStuckTools(server);
@@ -145,6 +149,7 @@ export function createServer(): McpServer {
   registerForensicsTools(server);
   registerAnalyticsTools(server);
   registerOfferTools(server);
+  registerSearchProfileTools(server);
   registerApps(server);
   return server;
 }
