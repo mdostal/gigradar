@@ -2862,9 +2862,11 @@ Each open gig is added or counted under the first reason that holds:
 | `already-applied` | Its draft is being sent or was sent, or `findDuplicateApplication()` finds an application, also on another board. A lower bound: the second case is checked down the order only until `perRun` gigs are free, and for gigs `topLeftOut` would name. |
 | `limit` | `perRun` was reached. It gets its turn in a later fill. It is not yet checked for an application on another board, unless `topLeftOut` names it. |
 
-`topLeftOut` names the ten best paid gigs left out for `limit`, `level-not-chosen`,
-`red-title` or `no-position`, without figures. Judging and the duplicate checks run
-outside the write lock. The write transaction then judges the chosen gigs again with
+`topLeftOut` names at most ten gigs, without figures: first those the owner put in a
+level by hand that were left out as `check-failed` (not for a scam mark or a rejected
+draft), then the best paid left out for `limit`, `level-not-chosen`, `red-title` or
+`no-position`. Judging and the duplicate checks run outside the write lock, except
+that evicted rows are tried out under it and rolled back, in a dry run too. The write transaction then judges the chosen gigs again with
 the same function, so a gig that changed meanwhile is counted under its new reason
 and not added. An application recorded meanwhile on another board's copy is caught by
 the claim. Real fills are stored in

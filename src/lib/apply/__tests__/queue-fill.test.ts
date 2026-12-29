@@ -243,6 +243,27 @@ describe("fillApplyQueue", () => {
     expect(getGig("src:taken", { db: t.db() })?.matchedGroupIds).toEqual(["gone"]);
   });
 
+  it("names a gig the owner placed by hand first when it is left out, but not for a scam mark or a rejected draft", () => {
+    const pin = (id: string, gig: Partial<Gig> = {}) => {
+      const key = add(id, "top", { matchedGroupIds: [], title: "Beekeeper", description: "Bees.", ...gig });
+      setPriorityLevel(key, { levelId: "top", reasons: [], source: "manual" }, { db: t.db() });
+      return key;
+    };
+    pin("picked", { rate: yearly(110_000) });
+    importIncidents(JSON.stringify({ id: "1", occurredAt: now, channel: "mail", type: "x", verdict: "scam", gigKey: pin("scam") }), { db: t.db() });
+    saveDraft(pin("turned-down"), { coverText: "No.", answers: {} }, { db: t.db() });
+    setDraftStatus("src:turned-down", "rejected", { db: t.db() });
+    add("nobody-takes-it", "top", { matchedGroupIds: [] });
+    for (let n = 0; n < 12; n++) add(`paid-${n}`, null, { rate: yearly(300_000 + n) });
+    for (const dryRun of [true, false]) {
+      const { leftOut, topLeftOut } = fill(config(), dryRun);
+      expect(leftOut).toMatchObject({ "check-failed": 4, "no-position": 12 });
+      expect(topLeftOut).toHaveLength(10);
+      expect(topLeftOut.slice(0, 2).map(({ gigKey, reason }) => [gigKey, reason])).toEqual([["src:picked", "check-failed"], ["src:paid-11", "no-position"]]);
+      expect(topLeftOut.filter(({ reason }) => reason === "check-failed")).toHaveLength(1);
+    }
+  });
+
   it("does not add a gig marked as a scam, by its key or its company", () => {
     const mark = { occurredAt: now, channel: "mail", type: "x", verdict: "scam" };
     importIncidents([

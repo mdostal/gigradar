@@ -36,7 +36,11 @@ export interface QueueFillResult {
   added: Record<string, number>;
   /** With `added` this accounts for every open gig. */
   leftOut: Record<LeftOutReason, number>;
-  /** The best paid gigs left out for `limit`, `level-not-chosen`, `red-title` or `no-position`, at most ten. */
+  /**
+   * At most ten gigs left out: first those the owner put in a level by hand
+   * that the checks turned down (not for a scam mark or a rejected draft),
+   * then the best paid for `limit`, `level-not-chosen`, `red-title` or `no-position`.
+   */
   topLeftOut: { gigKey: string; title: string; company: string | null; reason: LeftOutReason }[];
 }
 
@@ -56,6 +60,8 @@ interface Judged {
   rankKey: readonly number[];
   reason: LeftOutReason | null;
   revive: boolean;
+  /** Put in a level by the owner and turned down here: never left out without a word. */
+  ownPick: boolean;
 }
 
 /**
@@ -155,9 +161,10 @@ function judge(config: Config, db: Db, now: string, keys?: ReadonlySet<string>):
       return null;
     };
     const reason = findReason();
+    const ownPick = reason === "check-failed" && gig.priorityLevelSource === "manual" && draft?.status !== "rejected" && !isScam(gig.company, "", gig.key);
     const meta = { payTop: effectiveAnnualPostedPay(gig), hasDraft: draft !== undefined, createdAt: now };
     const rankKey = reason ? [] : buildRankKey(config, { db, now, gigOf: () => gig })(gig.key, false, meta);
-    return { gig, place: levelId ?? PAY_NOT_POSTED, rankKey, reason, revive };
+    return { gig, place: levelId ?? PAY_NOT_POSTED, rankKey, reason, revive, ownPick };
   });
 }
 
@@ -170,12 +177,12 @@ function isTakenByHand(gig: StoredGig, config: Config): boolean {
 const isApplied = (gig: StoredGig, db: Db, now: string) =>
   findDuplicateApplication({ gigKey: gig.key, company: gig.company, role: gig.title }, { db, now }) !== null;
 
-/** Best paid first. A gig that turns out to be applied to is no missed chance: it is counted as that instead. */
+/** The owner's own picks first, then best paid first. A gig that turns out to be applied to is no missed chance: it is counted as that instead. */
 function nameTopLeftOut(judged: Judged[], db: Db, now: string): QueueFillResult["topLeftOut"] {
   const named: QueueFillResult["topLeftOut"] = [];
-  const byPay = judged.filter(({ reason }) => reason && NAMED.includes(reason))
+  const byPay = judged.filter(({ reason, ownPick }) => reason && (ownPick || NAMED.includes(reason)))
     .map((entry) => ({ entry, pay: effectiveAnnualPostedPay(entry.gig) ?? 0 }))
-    .sort((a, b) => b.pay - a.pay);
+    .sort((a, b) => Number(b.entry.ownPick) - Number(a.entry.ownPick) || b.pay - a.pay);
   for (const { entry } of byPay) {
     if (named.length === TOP_LEFT_OUT) break;
     const { gig, reason } = entry;
