@@ -15,7 +15,7 @@ vi.mock("../draft.js", async (importOriginal) => {
   return { ...actual, generateDraft: mockGenerateDraft };
 });
 
-import { closeDb, getDb, getDraft, listSosiaDifferences } from "../../store/index.js";
+import { closeDb, getDb, getDraft, listSosiaAsks, listSosiaDifferences, setDraftStatus } from "../../store/index.js";
 import { stageApplication } from "../runner.js";
 
 let tmpDir: string;
@@ -67,13 +67,14 @@ const sosiaSays = (answers: Record<string, "proven" | "not proven yet" | "unknow
 };
 
 describe("stageApplication asks Sosia (so-07)", () => {
-  it.each([undefined, { enabled: false, command: ["sosia"] }])("changes nothing when the setting is %o", async (setting) => {
+  it.each([undefined, { enabled: false, command: ["sosia"] }, { enabled: false }])("changes nothing when the setting is %o", async (setting) => {
     const sosia = sosiaSays({ "Kiln Firing": "not proven yet" });
     const result = await stageApplication(match, makeConfig(setting), credential, { db }, undefined, sosia);
     expect(sosia.asked).toEqual([]);
     expect(result.content).toEqual(drafted);
     expect(getDraft(key, { db })?.content).toEqual(drafted);
     expect(listSosiaDifferences({ db })).toEqual([]);
+    expect(listSosiaAsks({ db })).toEqual([]);
   });
 
   it("keeps GigRadar's draft and writes down where Sosia differs", async () => {
@@ -86,6 +87,34 @@ describe("stageApplication asks Sosia (so-07)", () => {
     ]);
   });
 
+  it("saves the draft before asking, and keeps an edit made while Sosia answers", async () => {
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const asked: string[] = [];
+    const slow: SosiaClient = { prove: async (skill) => { asked.push(skill); await answered; return { answer: "unknown" }; } };
+    const staging = stageApplication(match, makeConfig({ enabled: true, command: ["sosia"] }), credential, { db }, undefined, slow);
+    await vi.waitFor(() => expect(asked.length).toBe(2));
+    expect(getDraft(key, { db })?.content).toEqual(drafted);
+    setDraftStatus(key, "approved", { db });
+    answer();
+    const result = await staging;
+    expect(result.content.sosia).toEqual({ asked: 2, differences: 1 });
+    expect(getDraft(key, { db })).toMatchObject({ status: "approved", content: { ...drafted, sosia: { asked: 2, differences: 1 } } });
+  });
+
+  it("keeps the draft and does not fail staging when the answers cannot be written down", async () => {
+    db.exec("DROP TABLE sosia_asks");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const result = await stageApplication(match, makeConfig({ enabled: true, command: ["sosia"] }), credential, { db }, undefined, sosiaSays({}));
+      expect(result.status).toBe("draft");
+      expect(getDraft(key, { db })?.status).toBe("draft");
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining("could not record Sosia's answers"));
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it("uses GigRadar's own answer and says so when Sosia is down", async () => {
     const config = makeConfig({ enabled: true, command: [path.join(tmpDir, "no-sosia-here")] });
     const result = await stageApplication(match, config, credential, { db });
@@ -93,6 +122,9 @@ describe("stageApplication asks Sosia (so-07)", () => {
     expect(result.content).toEqual({ ...drafted, sosia: note });
     expect(getDraft(key, { db })?.content).toEqual({ ...drafted, sosia: note });
     expect(listSosiaDifferences({ db })).toEqual([]);
+    expect(listSosiaAsks({ db })).toEqual([
+      { gigKey: key, asked: 2, answered: 0, differences: 0, reason: "the configured command was not found", askedAt: expect.any(String) },
+    ]);
   });
 
   it("asks nothing when the draft matched no requirement", async () => {

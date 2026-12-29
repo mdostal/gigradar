@@ -51,9 +51,9 @@ export const SOSIA_CONCURRENCY = 3;
  */
 const BASE_ENV = ["PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "APPDATA", "LOCALAPPDATA"];
 
-export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+export function sosiaEnvironment(config: Pick<SosiaConfig, "env">, from: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const wanted = new Set([...BASE_ENV, ...(config.env ?? [])].map((name) => name.toUpperCase()));
-  const env: NodeJS.ProcessEnv = {};
+  const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(from)) {
     if (value !== undefined && (wanted.has(name.toUpperCase()) || name.startsWith("SOSIA_"))) env[name] = value;
   }
@@ -90,7 +90,7 @@ export function sosiaCommandClient(config: SosiaConfig): SosiaClient {
           clearTimeout(timer);
           outcome();
         };
-        const child = spawn(file, [...args, "prove", "--", skill], { env, detached: groups, stdio: ["ignore", "pipe", "ignore"] });
+        const child = spawn(file, [...args, "prove", "--", skill], { env: env as NodeJS.ProcessEnv, detached: groups, stdio: ["ignore", "pipe", "ignore"] });
         const kill = () => {
           try {
             if (groups && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
