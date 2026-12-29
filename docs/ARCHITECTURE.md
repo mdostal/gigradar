@@ -1751,6 +1751,26 @@ for both a malformed cron expression and a genuine top-level throw.
 dependency in the automated suite, matching this project's established
 convention — same as `src/lib/apply/__tests__/runner.test.ts`.
 
+## Updates and the release contract (`src/lib/update/`, `release/`, #667)
+
+Each release carries a manifest (`compatible` or `breaking`, notes, oldest
+supported version, whether data can go back, checks passed);
+`planUpdate()` makes an update breaking when any release it skips is
+breaking or unverifiable. `STORE_SCHEMA` (`src/lib/store/schema-version.ts`)
+is recorded in `store_meta` on every open, and a program refuses a database
+whose recorded `oldestReader` is above its own schema version.
+`src/mcp/__tests__/release-contract.test.ts` fails when a change removes a
+config key or MCP tool, or writes a schema the last release cannot open,
+without marking `release/pending.json` breaking. Service installs update
+from the Updates card on `/settings`: the card writes a request file, a
+separate systemd unit builds the release beside the running copy, waits
+until no scan, apply run, mail sweep or recorded interview is running,
+takes a checked snapshot, switches the `current` link for dashboard,
+scheduler and new MCP sessions together, runs a health check and rolls
+back on failure (`src/lib/update/runner.ts`, `service-host.ts`). Nothing
+in the updater sends anything or changes the submit policy. Details and
+what is still to come: `docs/updates.md`.
+
 ## Running programs (`src/lib/status/code-freshness.ts`)
 
 The scheduler, the dashboard and every MCP server have a row each in

@@ -10,6 +10,8 @@ User=%i
 WorkingDirectory=/pantheon/state/gigradar/current
 ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh scheduler
 Restart=on-failure
+# An update stops the scheduler with SIGTERM and expects it back (#667).
+RestartForceExitStatus=SIGTERM 143
 RestartSec=5
 
 [Install]
