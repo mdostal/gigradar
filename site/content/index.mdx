@@ -1,0 +1,34 @@
+---
+title: gigradar docs
+description: Usage docs and the design story for gigradar, the open-source radar for fractional and contract work.
+template: splash
+hero:
+  tagline: Watches the boards you choose, explains every pass and reject, and drafts applications you approve. These pages cover how to run it and how it was designed.
+  actions:
+    - text: Get started
+      link: /gigradar/docs/start/overview/
+      icon: right-arrow
+    - text: Process and design
+      link: /gigradar/docs/design/
+      variant: minimal
+    - text: Project home
+      link: /gigradar/
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+<CardGrid>
+  <Card title="Get started" icon="rocket">
+    Install, configure your profile, needs and sources, and run a first sweep: [overview and install](/gigradar/docs/start/overview/).
+  </Card>
+  <Card title="Connect it" icon="puzzle">
+    Drive gigradar from [T3 Code](/gigradar/docs/setup/t3-code/) or any [MCP client](/gigradar/docs/setup/mcp/), and connect [Gmail digests](/gigradar/docs/setup/gmail/).
+  </Card>
+  <Card title="Use the features" icon="open-book">
+    The content library, research gate, employer limits, scam screening and outreach approval, one guide each.
+  </Card>
+  <Card title="How it was designed" icon="seti:pipeline">
+    The [architecture contract](/gigradar/docs/design/architecture/), the brand system and <!-- RECORD_COUNT --> epic design records from the Hive planning process.
+  </Card>
+</CardGrid>
