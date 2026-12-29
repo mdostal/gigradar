@@ -11,7 +11,7 @@ import path from "node:path";
 import { z } from "zod";
 import { isReleaseVersion, type FetchedRelease } from "./manifest.js";
 
-/** The public half of the release signing key, kept in the repo. Missing until the pipeline signs releases. */
+/** The public half of the release signing key, kept in the repo. Missing until the owner commits it (#756, docs/updates.md). */
 export const RELEASE_KEY_FILE = path.join("release", "manifest-signing-key.pem");
 
 const FeedSchema = z.object({

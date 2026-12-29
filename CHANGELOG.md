@@ -104,6 +104,16 @@ All notable changes to this project are documented in this file.
   `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
   `get_offer_look_back` and `delete_offer` tools.
 
+- **Each release publishes a signed release feed (#756).** On every `v*`
+  tag the release workflow runs `npm run typecheck`, `npm test` and
+  `npm run eval:apply` on the tagged commit, writes the manifest from
+  `release/pending.json` with the real results (a check that failed or did
+  not run is `false`), signs it with Ed25519 and publishes
+  `release-feed.json` on the release and on the `dev-manifest` branch. The
+  feed keeps every earlier release and dev build. Nothing verifies until
+  the owner commits `release/manifest-signing-key.pem` and sets the
+  `RELEASE_MANIFEST_SIGNING_KEY` secret.
+
 - **Release manifests and the release-contract guard (#667).** Groundwork
   for updating service installs. `planUpdate()` reads each release's
   manifest (kind, notes, oldest supported version, whether data can go

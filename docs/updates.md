@@ -44,6 +44,9 @@ says what kind of release is being built:
 { "kind": "compatible", "notes": "", "dataReversible": true }
 ```
 
+An optional `"minFromVersion": "X.Y.Z"` names the oldest version that may
+update straight to the release (default: any).
+
 `src/mcp/__tests__/release-contract.test.ts` compares the code with the
 contract. It fails when a change removes or renames a config key, an MCP
 tool, a store table or column, adds a `NOT NULL` column without a default,
@@ -194,6 +197,51 @@ a plain version (`0.60.0`, `0.60.0-dev.3`; a leading `v` is dropped) is
 never offered and makes every update breaking. Update requests, `--target`
 and the build step refuse anything else too.
 
+## Publishing the feed (`scripts/release-feed.ts`, `src/lib/update/publish.ts`)
+
+Every `v*` tag runs two more jobs in `.github/workflows/tauri-release.yml`:
+
+- `release-checks` runs `npm run typecheck`, `npm test` and
+  `npm run eval:apply` on the tagged commit and keeps each step's outcome.
+- `release-feed` runs `scripts/release-feed.ts`, which writes the manifest:
+  the version from the tag, `kind`, `notes`, `dataReversible` and
+  `minFromVersion` from `release/pending.json`, `schemaVersion` from
+  `STORE_SCHEMA.version`, and the checks. Only an outcome of `success`
+  is recorded as passed; a check that failed, was skipped or never ran is
+  `false`, so the release is in the feed but never offered. A compatible
+  release with empty notes gets "Compatible release X.Y.Z. See
+  CHANGELOG.md."; a breaking one with empty notes stops the job.
+
+The script signs the exact manifest text with the private key in the
+`RELEASE_MANIFEST_SIGNING_KEY` secret, checks the signature against the
+committed public key (a secret that does not match it stops the job) and
+adds the entry to the previous feed. Every earlier entry stays, so an
+update that skips releases still sees them; a re-run on the same tag
+replaces that tag's entry. The feed is uploaded as `release-feed.json` on
+the release (created if the desktop build failed to make one) and
+committed to the `dev-manifest` branch, where the next tag reads it.
+
+Dev tags (`vX.Y.Z-dev.N`) go into the same feed. They are prereleases, so
+the default URL (the latest release) only has them as of the last
+release. A dev install that should be offered dev builds sets
+`GIGRADAR_RELEASE_FEED=https://raw.githubusercontent.com/mdostal/gigradar/dev-manifest/release-feed.json`.
+The planner offers a dev build only to an install running a dev build.
+
+### The signing key (owner)
+
+The owner creates the key pair once:
+
+```
+openssl genpkey -algorithm ed25519 -out manifest-signing-key.private.pem
+openssl pkey -in manifest-signing-key.private.pem -pubout -out release/manifest-signing-key.pem
+```
+
+Commit `release/manifest-signing-key.pem`, set the private file's contents
+as the repository secret `RELEASE_MANIFEST_SIGNING_KEY`
+(`gh secret set RELEASE_MANIFEST_SIGNING_KEY < manifest-signing-key.private.pem`),
+then keep the private file somewhere safe off the repo. Until both exist
+the `release-feed` job fails and no update is offered.
+
 ## Dashboard card (`/settings#updates`)
 
 Shows the running version, the newest version on offer, the last result
@@ -203,10 +251,9 @@ While an unexpired snapshot exists, Restore puts the latest one back.
 
 ## Still to come
 
-- CI publishing the signed feed with each release, the check results
-  filled in by the pipeline, and committing the public key at
-  `release/manifest-signing-key.pem` (#756). Until then nothing verifies,
-  so the card offers no update.
+- The owner's signing key: the public half at
+  `release/manifest-signing-key.pem` and the `RELEASE_MANIFEST_SIGNING_KEY`
+  secret (#756). Until then nothing verifies, so the card offers no update.
 - The desktop updater (`src-tauri/src/updater.rs`) reading the same
   manifest and snapshot (#757).
 - Pruning old `releases/<version>` folders.
