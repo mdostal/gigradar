@@ -235,7 +235,7 @@ export const KNOWN_SOURCES: readonly { id: string; label: string; auth: "none" |
   { id: "dice", label: "Dice", auth: "browser-session" },
   { id: "glassdoor", label: "Glassdoor", auth: "browser-session" },
   // PANT-3981: Monster, through the same card reader (job-board-sources.ts).
-  { id: "monster", label: "Monster", auth: "browser-session" },
+  { id: "monster", label: "Monster (requires permission for automated reads)", auth: "browser-session" },
   { id: "builtin-signed-in", label: "Built In (signed in)", auth: "browser-session" },
   // PANT-1965: src/lib/sources/free-board-sources.ts, free tiers only and read-only.
   { id: "remotive", label: "Remotive", auth: "none" },

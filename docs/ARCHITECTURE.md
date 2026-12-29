@@ -1992,7 +1992,9 @@ tracker and the dedupe all read the same id.
 Monster (PANT-3981) is a source only, with no tracker or submit driver
 yet. Its id is the UUID in `/job-openings/<slug>--<uuid>`. Its
 robots.txt (read 2026-12-29) disallows the recommended and saved feeds, so
-it reads only `/jobs/search?q=` pages. Its sign-in and profile addresses
+it reads only `/jobs/search?q=` pages. [Monster’s terms](https://www.monster.com/inside/terms-of-use)
+prohibit automated extraction. Presets leave Monster off. Enable it separately
+only with permission from Monster. Its sign-in and profile addresses
 are guesses and have not been live-verified.
 
 - **Sources** (`job-board-sources.ts`; Wellfound in `wellfound.ts`).

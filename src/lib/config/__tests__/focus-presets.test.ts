@@ -78,7 +78,8 @@ describe("combineFocusPresets", () => {
   it("unions sources and role templates without duplicates", () => {
     const combined = combineFocusPresets([FULL_TIME, LOCAL]);
     expect(new Set(combined.sourceIds).size).toBe(combined.sourceIds.length);
-    for (const id of ["linkedin", "monster", "simplyhired", "indeed"]) expect(combined.sourceIds).toContain(id);
+    for (const id of ["linkedin", "dice", "simplyhired", "indeed"]) expect(combined.sourceIds).toContain(id);
+    expect(combined.sourceIds).not.toContain("monster"); // requires separate authorization
     expect(combined.roleTemplateIds).toContain("general-part-time");
     expect(combined.roleTemplateIds).toContain("software-engineer");
   });

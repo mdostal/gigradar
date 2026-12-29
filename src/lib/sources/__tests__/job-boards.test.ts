@@ -22,6 +22,7 @@ import {
   diceReader,
   glassdoorReader,
   indeedReader,
+  MONSTER_SPEC,
   monsterReader,
   wellfoundReader,
   zipRecruiterReader,
@@ -115,6 +116,10 @@ describe("job board card readers (saved pages, no network)", () => {
   });
 
   it("Monster: only ?q= search pages, the shape its robots.txt allows", () => {
+    const search = "https://www.monster.com/jobs/search?q=store&where=Larkfield";
+    const searchUrls = [search, search + "&page=2", search + "&rd=5", "https://www.monster.com/profile/saved-jobs"];
+    const cfg = { id: "monster", enabled: true, settings: { searchUrls } };
+    expect(boardSearchUrls(cfg, MONSTER_SPEC.domain, MONSTER_SPEC.allowSearchUrl)).toEqual([search]);
     for (const url of monsterSource.pageExtractor!.pageUrls) {
       const parsed = new URL(url);
       expect(parsed.pathname).toBe("/jobs/search");

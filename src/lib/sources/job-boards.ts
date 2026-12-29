@@ -165,6 +165,7 @@ function extractJobCards(doc: Document, spec: CardSpec): JobBoardRawCard[] {
 }
 
 export interface JobBoardSpec {
+  allowSearchUrl?: (url: URL) => boolean;
   /** The source id this spec registers. */
   sourceId: string;
   board: JobBoard;
@@ -286,12 +287,13 @@ export function isAuthenticatedOnBoard(domain: string) {
  * search query is the owner's own data, so it lives in their config, never
  * in this core module.
  */
-export function boardSearchUrls(cfg: SourceConfig, domain: string): string[] {
+export function boardSearchUrls(cfg: SourceConfig, domain: string, allow?: JobBoardSpec["allowSearchUrl"]): string[] {
   const value = cfg.settings?.searchUrls;
   const list = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
   return list.flatMap((entry) => {
     const url = typeof entry === "string" ? URL.parse(entry) : null;
     if (!url || url.protocol !== "https:" || url.username || url.password) return [];
+    if (allow && !allow(url)) return [];
     const host = url.hostname.toLowerCase();
     return host === domain || host.endsWith(`.${domain}`) ? [url.href] : [];
   });
@@ -318,7 +320,7 @@ export function jobBoardSource(spec: JobBoardSpec, reader: JobBoardReader = jobB
       if (sessionBackend === "local" && !sessionStatePath) {
         throw new Error(`${spec.sourceId}: source "${spec.sourceId}" needs settings.sessionStatePath (a storageState file) or a portunus session backend — see docs/ARCHITECTURE.md "Major job boards".`);
       }
-      const urls = [...new Set([...spec.pageUrls, ...boardSearchUrls(cfg, spec.domain)])];
+      const urls = [...new Set([...spec.pageUrls, ...boardSearchUrls(cfg, spec.domain, spec.allowSearchUrl)])];
       const paywalledPages: string[] = [];
       const cards = await withBrowserSession(
         {
@@ -410,15 +412,17 @@ export const DICE_SPEC: JobBoardSpec = {
  * and never Monster's recommended or saved-jobs feeds. An owner's own
  * `settings.searchUrls` must keep to the same `?q=` shape.
  *
- * Terms of use: NOT read. The site answered 403 (a bot wall) to a plain GET
- * of its home and search pages, and `/terms-of-use` returned 404. As with
- * every board here, the reader runs only in the owner's own signed-in
- * browser session, at the owner's scan schedule, and never applies.
+ * https://www.monster.com/inside/terms-of-use (checked 2026-12-29),
+ * user restrictions (c)-(d), prohibits bots and similar extraction.
+ * A permitted URL in robots.txt does not authorize that use. Enable only
+ * with separate permission. Focus presets leave this source opt-in.
  *
  * NOT LIVE-VERIFIED: the listing URL shape and card markup are assumptions
  * written against an invented fixture (job-board-monster.html).
  */
 export const MONSTER_SPEC: JobBoardSpec = {
+  allowSearchUrl: (url) => url.origin === "https://www.monster.com" && url.pathname === "/jobs/search"
+    && url.search.startsWith("?q=") && [...url.searchParams.keys()].every((key) => key === "q" || key === "where"),
   sourceId: "monster",
   board: "monster",
   label: "Monster",

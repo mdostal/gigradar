@@ -44,6 +44,7 @@ export interface FocusPreset {
   roleTemplateIds: string[];
 }
 
+// Monster requires separate permission for automated reads. See MONSTER_SPEC.
 export const FOCUS_PRESETS: FocusPreset[] = [
   {
     id: "focus-fractional-contract",
@@ -57,7 +58,7 @@ export const FOCUS_PRESETS: FocusPreset[] = [
     id: "focus-full-time-boards",
     label: "Full-Time & Major Boards",
     description: "Salaried roles on the large job boards and remote-job lists.",
-    sourceIds: ["linkedin", "indeed", "ziprecruiter", "glassdoor", "dice", "builtin", "wellfound", "monster", "remotive", "himalayas", "weworkremotely"],
+    sourceIds: ["linkedin", "indeed", "ziprecruiter", "glassdoor", "dice", "builtin", "wellfound", "remotive", "himalayas", "weworkremotely"],
     needs: { remoteOnly: false, freshStageOnly: true },
     roleTemplateIds: ["software-engineer", "product-manager", "data-analytics", "sales-account-exec", "marketing-professional", "customer-success", "operations-manager"],
   },
@@ -65,7 +66,7 @@ export const FOCUS_PRESETS: FocusPreset[] = [
     id: "focus-local-in-person",
     label: "Local & In-Person",
     description: "On-site and hourly work near your home base, on the boards that list local openings.",
-    sourceIds: ["indeed", "ziprecruiter", "monster", "simplyhired", "jooble", "lensa"],
+    sourceIds: ["indeed", "ziprecruiter", "simplyhired", "jooble", "lensa"],
     needs: { remoteOnly: false, radiusMiles: 25 },
     roleTemplateIds: ["general-part-time", "customer-success", "operations-manager"],
   },
