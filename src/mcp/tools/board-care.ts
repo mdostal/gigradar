@@ -2,7 +2,8 @@
 // set_board_care_item_status. They work on the raw config
 // (readRawConfig()), never loadConfig(), and never touch a board: the
 // agent reads the site in its own browser, records what it saw, and marks
-// a fix applied only after it applied it (or the owner approved it).
+// a fix applied only after it applied it. An `approved` mark is not proof
+// the owner approved (#751): nothing treats it as owner approval.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -67,7 +68,7 @@ export function registerBoardCareTools(server: McpServer): void {
     "set_board_care_item_status",
     {
       title: "Set a board care item status",
-      description: "Mark a board care fix applied (after you applied it on the board), approved (it then shows as ready to apply) or dismissed, or an owner task done or dismissed. Applied fixes and done tasks show in the next daily brief as fixed. A check that no longer finds an item resolves it by itself.",
+      description: "Mark a board care fix applied (after you applied it on the board), approved (only when the owner said yes; the mark is not proof of that, so the fix is listed under markedApproved, never as ready: confirm with the owner before applying it) or dismissed, or an owner task done or dismissed. Applied fixes and done tasks show in the next daily brief as fixed. A check that no longer finds an item resolves it by itself.",
       inputSchema: { id: z.string().min(1), status: z.enum(CARE_ITEM_STATUSES.filter((s) => s !== "resolved") as [CareItemStatus, ...CareItemStatus[]]) },
       annotations: WRITE_IDEMPOTENT,
     },

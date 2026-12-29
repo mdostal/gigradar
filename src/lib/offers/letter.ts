@@ -19,7 +19,18 @@ export interface LetterDraft {
   notes: string[];
 }
 
-const MONEY = String.raw`\$\s?([\d,]+(?:\.\d+)?)\s*(k\b|thousand\b|million\b|mm?\b)?`;
+/**
+ * The longest letter read (#751). A real offer letter is a few pages; text
+ * past this is left out with a note, so a huge paste cannot hold the process.
+ */
+export const MAX_LETTER_LENGTH = 100_000;
+/**
+ * A written number: at most 20 digits and commas (no real figure is
+ * longer), never starting inside a longer run, so a pasted run of digits
+ * is not rescanned from every position (#751).
+ */
+const NUMBER = String.raw`(?<![\d,])([\d,]{1,20})`;
+const MONEY = String.raw`\$\s?([\d,]{1,20}(?:\.\d+)?)\s*(k\b|thousand\b|million\b|mm?\b)?`;
 /** Text right after an amount that makes it a monthly, weekly or hourly figure, not a yearly one. */
 const PER_PERIOD = /^\s*(?:per\s+(?:month|hour|week|(?:semi-?monthly\s+|bi-?weekly\s+)?pay\s+period)|an?\s+(?:month|week|hour)|\/\s*(?:mo|month|hr|hour|wk|week)\b|semi-?monthly|bi-?weekly|monthly|weekly|hourly)/i;
 const WORD_NUMBERS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5 };
@@ -79,7 +90,8 @@ export function readOfferLetter(text: string): LetterDraft {
   const found: LetterField[] = [];
   const notes: string[] = [];
   const grants: NonNullable<OfferInput["grants"]> = [];
-  const all = sentences(text);
+  if (text.length > MAX_LETTER_LENGTH) notes.push(`the letter is longer than ${MAX_LETTER_LENGTH} characters; only the first ${MAX_LETTER_LENGTH} were read`);
+  const all = sentences(text.slice(0, MAX_LETTER_LENGTH));
   const note = (field: string, value: number | string, excerpt: string) => found.push({ field, value, excerpt });
 
   for (const s of all) {
@@ -156,8 +168,9 @@ export function readOfferLetter(text: string): LetterDraft {
       }
     }
 
-    const rsu = s.match(/([\d,]+)\s+(?:restricted stock units|RSUs?)\b/i);
-    const option = s.match(/options? to (?:purchase|buy)\s+([\d,]+)\s+shares/i) ?? s.match(/([\d,]+)\s+(?:stock\s+|share\s+)?options\b/i);
+    const rsu = s.match(new RegExp(NUMBER + String.raw`\s+(?:restricted stock units|RSUs?)\b`, "i"));
+    const option = s.match(new RegExp(String.raw`options? to (?:purchase|buy)\s+` + NUMBER + String.raw`\s+shares`, "i")) ??
+      s.match(new RegExp(NUMBER + String.raw`\s+(?:stock\s+|share\s+)?options\b`, "i"));
     const rsuValue = s.match(new RegExp(String.raw`RSUs?[^$]{0,40}(?:valued at|value of|worth)\s+` + MONEY, "i"));
     // "price of $X per share", but an option's exercise/strike price is its strike, not the offer's share price.
     if (rsu || option || rsuValue) {

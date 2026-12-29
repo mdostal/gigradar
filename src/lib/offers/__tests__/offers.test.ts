@@ -7,6 +7,7 @@ import {
   lookBackOffer,
   monthsBetween,
   OfferDraftSchema,
+  MAX_LETTER_LENGTH,
   offerFourYears,
   readOfferLetter,
   vestEvents,
@@ -14,6 +15,8 @@ import {
   type Figure,
   type OfferInput,
 } from "../index.js";
+import { openIsolatedDb } from "../../store/db.js";
+import { deleteOffer, getOffer, listOffers, saveOfferDraft } from "../../store/offers.js";
 
 const letter = (value: number): Figure => ({ value, source: "letter" });
 const looked = (value: number, asOf: string): Figure => ({ value, source: "looked-up", lookedUpFrom: "test fixture quote", asOf });
@@ -427,5 +430,33 @@ describe("review regressions", () => {
       [1, 20_000],
       [2, 10_000],
     ]);
+  });
+});
+
+describe("small findings (#751)", () => {
+  it("reads a huge paste at once, and only up to the limit", () => {
+    const started = Date.now();
+    expect(readOfferLetter("1".repeat(60_000)).offer).toEqual({});
+    expect(readOfferLetter(`Your base salary will be $${"1".repeat(60_000)}.`).found).toHaveLength(1);
+    // A 60,000-character run of digits and commas is not a share count.
+    expect(readOfferLetter("RSUs ".repeat(30_000) + "1,".repeat(30_000) + " RSUs").offer.grants).toBeUndefined();
+    const long = readOfferLetter(`${"x".repeat(MAX_LETTER_LENGTH)} Your base salary will be $150,000.`);
+    expect(long.offer.base).toBeUndefined();
+    expect(long.notes.join(" ")).toMatch(/only the first 100000 were read/);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    // A figure in an ordinary letter still reads the same.
+    expect(readOfferLetter("You will be granted 12,500 RSUs.").offer.grants?.[0]?.shares.value).toBe(12_500);
+  });
+
+  it("never creates the offers table on a read", () => {
+    const db = openIsolatedDb();
+    const hasTable = () => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_offers'").get();
+    expect(listOffers({ db })).toEqual([]);
+    expect(getOffer("none", { db })).toBeNull();
+    expect(deleteOffer("none", { db })).toBe(false);
+    expect(hasTable()).toBe(false);
+    const saved = saveOfferDraft({ origin: "typed", offer: { label: "Example Co" } }, { db });
+    expect(listOffers({ db }).map((o) => o.id)).toEqual([saved.id]);
+    db.close();
   });
 });

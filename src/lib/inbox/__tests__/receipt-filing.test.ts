@@ -197,12 +197,18 @@ describe("Gmail", () => {
     expect(result.error).toBe("gigradar gmail-digest-source: Gmail API request failed (403 forbidden).");
   });
 
-  it("counts a rate-limited write as the message's own failure, not a permission problem (#487)", async () => {
+  it("stops the batch at a rate-limited write without counting an attempt against any message (#751)", async () => {
     seed(); readMail(ids);
     stubGmail({ fail: { "POST /messages/g-receipt/modify": 403 }, reason: "rateLimitExceeded" });
-    const result = await fileReceipts(gmailSource({ fileReceipts: true }), MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE) });
-    expect(result).toEqual({ moved: 0, wouldMove: 0, failed: 1 });
-    expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "failed", attempts: 1, detail: "gigradar gmail-digest-source: Gmail API request failed (403 rateLimitExceeded)." });
+    const source = gmailSource({ fileReceipts: true });
+    for (let sweep = 0; sweep < 6; sweep++) {
+      const result = await fileReceipts(source, MAILBOX, { db: temp.db(), gmailAccess: access(GMAIL_MODIFY_SCOPE) });
+      expect(result).toMatchObject({ moved: 0, failed: 1, error: expect.stringMatching(/slow down/) });
+      expect(result.needsModifyScope).toBeUndefined();
+    }
+    expect(listMailMoves({ db: temp.db() })[0]).toMatchObject({ state: "failed", attempts: 0 });
+    // Six rate-limited sweeps later the receipt is still offered for filing.
+    expect(listReceiptCandidates(MAILBOX, { db: temp.db() })).toHaveLength(1);
   });
 
   it("never repeats what Gmail or the network said", async () => {

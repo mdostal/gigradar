@@ -98,7 +98,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `set_weekly_review_action_status` | write, idempotent | Set a local weekly review action to open, done, or dismissed. |
 | `get_board_care` | read-only | The weekly board care rota (#661): each account's weekday, the sites due today (missed days caught up oldest first, never past the daily maximum), what was fixed, fixes waiting for approval with their exact text, confirmed facts the policy lets you apply, at most three owner-only tasks, sites not checked in 7 days, and each site's latest check. |
 | `record_board_care_check` | write | Check one site from what you read (session, editor, the public page as a client sees it, resume on file, inbox, new features, owner tasks, similar members as counts only) plus the stored snapshots and audit. Returns a status per area and the fixes with their mode. Never edits the board. |
-| `set_board_care_item_status` | write, idempotent | Mark a board care fix applied, approved or dismissed, or an owner task done or dismissed. |
+| `set_board_care_item_status` | write, idempotent | Mark a board care fix applied, approved or dismissed, or an owner task done or dismissed. An `approved` mark is not proof the owner approved: the fix is listed under `markedApproved`, never as ready to apply. |
 | `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
 | `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
 | `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |
@@ -278,7 +278,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `get_analytics_scoreboard` | read-only | Compute the T3-native long-term analytics scoreboard from `gigs.db`: monthly all-time and rolling daily velocity stacked by platform family, separate `estimatedCohorts` overlay, channel mix drift alerts (last 7d vs prior 7-30d and `apply_queue`), response-lag adjusted (`>=10d` mature vs `<10d` in-flight) conversion attribution by resume, tailoring, role track, channel and approach (`groupBy: "approach"`), plus deterministic diagnostic recommendations. |
 | `list_offers` | read-only | List the job offers saved for comparison: drafts (typed in or read from a letter) and offers the owner confirmed (`confirmedOnly`). |
 | `save_offer` | write, destructive | Save a typed-in offer as a draft. Every number is a figure `{value, source}` with source `letter`, `looked-up` (with `lookedUpFrom` and `asOf`) or `estimate`. Passing an existing `id` replaces it and makes it a draft again. |
-| `read_offer_letter` | write | Read an offer letter's text into a draft: base, start date, bonus, sign-on by year, RSUs or options with strike and vesting, private stock, refresh and side-work clauses, each labelled `letter` with its sentence. Returns `found`, `missing` (e.g. the market price on the offer day) and `notes`. The letter text is not stored. |
+| `read_offer_letter` | write | Read an offer letter's text into a draft: base, start date, bonus, sign-on by year, RSUs or options with strike and vesting, private stock, refresh and side-work clauses, each labelled `letter` with its sentence. Returns `found`, `missing` (e.g. the market price on the offer day) and `notes`. The full letter text is not stored, but the sentence each figure came from is kept with the draft (`found`) until the offer is deleted. Only the first 100,000 characters are read. |
 | `confirm_offer` | write, idempotent, destructive | The owner confirms an offer, with optional top-level corrections. Fails, listing what is wrong, when the offer is incomplete; it then stays a draft. Only confirmed offers are compared. |
 | `get_offer_comparison` | read-only | Four-year totals of two or more confirmed offers with one formula, for no growth, expected growth and equity worth 0. Real vesting schedules, options above the strike only, private equity apart from cash (cannot be sold today), refresh grants only in writing, offer price checked against the market price on the offer day. Every row lists its sources; assumptions are listed per offer. |
 | `get_offer_look_back` | read-only | Value a confirmed offer's vests at real share prices given by the caller (latest price on or before each vest date). Vests with no price are listed, never guessed. |
@@ -577,6 +577,13 @@ runs from the project directory itself, no explicit path is needed:
 
 Run `claude` inside the repo and approve the server when prompted (`/mcp`
 to check status).
+
+## Google Workspace MCP on gigradar's Gmail sign-in
+
+To run the google-workspace MCP next to gigradar on the same Google OAuth
+client and sign-in (read mail, drafts, read calendar; no send tools), register
+`npm run --silent mcp:google-workspace` as its command. See
+[`gmail-oauth-setup.md`](gmail-oauth-setup.md#one-sign-in-for-the-google-workspace-mcp).
 
 ## Config and secrets
 

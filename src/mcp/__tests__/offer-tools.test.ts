@@ -26,6 +26,8 @@ describe("offer comparison tools", () => {
     expect(typed.confirmedAt).toBeNull();
 
     expect(expectToolError(await callTool("get_offer_comparison", { ids: [read.id, typed.id] }))).toMatch(/draft/);
+    // An offer compared with itself is refused (#751).
+    expect(expectToolError(await callTool("get_offer_comparison", { ids: [typed.id, typed.id] }))).toMatch(/more than once/);
 
     // A draft missing what a comparison needs cannot be confirmed; it stays a draft.
     const empty = parseJsonResult(await callTool("read_offer_letter", { text: "Welcome aboard.", label: "Blank Co" })) as { id: string };
