@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS outreach_messages (
   source_ref TEXT NOT NULL,
   mode TEXT NOT NULL CHECK (mode IN ('on-approval', 'auto')),
   opening TEXT NOT NULL,             -- JSON, exactly as Votum gets it
+  about TEXT,                        -- JSON, the companies and gigs named for a draft, for the scam check at the release
   subject_hash TEXT,
   state TEXT NOT NULL CHECK (state IN ('filing', 'waiting', 'approved', 'refused', 'ended', 'releasing', 'released', 'sent', 'failed', 'unknown')),
   reason TEXT,

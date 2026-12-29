@@ -2,7 +2,7 @@
 // (`kind: "gmail-digest"`, an OAuth grant kept per source id) or an IMAP
 // login (`kind: "imap-mailbox"`, an app password named by an env var).
 // Each has its own credentials and its own health (`mailbox_runs`).
-import { listIssues, resolveIssue } from "../notify/issues.js";
+import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import type { DbOption } from "../store/gigs.js";
 import { getDb } from "../store/db.js";
 import {
@@ -17,6 +17,13 @@ import { fileReceipts, receiptFilingSettings, type FilingOptions, type FilingRes
 
 /** The `issues.source` of every mailbox problem this module's callers raise. */
 export const MAILBOX_ISSUE_SOURCE = "mailbox";
+
+/**
+ * The `issues.source` of "this Gmail grant cannot file receipts" (#487).
+ * Not MAILBOX_ISSUE_SOURCE: a read that works resolves those, and filing
+ * only runs after a read that worked.
+ */
+export const RECEIPT_FILING_ISSUE_SOURCE = "receipt-filing";
 
 export function isMailboxSource(source: Pick<SourceConfig, "kind" | "settings">): boolean {
   return source.kind === "imap-mailbox" || (source.kind === "gmail-digest" &&
@@ -33,7 +40,7 @@ export function isSignInError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /no gmail connection found/i.test(message) ||
     /oauth2: token request to .* failed \((?:400|401)\)/i.test(message) ||
-    /Gmail API request failed \(401\)/i.test(message);
+    /Gmail API request failed \(401\b/i.test(message);
 }
 
 export interface MailboxSweepResult {
@@ -88,8 +95,45 @@ export async function sweepMailbox(source: SourceConfig, sweptMailboxes: Set<str
   const result = await recordMailboxRead(source, () => source.kind === "imap-mailbox"
     ? (opts.sweepImap ?? sweepImapFollowups)(source, sweptMailboxes, opts)
     : (opts.sweepGmail ?? sweepGmailFollowups)(source, sweptMailboxes, opts), opts);
-  if (result.outcome !== "ok" || !result.mailbox || !receiptFilingSettings(source).enabled) return result;
-  return { ...result, filing: await fileReceipts(source, result.mailbox, opts) };
+  if (result.outcome !== "ok" || !result.mailbox) return result;
+  const filing = receiptFilingSettings(source).enabled ? await fileReceipts(source, result.mailbox, opts) : undefined;
+  try {
+    await noteFilingPermission(source, result.mailbox, filing, opts);
+  } catch {
+    console.error(`gigradar mailboxes: could not record the receipt-filing permission issue for "${source.id}".`);
+  }
+  return filing ? { ...result, filing } : result;
+}
+
+/**
+ * Keeps one open issue while a Gmail mailbox has filing on and a grant
+ * without `gmail.modify` (#487), and resolves it once a receipt was moved
+ * or filing is turned off. A sweep with nothing to move (or a dry run)
+ * proves neither, so it leaves the issue as it is. raiseIssue's dedupe
+ * makes a later sweep a no-op.
+ */
+async function noteFilingPermission(source: SourceConfig, mailbox: string, filing: FilingResult | undefined, opts: DbOption & { now?: number }): Promise<void> {
+  const db = opts.db ?? getDb();
+  const now = new Date(opts.now ?? Date.now()).toISOString();
+  const dedupeKey = `${RECEIPT_FILING_ISSUE_SOURCE}:gmail-modify:${source.id}`;
+  if (filing?.needsModifyScope) {
+    await raiseIssue({
+      dedupeKey,
+      severity: "warning",
+      source: RECEIPT_FILING_ISSUE_SOURCE,
+      title: `Mailbox needs gmail.modify for receipt filing: ${mailbox}`,
+      message: `Receipt filing is on for ${mailbox}, but its Google connection can only read mail, so receipts are not filed. Open Mail settings and connect this mailbox to Google again to allow labelling and archiving.`,
+      // Not `sourceId`: the scheduler resolves every issue carrying the id of
+      // a source whose scan worked, and a Gmail digest source's scan says
+      // nothing about this grant, so the issue would be raised anew each cycle.
+      context: { mailboxSourceId: source.id, kind: source.kind, url: "/" },
+    }, { db, now });
+    return;
+  }
+  if (filing && filing.moved === 0) return;
+  for (const issue of listIssues({ open: true }, { db })) {
+    if (issue.dedupeKey === dedupeKey) resolveIssue(issue.id, { db, now });
+  }
 }
 
 export type MailboxState = "connected" | "needs-sign-in" | "failing" | "not-checked";

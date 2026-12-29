@@ -11,7 +11,7 @@
 import { GMAIL_MODIFY_SCOPE, GMAIL_PROVIDER } from "../auth/oauth-providers/gmail.js";
 import { loadTokenSet } from "../auth/oauth2.js";
 import { sessionBackendFrom } from "../auth/session-backend.js";
-import { getGmailAccessToken, gmailApiFetch, gmailApiPost } from "../sources/gmail-digest-source.js";
+import { GmailApiError, getGmailAccessToken, gmailApiFetch, gmailApiPost } from "../sources/gmail-digest-source.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import {
@@ -61,6 +61,11 @@ export interface FilingResult {
   failed: number;
   /** Why nothing (more) could be moved from this mailbox; a src/lib-authored message. */
   error?: string;
+  /**
+   * Gmail only (#487): the grant lacks `gmail.modify`, so filing was skipped
+   * before any write. Only the owner can fix it, by connecting again.
+   */
+  needsModifyScope?: true;
 }
 
 export interface GmailAccess { token: string; scope: string }
@@ -87,6 +92,27 @@ function sayable(error: unknown): string {
 
 const NO_PERMISSION = "This Gmail connection can only read mail. Open Mail settings and connect this mailbox to Google again to let gigradar label and archive receipts.";
 
+/** Thrown when this mailbox's Gmail grant cannot write: a read-only grant, or a write Gmail refused for lack of permission. */
+class GmailNoPermissionError extends Error {
+  constructor() {
+    super(`gigradar receipts: ${NO_PERMISSION}`);
+  }
+}
+
+/**
+ * True for a Gmail 403 that says the grant lacks a scope. A rate limit or
+ * another refusal (`forbidden`, a domain policy) is not: connecting again
+ * would not fix those, so they keep Google's reason instead.
+ */
+function isNoPermission(error: unknown): boolean {
+  return error instanceof GmailApiError && error.httpStatus === 403 && !error.rateLimited &&
+    (error.reason === undefined || error.reason === "insufficientPermissions");
+}
+
+function hasModifyScope(access: GmailAccess): boolean {
+  return access.scope.split(/\s+/).includes(GMAIL_MODIFY_SCOPE);
+}
+
 async function gmailLabelId(token: string, label: string, signal: AbortSignal): Promise<string> {
   const { labels } = await gmailApiFetch("/labels", token, signal) as { labels?: { id?: string; name?: string }[] };
   const existing = labels?.find((l) => l.name?.toLowerCase() === label.toLowerCase())?.id;
@@ -101,7 +127,7 @@ async function withGmailPermission<T>(run: () => Promise<T>): Promise<T> {
   try {
     return await run();
   } catch (e) {
-    if (e instanceof Error && /Gmail API request failed \(403\)/.test(e.message)) throw new Error(`gigradar receipts: ${NO_PERMISSION}`);
+    if (isNoPermission(e)) throw new GmailNoPermissionError();
     throw e;
   }
 }
@@ -115,7 +141,8 @@ interface Batch {
 
 async function fileGmail(batch: Batch, candidates: readonly ReceiptCandidate[], opts: FilingOptions): Promise<void> {
   const access = await (opts.gmailAccess ?? resolvedGmailAccess)(batch.source);
-  if (!access.scope.split(/\s+/).includes(GMAIL_MODIFY_SCOPE)) throw new Error(`gigradar receipts: ${NO_PERMISSION}`);
+  // Checked before any write, so a read-only grant never sends one (#487).
+  if (!hasModifyScope(access)) throw new GmailNoPermissionError();
   const signal = AbortSignal.timeout(60_000);
   const labelId = await withGmailPermission(() => gmailLabelId(access.token, batch.label, signal));
   for (const candidate of candidates) {
@@ -123,9 +150,8 @@ async function fileGmail(batch: Batch, candidates: readonly ReceiptCandidate[], 
       await gmailApiPost(`/messages/${encodeURIComponent(candidate.messageId)}/modify`, access.token, { addLabelIds: [labelId], removeLabelIds: ["INBOX"] }, signal);
       batch.note(candidate, { state: "moved", locator: labelId });
     } catch (e) {
-      const status = e instanceof Error ? /Gmail API request failed \((\d+)\)/.exec(e.message)?.[1] : undefined;
-      if (status === "403") throw new Error(`gigradar receipts: ${NO_PERMISSION}`);
-      if (status === "404") batch.note(candidate, { state: "kept", detail: "The message is no longer in the mailbox." });
+      if (isNoPermission(e)) throw new GmailNoPermissionError();
+      if (e instanceof GmailApiError && e.httpStatus === 404) batch.note(candidate, { state: "kept", detail: "The message is no longer in the mailbox." });
       else batch.note(candidate, { state: "failed", detail: sayable(e), countAttempt: true });
     }
   }
@@ -209,6 +235,7 @@ export async function fileReceipts(source: SourceConfig, mailbox: string, opts: 
     } catch (e) {
       // Nothing about these messages failed: the mailbox could not be changed at all.
       result.error = sayable(e);
+      if (e instanceof GmailNoPermissionError) result.needsModifyScope = true;
       for (const candidate of candidates) if (!done.has(candidate)) note(candidate, { state: "failed", detail: result.error });
     }
   } catch (e) {
@@ -241,7 +268,7 @@ export async function undoMailMove(source: SourceConfig, moveId: number, opts: F
       });
     } else {
       const access = await (opts.gmailAccess ?? resolvedGmailAccess)(source);
-      if (!access.scope.split(/\s+/).includes(GMAIL_MODIFY_SCOPE)) throw new Error(`gigradar receipts: ${NO_PERMISSION}`);
+      if (!hasModifyScope(access)) throw new GmailNoPermissionError();
       const labelId = move.locator;
       await withGmailPermission(() => gmailApiPost(
         `/messages/${encodeURIComponent(move.messageId)}/modify`, access.token, { addLabelIds: ["INBOX"], removeLabelIds: [labelId] }, AbortSignal.timeout(30_000),
