@@ -5,6 +5,7 @@
 import { imapMailboxAddress } from "../inbox/imap-sweep.js";
 import { isMailboxSource, isSignInError } from "../inbox/mailboxes.js";
 import { getGmailAccessToken, gmailApiFetch, gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
+import { mailboxAddress } from "../scheduling/gmail.js";
 import type { DbOption } from "../store/gigs.js";
 import { findPersonByHandle, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { Config, SourceConfig } from "../types.js";
@@ -19,8 +20,10 @@ export function recipients(addresses: string[], opts: DbOption = {}) {
   const profiles = new Set<string>();
   const people = new Map<number, StoredPerson>();
   for (const address of addresses) {
-    const linkedin = /linkedin\.com\//i.test(address);
-    const handle = linkedin ? linkedinProfileHandle(address) : address.trim().toLowerCase();
+    const email = mailboxAddress(address);
+    const linkedin = !email && /linkedin\.com\//i.test(address);
+    const handle = linkedin ? linkedinProfileHandle(address) : email;
+    if (!handle) throw new Error("Expected a mailbox address or LinkedIn profile.");
     (linkedin ? profiles : emails).add(handle);
     const person = findPersonByHandle({ channel: linkedin ? "linkedin" : "email", handle }, opts);
     if (person) people.set(person.id, person);

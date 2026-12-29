@@ -286,6 +286,20 @@ describe("the history before a draft (#671)", () => {
     expect(getOutreach(filed.id, { db: temp.db() })!.opening.why).toContain("Last message: Priya <priya@example.com>, on email (alice@example.com)");
   });
 
+  it.each(["priya@example.com", "Priya Example <Priya@Example.com>"])("recognizes an answer from %s across mailboxes", async (to) => {
+    config.sources = [gmail];
+    const readMailbox = vi.fn<GmailReader>(async () => ({
+      account: "alice@example.com",
+      messages: [
+        mail("sent", "2026-11-03T09:00:00Z", "alice@example.com", "Would you like the menu?", ["SENT"]),
+        mail("reply", "2026-11-04T09:00:00Z", "priya@example.com", "Please send it."),
+      ],
+    }));
+    const filed = await fileDraft(config, { ...draft, to: [to] }, { ...opts(), readMailbox });
+    expect(readMailbox.mock.calls[0]?.[1]).toEqual(["priya@example.com"]);
+    expect(filed).toMatchObject({ status: "ready", history: { lastSpoke: { who: "them", at: "2026-11-04T09:00:00.000Z" } } });
+  });
+
   it("refuses to stack a message when the owner already answered elsewhere, unless the owner asks", async () => {
     const history = { read: [{ channel: "linkedin", account: null, messages: [{ from: "Alice", at: "2026-11-05T09:00:00Z", text: "Sent it on LinkedIn, see above.", mine: true }] }] };
     const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "2026-11-04T09:00:00Z", text: "Can you send the menu?", mine: false }] };
