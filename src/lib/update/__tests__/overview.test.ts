@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { loadUpdateOverview } from "../overview.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FEED_CACHE_MS, loadUpdateOverview } from "../overview.js";
 import type { ServiceLayout } from "../service-host.js";
 import { writeUpdateRequest, writeUpdateState } from "../state.js";
 
@@ -47,5 +47,24 @@ describe("loadUpdateOverview", () => {
     const feed = { releases: [{ version: "0.3.0", manifest: "{}", signature: crypto.randomBytes(64).toString("base64") }] };
     const overview = await loadUpdateOverview({ layout: where, running: "0.2.0", fetch: (async () => Response.json(feed)) as typeof fetch });
     expect(overview).toMatchObject({ canUpdate: true, pending: true, plan: null, checkError: null, last: { status: "updated", to: "0.2.0" } });
+  });
+
+  it("reuses a fetched feed for a while, so the settings page does not wait on the network every render", async () => {
+    const where = { ...layout(), feedUrl: "https://example.invalid/cached-feed.json" };
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", (async (url: string) => {
+      calls.push(url);
+      return Response.json({ releases: [] });
+    }) as unknown as typeof fetch);
+    try {
+      const at = (ms: number) => new Date(Date.parse("2026-12-01T10:00:00Z") + ms);
+      await loadUpdateOverview({ layout: where, running: "0.1.0", now: at(0) });
+      await loadUpdateOverview({ layout: where, running: "0.1.0", now: at(FEED_CACHE_MS - 1) });
+      expect(calls).toHaveLength(1);
+      await loadUpdateOverview({ layout: where, running: "0.1.0", now: at(FEED_CACHE_MS + 1) });
+      expect(calls).toHaveLength(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

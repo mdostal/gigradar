@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import { readAppVersion } from "../status/code-freshness.js";
 import { fetchFeed, readReleaseKey } from "./feed.js";
-import { planUpdate, type UpdatePlan } from "./manifest.js";
+import { planUpdate, type FetchedRelease, type UpdatePlan } from "./manifest.js";
 import { serviceLayout, type ServiceLayout } from "./service-host.js";
 import { listSnapshots } from "./snapshot.js";
 import { readUpdateState, updateInFlight, type UpdateState } from "./state.js";
@@ -22,6 +22,29 @@ export interface UpdateOverview {
   pending: boolean;
 }
 
+/** How long the card reuses a fetched feed, and a failed fetch, so /settings does not wait on the network every render. */
+export const FEED_CACHE_MS = 10 * 60 * 1000;
+const FEED_ERROR_CACHE_MS = 60 * 1000;
+let feedCache: { key: string; at: number; releases?: FetchedRelease[]; error?: string } | null = null;
+
+/** Fetches the feed, or reuses the last answer for the same feed and key. An injected `fetch` (tests) always fetches. */
+async function cachedFeed(url: string, keyDir: string, fetchImpl: typeof fetch | undefined, now: number): Promise<FetchedRelease[]> {
+  const cacheKey = `${url}\n${keyDir}`;
+  const hit = fetchImpl ? null : feedCache;
+  if (hit && hit.key === cacheKey && now - hit.at < (hit.error === undefined ? FEED_CACHE_MS : FEED_ERROR_CACHE_MS)) {
+    if (hit.error !== undefined) throw new Error(hit.error);
+    return hit.releases!;
+  }
+  try {
+    const releases = await fetchFeed(url, readReleaseKey(keyDir), fetchImpl, 5000);
+    if (!fetchImpl) feedCache = { key: cacheKey, at: now, releases };
+    return releases;
+  } catch (error) {
+    if (!fetchImpl) feedCache = { key: cacheKey, at: now, error: error instanceof Error ? error.message : String(error) };
+    throw error;
+  }
+}
+
 function isServiceInstall(layout: ServiceLayout): boolean {
   try {
     return fs.lstatSync(layout.current).isSymbolicLink();
@@ -37,8 +60,8 @@ export async function loadUpdateOverview(opts: { layout?: ServiceLayout; fetch?:
   let plan: UpdatePlan | null = null;
   let checkError: string | null = null;
   try {
-    const key = canUpdate ? readReleaseKey(fs.realpathSync(layout.current)) : readReleaseKey(process.cwd());
-    plan = planUpdate(running, await fetchFeed(layout.feedUrl, key, opts.fetch, 5000));
+    const keyDir = canUpdate ? fs.realpathSync(layout.current) : process.cwd();
+    plan = planUpdate(running, await cachedFeed(layout.feedUrl, keyDir, opts.fetch, (opts.now ?? new Date()).getTime()));
   } catch (error) {
     checkError = error instanceof Error ? error.message : String(error);
   }
