@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 5;
+export const CONFIG_SCHEMA_VERSION = 6;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -502,6 +502,7 @@ export const ApplyConfigSchema = z
     dailyDrainTime: z.string().regex(HH_MM_REGEX).optional(),
     pacing: ApplyPacingConfigSchema.optional(),
     ranking: ApplyRankingConfigSchema.optional(),
+    unknownPay: z.enum(["neutral", "lowest"]).optional(),
   })
   .strict();
 

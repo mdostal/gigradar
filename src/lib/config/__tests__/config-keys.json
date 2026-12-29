@@ -429,5 +429,8 @@
   "plugins",
   "plugins.*.enabled",
   "plugins.*.url"
+ ],
+ "6": [
+  "apply.unknownPay"
  ]
 }
