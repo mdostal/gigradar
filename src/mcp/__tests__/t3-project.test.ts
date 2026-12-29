@@ -51,7 +51,7 @@ describe("t3.json", () => {
 });
 
 describe("project skills", () => {
-  it.each(["gigradar", "gigradar-apply"])("%s names only registered MCP tools", async (skill) => {
+  it.each(["gigradar", "gigradar-apply", "gigradar-hiring-posts"])("%s names only registered MCP tools", async (skill) => {
     const text = read(`.claude/skills/${skill}/SKILL.md`);
     expect(text).toMatch(new RegExp(`^---\\nname: ${skill}\\ndescription: .+\\n---\\n`));
     // A backticked snake_case word, optionally followed by a call: `run_scan`, `list_gigs(view: ...)`.

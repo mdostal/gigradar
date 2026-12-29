@@ -1,4 +1,5 @@
 import { ScamScreenSchema } from "./scam-screen.js";
+import { HiringPostsSchema } from "./hiring-posts.js";
 import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
@@ -664,6 +665,7 @@ export const ConfigObjectSchema = z.object({
   apply: ApplyConfigSchema.optional(),
   researchGate: ResearchGateConfigSchema.optional(),
   scamScreen: ScamScreenSchema.optional(),
+  hiringPosts: HiringPostsSchema.optional(),
   scamAlerts: ScamAlertsConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
