@@ -68,8 +68,12 @@ const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${ac
 export function ownWords(text: string): string {
   const head = text.split(/(?:^|\n)\s*(?:[- ]*Original Message[- ]*|[- ]*Forwarded message[- ]*|-- ?\r?\n)/i)[0] ?? "";
   // Quoted lines and their "On … wrote:" line go, the answers between them stay.
-  const own = head.replace(/(?:^|\n)\s*On [^\n]{0,250}?\n?[^\n]{0,250}?wrote:[ \t]*(?=\r?\n|$)/gi, "\n")
-    .split(/\r?\n/).filter((line) => !/^\s*>/.test(line)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // A header may wrap onto a second line; a sentence of their own above it ("On Monday I can.") is not part of it.
+  const lines = head.split(/\r?\n/);
+  const header = (line: string) => /^\s*On .{0,250}wrote:\s*$/i.test(line);
+  const wrapped = (first: string, second = "") => /^\s*On .{0,250}[^.!?\s]\s*$/i.test(first) && !/^\s*On /i.test(second) && /^.{0,250}wrote:\s*$/i.test(second);
+  const kept = lines.filter((line, i) => !/^\s*>/.test(line) && !header(line) && !wrapped(line, lines[i + 1]) && !(i > 0 && wrapped(lines[i - 1]!, line)));
+  const own = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return own || text;
 }
 

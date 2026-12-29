@@ -163,6 +163,10 @@ describe("a person's history across channels", () => {
     ])]);
     expect(below.messages.at(-1)!.text).toBe("Thanks! See below.\n\nYes, from the 5th.\n150 an hour.");
     expect(assessReply(below).verdict).toBe("reply");
+    const sentence = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-02T10:00:00Z", false, "Sounds good.\nOn Monday I can start.\nOn Tue, Nov 1, 2026, Owner <owner@example.com> wrote:\n> Are you free?"),
+    ])]);
+    expect(sentence.messages.at(-1)!.text).toBe("Sounds good.\nOn Monday I can start.");
   });
 
   it("counts mail from another of the owner's mailboxes as the owner's", () => {
