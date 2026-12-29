@@ -291,7 +291,7 @@ function notApplicableReason(p: EngagementProfile, type: EngagementType | undefi
  *    matchProfiles() (falls back to hourly profiles, matching this
  *    project's pre-existing behavior for the common unlabeled case).
  */
-export function effectiveEngagementType(gig: Gig): EngagementType | undefined {
+export function effectiveEngagementType(gig: Pick<Gig, "contractToHire" | "employmentType" | "compAnomaly" | "rate">): EngagementType | undefined {
   if (gig.contractToHire === true) return "contract-to-hire";
   if (gig.employmentType) return gig.employmentType;
   if (gig.compAnomaly?.status !== "flagged-unverified" && gig.rate?.unit === "year") return "full-time";

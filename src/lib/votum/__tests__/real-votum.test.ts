@@ -80,7 +80,7 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
   const conversation = { id: "18c2f", messages: [{ from: "Priya <priya@example.com>", at: "2026-01-01 9:00", text: "Can you send the menu? – P", mine: false }] };
   const draft = (n: number, more: Partial<DraftInput> = {}): DraftInput => ({
     channel: "gmail", account: PERSON, to: [`priya${n}@example.com`], subject: "Re: The menu", body: `Hi Priya,\n\n"Menu" ${n} – here it is. 🍰\n\nAlice`,
-    why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", conversation: { ...conversation, id: `18c2f${n}` }, ...more,
+    why: "Priya asked for the menu on Tuesday.", contactType: "existing-client", company: null, conversation: { ...conversation, id: `18c2f${n}` }, ...more,
   });
   const opts = () => ({ db: temp.db(), readGmail: vi.fn(async () => undefined) });
   const release = (id: number, now: DraftInput["conversation"], tabId = "tab-1") => releaseDraft(() => config, id, { conversation: now, tabId }, opts());

@@ -601,6 +601,27 @@ export interface Config {
     cdpUrl?: string;
   };
   /**
+   * #661 board care: a staggered weekly check of every account in the
+   * registry, on unless `enabled: false`. Each account gets one of `days`
+   * (Monday to Friday by default), spread evenly with at most `dailyMax`
+   * (3) a day; `sites` lets the owner move, pause or skip a site on a date.
+   * `fixPolicy.confirmedFacts: "apply"` lets an agent apply plain facts the
+   * owner confirmed (`facts`, the home base city, the stored resumes)
+   * without asking; everything else waits for approval. `freeOnly` keeps
+   * paid upgrades out of the suggested actions. `retiredResumes` lists
+   * resume titles that must not stay on a board.
+   */
+  boardCare?: {
+    enabled?: boolean;
+    days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+    dailyMax?: number;
+    sites?: Record<string, { day?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; paused?: boolean; skip?: string[] }>;
+    fixPolicy?: { confirmedFacts?: "apply" | "approve" };
+    freeOnly?: boolean;
+    facts?: { location?: string; availability?: string };
+    retiredResumes?: string[];
+  };
+  /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
    * bio/rate anchor) `generateDraft()` needs to fill a real application.
    * Omitted => `stageApplication()` throws, pointing the user at /config,
@@ -1009,6 +1030,30 @@ export interface SubmitPolicyConfig {
    * `auto` check fit. With no levels configured this does nothing.
    */
   eligibleLevels?: { graduated?: string[]; auto?: string[] };
+  /**
+   * What a decision does when information about the gig is missing rather
+   * than wrong (#657): `block` refuses, `allow` lets the decision pass with a
+   * note in its reasons. Omitted keys keep the behavior from before the
+   * setting: `tier` and `draft` block, `fitScore` and `pay` allow. A missing
+   * draft is allowed only for channel `agent` (an agent that fills the form
+   * itself, or the apply loop, which fills it from answer memory); a send
+   * through a SubmitAdapter always needs its draft.
+   */
+  missingInfo?: Partial<Record<MissingInfoKind, MissingInfoSetting>>;
+}
+
+/** Information a submit decision can lack (#657): no tier, no fit score, no draft, no posted pay. */
+export type MissingInfoKind = "tier" | "fitScore" | "draft" | "pay";
+
+export type MissingInfoSetting = "block" | "allow";
+
+/** One piece of missing information a decision found, and what the owner's setting made of it. */
+export interface MissingInfo {
+  kind: MissingInfoKind;
+  setting: MissingInfoSetting;
+  /** The config key that controls it; null when no setting can change it (a SubmitAdapter send with no draft). */
+  configKey: string | null;
+  reason: string;
 }
 
 /** A cap on applications to one platform. */
@@ -1267,19 +1312,23 @@ export interface AutoFireDecision {
   dryRun?: boolean;
   /** One entry per refusal, in `reasons` order: the rule that refused and the config key that controls it (not persisted). */
   refusals?: SubmitRefusal[];
+  /** The missing information the decision found, blocked or allowed (#657; not persisted: an allowed one is named in `reasons`). */
+  missingInfo?: MissingInfo[];
 }
 
 /** The rules a submit decision can refuse on (PANT-3141). */
 export type SubmitRule =
   | "gig" | "parked" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
-  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert";
+  | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
 
 /** One refusal: the reason as worded in `reasons`, the rule behind it, and the config key that controls it (null for a fixed check no setting changes). */
 export interface SubmitRefusal {
   rule: SubmitRule;
   configKey: string | null;
   reason: string;
+  /** Set when the refusal is for missing information, not a blocking reason (#657). */
+  missing?: MissingInfoKind;
 }
 
 export type Rate = { min?: number; max?: number; unit: "hour" | "month" | "year" };

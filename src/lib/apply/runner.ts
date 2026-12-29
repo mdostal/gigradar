@@ -24,7 +24,7 @@ import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { addToMatch, getCompAnomaly, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, saveDraft } from "../store/index.js";
+import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, saveDraft, withStoredPostingDetails } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
 import { SessionAuthError } from "../auth/browser-session.js";
@@ -387,6 +387,8 @@ export async function runRadar(
         g.compAnomaly = prior;
         g.rate = prior.correctedRate ?? prior.originalRate;
       } else {
+        // Pay an agent read on the employer's page outlives a listing that posts none (#657).
+        Object.assign(g, withStoredPostingDetails(g, getPostingDetails(key, storeOpts)));
         const triggers = detectCompAnomaly(g, config.apply?.payCheck);
         if (triggers.length) {
           const credential = compCalls < COMP_ANOMALY_LLM_CAP ? runOpts.credential : undefined;

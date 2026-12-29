@@ -6,6 +6,32 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Board care (#661).** On by default: every account in the registry gets
+  a weekday (spread evenly, at most three a day, new accounts on the
+  lightest day; the owner can move, pause or skip a site), missed days
+  are caught up oldest first under the same maximum, and one check per
+  site covers sign-in, whether clients can see the profile (the public
+  page against the editor), location, the resume on file, availability,
+  roles, setup steps, images, new features, inbox and matches. Confirmed
+  facts can be applied under `boardCare.fixPolicy`; everything else waits
+  for approval with its exact text, and paid upgrades are left out under
+  `boardCare.freeOnly`. Similar members are compared as counts only.
+  The daily brief gains a `boardCare` section. MCP: `get_board_care`,
+  `record_board_care_check`, `set_board_care_item_status`.
+
+- **Offer comparison (#725).** Compares two or more job offers over four
+  years with one formula, in three cases: no growth, expected growth and
+  equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).
+  Options count only above the strike. A public grant is checked against
+  the market price on the offer day. Private equity is kept apart from
+  cash as "cannot be sold today". A refresh grant counts only when it is
+  in writing. Every number is labelled letter, looked-up (with source and
+  date) or estimate. An offer is typed in or read from a letter, and the
+  owner confirms it before it counts. A look-back values an old offer at
+  the real price on each vest date. Adds the `list_offers`, `save_offer`,
+  `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
+  `get_offer_look_back` and `delete_offer` tools.
+
 - **Release manifests and the release-contract guard (#667).** Groundwork
   for updating service installs. `planUpdate()` reads each release's
   manifest (kind, notes, oldest supported version, whether data can go
@@ -15,6 +41,7 @@ All notable changes to this project are documented in this file.
   fails when a change removes a config key or MCP tool, or writes a schema
   the last release cannot open, without marking the release breaking in
   `release/pending.json`. See `docs/updates.md`.
+
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out
@@ -28,6 +55,16 @@ All notable changes to this project are documented in this file.
   sent through DocuSeal unless the owner allows it, and older builds refuse
   the config. Update every GigRadar process
   before switching it on: see `docs/outreach-approval.md`.
+  A draft needs the contact's company or a plain `null`, and the scam check
+  covers company, gig, recipient and conversation, again at the release.
+  Links that look like another one are refused in drafts and written out in
+  mails the owner reads (#723).
+  With it off, no message is sent, saved or refused differently, but some
+  things do look different: the Votum card says "off" and no longer reads
+  `VOTUM_API_URL` and `CONSUS_API_URL`, the four tools are listed (filing
+  and releasing refuse), `approve_warm_outreach` says in its `next` text that
+  the message may be sent now, and a contract is refused when the config or
+  the mark can't be read.
 
 - **GigRadar asks Sosia (so-07).** Behind the new `Config.sosia`
   setting, a staged draft's requirements are put to Sosia's `prove` and

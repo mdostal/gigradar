@@ -3,17 +3,19 @@ import { canonicalCompanyKey } from "../apply/dedupe.js";
 import { ScamScreenSchema } from "../config/scam-screen.js";
 import { getDb } from "../store/db.js";
 import { getGig, type DbOption } from "../store/gigs.js";
+import { linkedinProfileHandle } from "../store/people.js";
 import type { Config, Gig } from "../types.js";
 
 export { scamMarks };
 
 /** knownScam() for many gigs: the marks are read once, now. */
 export function scamCheck(opts: DbOption) {
-  const marks = scamMarks(opts).map(m => ({ ...m, companyKey: canonicalCompanyKey(m.company) }));
+  const marks = scamMarks(opts).map(m => ({ ...m, companyKey: canonicalCompanyKey(m.company), handle: linkedinProfileHandle(m.handle ?? "") }));
   return (company?: string, sender = "", gigKey?: string | null) => {
     if (!marks.length) return false;
     const key = canonicalCompanyKey(company);
-    const address = (sender.match(/<([^>]+)>/)?.[1] ?? sender).trim().toLowerCase();
+    // One LinkedIn profile has many spellings: a slash at the end, a query, another subdomain.
+    const address = linkedinProfileHandle(sender.match(/<([^>]+)>/)?.[1] ?? sender);
     return marks.some(m =>
       (key && m.companyKey === key) ||
       (gigKey && m.gigKey === gigKey) ||
@@ -26,8 +28,28 @@ export function knownScam(opts: DbOption, company?: string, sender = "", gigKey?
   return scamCheck(opts)(company, sender, gigKey);
 }
 
-export function blockedReply(opts: DbOption, sender: string, key?: string | null, mail?: { account: string; threadId: string }) {
-  if (mail && (opts.db ?? getDb()).prepare("SELECT 1 FROM inbox_followups WHERE mailbox=? AND thread_id=? AND recruiter_label='likely-scam'").get(mail.account, mail.threadId)) return true;
+type MailThread = { account: string; threadId: string };
+type BoardThread = { boardThreadId: string };
+
+function likelyScamThread(opts: DbOption, { account, threadId }: MailThread): boolean {
+  return Boolean((opts.db ?? getDb()).prepare("SELECT 1 FROM inbox_followups WHERE mailbox=? COLLATE NOCASE AND thread_id=? AND recruiter_label='likely-scam'").get(account, threadId));
+}
+
+/** Who a message is about: every company and gig that was named for it. */
+export interface MessageAbout { companies: string[]; gigKeys: string[] }
+
+/** The whole scam check for a message to `people`, the same when it is filed and when it is released (PANT-3743). */
+export function blockedMessage(opts: DbOption, people: string[], { companies, gigKeys }: MessageAbout, thread?: MailThread | BoardThread): boolean {
+  if (thread && ("boardThreadId" in thread
+    ? (opts.db ?? getDb()).prepare("SELECT 1 FROM board_message_threads WHERE thread_id=? AND recruiter_label='likely-scam'").get(thread.boardThreadId)
+    : likelyScamThread(opts, thread))) return true;
+  const isScam = scamCheck(opts);
+  return people.some((person) => isScam(undefined, person)) || companies.some((company) => isScam(company))
+    || gigKeys.some((key) => isScam(getGig(key, opts)?.company, "", key));
+}
+
+export function blockedReply(opts: DbOption, sender: string, key?: string | null, mail?: MailThread) {
+  if (mail && likelyScamThread(opts, mail)) return true;
   return knownScam(opts, key ? getGig(key, opts)?.company : undefined, sender, key);
 }
 
