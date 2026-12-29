@@ -191,13 +191,13 @@ export function appliedMailCandidates<T extends MatchableGig & { key: string }>(
 
   const shared = onDomain(domain, [...ATS_MAIL_DOMAINS, "linkedin.com", "gofractional.com"]);
   const tokens = words(text);
-  const displayName = message.sender.split("<")[0] ?? "";
+  const displayName = message.sender.match(/^([^<>]+)</)?.[1] ?? "";
   const phrase = ` ${words(displayName).join(" ")} ${tokens.join(" ")} `;
+  const employer = domain.split(".").at(-2)?.replaceAll("-", "");
   const candidates = applied.filter(gig => {
     const name = words(canonicalCompanyKey(gig.company)).join(" ");
     if (shared) return name.length >= 3 && phrase.includes(` ${name} `);
     const label = name.replaceAll(" ", "");
-    const employer = domain.split(".").at(-2)?.replaceAll("-", "");
     return (label.length >= 3 && employer === label) ||
       [gig.url, gig.applyUrl].some(url => {
         const host = url && listingDomain(url);
