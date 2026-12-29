@@ -1399,13 +1399,21 @@ failure).
 Step 2 of moving the twin out of GigRadar (Sosia's own
 `docs/ARCHITECTURE.md`, "Moving out of GigRadar"). With `Config.sosia`
 set to `{ enabled: true, command: [...] }`, `stageApplication()` puts every
-requirement the draft matched (`DraftContent.careerGraph`) to Sosia's
-`prove`, by running `<command...> prove <requirement>` and reading the JSON
-it prints. GigRadar never learns where a twin lives: the owner's command and
+skill the draft matched (`DraftContent.careerGraph`) to Sosia's `prove`, by
+running `<command...> prove -- <skill>` and reading the JSON it prints.
+GigRadar never learns where a twin lives: the owner's command and
 environment decide that.
 
-- **The draft does not change.** It is written from GigRadar's own graph
-  before Sosia is asked, and stays that way until the switch (so-15).
+- **The draft does not change, and is saved first.** It is written from
+  GigRadar's own graph and saved before Sosia is asked; afterwards only
+  `content.sosia` is stamped onto it (`stampDraftSosia()`), so an edit or
+  approval made meanwhile is kept. Nothing about asking Sosia (a slow
+  command, a failed log write) can fail staging: it is caught and logged by
+  the error's name only. GigRadar keeps its own answer until the switch
+  (so-15).
+- **Only skills are asked about.** `prove` looks up skills; a domain or
+  deployment requirement would always come back unknown, so requirements
+  that do not name a skill node of the career graph are left out.
 - **Differences are written down** in `sosia_differences`, one row per
   requirement where the answers disagree (`direct` against `proven`,
   `cross_knowledge` against `not proven yet`, `unknown` against `unknown`
@@ -1413,13 +1421,23 @@ environment decide that.
   things, or when Sosia holds a dispute or the owner's denial: the switch
   waits for two weeks without one of those. `listSosiaDifferences()` reads
   them.
-- **A Sosia that is down is said, not hidden.** All questions go out at
-  once (`timeoutMs`, default 5000, bounds the wait). If any fails, nothing is
-  compared and the draft carries `sosia.note`: "Sosia did not answer
-  (<reason>). GigRadar used its own answer." The reason never repeats
-  Sosia's output, which may hold the owner's material.
-- **Off is off.** Absent or `enabled: false`, nothing is asked and the
-  draft is byte-for-byte what it was.
+- **Every ask is written down** in `sosia_asks` (questions asked, answered,
+  differences, the reason any went unanswered; `listSosiaAsks()`), so a
+  Sosia that was down is told apart from one that agreed.
+- **A Sosia that is down is said, not hidden.** At most
+  `SOSIA_CONCURRENCY` (3) questions run at once and the first failure stops
+  new ones. `timeoutMs` (default 5000) is GigRadar's own timer per question:
+  when it runs out the answer is given up at once and the command's process
+  group is sent SIGKILL, which it cannot ignore. Answers that came back are
+  still compared; the draft carries `sosia.note` ("Sosia did not answer
+  (<reason>)…" or "Sosia answered N of M questions (<reason>)…"). The reason
+  never repeats Sosia's output, which may hold the owner's material. The T3
+  draft screen shows the note.
+- **The command gets a small environment**: PATH, HOME, locale and temp
+  settings, `SOSIA_*`, and the names listed in `Config.sosia.env`. Never the
+  rest of GigRadar's environment, which holds its secrets.
+- **Off is off.** Absent or `enabled: false` (which needs no command),
+  nothing is asked and the draft is byte-for-byte what it was.
 
 The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
 directly and does not ask Sosia.
@@ -2435,7 +2453,9 @@ cycle; if that reload fails the cycle is skipped.
   `blocking` (kill switch, caps, already applied, mode, rejected draft)
   apart from `missingInfo`. It takes `posting` (pay, description,
   engagement type, location) that the agent has read, saves it on the
-  stored gig, and scores the gig again before it decides.
+  stored gig, and scores the gig again before it decides. A gig held as a
+  possible scam keeps its stored text and pay: an agent's reading never lifts
+  that hold.
 - **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
   listing posts no figure is marked `payUnknown`. That marker is separate
   from the match band (where a gig with no rate counts as in-band) and from
@@ -2856,7 +2876,7 @@ With `apply.pacing.dailyTarget`, claims and `reserve_apply_slots` count submissi
 With priority levels configured, claims compare `rankKey` descending by needs-check,
 above or unknown pay floor, position, check pay (flagged pay first inside its
 level), then pacing score. Ties keep the SQL drain order. `list_apply_batch`
-marks such a gig with `pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
+marks such a gig with `order.pay: "check-pay"`. Without levels the existing optional numeric priority still applies.
 Claims skip active holds, future retries, leased stuck work, employer caps and
 slot holds before ranking. Exhausted platforms allow only eligible verification
 checks. Roles without a position drain last within their floor band or wait under
@@ -2870,6 +2890,70 @@ makes the same exception for a row that needs a check. The daily apply summary
 counts closed rows that are still waiting as `closed`, not as `deferred`.
 `list_apply_batch` previews the same selection without
 leases, reservations or queue maintenance.
+
+**What a batch says.** Each item has `order`: `place` (from 1), `levelId`,
+`levelLabel` ("Pay not posted" for that position) and `pay` (`posted`,
+`check-pay` or `not-posted`). The rank key and its score never leave the
+process: the floor step and the score of posted pay would reveal a private
+floor. Two configs that differ only in a floor give each gig the same fields apart
+from `order.place`. The order itself can still hint at a floor: a gig of a higher
+level behind one of a lower level is probably below it. `skippedSummary` counts every skipped row by reason, with employer
+holds and future dates each under one name. `skipped` names at most 50 rows, and
+rows of closed gigs are the first to be left out. Gigs in a level that the batch
+`limit` left out are only counted, as "behind the batch limit".
+
+**Started without an outcome.** A run can die between the send and
+`record_application`. `startedWithoutOutcome()` (`store/apply-started.ts`) finds each
+gig with a `started` browser report, no later report that ended the attempt and no application. Without a
+live reservation it is no new work: the batch skips it with "started without an outcome: look for
+proof of a send first" and its stuck `episodeId`, no claim takes it, and
+`evaluateAutoFire()` refuses it on every route (`started-no-outcome`). `reserve_apply_slots`
+gives it no slot either, so reserving first is no way past the hold, and the run that
+holds a slot may send. With no daily target there are no slots, so for 30 minutes
+after the first start `check_submit` only warns; a second `started` report does not extend that. Three things end the state: a recorded
+application; a later `blocked`, `needs-answer` or `filled` report, since that attempt
+stopped before its submit step (but `page-error`, `form-tool-failure` and `other` can
+follow the click on submit, so they end it only with a checkpoint); or, for as long as the lease lasts, `owner-cleared` on the stuck
+application by whoever looked and found no proof. A queue row with `needs_check` (an
+automatic attempt that died) is still handed out to be checked: its batch item has
+`check` with the same words. `check_submit` refuses it as an application in flight, adds
+those words as a warning, and only the owner clears it, on the Apply page.
+
+**Which build answers.** The batch carries
+`core: { version, commit, configSchema, stale, restartStep? }`. `stale` follows
+`isCurrentProcessStale()`: only the program that answers is judged, so an
+unrelated old client does not stop a run. A check added now cannot run in a build
+that predates it, so a reply without `core` means too old. The apply skill stops in
+three cases: no `core`, `core.stale`, or a `core.configSchema` below the number the
+skill names. When a client started from an old folder is the last program to start,
+an up-to-date program calls itself stale; the skill then points to that client's setup.
+
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
+config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
+`config-schema-version.test.ts` fails on a key that
+`config/__tests__/config-keys.json` does not list, and asks for the next number. When
+two branches raise it, the second to merge takes the number after. A
+removed key, a new limit or another allowed value does not raise it. Raise the number
+in the skill only when a run needs the new setting. This is a notice to runs, not a
+lock: strict sections still make an older build refuse a config with an unknown key,
+and [outreach approval](outreach-approval.md#older-processes) keeps its own.
+
+**A day from core.** `getLevelReadiness().cutover` judges one day in the owner's zone
+by counts, with `minLiveRows` (default 10) and `minFromCore` (default 3):
+
+| Count | Meaning |
+|---|---|
+| `liveLeveledRowsAtStart` | Open gigs in a level on the queue now, plus those handed out that day, each once. Closed gigs whose row still waits do not count. |
+| `takenFromCore` | Applications sent that day whose gig has a `consumed` slot of that day. |
+| `judgedFromCore` | Gigs reserved that day, reported `started` that day, and now `ignored` with a written reason and no application. Closing it released the slot at once (`setStatus()`). |
+| `withSnapshot` | How many of `takenFromCore` have a snapshot. |
+
+The day passes with enough live rows, at least one application from core, both
+counts together at `minFromCore` or more, and a snapshot for each of those
+applications. So a run is never pushed to send a weak application. It judges the day,
+not one run: a later run that sent nothing still reads `passed` from an earlier one, so
+a run reports its own number first. Read it on the day
+itself: the waiting rows are those of now.
 
 **Position.** `levelPosition()` (`apply/queue-ranking.ts`) says where a gig
 stands: its level, the "pay not posted" position, or none. It is worked out from
@@ -3535,11 +3619,20 @@ the application's stage.
 - **Ledger reconcile (#537).** `import_applications` and
   `apply:import-log` go through `reconcileApplicationLedger(rows)`, for a
   ledger file a bulk run wrote but never stored: each row is matched to an
-  application on record by URL, then by company and role sent within
-  `HISTORY_MATCH_WINDOW_DAYS` (`findRecordedApplication()`). A matched row,
-  a near-duplicate included, is left as it is; a missing row goes through
-  `importApplications()`, so it keeps its own date and `import` as where it
-  was learned. Rows are taken in order, so a later row repeating an earlier
+  application on record by URL (any URL of the job, including the alias
+  links `aliasUrls` stored on check_submit or record_application), then by
+  company and role sent within `HISTORY_MATCH_WINDOW_DAYS`
+  (`findRecordedApplication()`). A matched row, a near-duplicate included,
+  is left as it is; a missing row goes through `importApplications()`, so
+  it keeps its own date and `import` as where it was learned. Its gig is
+  found as record_application finds one (#672, `matchLikeRecord`): the
+  stored gig a row URL names, else the one open stored gig with the same
+  employer and title (`findGigForApplication()`), so a job check_submit
+  and record_application already filed under their own key is not filed a
+  second time. A new gig goes under the configured source its board or ATS
+  host maps to (`sources`, which `import_applications` reads from the raw
+  config), and under `import` only when none does; `apply:import-log`
+  reads no config, so its new gigs stay under `import`. Rows are taken in order, so a later row repeating an earlier
   missing one matches it. `dryRun` (`--dry-run`) lists every row as matched
   or missing inside a rolled-back savepoint and keeps nothing.
 - **New gigs are assessed (PANT-3103).** `ensureGig()`, `gigForListing()`,
@@ -4452,6 +4545,86 @@ The section is optional; ids are unique.
 
 Nothing here signs in, edits a profile or sends a message.
 
+### Board care (`src/lib/accounts/board-care/`, #661)
+
+A staggered weekly check of every account in the registry, on unless
+`Config.boardCare.enabled` is `false`.
+
+- **Rota** (`rota.ts`): `planRota()` gives each account one of
+  `boardCare.days` (Monday to Friday by default): the owner's day in
+  `boardCare.sites[id].day` first, then the stored day, then the lightest
+  day for a new account (the earlier day on a tie). `sites[id].paused`
+  leaves a site out; `sites[id].skip` lists local dates it is skipped.
+  `dueToday()` dates each site's weekly check on its day, in the owner's
+  time zone: outstanding checks run oldest date first, at most
+  `dailyMax` (3) a day, counting the checks already made that day, so a
+  missed day is caught up without doubling the load. A week missed
+  entirely owes one check; a site placed after its day waits for next
+  week. On a day outside `boardCare.days`, only the sites the owner put on
+  that day run. `overCapacity` says when the days cannot hold
+  every site. The rota is computed on read; the scheduler's daily brief job
+  stores new accounts' days (`refreshBoardCareRota()`, given only the
+  account ids, `boardCare` and the time zone), so a site keeps its day when
+  others are added.
+- **Check** (`check.ts`, pure): `checkSite()` returns a status per area
+  (signed in, published, location, resume, availability, roles, setup,
+  images, features, inbox), `unknown` for an area nothing was read for.
+  Published reads the public page as a signed-out client sees it: a page
+  that does not load, `published: false`, visibility `hidden` or
+  `private`, or a saved editor field (headline, summary, location,
+  availability, rate, titles, skills, roles, image count, offer) the public
+  page shows differently is a finding. A field the public page does not
+  show at all is not compared, and order, case and spacing do not count.
+  The resume area compares the file the board has on file (title, upload
+  date where shown) with the labels and file names of
+  `applyProfile.resumes`; a title in `boardCare.retiredResumes` or one not
+  in the current set is a fix-now item naming the current file, and an
+  upload date older than the current resume is noted.
+  Roles come from the profile audit's employment findings.
+- **Fixes** (`fixes.ts`): every fix carries its exact text, a kind and a
+  mode. Only a `fact` the owner confirmed (`boardCare.facts`, the home
+  base city, the one current resume, an end date from the career record)
+  gets mode `apply`, and only under `boardCare.fixPolicy.confirmedFacts:
+  "apply"`. Claims, rates, headlines, deletions, messages, joins and terms
+  always wait for approval. A feature is paid when the reader says so or
+  leaves it unflagged and its title reads like a paid plan (`PAID` in
+  `index.ts`); with
+  `boardCare.freeOnly` it is dropped from the fixes and the notes and only
+  counted in `suppressed`. Stored items are read under the current policy,
+  so a policy change applies at once, and an open location or
+  availability fix whose fact the owner has since changed is dropped.
+- **Similar members** (`peers.ts`): only counts are taken from members the
+  board shows (introduction length, roles, images, testimonials, offer
+  words, whether the offer names a price); `comparePeers()` reports where
+  the owner sits below the median of at least three. No peer text is ever
+  stored or returned.
+- **Owner queue** (`owner-queue.ts`): interviews, tests, videos, sign-ins
+  and agreements, each with minutes, why and a link; setup steps are
+  classified by `ownerTaskKind()`. `offerOwnerTasks()` offers three at a
+  time, sign-ins first, then the quickest.
+- **Store** (`src/lib/store/board-care.ts`): `board_care_rota`,
+  `board_care_checks` (each check's result) and `board_care_items` (fixes
+  and owner tasks). A fix can be marked `applied`, `approved` or
+  `dismissed`, an owner task `done` or `dismissed`. A later check that read
+  an item's area and no longer raised it marks an open or approved item
+  `resolved`; raised again, a resolved or applied item opens again.
+  Reader-reported owner tasks and new-feature fixes are never resolved
+  this way (nothing shows them gone); they stay until marked. Approved
+  fixes stay on the brief's ready list until applied.
+- **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
+  `recordBoardCareCheck()` merges what the caller read with the stored
+  snapshots (editor or preview, public or client), the profile audit and
+  new platform watch items since the last check, then stores the check.
+  The daily brief carries `boardCare` (what was fixed since yesterday,
+  approvals, ready facts, three owner tasks, today's sites and any site
+  not checked in the last 7 days) when an account is registered. MCP:
+  `get_board_care`, `record_board_care_check`,
+  `set_board_care_item_status`.
+
+Board care never signs in, edits a board or sends a message: the agent
+reads the site in its own browser and records what it saw, and marks a
+fix applied only after it applied it.
+
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
 A line of work is a config group. For each line and local day
@@ -4737,6 +4910,39 @@ trigger a sweep immediately. The scheduler sweeps every five minutes even
 when discovery is off. Read-only MCP views merge current evidence with saved
 issues without creating alerts. Only fixed messages reach desktop notifications.
 
+### Guided mode (`src/lib/apply/guided/`, PANT-3920)
+
+Guided mode walks the owner through the stuck applications one at a time.
+`session.ts` is a pure state machine; `service.ts` keeps it in
+`guided_sessions` (`src/lib/store/guided.ts`, revision-checked writes); the
+MCP tools in `src/mcp/tools/guided.ts` drive it.
+
+- One application is open. The next opens only when it is sent, skipped,
+  parked or blocked. Steps are numbered and marked in order. The agent marks
+  only its own steps and never a human check.
+- `findExtraSteps()` reads the posting for extra steps ("run this command
+  before applying"). They are owner steps, shown quoted, never executed, and
+  the submit step is refused while one is open.
+- Sent needs the site's success page URL or a confirmation email id and goes
+  through `recordApplication()` (channel `guided`), which closes the stuck
+  episode. Skipped, and blocked after `HUMAN_CHECK_REFUSAL_LIMIT` (2) refused
+  human checks on one form, abandon the episode, so it does not come up
+  again. Parked leaves it open, and it comes back the next time guided mode
+  starts. A refusal counts only after the owner marked the check done.
+- The agent pressing Submit asks the submit policy (`checkSubmit`, route
+  `browser`) first; when it says no, the owner presses Submit and marks the
+  step. No mode is made unreachable.
+- After a failed submit, `checkAfterFailedSubmit()` compares the snapshot
+  with the answers the run filled, plans the restore through the driver and
+  returns labels only (MCP `audit_guided_form`, read-only).
+- `overlay.ts` draws the panel (closed shadow root, text only) and the
+  highlight, and draws it again on every page load, so it comes back after a
+  reload. `voice.ts` speaks the current step and parses short replies for a
+  voice adapter (`GuidedVoicePort`); `voice-turn.ts` (`guided_voice_turn`)
+  applies one utterance to the stored session. The start/get tools return
+  the panel as `panelScript`. `by: "owner"` is the caller's word, not proof
+  a person acted. See [guided-mode.md](guided-mode.md).
+
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 
 Before gigradar applies to a gig, or drafts, reaches out or submits for a
@@ -4785,6 +4991,36 @@ person.
 
 See [hiring-posts.md](hiring-posts.md).
 
+## In person events (`src/lib/store/in-person.ts`, `src/lib/in-person/`, `src/app/in-person/`, #727)
+
+Local networking events are rows in `networking_opportunities` with
+`kind = "event"`, so the inbox sweep, the daily brief and the older
+networking tools keep working on them. An event moves **Found → Going →
+Went → Followed up**, or **Passed** with a reason. Every stage change is a
+row in `networking_stage_history`, written by `owner`, `agent` or `source`.
+`stage` is written next to the older `status` and `outcome`; a row from
+before #727 reads its stage from them (`stageFromStatus`), and
+`update_networking_opportunity` keeps the two in step.
+
+- One event, one row: a source ref, an alias, the same canonical link, or a
+  close date plus shared title words (`event-match.ts`) is a match. A match
+  fills only empty details and records the other source in
+  `networking_aliases`.
+- An event needs a date and a place. Without both it is listed under
+  **Check this**, never under Coming up, so a newsletter stays out.
+- People met are `people` rows linked through `networking_people`, each with
+  a note and what was promised. A Went event keeps an open follow-up date,
+  and the existing `networking-follow-up` due item puts it in the daily
+  brief.
+- Nothing here signs up, pays or sends. Paid events are marked. Add to
+  calendar downloads an `.ics` (`/in-person/<id>/ics`) and is hidden for an
+  event that came from a calendar invite.
+- Sources (`src/lib/in-person/sources.ts`) only parse text they are given:
+  a community `.ics` feed, or a page's schema.org `Event` JSON-LD from the
+  owner's own tab. gigradar fetches nothing from these sites. See
+  [in-person-sources.md](in-person-sources.md) for each site's terms.
+- Settings: `Config.inPerson` `{ area, travelCities, topics, eventsPerMonth }`.
+
 ## Offer comparison (`src/lib/offers/`, `src/lib/store/offers.ts`, #725)
 
 Compares two or more job offers over four years and shows every
@@ -4822,6 +5058,75 @@ looked up.
 MCP tools: `list_offers`, `save_offer`, `read_offer_letter`,
 `confirm_offer`, `get_offer_comparison`, `get_offer_look_back`,
 `delete_offer`.
+
+## Refer out (`src/lib/referrals/`, `src/lib/store/referrals.ts`, #659)
+
+Some good gigs are not right for the owner: they pass on them, or a gig
+scores well on everything except match. Refer out matches those gigs to
+people in the owner's network who agreed to be matched. GigRadar never
+contacts anyone: it drafts, gates and keeps records.
+
+- **The list.** A gig goes on the list with `markGigReferOut()`, with a
+  reason: `passed`, `match-gap` or `manual`. `suggestReferOut()` offers
+  gigs the owner passed on (status `ignored`). `match-gap` is set by the
+  caller for now: suggesting those gigs needs the owner-side five-part
+  score (#658), which will use the same `combineFiveParts()`. Gigs the
+  owner applied to (status `applied`/`interview`, a recorded application,
+  or an outcome other than `expired_unapplied` on a closed gig) are refused
+  unless `allowApplied`, and are hidden from `listReferOut()` unless
+  `includeApplied`. `sharedReferOutList()` is the view for showing to
+  someone else. It never shows an applied gig, a name, a fee or a note.
+- **People.** Each person has skills, work types (fractional, interim,
+  contract, full-time), an optional rate range, locations, remote-only
+  and resume text. Saving one needs `consent {at, how}`, their recorded
+  yes to being matched. Removing a person also deletes every
+  introduction kept about them.
+- **Matching.** `scorePersonForGig()` scores a gig from the person's side
+  on the five parts (compensation, the job, type of work, company,
+  match) and combines them with `combineFiveParts()`
+  (`src/lib/matching/five-part.ts`). A part the posting does not answer
+  is unknown, not zero: it is left out, the rest is scaled to 100 and
+  each unknown part takes 3 points off. With fewer than three known parts
+  the total is capped at 40. Each part carries a reason. A hard limit
+  (location outside the person's places, remote-only against an on-site
+  gig) excludes the person instead of scoring them low.
+- **Employers that refuse.** `postingRefusesAgencies()` finds the
+  sentence where a posting refuses agency or third-party submissions.
+  The owner's recorded stance (`set_employer_referral_policy`) wins over
+  the posting text. An employer that refuses, or replies that it does,
+  is marked; its gigs are skipped and cannot be marked.
+- **The note to the employer.** `draftReferralInquiry()` drafts a note
+  asking whether the employer accepts introductions and on what terms.
+  It names nobody. The owner must approve it before it can be recorded
+  as sent; editing it makes it a draft again, and a sent note cannot be
+  changed. The owner sends it themselves. The store cannot tell who calls
+  `approve_referral_inquiry`; its description tells agents to call it
+  only after the owner approved that exact text.
+- **Sharing a person.** `introductionPacket()` and `recordIntroduction()`
+  are refused until both hold: the person said yes to this specific role
+  (`record_referral_role_consent`) and the employer agreed to terms.
+  `shareBlockers()` lists what is still missing for each match.
+  Withdrawing the person's yes, new terms that are not agreed yet, or a
+  refusal from the employer block sharing again.
+- **Records.** Per gig: the employer's terms and when they were agreed.
+  Per person and gig: the role consent, the introduction date, the
+  outcome (pending, interviewing, hired, declined, no-response) and the
+  fee (amount, currency, status none/agreed/invoiced/paid).
+
+Out of scope: contracts, invoicing and recruiting-licence rules.
+**Before charging a fee, check the rules where you and the employer are:
+some places require a licence or registration to place candidates for a
+fee, and a fee needs a written agreement with the employer.** GigRadar
+only records what was agreed.
+
+MCP tools: `list_refer_out`, `suggest_refer_out`,
+`get_shared_refer_out_list`, `mark_refer_out`, `unmark_refer_out`,
+`list_referral_people`, `save_referral_person`, `remove_referral_person`,
+`set_employer_referral_policy`, `draft_referral_inquiry`,
+`approve_referral_inquiry`, `record_referral_inquiry_sent`,
+`record_referral_reply`, `record_referral_role_consent`,
+`get_introduction_packet`, `record_referral_introduction`,
+`update_referral_outcome`.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 
@@ -5192,6 +5497,39 @@ in this repo.
     session and lists what is still pending).
     A control still works once no question waits: `wrap_up` completes,
     `keep_going` and `skip_chapter` look for a next question.
+  - What is on file (PANT-3926). A topic interview asks only what is
+    missing. A summary the owner confirmed (an owner-confirmed node whose
+    owner evidence holds that summary; a summary a later crawl replaced is
+    asked again) is not asked again, nor a facet already asked in the
+    session ("keep going" moves on), and a
+    stack or links question names what is confirmed ("You've confirmed Go
+    on Tessellate. Anything else…") instead of asking to confirm it.
+    Conflicts are asked first, as a choice (`conflictProbe()`, the
+    question's `choices`): `dateVariants` between sources become the
+    `dates` facet, so once answered they stay settled in later sessions;
+    an answer that disputes a source (`denies`/`unclear` against a
+    backing passage) is offered as the two passages, and stays settled
+    once the owner answered it, until a newer doubting answer comes in.
+  - Conversation engines (PANT-3926, `src/lib/career-graph/conversation.ts`).
+    A voice agent holds the call, GigRadar picks the questions. An engine
+    is a `ConversationEngine` (`id`, `modality`, `ask`, optional `open`,
+    `say`, `close`) registered with `registerConversationEngine()`; the
+    core names none. `runCareerInterviewCall()` opens or resumes the
+    interview for a `nodeId` (an open session on it is resumed at its
+    pending question), puts each question to the engine and passes each
+    reply through `continueCareerInterview()`: voice replies as
+    transcripts, text as answers, plus `extracted`, `confirm`/`reject`,
+    `skip` and controls. Each reply is saved in its own transaction, so a
+    hang-up (`kind: "hangup"`, with or without last words) or an engine
+    error, or a reply the interview refuses, loses nothing said and pauses
+    the session. A reply of only fillers is asked again; the same question
+    three times in a row pauses the call (`no_progress`), as does
+    `maxReplies` (`question_limit`). With no question left the session
+    completes. Facts stay `proposed` until the owner confirms
+    them. `createTextConversationEngine()` runs the same call typed, with
+    no voice engine installed (a number picks a choice; a question with no
+    node yet asks what the answer is about, `project: Name`; `/skip`,
+    `/next`, `/skip-chapter`, `/wrap`, `/hangup`).
   - Surfaces. The MCP interview tools take `depthProfile`, `modality`,
     `confirmation`, `transcript`, `control` and `decisions`. The web page
     `/profile/interview` has a depth picker, push-to-talk through the
@@ -5385,9 +5723,21 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
   the payload approval writes and the provenance it rests on).
 - **Intake adapters.**
   - *Circleback* (`circleback.ts`): lists meetings updated since the
-    cursor, fetches each meeting and its transcript, upserts the episode
-    and advances the cursor. Idempotent: a re-run, or a `full` repair run,
-    adds no duplicate episodes. The API key is
+    cursor, fetches each meeting and its transcript (two at a time),
+    upserts the episode and advances the cursor. Idempotent: a re-run, or a
+    `full` repair run, adds no duplicate episodes. HTTP 429/503 is waited
+    out (`Retry-After`, else exponential backoff) and retried, and meetings
+    still rate limited get one more pass at the end of the run. The cursor
+    always moves to the newest meeting seen and never back; meetings that
+    failed or are not `READY` yet (`pending`) go to a retry queue
+    (`circleback:retry` in `episode_cursors`) and are fetched by id on the
+    next run. Rate limits and server errors never drop a meeting from the
+    queue; one the API reports gone (404/410) five runs running, or queued
+    over 30 days, is dropped and reported. A `Retry-After` longer than a
+    minute is not waited out in the run.
+    Meetings that will never be ready (a failed status, a recording of
+    15 seconds or less, or still not ready after a week) count as
+    `unavailable` and are not fetched again. The API key is
     `episodes.circleback.apiKey`, an `env:VAR` reference resolved only in
     `runEpisodeIntake()`; it is sent in the request header and never
     logged, returned or written.

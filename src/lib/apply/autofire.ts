@@ -19,7 +19,11 @@ import { isPayUnknown } from "../matching/pay-unknown.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
 import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision } from "../store/index.js";
+import type { DatabaseSync } from "node:sqlite";
 import type { DbOption } from "../store/index.js";
+import { DEFAULT_RESERVATION_MS } from "../store/apply-reservations.js";
+import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "../store/apply-started.js";
+import { hasLiveReservation } from "../store/reservation-state.js";
 import { getSubmitAdapter } from "../submit/adapter.js";
 import { gigTierEntries, passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode, type ResolvedSubmitMode } from "./submit-policy.js";
 import { hasUnresolvedPlaceholder, isSelfDisqualifyingNegativeClaim, reviewSentences } from "../content/review.js";
@@ -535,6 +539,17 @@ export function evaluateSubmitFit(
 }
 
 /**
+ * Whether the run that reported `started` can still be the one asking, just
+ * before its send: it holds the slot (reserveApplySlots() gives none for a
+ * gig that is already held back), or, with no daily target and so no
+ * slots, it started no longer ago than a slot lasts.
+ */
+function startedByLiveRun(db: DatabaseSync, gigKey: string, startedAt: string, config: Config, now: string): boolean {
+  if (config.apply?.pacing?.dailyTarget) return hasLiveReservation(db, gigKey, now);
+  return Date.parse(now) - Date.parse(startedAt) <= DEFAULT_RESERVATION_MS;
+}
+
+/**
  * Decides whether `gigKey` should be submitted right now, and WHY either
  * way, under the owner's submit policy (`Config.submitPolicy`, see
  * submit-policy.ts). Every call persists exactly one `autofire_decisions`
@@ -610,15 +625,20 @@ export function evaluateAutoFire(
   const db = opts.db ?? getDb();
   const work = db.prepare(`SELECT state, lease_until, checkpoint_json FROM stuck_work
     WHERE gig_key=? AND state NOT IN ('submitted','abandoned') ORDER BY id DESC LIMIT 1`).get(gigKey);
+  // An application may exist already. The owner-cleared work row is the word of whoever looked for it.
+  const startedAt = startedWithoutOutcome(db, gigKey).get(gigKey);
+  const unsettled = refusal("started-no-outcome", null, STARTED_WITHOUT_OUTCOME);
   if (work) {
     if (work.state !== "owner-cleared" || String(work.lease_until ?? "") <= now ||
         (work.checkpoint_json && route !== "browser")) {
+      if (startedAt && !work.checkpoint_json && !(String(work.lease_until ?? "") > now)) return stop([unsettled]);
       return stop([refusal("parked", null, "Application parked for the owner in the visible tab")]);
     }
-    if (config.apply?.pacing?.dailyTarget && !db.prepare(`SELECT 1 FROM apply_reservations
-        WHERE gig_key=? AND state='live' AND expires_at>?`).get(gigKey, now)) {
+    if (config.apply?.pacing?.dailyTarget && !hasLiveReservation(db, gigKey, now)) {
       return stop([refusal("parked", "apply.pacing.dailyTarget", "Reserve a slot before resuming")]);
     }
+  } else if (startedAt && !startedByLiveRun(db, gigKey, startedAt, config, now)) {
+    return stop([unsettled]);
   }
 
   const hold = postingHold(gig, config, opts);
@@ -722,7 +742,7 @@ export function evaluateAutoFire(
   // Missing information the owner allowed passes with a note, recorded in autofire_decisions (#657).
   const payNotes = [...(needsPayCheck(gig) ? ["pay unknown: the posted figure needs a check"] : []), ...allowedMissingNotes(missing)];
   if (config.submitPolicy?.dryRun === true) {
-    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: all checks passed under "${mode}", nothing sent`)], rule, payNotes);
+    const decision = stop([refusal("dry-run", "submitPolicy.dryRun", `dry run: this would have been sent under ${mode}. Nothing was sent. Turn off submitPolicy.dryRun to send.`)], rule, payNotes);
     return { ...decision, dryRun: true };
   }
 

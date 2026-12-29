@@ -581,6 +581,12 @@ export interface MarketForensicsConfig {
 export interface Config {
   applicationAnalytics?: { minimumApplications: number };
   /**
+   * The In person tab (#727): the owner's area and the cities they travel
+   * to (matched as words against an event's place), the topics they go
+   * for, and how many events a month they aim for. All optional.
+   */
+  inPerson?: { area?: string; travelCities?: string[]; topics?: string[]; eventsPerMonth?: number };
+  /**
    * More names and hosts for platforms, keyed by platform id (PANT-3110):
    * how this owner's application channels spell a board the registry does
    * not know by that name. Used when tagging an application's discovery
@@ -607,6 +613,27 @@ export interface Config {
     day: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday";
     time: string;
     cdpUrl?: string;
+  };
+  /**
+   * #661 board care: a staggered weekly check of every account in the
+   * registry, on unless `enabled: false`. Each account gets one of `days`
+   * (Monday to Friday by default), spread evenly with at most `dailyMax`
+   * (3) a day; `sites` lets the owner move, pause or skip a site on a date.
+   * `fixPolicy.confirmedFacts: "apply"` lets an agent apply plain facts the
+   * owner confirmed (`facts`, the home base city, the stored resumes)
+   * without asking; everything else waits for approval. `freeOnly` keeps
+   * paid upgrades out of the suggested actions. `retiredResumes` lists
+   * resume titles that must not stay on a board.
+   */
+  boardCare?: {
+    enabled?: boolean;
+    days?: ("monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday")[];
+    dailyMax?: number;
+    sites?: Record<string, { day?: "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"; paused?: boolean; skip?: string[] }>;
+    fixPolicy?: { confirmedFacts?: "apply" | "approve" };
+    freeOnly?: boolean;
+    facts?: { location?: string; availability?: string };
+    retiredResumes?: string[];
   };
   /**
    * Optional apply-specific profile fields (email/phone/LinkedIn/headline/
@@ -1305,7 +1332,7 @@ export interface AutoFireDecision {
 
 /** The rules a submit decision can refuse on (PANT-3141). */
 export type SubmitRule =
-  | "gig" | "parked" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
+  | "gig" | "parked" | "started-no-outcome" | "kill-switch" | "mode" | "approval" | "graduated-rule" | "graduation"
   | "employer-cap" | "employer-slot" | "research" | "submit-adapter" | "fit-tier" | "fit-band"
   | "draft" | "fresh" | "paywall" | "daily-cap" | "dry-run" | "already-applied" | "scam-alert" | "missing-info";
 
@@ -1548,13 +1575,19 @@ export type GigAssessmentKind = "full" | "title-only";
 export const TITLE_ONLY_ASSESSMENT_REASON =
   "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
-/** How GigRadar reaches Sosia: `command` is run as `<command...> prove <skill>` and prints JSON. */
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove -- <skill>` and prints JSON. */
 export interface SosiaConfig {
   enabled: boolean;
-  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. */
-  command: string[];
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. Required when enabled. */
+  command?: string[];
   /** Per question; default 5000. */
   timeoutMs?: number;
+  /**
+   * Names of further environment variables the command gets. By default it
+   * gets only PATH, HOME, locale and temp settings and `SOSIA_*`, never the
+   * rest of GigRadar's environment.
+   */
+  env?: string[];
 }
 
 /**

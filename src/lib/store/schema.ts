@@ -494,6 +494,30 @@ CREATE TABLE IF NOT EXISTS weekly_review_actions (
   status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
   action TEXT NOT NULL
 );
+-- #661 board care: the weekday each account is checked on, every check
+-- (its result as JSON), and each fix or owner task with its status. Item
+-- ids are stable hashes, so a finding seen again keeps its status.
+CREATE TABLE IF NOT EXISTS board_care_rota (
+  account_id TEXT PRIMARY KEY,
+  weekday TEXT NOT NULL,
+  assigned_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_care_checks (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_board_care_checks_account ON board_care_checks(account_id, checked_at);
+CREATE TABLE IF NOT EXISTS board_care_items (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('fix', 'owner')),
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'applied', 'approved', 'done', 'dismissed', 'resolved')),
+  updated_at TEXT NOT NULL,
+  item TEXT NOT NULL
+);
 
 ${PROFILE_SNAPSHOTS_SQL}
 
@@ -1509,6 +1533,29 @@ CREATE TABLE IF NOT EXISTS sosia_differences (
   asked_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
+
+-- PANT-3929 (#720): one row per staged draft Sosia was asked about, so a
+-- Sosia that was down (unanswered > 0) is told apart from one that agreed.
+CREATE TABLE IF NOT EXISTS sosia_asks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL,
+  asked INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  differences INTEGER NOT NULL,
+  reason TEXT,
+  asked_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_sosia_asks_asked ON sosia_asks(asked_at DESC);
+
+-- PANT-3920 (#722): the guided session (apply/guided/session.ts) as JSON.
+-- Labels, quotes and selectors only, never an answer value. \`revision\`
+-- refuses a write made from a stale read.
+CREATE TABLE IF NOT EXISTS guided_sessions (
+  id TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
 
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;

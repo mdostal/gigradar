@@ -22,6 +22,7 @@ import {
   startScheduler,
 } from "../index.js";
 import { BackoffTracker } from "../backoff.js";
+import * as sessionBackend from "../../lib/auth/session-backend.js";
 import type { KeepAliveTarget } from "../../lib/auth/session-keepalive.js";
 
 type RunRadarResult = {
@@ -129,6 +130,20 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
   expect(job.isStopped()).toBe(true);
   await job.trigger();
   expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
+});
+
+it("refreshes the board care rota before the brief with only the fields it reads", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const config = makeConfig({ accounts: [{ id: "example", platform: "example-board", editUrl: "https://board.example/edit" }] });
+  const order: string[] = [];
+  const refreshBoardCareFn = vi.fn((..._args: unknown[]) => { order.push("care"); return []; });
+  const refreshDailyBriefsFn = vi.fn(() => { order.push("brief"); return []; });
+  const handle = start({ loadConfigFn: () => config, now: () => now, refreshDailyBriefsFn, refreshBoardCareFn });
+  await handle.getDailyBriefJob()!.trigger();
+  expect(order).toEqual(["care", "brief"]);
+  expect(refreshBoardCareFn.mock.calls[0]![0]).toEqual({
+    accounts: [{ id: "example", platform: "example-board" }], boardCare: undefined, profile: { timezone: config.profile.timezone },
+  });
 });
 
 it("places stored gigs by the current matching rules at start, once, with no scan schedule", () => {
@@ -1185,6 +1200,18 @@ describe("startScheduler: runCycle persists the real per-cycle completion signal
 // see src/lib/auth/session-keepalive.ts's own header comment for the full
 // diagnosis.
 describe("startScheduler: session keepalive (session-keepalive-refresh story)", () => {
+  // storedSource also discovers unconfigured sessions on disk and in Portunus.
+  // Only the sources supplied by each test should be available.
+  beforeEach(() => {
+    const dataHome = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-keepalive-"));
+    vi.stubEnv("XDG_DATA_HOME", dataHome);
+    vi.spyOn(sessionBackend, "isPortunusAvailable").mockResolvedValue(false);
+    return () => {
+      vi.unstubAllEnvs();
+      fs.rmSync(dataHome, { recursive: true, force: true });
+    };
+  });
+
   it("probes inbox sessions without a scan schedule and reloads disabled flags", async () => {
     const source = { id: "contra", enabled: true, settings: { sessionBackend: "portunus" } };
     const keepAliveSessionFn = vi.fn(async () => {});

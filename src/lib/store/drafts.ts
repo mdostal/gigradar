@@ -60,6 +60,20 @@ export function saveDraft(gigKey: string, content: DraftContent, opts: DbOption 
   }
 }
 
+/**
+ * so-07: stamps what asking Sosia found onto the draft `saveDraft()` wrote
+ * at `generatedAt`. Only `content.sosia` changes, so an edit or approval
+ * made while Sosia was being asked is kept; a draft replaced since then is
+ * left alone. Returns whether a draft was stamped.
+ */
+export function stampDraftSosia(gigKey: string, generatedAt: string, sosia: NonNullable<DraftContent["sosia"]>, opts: DbOption = {}): boolean {
+  const db = opts.db ?? getDb();
+  const result = db.prepare(
+    "UPDATE application_drafts SET content = json_set(content, '$.sosia', json(?)) WHERE gig_key = ? AND generated_at = ?",
+  ).run(JSON.stringify(sosia), gigKey, generatedAt);
+  return Number(result.changes) > 0;
+}
+
 /** Fetch one draft by its linked gig's key. */
 export function getDraft(gigKey: string, opts: DbOption = {}): StoredDraft | undefined {
   const db = opts.db ?? getDb();
