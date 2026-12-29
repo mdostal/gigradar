@@ -1554,13 +1554,19 @@ export type GigAssessmentKind = "full" | "title-only";
 export const TITLE_ONLY_ASSESSMENT_REASON =
   "Title only: the listing had no description, so its tier, band and score were judged from the title alone.";
 
-/** How GigRadar reaches Sosia: `command` is run as `<command...> prove <skill>` and prints JSON. */
+/** How GigRadar reaches Sosia: `command` is run as `<command...> prove -- <skill>` and prints JSON. */
 export interface SosiaConfig {
   enabled: boolean;
-  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. */
-  command: string[];
+  /** For example `["node", "/path/to/sosia/src/cli.ts"]`. Sosia finds its own twin from its own environment. Required when enabled. */
+  command?: string[];
   /** Per question; default 5000. */
   timeoutMs?: number;
+  /**
+   * Names of further environment variables the command gets. By default it
+   * gets only PATH, HOME, locale and temp settings and `SOSIA_*`, never the
+   * rest of GigRadar's environment.
+   */
+  env?: string[];
 }
 
 /**

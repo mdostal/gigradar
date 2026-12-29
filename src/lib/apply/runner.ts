@@ -24,7 +24,7 @@ import { applyAiVerification } from "../matching/ai-verify.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { applyRankBucketAiOverlay, ruleOnlyRankBucketAssignment } from "../matching/rank-bucket-ai-overlay.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
-import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, saveDraft, withStoredPostingDetails } from "../store/index.js";
+import { addToMatch, getCompAnomaly, getPostingDetails, gigKey, isOutsideMatch, listApplyQueue, listGigs, listGroupScores, listStoredReadings, recordScan, recordSosiaComparison, resolveGigKey, saveDraft, stampDraftSosia, withStoredPostingDetails } from "../store/index.js";
 import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, SourceRunOutcome, SourceScanBatch } from "../store/index.js";
 import { recordSourceRun } from "../store/source-runs.js";
 import { SessionAuthError } from "../auth/browser-session.js";
@@ -33,7 +33,6 @@ import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
-import { recordSosiaDifferences } from "../store/sosia-differences.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -825,15 +824,23 @@ export async function stageApplication(
     ...generated,
     resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
   } : generated;
+  const generatedAt = new Date().toISOString();
+  saveDraft(key, content, { ...storeOpts, now: generatedAt });
   // so-07: behind the setting, ask Sosia the same questions and write down
-  // where it differs. The draft stays GigRadar's own either way.
+  // where it differs. The draft stays GigRadar's own either way, and is
+  // already saved: nothing about asking Sosia can lose it or fail staging.
   const requirements = config.sosia?.enabled ? draftRequirements(content) : [];
-  const comparison = requirements.length
-    ? await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!))
-    : undefined;
-  if (comparison) content = { ...content, sosia: sosiaNote(comparison) };
-  saveDraft(key, content, storeOpts);
-  if (comparison?.status === "asked") recordSosiaDifferences(key, comparison.differences, storeOpts);
+  if (requirements.length) {
+    try {
+      const comparison = await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!));
+      const sosia = sosiaNote(comparison);
+      if (stampDraftSosia(key, generatedAt, sosia, storeOpts)) content = { ...content, sosia };
+      recordSosiaComparison(key, requirements.length, comparison, storeOpts);
+    } catch (error) {
+      // Only the error's name: a message could carry the owner's material.
+      console.warn(`gigradar apply: could not record Sosia's answers for ${key} (${error instanceof Error ? error.name : "error"}).`);
+    }
+  }
 
   return { gig: r.gig, content, status: "draft" };
 }

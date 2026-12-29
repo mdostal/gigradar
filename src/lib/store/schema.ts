@@ -1534,6 +1534,19 @@ CREATE TABLE IF NOT EXISTS sosia_differences (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
 
+-- PANT-3929 (#720): one row per staged draft Sosia was asked about, so a
+-- Sosia that was down (unanswered > 0) is told apart from one that agreed.
+CREATE TABLE IF NOT EXISTS sosia_asks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  gig_key TEXT NOT NULL,
+  asked INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  differences INTEGER NOT NULL,
+  reason TEXT,
+  asked_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_sosia_asks_asked ON sosia_asks(asked_at DESC);
+
 -- PANT-3920 (#722): the guided session (apply/guided/session.ts) as JSON.
 -- Labels, quotes and selectors only, never an answer value. \`revision\`
 -- refuses a write made from a stale read.
