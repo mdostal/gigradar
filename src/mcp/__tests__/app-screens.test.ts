@@ -352,6 +352,16 @@ describe("MCP App screens (DOM snapshots)", () => {
     expect(snapshot(render("draft-review", DRAFT_APPROVED).root())).toMatchSnapshot();
   });
 
+  it("draft-review says what asking Sosia found", () => {
+    const withSosia = (sosia: object) => ({ ...DRAFT_APPROVED, draft: { ...DRAFT_APPROVED.draft, content: { ...DRAFT_APPROVED.draft.content, sosia } } });
+    const line = (view: object) => render("draft-review", view).root().querySelector("[data-sosia]")?.textContent;
+    expect(line(DRAFT_APPROVED)).toBeUndefined();
+    expect(line(withSosia({ asked: 3, differences: 1 }))).toBe("Sosia was asked about 3 requirements; 1 answered differently. GigRadar used its own answers.");
+    expect(line(withSosia({ asked: 1, differences: 0 }))).toBe("Sosia was asked about 1 requirement; it agreed with every answer. GigRadar used its own answers.");
+    const note = "Sosia did not answer (timed out after 5000 ms). GigRadar used its own answer.";
+    expect(line(withSosia({ asked: 0, differences: 0, note }))).toBe(note);
+  });
+
   it("weekly-review", () => {
     expect(snapshot(render("weekly-review", WEEKLY).root())).toMatchSnapshot();
   });

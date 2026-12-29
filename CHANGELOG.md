@@ -68,6 +68,16 @@ All notable changes to this project are documented in this file.
   `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
   `finish_guided_application` MCP tools and a voice-adapter interface.
 
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
+
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
   lightest day; the owner can move, pause or skip a site), missed days
@@ -167,6 +177,18 @@ All notable changes to this project are documented in this file.
   saves only unconfirmed answers, and no MCP tool can confirm one.
 
 ### Fixed
+
+- **Asking Sosia can no longer hold up or fail staging (PANT-3929, #720).**
+  The draft is saved before Sosia is asked; GigRadar's own timer gives up on
+  a slow `prove` and sends SIGKILL to its process group; a failed write of
+  Sosia's answers is logged, never thrown. At most three questions run at
+  once and the first failure stops new ones, keeping the answers that came
+  back. The command gets only PATH, HOME, locale and temp settings, `SOSIA_*`
+  and the names in the new `Config.sosia.env`, and runs as
+  `prove -- <skill>`. Only skills are asked about. Every ask is recorded in
+  the new `sosia_asks` table (`listSosiaAsks()`), so a Sosia that was down
+  no longer looks like one that agreed. `{ enabled: false }` needs no
+  command. The T3 draft screen shows the note.
 
 - **Circleback sync survives rate limits (#489, PANT-3919).** HTTP 429 is
   waited out (`Retry-After`, else exponential backoff) with at most two

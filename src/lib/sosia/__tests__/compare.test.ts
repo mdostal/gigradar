@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agrees, compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient, type SosiaProof } from "../compare.js";
+import { agrees, compareWithSosia, draftRequirements, SOSIA_CONCURRENCY, sosiaCommandClient, sosiaEnvironment, sosiaNote, SosiaUnavailableError, type SosiaClient, type SosiaProof } from "../compare.js";
 
 const answering = (answers: Record<string, SosiaProof>): SosiaClient => ({
   prove: async (skill) => answers[skill] ?? { answer: "unknown" },
@@ -61,21 +61,91 @@ describe("compareWithSosia", () => {
     expect(result).toMatchObject({ differences: [{ matters: false }] });
   });
 
-  it("is unavailable when any question fails, and compares nothing", async () => {
-    const failing: SosiaClient = { prove: async (skill) => { if (skill === "Ceramics") throw new Error("boom"); return { answer: "proven" }; } };
+  it("is unavailable when no question is answered", async () => {
+    const failing: SosiaClient = { prove: async () => { throw new Error("boom"); } };
     const result = await compareWithSosia(requirements, failing);
     expect(result).toEqual({ status: "unavailable", reason: "it could not be asked" });
     expect(sosiaNote(result)).toEqual({ asked: 0, differences: 0, note: "Sosia did not answer (it could not be asked). GigRadar used its own answer." });
   });
+
+  it("keeps the answers that came back when one question fails, and says how many did not", async () => {
+    const failing: SosiaClient = {
+      prove: async (skill) => {
+        if (skill === "Ceramics") throw new SosiaUnavailableError("timed out after 200 ms");
+        return { answer: skill === "Kiln Firing" ? "not proven yet" : "unknown" };
+      },
+    };
+    const result = await compareWithSosia(requirements, failing);
+    expect(result).toEqual({
+      status: "asked", asked: 2, unanswered: 1, reason: "timed out after 200 ms",
+      differences: [{ requirement: "Kiln Firing", gigradar: "direct", sosia: "not proven yet", matters: true }],
+    });
+    expect(sosiaNote(result)).toEqual({
+      asked: 2, differences: 1, note: "Sosia answered 2 of 3 questions (timed out after 200 ms). GigRadar used its own answer.",
+    });
+  });
+
+  it(`asks at most ${SOSIA_CONCURRENCY} at once, and stops asking after a failure`, async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ requirement: `Skill ${i}`, status: "unknown" as const }));
+    let inFlight = 0;
+    let most = 0;
+    const asked: string[] = [];
+    const slow: SosiaClient = {
+      prove: async (skill) => {
+        asked.push(skill);
+        most = Math.max(most, ++inFlight);
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        return { answer: "unknown" };
+      },
+    };
+    await expect(compareWithSosia(many, slow)).resolves.toMatchObject({ status: "asked", asked: 12 });
+    expect(most).toBe(SOSIA_CONCURRENCY);
+
+    asked.length = 0;
+    const down: SosiaClient = { prove: async (skill) => { asked.push(skill); throw new SosiaUnavailableError("the configured command was not found"); } };
+    await expect(compareWithSosia(many, down)).resolves.toEqual({ status: "unavailable", reason: "the configured command was not found" });
+    expect(asked.length).toBe(SOSIA_CONCURRENCY);
+  });
 });
 
 describe("sosiaCommandClient", () => {
-  it("runs `<command> prove <skill>` and reads its JSON", async () => {
+  it("runs `<command> prove -- <skill>` and reads its JSON, even for a skill that starts with a dash", async () => {
     const client = sosiaCommandClient({
       enabled: true,
-      command: fakeSosia(`const [cmd, skill] = process.argv.slice(-2); console.log(JSON.stringify({ skill, answer: cmd === "prove" && skill === "Kiln Firing" ? "proven" : "unknown", link: "sosia:fact/1" }))`),
+      command: fakeSosia(`const [cmd, sep, skill] = process.argv.slice(-3); console.log(JSON.stringify({ answer: cmd === "prove" && sep === "--" && skill.endsWith("Kiln Firing") ? "proven" : "unknown", link: "sosia:fact/1" }))`),
     });
     await expect(client.prove("Kiln Firing")).resolves.toEqual({ answer: "proven", link: "sosia:fact/1" });
+    await expect(client.prove("-Kiln Firing")).resolves.toEqual({ answer: "proven", link: "sosia:fact/1" });
+  });
+
+  it("stops waiting on time and kills a command that ignores SIGTERM, with its children", async () => {
+    const stubborn = fakeSosia(`
+      process.on("SIGTERM", () => {});
+      require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
+      setInterval(() => {}, 1000);
+    `);
+    const started = Date.now();
+    await expect(sosiaCommandClient({ enabled: true, command: stubborn, timeoutMs: 300 }).prove("Kiln Firing")).rejects.toThrow("timed out after 300 ms");
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it("passes only what the command needs from the environment", async () => {
+    const env = sosiaEnvironment({ env: ["EXTRA_FOR_SOSIA"] }, {
+      PATH: "/bin", HOME: "/home/pat", SOSIA_HOME: "/twin", EXTRA_FOR_SOSIA: "1", ANTHROPIC_API_KEY: "fake-key", GIGRADAR_SECRET: "fake",
+    });
+    expect(env).toEqual({ PATH: "/bin", HOME: "/home/pat", SOSIA_HOME: "/twin", EXTRA_FOR_SOSIA: "1" });
+
+    process.env.GIGRADAR_TEST_SECRET = "fake-secret";
+    try {
+      const client = sosiaCommandClient({
+        enabled: true,
+        command: fakeSosia(`console.log(JSON.stringify({ answer: process.env.GIGRADAR_TEST_SECRET === undefined ? "proven" : "unknown" }))`),
+      });
+      await expect(client.prove("Kiln Firing")).resolves.toEqual({ answer: "proven" });
+    } finally {
+      delete process.env.GIGRADAR_TEST_SECRET;
+    }
   });
 
   it("says why when the command is missing, slow, failing or unreadable, without repeating its output", async () => {
@@ -94,5 +164,9 @@ describe("Config.sosia", () => {
     expect(sosia.safeParse({ enabled: true, command: ["node", "cli.ts"], timeoutMs: 2000 }).success).toBe(true);
     expect(sosia.safeParse({ enabled: true, command: [] }).success).toBe(false);
     expect(sosia.safeParse({ enabled: true, command: ["sosia"], home: "/somewhere" }).success).toBe(false);
+    expect(sosia.safeParse({ enabled: true }).success).toBe(false);
+    expect(sosia.safeParse({ enabled: false }).success).toBe(true);
+    expect(sosia.safeParse({ enabled: true, command: ["sosia"], env: ["SOSIA_EXTRA", "XDG_DATA_HOME"] }).success).toBe(true);
+    expect(sosia.safeParse({ enabled: true, command: ["sosia"], env: ["NOT A NAME"] }).success).toBe(false);
   });
 });

@@ -52,6 +52,14 @@ function markSubmitted() {
   });
 }
 
+// so-07 (#720): what asking Sosia found. The draft is GigRadar's own either way.
+function sosiaLine(sosia) {
+  if (!sosia) return null;
+  var text = sosia.note || ("Sosia was asked about " + sosia.asked + (sosia.asked === 1 ? " requirement" : " requirements") + "; " +
+    (sosia.differences ? sosia.differences + " answered differently" : "it agreed with every answer") + ". GigRadar used its own answers.");
+  return h("p", { class: "muted small", "data-sosia": "" }, text);
+}
+
 function renderDraft() {
   var v = state.draft;
   if (!v) return h("p", { class: "muted" }, "Loading draft…");
@@ -74,6 +82,7 @@ function renderDraft() {
           h("ul", null, d.content.warnings.map(function (w) { return h("li", null, w); })))
       : null,
     d.content.sanitizedChanges ? h("p", { class: "muted" }, "Text normalized for delivery. Review the saved wording.") : null,
+    sosiaLine(d.content.sosia),
     h("div", { class: "badges" }, badge(d.status, statusKind), d.content.applicationShape ? badge(d.content.applicationShape) : null),
     h("div", { class: "row-actions" },
       gig.url ? button("Open job page ↗", function () { openInT3Tab({ kind: "job", gigKey: v.gigKey }); }, { kind: "ghost" }) : null,
