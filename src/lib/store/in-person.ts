@@ -2,7 +2,8 @@
 //
 //   found -> going -> went -> followed-up, or passed (with a reason)
 //
-// Events are networking_opportunities rows with kind 'event' (networking.ts
+// Events are networking_opportunities rows with kind 'event' or, for a career
+// fair or employer hiring event (#461), 'career-fair' (networking.ts
 // owns the tables and the matching that keeps one event one row). A stage
 // change also writes the row's status, outcome and follow-up date, so the
 // daily brief (application-due.ts), the weekly suggestions and the older MCP
@@ -14,8 +15,9 @@ import { withTransaction } from "./db.js";
 import { canonicalEventUrl } from "./event-match.js";
 import type { DbOption } from "./gigs.js";
 import {
-  networkingDb, NETWORKING_OUTCOMES, recordNetworkingOpportunity, recordStageChange, stageFromStatus,
-  type EventDetails, type StageActor,
+  employerList, IN_PERSON_KIND_SQL, IN_PERSON_KINDS, networkingDb, NETWORKING_OUTCOMES, readEmployers,
+  recordNetworkingOpportunity, recordStageChange, stageFromStatus,
+  type EventDetails, type InPersonKind, type StageActor,
 } from "./networking.js";
 import { upsertPerson } from "./people.js";
 import { foldText } from "./text-key.js";
@@ -45,6 +47,8 @@ export interface StageChange {
 export interface InPersonEvent {
   id: number;
   sourceRef: string;
+  /** "career-fair" for a career fair or employer hiring event, else "event". */
+  kind: InPersonKind;
   /** Every other source ref matched to this event (mail, calendar, link). */
   aliases: string[];
   platform: string;
@@ -63,6 +67,11 @@ export interface InPersonEvent {
   groupName: string | null;
   notes: string | null;
   fromCalendar: boolean;
+  /** Where it is, when a source gave coordinates; the radius check uses them. */
+  lat: number | null;
+  lng: number | null;
+  /** Employers attending (a career fair's exhibitors), as the sources and the owner listed them. */
+  employers: string[];
   stage: InPersonStage;
   /** True when the row has no stage of its own yet (recorded before #727) and it was read from status/outcome. */
   stageDerived: boolean;
@@ -77,17 +86,19 @@ export interface InPersonEvent {
 }
 
 interface Row {
-  id: number; sourceRef: string; platform: string; title: string; date: string; url: string | null;
+  id: number; sourceRef: string; kind: string; platform: string; title: string; date: string; url: string | null;
   status: string; outcome: Outcome | null; gigKey: string | null; followUpAt: string | null;
   stage: string | null; passReason: string | null; endsAt: string | null; timeZone: string | null;
   venue: string | null; address: string | null; organizer: string | null; cost: string | null; paid: number | null;
   groupName: string | null; notes: string | null; dateKnown: number | null; fromCalendar: number | null;
+  lat: number | null; lng: number | null; employers: string | null;
 }
 
-const selectEvents = `SELECT id, source_ref AS sourceRef, platform, title, date, url, status, outcome, gig_key AS gigKey,
+const selectEvents = `SELECT id, source_ref AS sourceRef, kind, platform, title, date, url, status, outcome, gig_key AS gigKey,
   follow_up_at AS followUpAt, stage, pass_reason AS passReason, ends_at AS endsAt, time_zone AS timeZone, venue, address,
-  organizer, cost, paid, group_name AS groupName, notes, date_known AS dateKnown, from_calendar AS fromCalendar
-  FROM networking_opportunities WHERE kind = 'event'`;
+  organizer, cost, paid, group_name AS groupName, notes, date_known AS dateKnown, from_calendar AS fromCalendar,
+  lat, lng, employers
+  FROM networking_opportunities WHERE kind IN (${IN_PERSON_KIND_SQL})`;
 
 /** The stage of a row recorded before #727, read from the status and outcome the older tools wrote. */
 export const deriveStage: (row: { status: string; outcome: string | null }) => InPersonStage = stageFromStatus;
@@ -104,12 +115,13 @@ function toEvent(db: ReturnType<typeof networkingDb>, row: Row): InPersonEvent {
   const stage = (IN_PERSON_STAGES as readonly string[]).includes(row.stage ?? "") ? row.stage as InPersonStage : deriveStage(row);
   const dateKnown = row.dateKnown === 1;
   return {
-    id: row.id, sourceRef: row.sourceRef, platform: row.platform, title: row.title,
+    id: row.id, sourceRef: row.sourceRef, kind: row.kind === "career-fair" ? "career-fair" : "event", platform: row.platform, title: row.title,
     aliases: (db.prepare("SELECT source_ref FROM networking_aliases WHERE opportunity_id = ? ORDER BY at, source_ref").all(row.id) as { source_ref: string }[])
       .map((alias) => alias.source_ref),
     startsAt: row.date, endsAt: row.endsAt, timeZone: row.timeZone && isValidTimeZone(row.timeZone) ? row.timeZone : null, dateKnown,
     venue: row.venue, address: row.address, organizer: row.organizer, cost: row.cost, paid: row.paid === 1,
     signUpUrl: row.url, groupName: row.groupName, notes: row.notes, fromCalendar: row.fromCalendar === 1,
+    lat: row.lat, lng: row.lng, employers: readEmployers(row.employers),
     stage, stageDerived: !row.stage, passReason: row.passReason, outcome: row.outcome, gigKey: row.gigKey,
     followUpAt: row.followUpAt,
     people: db.prepare(`SELECT p.id, p.name, n.note, n.promised FROM networking_people n JOIN people p ON p.id = n.person_id
@@ -146,6 +158,8 @@ export interface AddEventInput extends EventDetails {
   sourceRef?: string;
   /** Platform id from list_accounts, or a site name. Default: the link's host, else "manual". */
   platform?: string;
+  /** "career-fair" for a career fair or hiring event. Default "event"; a title that names a fair is stored as one. */
+  kind?: InPersonKind;
 }
 
 /** Add an event by hand, from a link or from a source. The same event already known is filled in, never duplicated. */
@@ -159,11 +173,11 @@ export function addInPersonEvent(input: AddEventInput, opts: DbOption & { by?: S
   }
   const url = input.url?.trim() || null;
   const canonical = canonicalEventUrl(url);
-  const { title: _title, startsAt, url: _url, sourceRef, platform, ...event } = input;
+  const { title: _title, startsAt, url: _url, sourceRef, platform, kind, ...event } = input;
   const recorded = recordNetworkingOpportunity({
     // A series shares one link across dates, so the start is part of a link's ref.
     sourceRef: sourceRef ?? (canonical ? `link:${canonical}|${new Date(startsAt).toISOString()}` : `manual:${randomUUID()}`),
-    kind: "event",
+    kind: kind === "career-fair" ? "career-fair" : "event",
     platform: platform ?? (canonical ? new URL(canonical).hostname : "manual"),
     title: title.slice(0, 250),
     date: startsAt,
@@ -210,6 +224,19 @@ export function updateInPersonEvent(id: number, edit: EventEdit, opts: DbOption 
     if (edit.paid !== undefined) sets.paid = edit.paid == null ? null : edit.paid ? 1 : 0;
     if (edit.dateKnown !== undefined) sets.date_known = edit.dateKnown ? 1 : 0;
     if (edit.fromCalendar !== undefined) sets.from_calendar = edit.fromCalendar ? 1 : null;
+    if (edit.kind !== undefined) {
+      if (!(IN_PERSON_KINDS as readonly string[]).includes(edit.kind)) throw new Error(`Unknown event kind "${String(edit.kind)}".`);
+      sets.kind = edit.kind;
+    }
+    if (edit.employers !== undefined) sets.employers = employerList(edit.employers);
+    if (edit.lat !== undefined || edit.lng !== undefined) {
+      const lat = edit.lat ?? null;
+      const lng = edit.lng ?? null;
+      const valid = typeof lat === "number" && typeof lng === "number" && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+      if ((lat !== null || lng !== null) && !valid) throw new Error("Give both a latitude (-90 to 90) and a longitude (-180 to 180), or neither.");
+      sets.lat = valid ? lat : null;
+      sets.lng = valid ? lng : null;
+    }
     const keys = Object.keys(sets);
     if (keys.length) {
       db.prepare(`UPDATE networking_opportunities SET ${keys.map((key) => `${key} = :${key}`).join(", ")} WHERE id = :id`)

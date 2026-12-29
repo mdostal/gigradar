@@ -9,6 +9,15 @@ import { parseCalendarInvite } from "../inbox/interview-invite.js";
 import type { DbOption } from "../store/gigs.js";
 import { addInPersonEvent, type AddEventInput } from "../store/in-person.js";
 import { canonicalEventUrl } from "../store/event-match.js";
+import { looksLikeCareerFair } from "../store/networking.js";
+
+/** Both coordinates when they are numbers in range, else nothing. */
+function geoPair(lat: unknown, lng: unknown): { lat: number; lng: number } | Record<string, never> {
+  const a = typeof lat === "string" ? Number(lat) : lat;
+  const b = typeof lng === "string" ? Number(lng) : lng;
+  return typeof a === "number" && typeof b === "number" && Number.isFinite(a) && Number.isFinite(b)
+    && Math.abs(a) <= 90 && Math.abs(b) <= 180 && (typeof lat !== "string" || lat.trim() !== "") ? { lat: a, lng: b } : {};
+}
 
 /** One event read from a source, ready for addInPersonEvent. */
 export interface SourcedEvent extends AddEventInput {
@@ -62,9 +71,13 @@ export function parseCalendarFeed(ics: string, feedRef: string): SourcedEvent[] 
     const url = /^https?:\/\//i.test(prop("URL") ?? "") ? prop("URL")! : null;
     const organizer = /CN="?([^";:]+)/i.exec(block.find((line) => /^ORGANIZER[;:]/i.test(line)) ?? "")?.[1]?.trim();
     const ref = invite.uid ?? `${invite.summary}|${invite.startsAt}`;
+    const [lat, lng] = (prop("GEO") ?? "").split(/[;,]/);
+    // A feed that files the event under a career-fair category says it is one, whatever its title.
+    const fair = looksLikeCareerFair(invite.summary) || (prop("CATEGORIES") ?? "").split(",").some((c) => looksLikeCareerFair(c.trim()));
     events.push({
       title: invite.summary.slice(0, 250), startsAt: invite.startsAt, endsAt: invite.endsAt, timeZone: invite.timeZone,
       url, venue: clip(invite.location), organizer: clip(organizer ?? null),
+      ...geoPair(lat, lng), ...(fair ? { kind: "career-fair" as const } : {}),
       sourceRef: `feed:${feedRef}#${ref}`.slice(0, 500), platform,
     });
   }
@@ -103,7 +116,7 @@ function readDate(value: string | null, zone: string): string | null {
   }
 }
 
-function placeOf(location: Json | undefined): { venue: string | null; address: string | null; online: boolean } {
+function placeOf(location: Json | undefined): { venue: string | null; address: string | null; online: boolean; lat?: number; lng?: number } {
   const places = (Array.isArray(location) ? location : [location]).filter((l): l is JsonObject | string => typeof l === "string" || isObject(l));
   let online = false;
   for (const place of places) {
@@ -114,9 +127,22 @@ function placeOf(location: Json | undefined): { venue: string | null; address: s
       ? ["streetAddress", "addressLocality", "addressRegion", "postalCode", "addressCountry"]
         .map((key) => str(isObject(first(address[key])) ? (first(address[key]) as JsonObject).name : address[key])).filter(Boolean).join(", ")
       : "";
-    return { venue: clip(str(place.name)), address: clip(line || null), online };
+    const geo = first(place.geo);
+    return { venue: clip(str(place.name)), address: clip(line || null), online,
+      ...(isObject(geo) ? geoPair(str(geo.latitude), str(geo.longitude)) : {}) };
   }
   return { venue: null, address: null, online };
+}
+
+/** Organization names a fair page lists as taking part (schema.org performer, sponsor, attendee, funder). */
+function employersOf(node: JsonObject): string[] {
+  const names: string[] = [];
+  for (const key of ["performer", "sponsor", "attendee", "funder"]) {
+    for (const item of Array.isArray(node[key]) ? node[key] as Json[] : [node[key]]) {
+      if (isObject(item) && types(item).includes("Organization") && str(item.name)) names.push(decodeEntities(str(item.name)!));
+    }
+  }
+  return names;
 }
 
 function costOf(offers: Json | undefined): { cost: string | null; paid: boolean | null } {
@@ -158,9 +184,14 @@ export function parseEventPage(html: string, pageUrl: string, opts: { timeZone?:
       const organizer = first(node.organizer);
       const ownUrl = str(node.url) && /^https?:\/\//i.test(str(node.url)!) ? str(node.url)! : null;
       const url = ownUrl ?? pageUrl;
+      const keywords = (Array.isArray(node.keywords) ? node.keywords.map(str) : (str(node.keywords) ?? "").split(",")).filter(Boolean) as string[];
+      const fair = looksLikeCareerFair(title) || keywords.some((k) => looksLikeCareerFair(k.trim()));
+      const employers = fair ? employersOf(node) : [];
+      const { online: _online, ...where } = place;
       events.push({
         title: decodeEntities(title).slice(0, 250), startsAt, endsAt: endsAt && endsAt > startsAt ? endsAt : null,
-        timeZone: zone, url, venue: place.venue, address: place.address,
+        timeZone: zone, url, ...where,
+        ...(fair ? { kind: "career-fair" as const } : {}), ...(employers.length ? { employers } : {}),
         organizer: clip(isObject(organizer) ? str(organizer.name) : str(organizer)),
         ...costOf(node.offers),
         ...(online && !place.venue && !place.address ? { notes: "Online event: no place to go." } : {}),
