@@ -2391,6 +2391,38 @@ cycle; if that reload fails the cycle is skipped.
   `submitPolicy.dailyCap`, `submitPolicy.eligibleLevels.auto`), or `null`
   for a fixed check (draft missing, stale or paywalled listing, already
   applied). `reasons` keeps the same strings as before.
+- **Missing information** (#657). No tier, no fit score, no draft and
+  unknown pay are not blocking reasons. Each kind has an owner setting,
+  `submitPolicy.missingInfo.{tier,fitScore,draft,pay}`: `block` or `allow`.
+  The defaults keep earlier behavior: tier `block`, fit score `allow`,
+  draft `block`, pay `allow`. Tier, fit score and pay are judged in
+  `graduated` and `auto`. `graduated` always needs a tier, because its rule
+  is picked by tier. A missing draft can be allowed only on the draft
+  route, for `channel: "agent"`, outside `on-approval`. That channel is an
+  agent filling the form itself, and also gigradar's own apply loop
+  (`apply-loop.ts`), which fills the form from answer memory. A submit
+  adapter has nothing to send, so for it a missing draft always blocks. A refusal
+  for missing information carries `missing: <kind>`. An allowed kind adds
+  the note "allowed with missing information: ... (submitPolicy.missingInfo.X
+  = allow)" to the `autofire_decisions` row. `check_submit` returns
+  `blocking` (kill switch, caps, already applied, mode, rejected draft)
+  apart from `missingInfo`. It takes `posting` (pay, description,
+  engagement type, location) that the agent has read, saves it on the
+  stored gig, and scores the gig again before it decides.
+- **Unknown pay** (#657, `src/lib/matching/pay-unknown.ts`). A gig whose
+  listing posts no figure is marked `payUnknown`. That marker is separate
+  from the match band (where a gig with no rate counts as in-band) and from
+  "check pay". It shows in `list_gigs`, the shortlist, the apply queue and
+  the application list. `list_gigs({pay: "unknown"})` lists them to find
+  the pay. A full-time role with unknown pay is also flagged
+  `fractionalPitch`; that is only a flag, and nothing is sent because of
+  it. The marker comes from the stored rate, so it clears as soon as pay is
+  saved (`check_submit` posting, `resolve_comp_anomaly`), and the gig is
+  scored again. Unknown pay does not lower a job in the queue ranking
+  (`scoreQueueCandidate`). The job is ranked on the rest of its fit, and
+  under a private floor it ranks with the jobs that clear it. A right-fit
+  role with no posted pay therefore ranks ahead of the same role at a known
+  low rate.
 - **One runner.** `attemptSubmit()` (`submit-runner.ts`) evaluates, then
   `reserveApplicationSubmission()` (marks the draft `submitting` and holds
   a slot under the cap, in one transaction) → the resume check (see
@@ -4725,6 +4757,44 @@ person.
   networking follow-up (`hiring-post:<id>:message`) is open.
 
 See [hiring-posts.md](hiring-posts.md).
+
+## Offer comparison (`src/lib/offers/`, `src/lib/store/offers.ts`, #725)
+
+Compares two or more job offers over four years and shows every
+assumption behind the numbers. The math is pure: it makes no network
+calls and reads no config. Share prices come in as figures the caller
+looked up.
+
+- Every number is a `Figure` `{value, source}`. The source is `letter`,
+  `looked-up` or `estimate`. A `looked-up` figure must also carry
+  `lookedUpFrom` and `asOf`, or the schema refuses it. Defaults the core
+  fills in (3% raise, 5% share price growth) are labelled `estimate`.
+- One formula for every row (`FORMULA` in `compare.ts`), in three cases:
+  no growth, expected growth, and equity worth 0. Rows: base, guaranteed
+  bonus, target bonus above the guarantee, sign-on by the year it is paid,
+  benefits, and one row per grant.
+- Equity vests on the real schedule (`vestEvents()`): the cliff,
+  monthly/quarterly/yearly periods, and back-loaded year percents.
+  Options count only above the strike. A public grant is valued at the
+  market price, not the offer price. The tool warns when the two differ
+  by more than the tolerance, or when the market price is not from the
+  offer day. A private grant uses the common-share value, never the
+  preferred price. It is counted apart from cash as "cannot be sold
+  today" and left out of the total. A refresh grant counts only when it
+  is in writing.
+- `readOfferLetter()` reads the numbers out of a letter's text with plain
+  patterns and gives each one with the sentence it came from. It lists
+  what is missing, such as the market price on the offer day. It calls no
+  model.
+- The store keeps an offer as a draft until the owner confirms it
+  (`confirm_offer`). Only confirmed offers can be compared, and editing an
+  offer makes it a draft again. The letter text itself is never stored.
+- `lookBackOffer()` values an old offer at the real price on each vest
+  date. A vest with no price is listed, never guessed.
+
+MCP tools: `list_offers`, `save_offer`, `read_offer_letter`,
+`confirm_offer`, `get_offer_comparison`, `get_offer_look_back`,
+`delete_offer`.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 

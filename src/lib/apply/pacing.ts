@@ -40,7 +40,7 @@ import type {
   PlatformRateLimit,
   Tier,
 } from "../types.js";
-import { privatePayPriority } from "./pay.js";
+import { hasPrivatePayFloor, privatePayPriority } from "./pay.js";
 import { levelPosition } from "./queue-ranking.js";
 
 const HOUR_MS = 3_600_000;
@@ -372,8 +372,8 @@ export function scoreQueueCandidate(
   if (item.needsCheck) return 1000;
   const ranking = resolveApplyRanking(config);
 
-  const floorPriority = gig ? privatePayPriority(gig, config) : 0;
-  if (floorPriority < 0) return -1000;
+  const rawFloorPriority = gig ? privatePayPriority(gig, config) : 0;
+  if (rawFloorPriority < 0) return -1000;
 
   // Drafts already prepared stay prioritized above raw unprepped queue items.
   const draftBonus = item.hasDraft ? 10 : 0;
@@ -388,7 +388,13 @@ export function scoreQueueCandidate(
 
   // 2. Pay component (0..1)
   const annualPay = gig?.rate ? annualPostedPay(gig.rate) : item.payTop ?? undefined;
-  const payPart = annualPay !== undefined && annualPay > 0 ? Math.min(1, annualPay / ranking.payAnchorAnnual) : 0;
+  const payKnown = annualPay !== undefined && annualPay > 0;
+  const payPart = payKnown ? Math.min(1, annualPay / ranking.payAnchorAnnual) : 0;
+  // Owner decision (#657): unknown pay never lowers a job. It is ranked on the
+  // rest of its fit, and under a private floor it stands with the jobs that
+  // clear it, so a right-fit role with no posted pay leads the same role at a
+  // known low rate. A posted figure below every floor is still excluded above.
+  const floorPriority = !payKnown && rawFloorPriority === 0 && gig && hasPrivatePayFloor(gig, config) ? 1 : rawFloorPriority;
 
   // 3. Freshness component + staleness decay
   const refTimeStr = gig?.postedAt ?? gig?.firstSeen ?? item.createdAt;
@@ -408,13 +414,15 @@ export function scoreQueueCandidate(
       ? Math.min(0.35, (ageDays - ranking.staleDecayAfterDays) * 0.05)
       : 0;
 
-  const weightSum = ranking.fitWeight + ranking.payWeight + ranking.freshnessWeight;
+  // Unknown pay is left out of the average rather than counted as zero.
+  const payWeight = payKnown ? ranking.payWeight : 0;
+  const weightSum = ranking.fitWeight + payWeight + ranking.freshnessWeight;
   const weighted =
     weightSum > 0
-      ? (ranking.fitWeight * fitPart + ranking.payWeight * payPart + ranking.freshnessWeight * freshnessPart) / weightSum
+      ? (ranking.fitWeight * fitPart + payWeight * payPart + ranking.freshnessWeight * freshnessPart) / weightSum
       : fitPart;
 
-  // Floor priority (1 for above private floor) outranks draft bonus so verified-eligible items always lead unknown-pay items.
+  // Floor priority (1 for above the private floor, or unknown pay under one) outranks the draft bonus.
   return floorPriority * 100 + draftBonus + weighted - stalePenalty;
 }
 

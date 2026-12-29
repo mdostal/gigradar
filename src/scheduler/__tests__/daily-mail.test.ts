@@ -81,6 +81,8 @@ describe("isSignInError", () => {
     ['gigradar gmail-digest: no gmail connection found for source "x" -- connect it in /config first.', true],
     ['gigradar oauth2: token request to "https://oauth2.example.test/token" failed (401).', true],
     ["gigradar gmail-digest: Gmail API request failed (401).", true],
+    ["gigradar gmail-digest-source: Gmail API request failed (401 authError).", true],
+    ["gigradar gmail-digest-source: Gmail API request failed (4010).", false],
     ["gigradar gmail-digest: Gmail API request failed (429).", false],
     ['gigradar oauth2: token request to "https://oauth2.example.test/token" failed (500).', false],
     ["gigradar imap: could not reach mail.example.test:993.", false],
