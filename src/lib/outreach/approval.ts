@@ -6,6 +6,7 @@
 //
 // Each step reads and writes `outreach_messages`. A step that fails leaves the
 // message unsent. A lost answer makes the row `unknown`, which is final.
+import { shorten } from "./history.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { MessageAbout } from "../forensics/screen.js";
 import type { DbOption } from "../store/gigs.js";
@@ -287,7 +288,7 @@ async function deliverResult(settings: VotumSettings, row: OutreachRow, { db = g
     await reportMessage(settings, row.opening.ballotId, {
       outcome: row.state as "sent" | "failed" | "unknown",
       ...(row.reference ? { reference: row.reference } : {}),
-      ...(row.reason ? { note: row.reason.slice(0, 1_000) } : {}),
+      ...(row.reason ? { note: shorten(row.reason, 1_000) } : {}),
     });
   } catch (e) {
     if (!(e instanceof VotumError && (e.code === "not-used" || e.code === "has-result"))) return;

@@ -9,6 +9,8 @@ import { canonicalJson, sha256, type OutgoingMessage } from "../client.js";
 
 interface Ballot {
   id: string;
+  /** The whole call that opened it. */
+  opened: Record<string, any>;
   message: OutgoingMessage;
   threadId: string | null;
   threadState: string;
@@ -63,11 +65,14 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
     if (method === "POST" && url === "/v1/ballots") {
       const old = ballots.get(body.ballotId);
       if (old) return { status: 201, json: resultOf(old) };
+      const said: { from: string; at: string; text: string }[] = body.thread?.messages ?? [];
+      const tooLong = body.about.why.length > 2_000 || said.length > 1_000 || said.reduce((sum, { from, at, text }) => sum + from.length + at.length + text.length, 0) > 40_000;
+      if (tooLong || said.some(({ from, at, text }) => from.length > 320 || at.length > 40 || !text.trim() || /\p{Cs}/u.test(text))) return refuse(400, "invalid-input");
       const threadId = body.thread?.id ?? null;
       const subject = { ...body.subject, revision: sha256(canonicalJson({ message: body.message, threadId })) };
       for (const other of ballots.values()) if (other.subject.id === subject.id && !other.used) other.over = "superseded";
       const ballot: Ballot = {
-        id: body.ballotId, message: body.message, threadId, threadState: body.thread?.state ?? "none", subject,
+        id: body.ballotId, opened: body, message: body.message, threadId, threadState: body.thread?.state ?? "none", subject,
         subjectHash: sha256(canonicalJson(subject)), answer: null, reason: "", used: false, over: null, failing: null, result: null, asked: 0, decidedAt: null,
       };
       ballots.set(ballot.id, ballot);

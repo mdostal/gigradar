@@ -31,6 +31,8 @@ export interface Conversation {
   /** The owner wrote last and nobody has answered. */
   unanswered: boolean;
   messages: { from: string; at: string; text: string; mine: boolean }[];
+  /** What `messages` leaves out or cuts. Votum has no field for it, so the owner reads it below the reason. At most 300 characters. */
+  note?: string;
 }
 
 export const CONTACT_TYPES = ["existing-client", "lead", "peer", "vendor", "personal", "other"] as const;
@@ -70,6 +72,8 @@ export class VotumError extends Error {
   }
 }
 
+/** How long the reason can be, so that a conversation's `note` still fits below it. Votum refuses more than 2,000 characters. */
+export const MAX_WHY = 1_650;
 const TIMEOUT_MS = 15_000;
 const MAX_ANSWER_BYTES = 1024 * 1024;
 /** The thread state of a conversation that does not exist yet. */
@@ -207,12 +211,14 @@ const badAnswer = () => new VotumError("unknown", "bad-answer", "Votum answered 
 
 /** Opens the message and asks the person. Repeating it with the same opening gives the same request. */
 export async function openMessage(settings: VotumSettings, opening: MessageOpening, approver: Approver): Promise<{ subjectHash: string; live: boolean }> {
-  const { ballotId, subjectId, message, thread, contactType, why } = opening;
+  const { ballotId, subjectId, message, contactType } = opening;
+  const { note, ...thread } = opening.thread ?? {};
+  const why = note ? `${opening.why}\nNOT SHOWN IN FULL: ${note}` : opening.why;
   const opened = await ask(settings, {
     method: "POST", path: "/v1/ballots", idempotencyKey: `${ballotId}-open`,
     body: {
       ballotId, subject: { action: "message.send", id: subjectId }, message,
-      ...(thread ? { thread } : { newConversation: true }),
+      ...(opening.thread ? { thread } : { newConversation: true }),
       contactType, about: { why, askedBy: { name: "GigRadar" } },
     },
   }, 201);

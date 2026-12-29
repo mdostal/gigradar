@@ -211,6 +211,11 @@ All notable changes to this project are documented in this file.
   mail, the links that only its AMP version has, and a note for every text
   part GigRadar did not read. A long site name is never cut, and a draft with
   `site:pw@other.example` or a `%` in a site without `https://` is refused.
+- **Nothing left out of an approval request without a word (PANT-3743).** A very
+  long mail could push the earlier ones out of the request. Now long mails share
+  the room, and the request says what is cut or not shown, from whom and from
+  when. The history before a draft names its limits too.
+
 - **No mail made to hold GigRadar up (PANT-3743, #771).** Crafted mails could
   keep GigRadar busy for minutes, in the owner's view of a mail and in the inbox
   sweep. All parts of a mail now share one limit, and a mail beyond it gets the

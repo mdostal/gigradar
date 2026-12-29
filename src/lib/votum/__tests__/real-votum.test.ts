@@ -125,6 +125,14 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
     expect(await release(next.id, null)).toMatchObject({ released: true, release: { threadId: null } });
   });
 
+  it("takes a conversation that had to be cut, and shows what is missing", async () => {
+    const messages = Array.from({ length: 1_100 }, (_, n) => ({ from: n ? `Priya ${"\u00e9".repeat(400)} <priya@example.com>` : "Bob", at: `2026-01-01 ${n}`, text: n % 50 ? "\ud83c\udf70 cake" : "\ud83c\udf70".repeat(20_000), mine: false }));
+    await fileDraft(config, draft(5, { why: "w".repeat(1_000), conversation: { id: "18c2f5", messages } }), opts());
+    const request = await person("reject", "Too long");
+    expect(request.why).toMatch(/NOT SHOWN IN FULL: \d+ earlier messages of this conversation are not shown\./);
+    expect(request.thread.messages[0].text).toMatch(/^\[GigRadar: \d+ earlier messages of this conversation are not shown: from "Bob" \(1\)/);
+  });
+
   it("ends an approval when the conversation changed or a newer text replaced it", async () => {
     const input = draft(3);
     const { id } = await fileDraft(config, input, opts());
