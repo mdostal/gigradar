@@ -6,7 +6,7 @@ import { fetchFeed, readReleaseKey } from "./feed.js";
 import { planUpdate, type UpdatePlan } from "./manifest.js";
 import { serviceLayout, type ServiceLayout } from "./service-host.js";
 import { listSnapshots } from "./snapshot.js";
-import { readUpdateState, type UpdateState } from "./state.js";
+import { readUpdateState, updateInFlight, type UpdateState } from "./state.js";
 
 export interface UpdateOverview {
   running: string;
@@ -18,7 +18,7 @@ export interface UpdateOverview {
   snapshots: Array<{ id: string; createdAt: string; expiresAt: string; fromVersion: string; toVersion: string }>;
   /** Updates run from the dashboard only on a service install (a `current` link under the service root). */
   canUpdate: boolean;
-  /** An update or restore is waiting for the updater service to pick it up. */
+  /** An update or restore waits for the updater service, or is running now. */
   pending: boolean;
 }
 
@@ -45,13 +45,6 @@ export async function loadUpdateOverview(opts: { layout?: ServiceLayout; fetch?:
   const snapshots = listSnapshots(layout.location, opts.now)
     .filter((snapshot) => !snapshot.expired)
     .map(({ id, createdAt, expiresAt, fromVersion, toVersion }) => ({ id, createdAt, expiresAt, fromVersion, toVersion }));
-  return {
-    running,
-    plan,
-    checkError,
-    last: readUpdateState(layout.location.dataDir),
-    snapshots,
-    canUpdate,
-    pending: fs.existsSync(`${layout.root}/update-request.json`),
-  };
+  const last = readUpdateState(layout.location.dataDir);
+  return { running, plan, checkError, last, snapshots, canUpdate, pending: updateInFlight(layout.root, last) };
 }

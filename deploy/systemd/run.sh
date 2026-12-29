@@ -9,7 +9,16 @@ export GIGRADAR_DASHBOARD_PORT="${GIGRADAR_DASHBOARD_PORT:-3917}"
 
 # While an update switches the code or restores data, nothing starts (#667).
 if [[ "${1:-}" =~ ^(dashboard|scheduler|mcp)$ ]]; then
-  while [[ -e /pantheon/state/gigradar/update.hold ]]; do sleep 2; done
+  hold=/pantheon/state/gigradar/update.hold
+  while [[ -e "$hold" ]]; do
+    # The hold names the updater's pid. An updater that died left it behind.
+    holder="$(cat "$hold" 2>/dev/null || true)"
+    if [[ "$holder" =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+      rm -f "$hold"
+      break
+    fi
+    sleep 2
+  done
   cd /pantheon/state/gigradar/current
 fi
 

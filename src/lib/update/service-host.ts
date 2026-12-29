@@ -29,8 +29,19 @@ import { createSnapshot, pruneSnapshots, restoreSnapshot, type SnapshotListing, 
 export const DEFAULT_SERVICE_ROOT = "/pantheon/state/gigradar";
 export const DEFAULT_RELEASE_FEED = "https://github.com/mdostal/gigradar/releases/latest/download/release-feed.json";
 const READY_MARK = ".gigradar-release-ready";
+
+/** A folder holding a built copy of `version`: a release the updater built, or a checkout built by `run.sh build`. */
+export function isReadyCodeDir(dir: string, version: string): boolean {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")) as { version?: string };
+    return pkg.version === version && (fs.existsSync(path.join(dir, READY_MARK)) || fs.existsSync(path.join(dir, ".next", "BUILD_ID")));
+  } catch {
+    return false;
+  }
+}
 const HEARTBEAT_WINDOW_MS = 2 * 60 * 1000;
 const STOP_TIMEOUT_MS = 60 * 1000;
+const RESTART_TIMEOUT_MS = 90 * 1000;
 
 export interface ServiceLayout {
   root: string;
@@ -40,6 +51,8 @@ export interface ServiceLayout {
   location: SnapshotLocation;
   dashboardPort: number;
   feedUrl: string;
+  /** Where releases are cloned from. Default: the running checkout's `origin`. */
+  releaseRepo?: string;
   retentionDays?: number;
 }
 
@@ -55,6 +68,7 @@ export function serviceLayout(env: Record<string, string | undefined> = process.
     location: { dataDir, dbPath: env.GIGRADAR_DB_PATH?.trim() || path.join(dataDir, "gigs.db") },
     dashboardPort: Number(env.GIGRADAR_DASHBOARD_PORT) || 3917,
     feedUrl: env.GIGRADAR_RELEASE_FEED?.trim() || DEFAULT_RELEASE_FEED,
+    releaseRepo: env.GIGRADAR_RELEASE_REPO?.trim() || undefined,
     retentionDays: Number.isFinite(retention) && retention > 0 ? retention : undefined,
   };
 }
@@ -111,6 +125,8 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
   let releases: FetchedRelease[] = [];
   let expectedSchema = 0;
   let switchedAt: Date | null = null;
+  let heldAt: Date | null = null;
+  let stoppedScheduler = false;
 
   const running = () => fs.realpathSync(layout.current);
   const withDb = <T>(fn: (db: ReturnType<typeof openIsolatedDb>) => T): T => {
@@ -119,6 +135,24 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       return fn(db);
     } finally {
       db.close();
+    }
+  };
+  const waitUntilStopped = async (pids: number[], what: string) => {
+    const until = now().getTime() + STOP_TIMEOUT_MS;
+    while (pids.some((pid) => alive(pid))) {
+      if (now().getTime() >= until) throw new Error(`${what} did not stop within a minute`);
+      await sleep(500);
+    }
+  };
+  /** The scheduler has no page to ask; it counts as back once it signs in again after the stop. */
+  const checkSchedulerBack = async (): Promise<string[]> => {
+    if (!stoppedScheduler || !heldAt) return [];
+    const since = heldAt.getTime();
+    const until = now().getTime() + RESTART_TIMEOUT_MS;
+    for (;;) {
+      if (recentInstances().some((p) => p.role === "scheduler" && Date.parse(p.startedAt) >= since)) return [];
+      if (now().getTime() >= until) return ["the scheduler did not start again"];
+      await sleep(2000);
     }
   };
   const recentInstances = () =>
@@ -142,10 +176,12 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       if (fs.existsSync(path.join(dir, READY_MARK))) return { version, dir };
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(layout.releases, { recursive: true });
-      const source = running();
-      await exec("git", ["fetch", "--quiet", "--tags", "origin"], { cwd: source });
+      // From the upstream, not the running copy: a release folder's own
+      // `origin` would point at the copy it came from, which never sees new tags.
+      const upstream = layout.releaseRepo ?? (await exec("git", ["remote", "get-url", "origin"], { cwd: running() })).trim();
+      if (!upstream) throw new Error("the running copy has no git origin to fetch releases from; set GIGRADAR_RELEASE_REPO");
       // Built where it will run: a Next.js build records its own folder.
-      await exec("git", ["clone", "--quiet", "--depth", "1", "--branch", `v${version}`, `file://${source}`, dir], { cwd: layout.releases });
+      await exec("git", ["clone", "--quiet", "--depth", "1", "--branch", `v${version}`, upstream, dir], { cwd: layout.releases });
       await exec("npm", ["ci", "--no-audit", "--no-fund"], { cwd: dir });
       await exec("npm", ["run", "build"], { cwd: dir });
       fs.writeFileSync(path.join(dir, READY_MARK), `${now().toISOString()}\n`);
@@ -162,6 +198,12 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
     },
 
     async restore(snapshot: SnapshotListing) {
+      // MCP sessions keep the store open; replacing the file under them would
+      // lose their writes or split the WAL. They end here, their clients
+      // start new ones, and those wait at the hold.
+      const sessions = recentInstances().filter((p) => p.role === "mcp" && p.pid !== process.pid && alive(p.pid));
+      for (const session of sessions) signal(session.pid);
+      await waitUntilStopped(sessions.map((p) => p.pid), "an open agent session");
       closeDb();
       const record = restoreSnapshot(layout.location, snapshot.id);
       expectedSchema = record.schema?.version ?? 0;
@@ -173,13 +215,11 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
 
     async holdAndStop() {
       fs.writeFileSync(layout.holdFile, `${process.pid}\n`);
-      const programs = recentInstances().filter((p) => (p.role === "dashboard" || p.role === "scheduler") && p.launchMode === "service");
-      for (const program of programs) if (alive(program.pid)) signal(program.pid);
-      const until = now().getTime() + STOP_TIMEOUT_MS;
-      while (programs.some((program) => alive(program.pid))) {
-        if (now().getTime() >= until) throw new Error("the dashboard or scheduler did not stop within a minute");
-        await sleep(500);
-      }
+      heldAt = now();
+      const programs = recentInstances().filter((p) => (p.role === "dashboard" || p.role === "scheduler") && p.launchMode === "service" && alive(p.pid));
+      stoppedScheduler = stoppedScheduler || programs.some((p) => p.role === "scheduler");
+      for (const program of programs) signal(program.pid);
+      await waitUntilStopped(programs.map((p) => p.pid), "the dashboard or scheduler");
     },
 
     async switchTo(dir: string) {
@@ -201,7 +241,8 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       // The dashboard opened the store by now, so its schema marks are written.
       const store = checkStore(layout.location.dbPath, expectedSchema);
       const mcp = await checkMcpTools(() => (deps.listTools ?? listToolsOverStdio)(layout.current));
-      return [...store, ...dashboard, ...mcp];
+      const scheduler = await checkSchedulerBack();
+      return [...store, ...dashboard, ...mcp, ...scheduler];
     },
 
     staleSessions() {

@@ -84,6 +84,7 @@ export interface RunUpdateOptions {
 
 const DEFAULT_WAIT_MS = 30 * 60 * 1000;
 const DEFAULT_POLL_MS = 15 * 1000;
+const SNAPSHOT_ATTEMPTS = 3;
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -128,16 +129,27 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
     return result("failed", plan.target, `Could not build ${plan.target}; nothing was changed: ${describe(error)}`, { plan });
   }
 
-  const busy = await waitForIdle(host, opts.waitForIdleMs ?? DEFAULT_WAIT_MS, opts.pollMs ?? DEFAULT_POLL_MS);
-  if (busy.length > 0) {
-    return result("busy", plan.target, `Not restarted, because ${busy.map((work) => work.label).join(" and ")}. Try again when it is done.`, { plan, busy });
+  // Work that starts while the snapshot is taken would be cut off by the
+  // stop, and its writes would miss the snapshot: check again, and take a new
+  // snapshot after it ends. Older snapshots simply expire.
+  const waitMs = opts.waitForIdleMs ?? DEFAULT_WAIT_MS;
+  const pollMs = opts.pollMs ?? DEFAULT_POLL_MS;
+  let snapshot: SnapshotListing | undefined;
+  for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS && !snapshot; attempt += 1) {
+    const busy = await waitForIdle(host, waitMs, pollMs);
+    if (busy.length > 0) {
+      return result("busy", plan.target, `Not restarted, because ${busy.map((work) => work.label).join(" and ")}. Try again when it is done.`, { plan, busy });
+    }
+    let taken: SnapshotListing;
+    try {
+      taken = await host.snapshot(plan);
+    } catch (error) {
+      return result("failed", plan.target, `The snapshot failed its check, so the update did not go on: ${describe(error)}`, { plan });
+    }
+    if (host.findBusyWork().length === 0) snapshot = taken;
   }
-
-  let snapshot: SnapshotListing;
-  try {
-    snapshot = await host.snapshot(plan);
-  } catch (error) {
-    return result("failed", plan.target, `The snapshot failed its check, so the update did not go on: ${describe(error)}`, { plan });
+  if (!snapshot) {
+    return result("busy", plan.target, "Not restarted, because new work kept starting while the snapshot was taken. Try again later.", { plan });
   }
   const guarded = host.guardedSettings();
 
@@ -159,10 +171,17 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
     return result("updated", plan.target, `Updated to ${plan.target}.${sessions}`, { plan, snapshotId: snapshot.id, staleSessions: stale, previousDir: previous });
   }
 
+  // Nothing was switched (the programs did not stop): the code and data are
+  // as they were, so only lift the hold.
+  if (previous === undefined) {
+    await host.release().catch(() => undefined);
+    return result("failed", plan.target, `The update to ${plan.target} did not start, nothing was changed: ${problems.join("; ")}`, { plan, snapshotId: snapshot.id, problems });
+  }
+
   // Roll back: the old code on the data as it was before the update.
   try {
     await host.holdAndStop();
-    if (previous) await host.switchTo(previous);
+    await host.switchTo(previous);
     await host.restore(snapshot);
     await host.release();
     const after = await host.healthCheck();
@@ -173,11 +192,14 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
       problems,
     });
   } catch (error) {
-    return result("rollback-failed", plan.target, `The update failed and so did the automatic restore (${describe(error)}). Restore snapshot ${snapshot.id} by hand.`, {
-      plan,
-      snapshotId: snapshot.id,
-      problems,
-    });
+    // Never leave the install held: a dashboard that runs can still restore.
+    await host.release().catch(() => undefined);
+    return result(
+      "rollback-failed",
+      plan.target,
+      `The update failed and so did the automatic restore (${describe(error)}). Restore snapshot ${snapshot.id} from the Updates card, or run \`run.sh update --restore ${snapshot.id}\`.`,
+      { plan, snapshotId: snapshot.id, problems },
+    );
   }
 }
 
@@ -210,9 +232,10 @@ export async function runRestore(host: UpdateHost, snapshot: SnapshotListing, op
   if (busy.length > 0) {
     return result("busy", `Not restored, because ${busy.map((work) => work.label).join(" and ")}. Try again when it is done.`, { busy });
   }
+  let switchedFrom: string | undefined;
   try {
     await host.holdAndStop();
-    if (from !== snapshot.fromVersion && opts.codeDir) await host.switchTo(opts.codeDir);
+    if (from !== snapshot.fromVersion && opts.codeDir) switchedFrom = await host.switchTo(opts.codeDir);
     await host.restore(snapshot);
     await host.release();
     const problems = await host.healthCheck();
@@ -221,6 +244,9 @@ export async function runRestore(host: UpdateHost, snapshot: SnapshotListing, op
     }
     return result("restored", `Restored the snapshot from ${snapshot.createdAt}; ${snapshot.fromVersion} runs on the data from then.`);
   } catch (error) {
+    // The data was not put back (a restore checks the snapshot before it
+    // touches anything), so the code it runs with goes back too.
+    if (switchedFrom) await host.switchTo(switchedFrom).catch(() => undefined);
     await host.release().catch(() => undefined);
     return result("restore-failed", `The restore of snapshot ${snapshot.id} failed: ${describe(error)}`, { problems: [describe(error)] });
   }

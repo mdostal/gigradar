@@ -8,6 +8,8 @@ import type { UpdateResult } from "./runner.js";
 
 export const UPDATE_STATE_FILE = "update-state.json";
 export const UPDATE_REQUEST_FILE = "update-request.json";
+/** Where the updater unit moves the request before anything else runs, so a failing start cannot fire again and again. */
+export const UPDATE_REQUEST_TAKEN_FILE = "update-request.taken.json";
 
 export const UpdateRequestSchema = z.strictObject({
   action: z.enum(["update", "restore"]),
@@ -74,15 +76,34 @@ export function stateFromResult(result: UpdateResult): UpdateState {
 /** Leaves a request for the updater service. Refuses while one is waiting. */
 export function writeUpdateRequest(serviceRoot: string, request: UpdateRequest): void {
   const file = path.join(serviceRoot, UPDATE_REQUEST_FILE);
-  if (fs.existsSync(file)) throw new Error("An update or restore is already waiting to run.");
+  if (fs.existsSync(file) || fs.existsSync(path.join(serviceRoot, UPDATE_REQUEST_TAKEN_FILE))) throw new Error("An update or restore is already waiting to run.");
   writeJson(file, UpdateRequestSchema.parse(request));
 }
 
-/** Takes the waiting request, if any: reads it and removes the file, so it runs once. */
-export function takeUpdateRequest(serviceRoot: string): UpdateRequest | null {
-  const file = path.join(serviceRoot, UPDATE_REQUEST_FILE);
-  const value = readJson(file);
-  fs.rmSync(file, { force: true });
-  const parsed = UpdateRequestSchema.safeParse(value);
-  return parsed.success ? parsed.data : null;
+export type TakenRequest = { request: UpdateRequest } | { invalid: true } | null;
+
+/**
+ * Takes the waiting request, if any: reads it and removes the file, so it
+ * runs once. The unit may have moved it aside first. A file that does not
+ * parse is reported as invalid, never treated as "update to the newest".
+ */
+export function takeUpdateRequest(serviceRoot: string): TakenRequest {
+  for (const name of [UPDATE_REQUEST_TAKEN_FILE, UPDATE_REQUEST_FILE]) {
+    const file = path.join(serviceRoot, name);
+    if (!fs.existsSync(file)) continue;
+    const value = readJson(file);
+    fs.rmSync(file, { force: true });
+    const parsed = UpdateRequestSchema.safeParse(value);
+    return parsed.success ? { request: parsed.data } : { invalid: true };
+  }
+  return null;
+}
+
+/** An update or restore waits for the updater, or is running now. */
+export function updateInFlight(serviceRoot: string, last: UpdateState | null): boolean {
+  return (
+    last?.status === "running" ||
+    fs.existsSync(path.join(serviceRoot, UPDATE_REQUEST_FILE)) ||
+    fs.existsSync(path.join(serviceRoot, UPDATE_REQUEST_TAKEN_FILE))
+  );
 }

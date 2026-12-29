@@ -8,6 +8,11 @@ RequiresMountsFor=/pantheon/state/gigradar
 Type=oneshot
 User=%i
 WorkingDirectory=/pantheon/state/gigradar/current
+# Take the request first: if the start fails later, the path unit must not
+# fire again on the same file until it hits the start limit.
+ExecStartPre=-/bin/mv -f /pantheon/state/gigradar/update-request.json /pantheon/state/gigradar/update-request.taken.json
 ExecStart=/bin/bash /pantheon/state/gigradar/current/deploy/systemd/run.sh update
+# However the updater ends (timeout, crash, stop), the programs may start again.
+ExecStopPost=/bin/rm -f /pantheon/state/gigradar/update.hold
 # Building a release and waiting for a running scan both take time.
 TimeoutStartSec=2h
