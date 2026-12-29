@@ -227,7 +227,7 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
         }
         fillEmpty(db, id, values, url?.href ?? null, date);
         const row = db.prepare(`${select} WHERE id = ?`).get(id) as unknown as Omit<NetworkingOpportunity, "people">;
-        return { ...withPeople(db, row), ...(matched ? { merged: true } : {}) };
+        return { ...withPeople(db, row), merged: true };
       }
     }
     const inserted = db.prepare(`INSERT INTO networking_opportunities (source_ref, kind, platform, title, date, url, follow_up_at)
