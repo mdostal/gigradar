@@ -327,6 +327,8 @@ describe("createServer: tool registration", () => {
         "sync_invoices",
         "sync_memory",
         "sync_repost_chains",
+        "t3_apply_start",
+        "t3_apply_step",
         "tailor_resume",
         "test_custom_source",
         "triage_inbox_item",
