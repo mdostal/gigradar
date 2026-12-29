@@ -48,6 +48,7 @@ export const PAGES = [
   { src: "docs/PANT-3157.md", slug: "design/notes/braintrust-company-recovery", title: "Braintrust company recovery" },
   { src: "docs/PANT-3250.md", slug: "design/notes/ladders-settings-checks", title: "Ladders weekly settings checks" },
   { src: "docs/PANT-3251.md", slug: "design/notes/himalayas-profile-review", title: "Himalayas profile review" },
+  { src: "docs/PANT-3926.md", slug: "design/notes/voice-career-interviews", title: "Career interviews by voice" },
   { src: "docs/ateam-fast-apply.md", slug: "design/notes/ateam-applied-cards", title: "A.Team Applied cards" },
   { src: "docs/axial-applications.md", slug: "design/notes/axial-applications", title: "Axial Search applications" },
   { src: "docs/gofractional-review.md", slug: "design/notes/gofractional-review", title: "GoFractional account review" },
