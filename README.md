@@ -135,7 +135,7 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 - **Integrations:** an MCP server (tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
 - **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). Docs, including the design and process story: [mdostal.github.io/gigradar/docs](https://mdostal.github.io/gigradar/docs/).
 
 ## Support this project
 
