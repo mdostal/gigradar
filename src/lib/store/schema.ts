@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS gigs (
   location          TEXT,               -- where the board says the work is, as written, when shown (PANT-3060); see db.ts's ensureColumn()
   paywalled         INTEGER,            -- 1 when the board required payment to see or apply (PANT-1965), else NULL; see db.ts's ensureColumn()
   visible_browser_only INTEGER,         -- 1 when the board's listing page sits behind a verification check (PANT-3142), else NULL; see db.ts's ensureColumn()
+  posting_details   TEXT,               -- JSON {pay?, engagementType?} an agent read on the live page (#657); a scan with neither keeps them; see db.ts's ensureColumn()
   board_match_score REAL,               -- the board's own resume match score (0-100), only for boards that rank against a stored resume (PANT-1961); never gates; see db.ts's ensureColumn()
   board_match_source TEXT,              -- the source id of the board that gave board_match_score (it differs from source_id when the board's listing merged into another source's gig)
   description       TEXT,
@@ -492,6 +493,30 @@ CREATE TABLE IF NOT EXISTS weekly_review_actions (
   created_at TEXT NOT NULL,
   status TEXT NOT NULL CHECK(status IN ('open', 'done', 'dismissed')),
   action TEXT NOT NULL
+);
+-- #661 board care: the weekday each account is checked on, every check
+-- (its result as JSON), and each fix or owner task with its status. Item
+-- ids are stable hashes, so a finding seen again keeps its status.
+CREATE TABLE IF NOT EXISTS board_care_rota (
+  account_id TEXT PRIMARY KEY,
+  weekday TEXT NOT NULL,
+  assigned_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_care_checks (
+  id INTEGER PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  checked_at TEXT NOT NULL,
+  result TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_board_care_checks_account ON board_care_checks(account_id, checked_at);
+CREATE TABLE IF NOT EXISTS board_care_items (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('fix', 'owner')),
+  created_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK(status IN ('open', 'applied', 'approved', 'done', 'dismissed', 'resolved')),
+  updated_at TEXT NOT NULL,
+  item TEXT NOT NULL
 );
 
 ${PROFILE_SNAPSHOTS_SQL}
@@ -1508,6 +1533,16 @@ CREATE TABLE IF NOT EXISTS sosia_differences (
   asked_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
+
+-- PANT-3920 (#722): the guided session (apply/guided/session.ts) as JSON.
+-- Labels, quotes and selectors only, never an answer value. \`revision\`
+-- refuses a write made from a stale read.
+CREATE TABLE IF NOT EXISTS guided_sessions (
+  id TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
 
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
