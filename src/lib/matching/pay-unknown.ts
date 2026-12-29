@@ -7,6 +7,9 @@
 import type { Gig } from "../types.js";
 import { effectiveEngagementType } from "./gate.js";
 
+/** The gig fields the pay markers read. */
+export type PayMarkerFields = Pick<Gig, "rate" | "contractToHire" | "employmentType" | "compAnomaly">;
+
 /** True when the gig has no posted pay figure. */
 export function isPayUnknown(gig: Pick<Gig, "rate">): boolean {
   return gig.rate?.min == null && gig.rate?.max == null;
@@ -16,12 +19,12 @@ export function isPayUnknown(gig: Pick<Gig, "rate">): boolean {
  * A full-time role with unknown pay: a candidate to pitch as fractional.
  * Only a flag for the owner; nothing is drafted or sent because of it.
  */
-export function isFractionalPitchCandidate(gig: Gig): boolean {
+export function isFractionalPitchCandidate(gig: PayMarkerFields): boolean {
   return isPayUnknown(gig) && effectiveEngagementType(gig) === "full-time";
 }
 
 /** The pay markers list surfaces show beside a gig. Empty when pay is known. */
-export function payMarkers(gig: Gig): { payUnknown?: true; fractionalPitch?: true } {
+export function payMarkers(gig: PayMarkerFields): { payUnknown?: true; fractionalPitch?: true } {
   if (!isPayUnknown(gig)) return {};
   return { payUnknown: true, ...(isFractionalPitchCandidate(gig) && { fractionalPitch: true as const }) };
 }
