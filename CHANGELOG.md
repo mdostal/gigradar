@@ -11,7 +11,7 @@ All notable changes to this project are documented in this file.
   ranked as if it paid nothing: its pay is left out of the score, and under
   a private floor it ranks with the jobs that clear it. The new setting
   `apply.unknownPay` picks this (`neutral`, the default) or the earlier
-  ranking (`lowest`). `CONFIG_SCHEMA_VERSION` is 5.
+  ranking (`lowest`). `CONFIG_SCHEMA_VERSION` is 6.
 - **Rolling back after `submitPolicy.missingInfo` or `apply.unknownPay`
   (#749).** The config schema is strict, so a build older than these keys
   refuses the whole config. Remove them from `config.json` before going
