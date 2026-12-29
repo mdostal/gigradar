@@ -1,3 +1,5 @@
+import { loadConfig } from "../config/load.js";
+import { portunusProblem } from "../config/portunus.js";
 // Guided mailbox setup (#294): builds a mailbox's source row and verifies a
 // connection with one read. Everything here works on the raw config
 // (`readRawConfig()`): a credential is resolved from `.env` only for the one
@@ -82,6 +84,13 @@ async function gmailAddress(source: SourceConfig): Promise<string> {
 
 /** The IMAP mailbox's row with its app password read from `.env`, for one connection. Never returned to a caller outside this file. */
 function withImapPassword(source: SourceConfig, opts: VerifyOptions): SourceConfig {
+  if (typeof source.settings?.imapPassword === "string" && source.settings.imapPassword.startsWith("portunus:")) {
+    const row = loadConfig().sources.find(s => s.id === source.id && s.kind === "imap-mailbox");
+    if (!row) throw new Error("Mailbox no longer configured.");
+    const problem = portunusProblem(row);
+    if (problem) throw new Error(problem);
+    return row;
+  }
   const reference = typeof source.settings?.imapPassword === "string" ? ENV_REF.exec(source.settings.imapPassword)?.[1] : undefined;
   const password = reference ? (opts.readEnv ?? readEnvVar)(reference) : undefined;
   if (!password) throw new Error(`gigradar mail: mailbox "${source.id}" has no app password set yet. Enter one and verify again.`);
@@ -167,7 +176,15 @@ export async function undoMailboxMove(source: SourceConfig, moveId: number, opts
 export function verifyMailbox(source: SourceConfig, opts: VerifyOptions = {}): Promise<MailboxSweepResult> {
   return recordMailboxRead(source, async () => {
     if (source.kind !== "imap-mailbox") return (opts.readGmailAddress ?? gmailAddress)(source);
-    await verifyImapMailbox(withImapPassword(source, opts), { connect: opts.connect });
+    const resolved = withImapPassword(source, opts);
+    try {
+      await verifyImapMailbox(resolved, { connect: opts.connect });
+    } catch (error) {
+      if (typeof source.settings?.imapPassword === "string" && source.settings.imapPassword.startsWith("portunus:")) {
+        throw new Error("Portunus-backed mailbox verification failed.");
+      }
+      throw error;
+    }
     return imapMailboxAddress(source) ?? source.id;
   }, opts);
 }

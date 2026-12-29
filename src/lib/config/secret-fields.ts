@@ -9,6 +9,13 @@
 //
 // A rejection names the field path only, never the value.
 
+export const PORTUNUS_REF = /^portunus:([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/;
+
+// Never substitute a secret into free text, a URL, a file path or a prompt.
+export function credentialSetting(key: string): boolean {
+  return /^(?:apiKey|token|accessToken|refreshToken|authToken|secret|clientSecret|password|imapPassword|cookie|sessionCookie)$/i.test(key);
+}
+
 /** A key whose string value is treated as a secret. */
 export const SECRET_KEY_PATTERN = /key|token|secret|password|passwd|cookie|credential|auth/i;
 
@@ -63,6 +70,8 @@ export function findRawSecretPaths(doc: unknown, keyName = "", path: string[] = 
   if (typeof doc === "object" && doc !== null) {
     return Object.entries(doc).flatMap(([k, v]) => findRawSecretPaths(v, k, [...path, k]));
   }
+  if (path.length === 4 && path[0] === "sources" && path[2] === "settings" &&
+      credentialSetting(keyName) && typeof doc === "string" && PORTUNUS_REF.test(doc)) return [];
   return isRawSecretValue(keyName, doc) ? [path.join(".")] : [];
 }
 
