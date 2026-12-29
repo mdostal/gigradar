@@ -36,10 +36,15 @@ or Greek letters inside a Latin word. It does **not** find these, because they c
 Greek, a subdomain of a marked domain, or another tag when the mark itself has one (`reply+a@` and `reply+b@` can be two people behind one relay).
 
 **Links that look like another one** are refused in an agent's message: HTML that links, loads or sends something, a Markdown label that names another site (also with the
-address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes) and sites with look-alike letters or slashes.
-In a mail you got, the request shows the real address after each link whose label says something else. If a mail has a plain and a formatted version, the request lists
-every link address that only the formatted one has, and says so if the words differ. Both only work when GigRadar reads the thread itself. Pictures, frames and other
-content that a mail only loads are not listed.
+address elsewhere in the text), a name in front of the site (`https://example.com@other.example`, with any number of slashes, and also `example.com:pw@other.example`
+without `https://`), sites with look-alike letters or slashes, and a `%` in a site (`example.com%2flogin.other.example`).
+In a mail you got, the request shows the real address after each link whose label says something else, and never cuts a long address inside its site. It shows every
+plain part of the mail. If a mail also has a formatted version or an AMP version (which Gmail shows for some senders), the request lists every link address that only
+one of them has, and says so if the words differ. A text part GigRadar did not read, such as an attached text or HTML file or a part Gmail keeps apart, is counted in a
+note at the top. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
+
+**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
+decode them into another address than the one the scam check saw.
 
 ## What it promises
 
