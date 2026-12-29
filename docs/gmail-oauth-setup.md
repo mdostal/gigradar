@@ -7,9 +7,12 @@ is never a centrally-registered app anyone else authenticates against
 (same BYOK model as the Anthropic API key) — every gigradar install uses
 its own Google Cloud OAuth client.
 
-**Scope**: Connecting a mailbox requests `gmail.readonly`. Receipt filing
-requests `gmail.modify` when enabled for a mailbox. Scheduling replies use a
-separate, optional `gmail.send` grant.
+**Scope**: Connecting a mailbox requests `gmail.readonly`, `gmail.compose`
+(drafts) and `calendar.readonly`. Receipt filing adds `gmail.modify` when
+enabled for a mailbox. The mailbox grant never includes `gmail.send`;
+scheduling replies use a separate, optional `gmail.send` grant (below). The
+same client and grant serve the google-workspace MCP, so each mailbox signs
+in once (see [One sign-in for the google-workspace MCP](#one-sign-in-for-the-google-workspace-mcp)).
 
 **The short way**: open the Gmail section of the local page (`/`) and choose **Add a mailbox**. The
 page walks through the steps below, shows the redirect URI for the port
@@ -26,8 +29,10 @@ a new project (any name — e.g. "gigradar-personal").
 
 In the project, go to **APIs & Services → OAuth consent screen**. Choose
 **External** (unless you have a Google Workspace org and want Internal),
-fill in the required app name/support email fields, and add the scope
-`https://www.googleapis.com/auth/gmail.readonly` under **Scopes** (and
+fill in the required app name/support email fields, and add the scopes
+`https://www.googleapis.com/auth/gmail.readonly`,
+`https://www.googleapis.com/auth/gmail.compose` and
+`https://www.googleapis.com/auth/calendar.readonly` under **Scopes** (and
 `https://www.googleapis.com/auth/gmail.modify` too if you will turn on
 receipt filing for a Gmail mailbox). You can
 leave the app in "Testing" status and add your own Gmail address as a test
@@ -66,9 +71,10 @@ every time you launch gigradar, this only needs doing once.
 
 Save, then copy the **Client ID** and **Client secret** Google shows you.
 
-## 4. Enable the Gmail API
+## 4. Enable the Gmail and Calendar APIs
 
-**APIs & Services → Library**, search "Gmail API", click **Enable**.
+**APIs & Services → Library**, search "Gmail API", click **Enable**; then
+the same for "Google Calendar API".
 
 ## 5. Add the client id/secret to gigradar
 
@@ -106,9 +112,60 @@ be sent to Google's real consent screen, then redirected back — gigradar
 never sees your Gmail password, only the token Google issues after you
 approve.
 
+## Granted scopes and re-grant
+
+The Gmail section of the local page lists, for each Gmail mailbox, the
+scopes Google granted (by name: Read mail, Drafts, Read calendar, Label and
+file) and whether the separate scheduling-send grant exists. A mailbox
+connected before drafts and calendar were part of the grant shows what is
+missing and a **Re-grant** button. It opens Google's consent screen in the
+same tab, for the full scope set, and comes back to the page; the mailbox
+and its history stay as they are.
+
+## One sign-in for the google-workspace MCP
+
+The self-hosted [google-workspace MCP](https://github.com/taylorwilsdon/google_workspace_mcp)
+can use the same OAuth client and the same sign-in. Instead of
+`uvx workspace-mcp`, register this as the MCP's command in your agent
+client (it speaks stdio; run it from the gigradar checkout):
+
+```
+npm run --silent mcp:google-workspace
+```
+
+With more than one Gmail mailbox, add `-- --source <mailbox id>`. The
+launcher:
+
+- reads the client from the mailbox's `env:` references and passes it to
+  the MCP in its environment only (`GOOGLE_OAUTH_CLIENT_ID`,
+  `GOOGLE_OAUTH_CLIENT_SECRET`); it never prints it;
+- starts the MCP with `--permissions gmail:readonly+drafts calendar:readonly`
+  (plus `+organize` when the mailbox files receipts), so the MCP has the
+  same reach as the mailbox grant and no send tools;
+- hands over the mailbox's existing sign-in: it writes the MCP's one
+  credential file into a new temp directory (mode 0700, file 0600) and
+  removes the directory when the MCP exits. This is the one copy of the
+  token outside gigradar's own token store, made because the MCP reads
+  credentials only from files. Pass `-- --no-seed` to skip it; the MCP
+  then signs in on its own.
+
+It needs [uv](https://docs.astral.sh/uv/). The mailbox address comes from
+its last read; before the first read, pass `-- --email <address>`. If the
+grant lacks drafts or calendar, the launcher says so and the MCP asks for
+its own sign-in; press **Re-grant** first instead. `-- --dry-run` prints
+the command without resolving anything.
+
+**Sending.** `gmail.compose` and `gmail.modify` are what Google requires for
+drafts and labels, and Google also lets either scope send mail through the
+API. So "no send" does not come from the scopes alone: the MCP is started
+without its send tools, and the agent guard (`guard/send_guard.py`, a Claude Code
+hook) blocks MCP Gmail send tools such as `send_gmail_message` and Gmail API
+send calls. gigradar itself sends only
+through the separate scheduling-send grant below.
+
 ## Inbox sweep
 
-Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. Each scan searches the mail since that mailbox's last complete read, at least 3 and at most 30 days, so Gmail's rate limit is not tripped. Older mail, back to your oldest application (at least 120 days), is read once per mailbox with the time a scan has left over, and continues on the next scan when it does not finish; it never holds up or fails the recent read. It skips messages already linked or dismissed as pitches, and messages it already read in the last day. It reads at most four messages at once and waits and retries when Gmail answers with a rate limit (403 `rateLimitExceeded` or 429). A full-history backfill is available to code through `sweepMailbox(source, swept, { fullHistory: true })`. It uses the existing Gmail read-only permission and works locally without sending follow-up email text to an LLM.
+Each scheduled radar scan checks enabled Gmail digest connections for application-related messages, including messages from outside the configured digest sender list. Each scan searches the mail since that mailbox's last complete read, at least 3 and at most 30 days, so Gmail's rate limit is not tripped. Older mail, back to your oldest application (at least 120 days), is read once per mailbox with the time a scan has left over, and continues on the next scan when it does not finish; it never holds up or fails the recent read. It skips messages already linked or dismissed as pitches, and messages it already read in the last day. It reads at most four messages at once and waits and retries when Gmail answers with a rate limit (403 `rateLimitExceeded` or 429). A full-history backfill is available to code through `sweepMailbox(source, swept, { fullHistory: true })`. It needs only the read part of the mailbox grant and works locally without sending follow-up email text to an LLM.
 
 Call MCP `get_status_summary` for the requested actions (`waitingOnMe`). Matches use the gig's company and role title, or a previously linked Gmail thread. Ambiguous or unmatched messages can still appear with an action, but they leave gig status alone. A matching confirmation can mark a gig applied, and a matching decline can archive it as rejected. Personal Gmail messages asking for a CV are filtered out.
 
@@ -173,8 +230,8 @@ run** option. Or set it on the mailbox's row in `config.json`:
 - **Undo.** Every move is listed there with the message id, and **Undo**
   puts the message back in the inbox and takes the label off. A message
   you put back is not filed again.
-- **Gmail permission.** Filing needs `gmail.modify`. gigradar asks for it
-  only for a mailbox with filing on and the dry run off. If the mailbox
+- **Gmail permission.** Filing needs `gmail.modify`. gigradar adds it to
+  the mailbox grant only for a mailbox with filing on and the dry run off. If the mailbox
   was connected before, the page asks you to connect it to Google again;
   until you do, nothing is moved. Add the `gmail.modify` scope to your
   OAuth consent screen first.

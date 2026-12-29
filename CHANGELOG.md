@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **One Google sign-in for gigradar and the google-workspace MCP (PANT-3930,
+  #490).** A Gmail mailbox's grant now asks for read mail, drafts
+  (`gmail.compose`) and read calendar, plus `gmail.modify` only when receipt
+  filing is on, and never `gmail.send`. Settings > Gmail shows the granted
+  scopes per mailbox and a **Re-grant** button for older read-only grants.
+  `npm run mcp:google-workspace` starts the google-workspace MCP on the same
+  OAuth client and sign-in, limited to the same scopes. See
+  `docs/gmail-oauth-setup.md`. Add `gmail.compose`, `calendar.readonly` and
+  the Google Calendar API to your Google Cloud project before re-granting.
+
 - **Search profiles (#660).** One install can run separate job searches
   for more than one person. Each profile has its own needs, rates,
   location, sources, resumes, answers, sign-ins, submit policy, daily cap,

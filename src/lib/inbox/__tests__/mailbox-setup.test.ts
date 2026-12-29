@@ -11,7 +11,9 @@ import { ensureGig } from "../../store/gigs.js";
 import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { listMailMoves } from "../../store/mail-moves.js";
 import type { SourceConfig } from "../../types.js";
-import { imapPasswordVar, mailboxIdFrom, mailboxSourceFrom, undoMailboxMove, verifyMailbox } from "../mailbox-setup.js";
+import type { OAuthProvider, OAuthTokenSet as TokenSet } from "../../auth/oauth2.js";
+import { CALENDAR_READONLY_SCOPE, GMAIL_COMPOSE_SCOPE, GMAIL_MODIFY_SCOPE, GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE } from "../../auth/oauth-providers/gmail.js";
+import { gmailGrantOverview, imapPasswordVar, mailboxIdFrom, mailboxSourceFrom, undoMailboxMove, verifyMailbox } from "../mailbox-setup.js";
 import { fileReceipts } from "../receipt-filing.js";
 import { mailCoverage, mailCoverageNotices } from "../mailboxes.js";
 import { startFakeImap, type FakeImap } from "./imap-test-server.js";
@@ -176,5 +178,40 @@ describe("mailThreadUrl", () => {
     expect(imap).toBe(`mail:${USER}/<m4@northwind.example.test>`);
     expect(isMailLink(mailThreadUrl(USER, "imap-7-11"))).toBe(false);
     expect(isMailLink(mailThreadUrl("me@example.test", "reply-thread"))).toBe(true);
+  });
+});
+
+describe("gmailGrantOverview (#490)", () => {
+  const token = (scope: string): TokenSet => ({ accessToken: "fake-access", refreshToken: "fake-refresh", expiresAt: 0, scope });
+  const store: Record<string, TokenSet> = {
+    "gmail:read-only-box": token(GMAIL_READONLY_SCOPE),
+    "gmail:full-box": token([GMAIL_READONLY_SCOPE, GMAIL_COMPOSE_SCOPE, CALENDAR_READONLY_SCOPE].join(" ")),
+    "gmail-send:full-box": token(GMAIL_SEND_SCOPE),
+    "gmail:filing-box": token([GMAIL_READONLY_SCOPE, GMAIL_COMPOSE_SCOPE, CALENDAR_READONLY_SCOPE].join(" ")),
+    "gmail:disconnected-box": { ...token(GMAIL_READONLY_SCOPE), refreshToken: "" },
+  };
+  const load = async (provider: OAuthProvider, sourceId: string) => {
+    const set = store[`${provider.id}:${sourceId}`];
+    if (!set) throw new Error("no token set");
+    return set;
+  };
+  const gmail = (id: string, settings: Record<string, unknown> = {}): SourceConfig => {
+    const row = mailboxSourceFrom({ kind: "gmail", id });
+    return { ...row, settings: { ...row.settings, ...settings } };
+  };
+
+  it("reports scope names per mailbox, what a re-grant would add, and the separate send grant", async () => {
+    const out = await gmailGrantOverview([
+      gmail("read-only-box"), gmail("full-box"), gmail("filing-box", { fileReceipts: true }),
+      gmail("disconnected-box"), gmail("never-connected"),
+      gmail("digest-reader", { digestMailboxId: "other" }),
+    ], load as never);
+    expect(out["read-only-box"]).toEqual({ granted: [GMAIL_READONLY_SCOPE], missing: [GMAIL_COMPOSE_SCOPE, CALENDAR_READONLY_SCOPE], sendGranted: false });
+    expect(out["full-box"]).toEqual({ granted: [GMAIL_READONLY_SCOPE, GMAIL_COMPOSE_SCOPE, CALENDAR_READONLY_SCOPE], missing: [], sendGranted: true });
+    expect(out["filing-box"]!.missing).toEqual([GMAIL_MODIFY_SCOPE]);
+    expect(out["disconnected-box"]).toEqual({ granted: [], missing: [], sendGranted: false });
+    expect(out["never-connected"]).toEqual({ granted: [], missing: [], sendGranted: false });
+    expect(out["digest-reader"]).toBeUndefined();
+    expect(JSON.stringify(out)).not.toMatch(/fake-/);
   });
 });
