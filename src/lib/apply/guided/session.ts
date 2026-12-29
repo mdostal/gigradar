@@ -31,7 +31,7 @@ export interface GuidedApplication {
   about?: string;
   /** The pay this application asks for, already formatted ("$150/hour"). */
   payAsked?: string;
-  resume?: { label: string; link?: string };
+  resume?: { id?: string; label: string; link?: string };
   postingUrl?: string;
   reason: GuidedReason;
   /** Owner-only questions, verbatim labels. Third-party text. */
@@ -185,7 +185,7 @@ export function addWaiting(state: GuidedState, apps: GuidedApplication[], now: s
   if (!fresh.length) return state;
   if (!state.current) {
     const [first, ...rest] = fresh;
-    return bump(state, { current: open(first, now), waiting: rest });
+    return bump(state, { current: open(first!, now), waiting: rest });
   }
   return bump(state, { waiting: [...state.waiting, ...fresh] });
 }

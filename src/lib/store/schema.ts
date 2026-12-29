@@ -1508,5 +1508,15 @@ CREATE TABLE IF NOT EXISTS sosia_differences (
 ) STRICT;
 CREATE INDEX IF NOT EXISTS idx_sosia_differences_asked ON sosia_differences(asked_at DESC);
 
+-- PANT-3920 (#722): the guided session (apply/guided/session.ts) as JSON.
+-- Labels, quotes and selectors only, never an answer value. \`revision\`
+-- refuses a write made from a stale read.
+CREATE TABLE IF NOT EXISTS guided_sessions (
+  id TEXT PRIMARY KEY,
+  state_json TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
