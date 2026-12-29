@@ -25,6 +25,35 @@ The feed and page parsers are tested on invented fixtures in
 - Re-importing changes nothing. A known event only has its empty details
   filled in, and the owner's own edits are never overwritten.
 
+## Career fairs and hiring events (#461, PANT-3983)
+
+Career fairs use the same sources and rules, stored with kind `career-fair`:
+
+- **Telling a fair apart.** It is a fair when its title names one (for example
+  "career fair", "job fair", "hiring expo", "hiring event" or "hiring blitz"),
+  or when a feed's `CATEGORIES` or a page's `keywords` say so. A pasted
+  `event` whose title names a fair becomes a `career-fair`. A row never goes
+  back from `career-fair` to `event`.
+- **Mail.** Fair mail is read from the subject only. It counts when it has a
+  calendar invite or does not come from a mailing list, because marketing mail
+  is not an event.
+- **Coordinates.** A feed's `GEO:lat;lng` and a page's `location.geo` are
+  stored with the event. Distance is measured from `profile.homeBase`.
+- **Radius.** The radius is `inPerson.radiusMiles` when set. Otherwise it is
+  the widest `groups[].needs.radiusMiles`. An event measured beyond it is
+  listed under Elsewhere, not as coming up. An event without coordinates
+  falls back to the area and travel-city words, and the tab says "distance
+  unknown".
+- **Employers.** Organizations a page lists as `performer`, `sponsor`,
+  `attendee` or `funder` are stored as the fair's employers. The same fair
+  from two sources keeps one list. Each employer links to stored openings
+  from the same company (matched by the apply dedupe's company key) that are
+  not remote, ignored, archived or no longer listed. The gig store keeps no
+  coordinates, so openings are not checked against the radius; their location
+  text is shown instead.
+- Nothing signs up for or pays for a fair. The tab shows the sign-up link and
+  the cost, and the owner acts.
+
 ## Terms check
 
 Checked on 2026-12-28. Some pages could not be read from here, and the table
