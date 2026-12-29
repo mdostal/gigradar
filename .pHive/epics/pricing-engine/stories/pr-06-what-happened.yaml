@@ -1,0 +1,13 @@
+id: pr-06-what-happened
+epic: pricing-engine
+title: 'Keep every quote and its outcome'
+status: pending
+methodology: tdd
+repo: gigradar
+depends_on: [pr-05-quote]
+description: 'Accepted, bargained, declined or no answer, with the final price. Past engagements can be entered by talking.'
+acceptance_criteria:
+- 'Given fewer outcomes than the set minimum, when asked for advice, then it says there is no track record.'
+- 'Given a suggestion to change a price, when made, then the book changes only after the owner''s yes.'
+references:
+- path: .pHive/epics/pricing-engine/docs/design-discussion.md
