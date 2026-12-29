@@ -1840,12 +1840,13 @@ process already exited on its own.
 
 ### `src/lib/auth/session-backend.ts`
 
-Portunus is the maintainer's own private, unpublished secrets-manager CLI —
-not a public tool you can install. This section documents an
-owner-selectable alternative to the local AES-256-GCM vault for storing a
+Portunus is a separate secrets-manager CLI (installed with pipx; its
+pinned version is in `plugins.manifest.json`, see "Plugins window" below).
+This section documents an owner-selectable alternative to the local AES-256-GCM vault for storing a
 captured browser session — never a forced migration, gracefully absent
-(not broken, and never shown in the UI at all) for OSS users without
-Portunus installed. The `SessionBackend` interface in `session-backend.ts`
+(not broken, and never shown in the session UI) for users without
+Portunus installed, or with the Portunus plugin switched off in Settings →
+Plugins. The `SessionBackend` interface in `session-backend.ts`
 defines session reads and writes. The factories in `session-store.ts`
 implement the contract for local encrypted files, the Portunus CLI and
 the Pantheon secrets facade. `sessionBackendFrom(cfg)` resolves
@@ -3018,7 +3019,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -5896,6 +5897,74 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
   and extractable: it reads the graph only through
   `src/lib/experience-graph/` (pinned by its `boundary.test.ts`). Surfaces:
   `/profile/growth` and the MCP tool `get_skill_bridge`.
+
+## Plugins window and manifest (`src/lib/plugins/manager.ts`, `manifest.ts`, `portunus.ts`, PANT-3931)
+
+Settings → Plugins (`src/app/settings/plugins/`) lists every companion tool
+GigRadar can use: Portunus (sign-in sessions), Mnemosyne, Cardea,
+Rolodex and the funnel slots (DealFrame built in; HubSpot and Lavender
+planned, with no adapter yet). Each card shows the role, an official or
+community badge, the pinned and installed versions, the tested range, a
+live status and the setup steps. This is separate from the Assistants Dock
+registry (`registry.ts`), which reports what an assistant can do; the
+manager reports what is installed and at which version.
+
+- **`plugins.manifest.json`** (repo root, validated by `manifest.ts` with
+  zod) holds one entry per slot: how to probe it (`cli`, `http`,
+  `builtin`, `planned`), a semver `compatible` range, a `pinned` version
+  that must satisfy it, and an install command with `{pinned}` filled in
+  by `pinCommand()`. `semver.ts` is a small subset (`>=`, `<`, `^`, `~`,
+  `x`, space-joined AND, `||`); no dependency.
+- **Status.** `checkPlugin()` returns `connected`, `installed` (the CLI is
+  there but its service does not answer), `not-installed`,
+  `version-mismatch`, `error` or `disabled` (the owner switched it off; it
+  is not probed at all). Probes are injected for tests; the real ones are
+  bounded (CLI 5 s, health URL 2 s, no redirects) and never throw. An
+  http plugin is probed at `plugins[id].url`, else its env var, else its
+  default address; credentials are stripped before an address is shown.
+- **Loud mismatch.** The page shows an alert and the exact install command
+  for the pinned version on the card. At start the dashboard
+  (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without
+  awaiting it, and writes one `gigradar plugins: …` warning per mismatch
+  or failed check, with the pin command.
+- **The switch.** `Config.plugins[id].enabled` defaults to on (absent
+  entry); the window writes `enabled: false` and removes the entry again
+  when switched back on, so an untouched install has no `plugins` key.
+  For Portunus it is a real off: `portunusSwitchedOn()` stops the
+  keepalive's and inbox reads' implicit vault discovery (`storedSource()`)
+  and Capture Login's routing to the vault, and the config editor treats
+  Portunus as absent. The shared Google connection lives only in
+  Portunus, so with the plugin off `/config` hides that block, skips the
+  Google seed for A.Team and Wellfound, and the Google capture actions
+  refuse with a fixed sentence. For the other plugins it stops the check only; a
+  feature that uses one (Cardea for calendar placeholders, say) still
+  follows its own setting, and the card says so. The address field
+  likewise sets where the check goes. GigRadar never needs a plugin to
+  run.
+- **Portunus sessions without `.env`.** For each sign-in source the window
+  offers "Move to Portunus" and "Move back". `moveSession()` reads the
+  session from the current backend, writes it to the other, reads it back
+  and compares (key order ignored), and only then saves
+  `settings.sessionBackend`. A failure at any step leaves the source where
+  it was; errors are fixed sentences with no backend output, since that can
+  hold cookie text. The old copy is kept, so moving back needs no new
+  sign-in. Move back writes `sessionBackend: "local"` out, so a vault
+  record cannot reroute the source later. Portunus cannot be switched off
+  while a source still reads from it: an explicit setting, a disabled
+  source set to Portunus, or a session the keepalive found in the vault
+  (a `session_health` row with no local file and no setting, as
+  `storedSource()` decides). A vault-found session blocks the switch only
+  while Portunus is installed; otherwise the keepalive is not using it
+  either, and refusing would leave no way out. Each of those is listed with a Move back; a
+  vault session for a source config does not list moves back to its
+  default local file without a config change. Moving in is offered only
+  while Portunus is connected inside its tested range, and
+  `moveSessionAction` checks the same before it moves. Pantheon-vault
+  sources are left alone.
+- **Secrets are out of scope here.** Config secrets stay `env:` refs;
+  resolving them from Portunus (which gates and audits each resolve) is
+  follow-up PANT-4036, not part of this window.
+- The window shows install commands; it never runs them.
 
 ## Pantheon adapter (`pantheon-adapter` story, PANT-1207)
 

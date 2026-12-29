@@ -21,6 +21,7 @@ import { customLlmSource } from "@/lib/sources/custom-llm-source";
 import { deleteRecipe } from "@/lib/sources/custom-source-recipe";
 import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { getPlatform } from "@/lib/accounts/platforms";
+import { portunusSwitchedOn } from "@/lib/plugins/manager";
 import { probedVaultSession } from "@/lib/store/session-health";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, portunusAccountFor } from "@/lib/auth/session-backend";
@@ -139,7 +140,7 @@ export async function startCaptureAction(sourceId: string): Promise<ActionResult
   const allowedOrigins = resolveAllowedOrigins(sourceId, cfg);
 
   let seedStorageState: Awaited<ReturnType<typeof readSessionViaPortunus>> | undefined;
-  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId)) {
+  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId) && portunusSwitchedOn(() => raw)) {
     try {
       seedStorageState = await readSessionViaPortunus("google", portunusAccountFor());
     } catch {
@@ -213,7 +214,7 @@ function withSessionStatePath(
  */
 function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   const cfg = rawSourceConfigFor(rawSources, sourceId);
-  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && probedVaultSession(sourceId)) return "portunus";
+  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && portunusSwitchedOn() && probedVaultSession(sourceId)) return "portunus";
   return sessionBackendFrom(cfg);
 }
 
@@ -958,6 +959,7 @@ export async function assignGmailConnectionAction(fromSourceId: string, toSource
  */
 export async function startGoogleCaptureAction(): Promise<ActionResult<{ captureId: string }>> {
   enterProfile(await renderedProfile());
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     const { captureId } = await startCapture("google", GOOGLE_SSO_LOGIN_URL, [...GOOGLE_SSO_ORIGINS]);
     return actionOk({ captureId });
@@ -981,6 +983,7 @@ export async function startGoogleCaptureAction(): Promise<ActionResult<{ capture
 export async function finishGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
   enterProfile(await renderedProfile());
   forgetPageReadiness();
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     await finishCapture(captureId, "portunus");
     return actionOk(null);
@@ -988,6 +991,9 @@ export async function finishGoogleCaptureAction(captureId: string): Promise<Acti
     return actionErr(e);
   }
 }
+
+/** The shared Google connection lives only in Portunus, so it needs the plugin on (PANT-3931). */
+const GOOGLE_NEEDS_PORTUNUS = "The Google connection is kept in Portunus. Switch the Portunus plugin on in Settings → Plugins to use it.";
 
 /** Wraps `cancelCapture(captureId)` for the Google connection flow — byte-identical semantics to `cancelCaptureAction()` above. */
 export async function cancelGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
@@ -1009,12 +1015,14 @@ export async function cancelGoogleCaptureAction(captureId: string): Promise<Acti
  * a status read for a UI badge, not a capability check that should block
  * anything.
  */
-export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean }>> {
+export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean; portunusOn: boolean }>> {
   enterProfile(await renderedProfile());
+  // The Portunus plugin switched off (PANT-3931) is a real off: no read, and the page hides the Google block.
+  if (!portunusSwitchedOn()) return actionOk({ connected: false, portunusOn: false });
   try {
     await readSessionViaPortunus("google", portunusAccountFor());
-    return actionOk({ connected: true });
+    return actionOk({ connected: true, portunusOn: true });
   } catch {
-    return actionOk({ connected: false });
+    return actionOk({ connected: false, portunusOn: true });
   }
 }

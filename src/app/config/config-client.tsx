@@ -2001,10 +2001,14 @@ export function ConfigClient({
   // one real capture mechanism, two callers, never a second component.
   const [googleCaptureState, setGoogleCaptureState] = useState<CaptureUIState>({ status: "idle" });
   const [googleConnected, setGoogleConnected] = useState<boolean | undefined>(undefined);
+  // False once the status read says the Portunus plugin is switched off (PANT-3931): the Google block hides.
+  const [googlePortunusOn, setGooglePortunusOn] = useState(true);
 
   useEffect(() => {
     void getGoogleConnectionStatusAction().then((result) => {
-      if (result.ok) setGoogleConnected(result.data.connected);
+      if (!result.ok) return;
+      setGoogleConnected(result.data.connected);
+      setGooglePortunusOn(result.data.portunusOn);
     });
   }, []);
 
@@ -2343,7 +2347,7 @@ export function ConfigClient({
       </section>
       )}
 
-      {sections.includes("connections") && (
+      {sections.includes("connections") && googlePortunusOn && (
       <section className={sectionClass}>
         <h2 className="text-lg font-semibold text-theme-text">Google connection</h2>
         <p className="mt-1 text-sm text-theme-text-dim">

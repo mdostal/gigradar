@@ -1,3 +1,4 @@
+import { pluginEnabled } from "@/lib/plugins/manager";
 import { registeredTrackerSourceIds } from "@/lib/trackers/register-all";
 import { missingAccountOffers, type AccountOffer } from "@/lib/accounts/offers";
 import { activeTrackers } from "@/lib/accounts/registry";
@@ -88,8 +89,9 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
 
   // Real, live `portunus --version` check — the Settings editor's backend
   // picker is shown ONLY when this is true, hidden (not just disabled)
-  // otherwise.
-  const portunusAvailable = await isPortunusAvailable();
+  // otherwise. Switching the Portunus plugin off in Settings → Plugins
+  // hides it the same way (PANT-3931).
+  const portunusAvailable = pluginEnabled("plugin.portunus", raw) && await isPortunusAvailable();
 
   // Sequential by design (not Promise.all) — a prior attempt at
   // parallelizing this exact loop caused a real, reproduced hang specific
