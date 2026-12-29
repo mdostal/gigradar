@@ -33,6 +33,7 @@ export const PAGES = [
   { src: "docs/PANT-2984.md", slug: "guides/layered-memory", title: "Layered memory" },
   { src: "docs/PANT-2906.md", slug: "guides/other-avenues", title: "Other avenues" },
   { src: "docs/PANT-3254.md", slug: "guides/weekly-review", title: "Weekly review setup" },
+  { src: "docs/guided-mode.md", slug: "guides/guided-mode", title: "Guided mode" },
 
   // Process / Design: the design contract and the UI direction
   { src: "docs/ARCHITECTURE.md", slug: "design/architecture", title: "Architecture (design contract)", order: 2 },
