@@ -34,6 +34,7 @@ export const PAGES = [
   { src: "docs/PANT-2906.md", slug: "guides/other-avenues", title: "Other avenues" },
   { src: "docs/PANT-3254.md", slug: "guides/weekly-review", title: "Weekly review setup" },
   { src: "docs/guided-mode.md", slug: "guides/guided-mode", title: "Guided mode" },
+  { src: "docs/in-person-sources.md", slug: "guides/in-person-sources", title: "In person event sources" },
 
   // Process / Design: the design contract and the UI direction
   { src: "docs/ARCHITECTURE.md", slug: "design/architecture", title: "Architecture (design contract)", order: 2 },
@@ -48,6 +49,7 @@ export const PAGES = [
   { src: "docs/PANT-3157.md", slug: "design/notes/braintrust-company-recovery", title: "Braintrust company recovery" },
   { src: "docs/PANT-3250.md", slug: "design/notes/ladders-settings-checks", title: "Ladders weekly settings checks" },
   { src: "docs/PANT-3251.md", slug: "design/notes/himalayas-profile-review", title: "Himalayas profile review" },
+  { src: "docs/PANT-3912.md", slug: "design/notes/in-person-tab", title: "In person tab" },
   { src: "docs/PANT-3926.md", slug: "design/notes/voice-career-interviews", title: "Career interviews by voice" },
   { src: "docs/ateam-fast-apply.md", slug: "design/notes/ateam-applied-cards", title: "A.Team Applied cards" },
   { src: "docs/axial-applications.md", slug: "design/notes/axial-applications", title: "Axial Search applications" },
