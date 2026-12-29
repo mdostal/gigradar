@@ -5,6 +5,7 @@ import type { DbOption } from "../store/gigs.js";
 import { listIssues, persistIssue, resolveIssue, type StoredIssue } from "../notify/issues.js";
 import { BLOCKED_REASONS, OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
 import type { ApplyConfig } from "../types.js";
+import { signInAsksOwner, signInReportFor } from "./signed-out.js";
 
 type Clock = string | Date | number;
 type Settings = { apply?: ApplyConfig };
@@ -200,6 +201,13 @@ export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings; rep
       }
     }
     for (const issue of issues) {
+      // #670: the owner hears about a signed-out board once. Other gigs blocked
+      // in the same stretch stay listed (currentIssues) but raise no notification.
+      const item = issue.context;
+      if (item.reason === "sign-in" && item.source === "report") {
+        const reportId = signInReportFor(item.gigKey, item.since, { db });
+        if (reportId && !signInAsksOwner(reportId, { db })) continue;
+      }
       if (persistIssue(issue, stamp).inserted) raised++;
     }
     if (malformed) persistIssue({

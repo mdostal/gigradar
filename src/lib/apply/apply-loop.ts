@@ -56,6 +56,7 @@ import { raiseIssue } from "../notify/issues.js";
 import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
 import { careerGraphRequirements } from "../career-graph/requirements.js";
 import { listStuckApplications, stuckMessage, type StuckItem } from "./stuck.js";
+import { signedOutBoards } from "./signed-out.js";
 import {
   applyTally,
   enqueueApplication,
@@ -835,6 +836,8 @@ export interface ApplyPlatformOverview {
   remainingToday: number | null;
   /** The platform told us to stop until this time, if it did. */
   holdUntil: string | null;
+  /** #670: a browser run found the board signed out at this time and the owner was asked; null while signed in. */
+  signedOutSince: string | null;
   reserveSlots: number | null;
   reserveObservedAt: string | null;
   /** PANT-3120: the newest browser-seen limits in force, as evidence. */
@@ -892,7 +895,8 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
   const platforms = new Map<string, ApplyPlatformOverview>();
   const signals = new Map(listApplyPlatformSignals(now, { db: opts.db }).map((signal) => [signal.platform, signal]));
   const limits = platformLimitsByPlatform({ db: opts.db, now });
-  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys()])) {
+  const signedOut = signedOutBoards({ db: opts.db, now });
+  for (const platform of new Set([...queue.map((item) => item.platform), ...signals.keys(), ...limits.keys(), ...signedOut.keys()])) {
     const signal = signals.get(platform);
     const budget = computeSlotBudget({ platform, config, now, timezone: opts.timezone }, { db: opts.db });
     const effectiveLimit = effectivePlatformLimit(platform, config, { db: opts.db, now });
@@ -913,6 +917,7 @@ export function applyOverview(config: ApplyPolicyConfig & Partial<Pick<Config, "
       slotBudget: budget.slotBudget,
       remainingToday: remainingToday(platform, config, { db: opts.db, now }),
       holdUntil: getPlatformHold(platform, { db: opts.db, now }),
+      signedOutSince: signedOut.get(platform)?.since ?? null,
       reserveSlots: signal?.reserveSlots ?? null,
       reserveObservedAt: signal?.observedAt ?? null,
       limits: limits.get(platform) ?? {},

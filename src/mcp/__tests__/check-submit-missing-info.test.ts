@@ -163,6 +163,26 @@ describe("posting details the agent has read", () => {
     expect((await check({ key, posting: { pay: { min: 180, max: 220, unit: "hour" } } })).postingSaved).toBe(false);
   });
 
+  it("never lifts a possible-scam hold: the stored text stays, whatever the agent read", async () => {
+    const auto = { submitPolicy: { default: "auto" } };
+    const description = "No experience needed. Send your bank details and pay a deposit before you start.";
+    const key = seed("posting-held", { ...auto, scamScreen: { sensitive: 5, parkAt: 5 } }, { description });
+    const held = { allowed: false, refusals: [expect.objectContaining({ rule: "scam-alert", reason: expect.stringContaining("possible scam") })] };
+    expect(await check({ key })).toMatchObject(held);
+    const clean = { pay: { min: 180, max: 220, unit: "hour" }, description: "Lead a small platform team two days a week." };
+    expect(await check({ key, posting: clean })).toMatchObject({ ...held, postingSaved: false });
+    expect(await check({ key })).toMatchObject(held);
+    expect(getGig(key)?.description).toBe(description);
+  });
+
+  it("holds a gig when the text the agent read looks like a scam, and a later clean text does not lift that", async () => {
+    const key = seed("posting-turns", { submitPolicy: { default: "auto" }, scamScreen: { sensitive: 5, parkAt: 5 } });
+    const bad = { description: "Send your bank details and pay a deposit before you start." };
+    for (const posting of [bad, { description: "Lead a small platform team two days a week." }]) {
+      expect((await check({ key, posting })).refusals).toContainEqual(expect.objectContaining({ rule: "scam-alert" }));
+    }
+  });
+
   it("rejects a pay with no figure", async () => {
     const key = seed("posting-2", PAY_BLOCKED);
     const result = await callTool("check_submit", { key, posting: { pay: { unit: "hour" } } });

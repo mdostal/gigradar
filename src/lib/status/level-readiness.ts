@@ -6,6 +6,8 @@ import { lastQueueFill, QUEUE_FILL_ISSUE, type StoredQueueFill } from "../apply/
 import { listIssues } from "../notify/issues.js";
 import { levelPosition, PAY_NOT_POSTED } from "../apply/queue-ranking.js";
 import { listApplyQueue } from "../store/apply-queue.js";
+import { localDay, localDayStartMs, validTimezone } from "../daily/settings.js";
+import { readSnapshotJson } from "../store/application-snapshot.js";
 import { closedGigReason } from "../store/apply-reservations.js";
 import { getDb } from "../store/db.js";
 import { getGig, type DbOption } from "../store/gigs.js";
@@ -28,7 +30,35 @@ export type LevelReadiness = {
   rules: MatchingRulesRun | null;
   /** What the last real fill of the queue added and left out. */
   lastFill: StoredQueueFill | null;
+  /** Whether the run of one day took its work from core. Not part of `ready`. */
+  cutover: Cutover;
 };
+
+/** Counts gigs, not rows. All of them are about one day in the owner's zone. */
+export interface Cutover {
+  day: string;
+  /** Open gigs in a level on the queue now, plus those handed out that day. Read it on the day itself. */
+  liveLeveledRowsAtStart: number;
+  /** Applications sent that day on a slot reserved that day. */
+  takenFromCore: number;
+  /** Gigs reserved and opened that day (`started`), then ignored with a written reason. */
+  judgedFromCore: number;
+  /** How many of `takenFromCore` have a snapshot. */
+  withSnapshot: number;
+  passed: boolean;
+  /** Each condition that does not hold, starting with the count it is about. */
+  missing: string[];
+}
+
+export interface CutoverOptions {
+  /** Default 10. */
+  minLiveRows?: number;
+  /** Default 3. */
+  minFromCore?: number;
+  /** YYYY-MM-DD in the owner's zone. Default today. */
+  day?: string;
+  now?: string;
+}
 
 interface CheckInput extends Required<DbOption>, Pick<LevelReadiness, "counts" | "rules" | "lastFill"> {
   config: Partial<Config>;
@@ -72,10 +102,19 @@ const CHECKS: ((input: CheckInput) => ReadinessCheck)[] = [
     bad: "The daily target is not set, so slots are never reserved.",
     fix: "Set apply.pacing.dailyTarget to the applications you want per day.",
   }),
+  ({ config }) => {
+    const ceilings = config.apply?.pacing?.levelCeilings;
+    const levels = config.apply?.priorityLevels ?? [];
+    return result("levels-have-room", "apply.pacing.levelCeilings", !levels.length || levels.some((level) => ceilings?.[level.id] !== 0), {
+      good: "At least one level may take slots.",
+      bad: "Every level is shut by its own ceiling, so each reservation of a gig in a level is refused.",
+      fix: "Raise or remove the ceiling of the levels you want applications for.",
+    });
+  },
   eligibleLevels,
   ({ config }) => result("dry-run-off", "submitPolicy.dryRun", config.submitPolicy?.dryRun !== true, {
     good: "Dry run is off.",
-    bad: "Dry run is on, so every submit check that passes is still a refusal and nothing is sent.",
+    bad: "Dry run is on, so every submit check is a refusal and runs that work from core will send nothing.",
     fix: "Turn submitPolicy.dryRun off when you want applications to be sent.",
   }),
   ({ config }) => result("kill-switch-off", "autoFire.killSwitch", config.autoFire?.killSwitch !== true, {
@@ -134,7 +173,44 @@ function currentBuild({ db }: CheckInput): ReadinessCheck {
   });
 }
 
-export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}): LevelReadiness {
+/** Whether one day's run worked from core, by counts alone. */
+function readCutover(db: Required<DbOption>["db"], config: Partial<Config>, liveLeveled: ReadonlySet<string>, opts: CutoverOptions): Cutover {
+  const { minLiveRows = 10, minFromCore = 3 } = opts;
+  const zone = validTimezone(config.profile?.timezone);
+  const day = opts.day ?? localDay(new Date(opts.now ?? Date.now()), zone);
+  const nextDay = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+  const [start, end] = [day, nextDay].map((date) => new Date(localDayStartMs(date, zone)).toISOString()) as [string, string];
+
+  const levelIds = new Set((config.apply?.priorityLevels ?? []).map((level) => level.id));
+  const handedOut = db.prepare("SELECT gig_key, level_id FROM apply_reservations WHERE local_day = ?").all(day)
+    .filter((row) => levelIds.has(String(row.level_id))).map((row) => String(row.gig_key));
+  const liveLeveledRowsAtStart = new Set([...liveLeveled, ...handedOut]).size;
+
+  const sent = db.prepare(`SELECT a.snapshot_json FROM applications a
+    WHERE a.date_known = 1 AND a.submitted_at >= ? AND a.submitted_at < ? AND EXISTS (SELECT 1 FROM apply_reservations r
+      WHERE r.gig_key = a.gig_key AND r.local_day = ? AND r.state = 'consumed')`).all(start, end, day);
+  const takenFromCore = sent.length;
+  const withSnapshot = sent.filter((row) => readSnapshotJson(row.snapshot_json as string | null) !== null).length;
+
+  // `ignored` with a note is how the owner and agents close a gig; a scan archives.
+  const judgedFromCore = db.prepare(`SELECT g.key FROM gigs g
+    WHERE g.status = 'ignored' AND length(trim(g.outcome_note)) > 0
+      AND EXISTS (SELECT 1 FROM apply_reservations r WHERE r.gig_key = g.key AND r.local_day = ?)
+      AND EXISTS (SELECT 1 FROM apply_browser_reports b WHERE b.gig_key = g.key AND b.status = 'started'
+        AND b.observed_at >= ? AND b.observed_at < ?)
+      AND NOT EXISTS (SELECT 1 FROM applications a WHERE a.gig_key = g.key)`).all(day, start, end).length;
+
+  const fromCore = takenFromCore + judgedFromCore;
+  const missing = [
+    ...(liveLeveledRowsAtStart < minLiveRows ? [`liveLeveledRowsAtStart: ${liveLeveledRowsAtStart} of at least ${minLiveRows} open gigs in levels were waiting`] : []),
+    ...(takenFromCore === 0 ? ["takenFromCore: no application was sent on a slot from core"] : []),
+    ...(fromCore < minFromCore ? [`takenFromCore + judgedFromCore: ${fromCore} of at least ${minFromCore} gigs from core were applied to, or opened and closed with a reason`] : []),
+    ...(withSnapshot < takenFromCore ? [`withSnapshot: ${takenFromCore - withSnapshot} of ${takenFromCore} applications from core have no snapshot`] : []),
+  ];
+  return { day, liveLeveledRowsAtStart, takenFromCore, judgedFromCore, withSnapshot, passed: missing.length === 0, missing };
+}
+
+export function getLevelReadiness(config: Partial<Config>, opts: DbOption & CutoverOptions = {}): LevelReadiness {
   const db = opts.db ?? getDb();
   const counts: LevelReadiness["counts"] = [...(config.apply?.priorityLevels ?? []).map((level) => level.id), null]
     .map((levelId) => ({ levelId, openGigs: 0, queued: 0 }));
@@ -158,13 +234,16 @@ export function getLevelReadiness(config: Partial<Config>, opts: DbOption = {}):
       causes[cause] = (causes[cause] ?? 0) + 1;
     }
   }
+  const liveLeveled = new Set<string>();
   for (const { gigKey } of listApplyQueue({ state: ["queued", "deferred"] }, { db })) {
     const count = placed.get(gigKey);
     if (count) count.queued++;
+    if (count && count !== none) liveLeveled.add(gigKey);
     if (unposted.has(gigKey)) payNotPosted.queued++;
   }
   const rules = lastMatchingRulesRun({ db });
   const lastFill = lastQueueFill({ db });
   const checks = CHECKS.map((check) => check({ config, db, counts, rules, lastFill }));
-  return { ready: checks.every((check) => check.ok), checks, counts, payNotPosted, causes, rules, lastFill };
+  return { ready: checks.every((check) => check.ok), checks, counts, payNotPosted, causes, rules, lastFill,
+    cutover: readCutover(db, config, liveLeveled, opts) };
 }
