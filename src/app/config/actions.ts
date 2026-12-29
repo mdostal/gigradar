@@ -21,6 +21,7 @@ import { customLlmSource } from "@/lib/sources/custom-llm-source";
 import { deleteRecipe } from "@/lib/sources/custom-source-recipe";
 import { workdayBoardFromUrl } from "@/lib/sources/workday-cxs";
 import { getPlatform } from "@/lib/accounts/platforms";
+import { portunusSwitchedOn } from "@/lib/plugins/manager";
 import { probedVaultSession } from "@/lib/store/session-health";
 import { GOOGLE_SSO_LOGIN_URL, GOOGLE_SSO_ORIGINS, SOURCES_OFFERING_GOOGLE_SSO, resolveAllowedOrigins, resolveLoginUrl } from "@/lib/sources/origins";
 import { readSessionViaPortunus, PORTUNUS_SESSION_ACCOUNT } from "@/lib/auth/session-backend";
@@ -209,7 +210,7 @@ function withSessionStatePath(
  */
 function rawSessionBackendFor(rawSources: unknown, sourceId: string) {
   const cfg = rawSourceConfigFor(rawSources, sourceId);
-  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && probedVaultSession(sourceId)) return "portunus";
+  if (!cfg.settings?.sessionBackend && !cfg.settings?.sessionStatePath && getPlatform(sourceId) && portunusSwitchedOn() && probedVaultSession(sourceId)) return "portunus";
   return sessionBackendFrom(cfg);
 }
 

@@ -37,3 +37,9 @@ export function sessionAlerts(opts: DbOption = {}) {
 export function probedVaultSession(sourceId: string, opts: DbOption = {}) {
   return !!(opts.db ?? getDb()).prepare("SELECT 1 FROM session_health WHERE source_id=? AND backend='portunus'").get(sourceId);
 }
+
+/** Every source a keepalive or inbox read last found in the Portunus vault. */
+export function vaultSessionSources(opts: DbOption = {}): string[] {
+  return ((opts.db ?? getDb()).prepare("SELECT source_id AS sourceId FROM session_health WHERE backend='portunus' ORDER BY source_id")
+    .all() as { sourceId: string }[]).map(row => row.sourceId);
+}

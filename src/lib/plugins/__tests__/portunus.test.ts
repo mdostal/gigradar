@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { StorageState } from "../../auth/browser-session.js";
 import type { SessionBackend, SessionBackendId } from "../../auth/session-backend.js";
-import { moveSession, sameSession, sessionPlacements, sourcesOnPortunus, type MoveDeps } from "../portunus.js";
+import { moveSession, sameSession, sessionPlacements, sourcesOnPortunus, type MoveDeps, type SessionProbe } from "../portunus.js";
+
+const noVault: SessionProbe = { vaultIds: () => [], localExists: () => false };
 
 // Invented fixtures only: an example board and a fake cookie.
 const session: StorageState = {
@@ -9,10 +11,10 @@ const session: StorageState = {
   origins: [],
 } as StorageState;
 
-function world(opts: { backend?: string; local?: StorageState | null; portunus?: StorageState | null; corruptCopy?: boolean; failWrite?: boolean; failSave?: boolean } = {}) {
+function world(opts: { backend?: string; local?: StorageState | null; portunus?: StorageState | null; corruptCopy?: boolean; failWrite?: boolean; failSave?: boolean; vault?: string[]; sources?: Record<string, unknown>[] } = {}) {
   const stores: Record<string, StorageState | null> = { local: opts.local === undefined ? session : opts.local, portunus: opts.portunus ?? null };
   let config: Record<string, unknown> = {
-    sources: [
+    sources: opts.sources ?? [
       { id: "exampleboard", enabled: true, settings: { sessionStatePath: "/tmp/example-session.json", ...(opts.backend ? { sessionBackend: opts.backend } : {}) } },
       { id: "otherboard", enabled: true, settings: {} },
     ],
@@ -37,6 +39,7 @@ function world(opts: { backend?: string; local?: StorageState | null; portunus?:
         stores[backend] = value;
       },
     }),
+    probe: { vaultIds: () => opts.vault ?? [], localExists: () => false },
   };
   return { deps, stores, saves, config: () => config };
 }
@@ -54,12 +57,12 @@ describe("moving a session to Portunus (PANT-3931)", () => {
     expect(backendOf(w.config(), "otherboard")).toBeUndefined();
   });
 
-  it("moves back to the local vault and drops the setting", async () => {
+  it("moves back to the local vault and writes local out", async () => {
     const w = world({ backend: "portunus", portunus: session, local: null });
     const result = await moveSession("exampleboard", "local", w.deps);
     expect(result).toMatchObject({ ok: true, moved: true });
     expect(w.stores.local).toEqual(session);
-    expect(backendOf(w.config(), "exampleboard")).toBeUndefined();
+    expect(backendOf(w.config(), "exampleboard")).toBe("local");
     const settings = (w.config().sources as { settings: Record<string, unknown> }[])[0]!.settings;
     expect(settings.sessionStatePath).toBe("/tmp/example-session.json");
   });
@@ -106,12 +109,51 @@ describe("moving a session to Portunus (PANT-3931)", () => {
       { id: "b", enabled: true, settings: {} },
       { id: "c", enabled: true, settings: { sessionBackend: "bogus" } },
     ] };
-    expect(sourcesOnPortunus(raw)).toEqual(["a"]);
-    expect(sessionPlacements(raw)).toEqual(expect.arrayContaining([
+    expect(sourcesOnPortunus(raw, noVault)).toEqual(["a"]);
+    expect(sessionPlacements(raw, noVault)).toEqual(expect.arrayContaining([
       { sourceId: "a", backend: "portunus" },
       { sourceId: "c", backend: "unknown" },
     ]));
-    expect(sourcesOnPortunus({})).toEqual([]);
+    expect(sourcesOnPortunus({}, noVault)).toEqual([]);
+  });
+
+  it("counts a disabled source on Portunus, so it can still be moved back", () => {
+    const raw = { sources: [{ id: "a", enabled: false, settings: { sessionBackend: "portunus" } }] };
+    expect(sessionPlacements(raw, noVault)).toEqual([{ sourceId: "a", backend: "portunus" }]);
+    expect(sourcesOnPortunus(raw, noVault)).toEqual(["a"]);
+  });
+
+  it("counts a session the keepalive found in the vault, unless a setting or a local file takes precedence", () => {
+    const raw = { sources: [
+      { id: "found", enabled: true, settings: {} },
+      { id: "pinned", enabled: true, settings: { sessionBackend: "local" } },
+      { id: "hasfile", enabled: true, settings: {} },
+      { id: "off", enabled: false, settings: {} },
+    ] };
+    const probe: SessionProbe = {
+      vaultIds: () => ["found", "pinned", "hasfile", "off", "unlisted"],
+      localExists: (path) => path.includes("hasfile"),
+    };
+    expect(sourcesOnPortunus(raw, probe).sort()).toEqual(["found", "unlisted"]);
+    expect(sessionPlacements(raw, probe)).toEqual(expect.arrayContaining([
+      { sourceId: "found", backend: "portunus", implicit: true },
+      { sourceId: "unlisted", backend: "portunus", implicit: true },
+    ]));
+  });
+
+  it("moves a session found in the vault back to local, writing local out for a listed source", async () => {
+    const w = world({ portunus: session, local: null, vault: ["otherboard"] });
+    expect(await moveSession("otherboard", "local", w.deps)).toMatchObject({ ok: true, moved: true });
+    expect(w.stores.local).toEqual(session);
+    expect(backendOf(w.config(), "otherboard")).toBe("local");
+  });
+
+  it("moves an unlisted vault session to the local file without touching config, and never the other way", async () => {
+    const w = world({ portunus: session, local: null, vault: ["unlisted"] });
+    expect(await moveSession("unlisted", "local", w.deps)).toMatchObject({ ok: true, moved: true });
+    expect(w.stores.local).toEqual(session);
+    expect(w.saves).toEqual([]);
+    expect(await moveSession("unlisted", "portunus", world({ vault: [] }).deps)).toMatchObject({ ok: false });
   });
 
   it("compares sessions regardless of key order", () => {
