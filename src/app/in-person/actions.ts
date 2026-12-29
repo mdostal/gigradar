@@ -13,6 +13,8 @@ import {
   saveNetworkingGroup, setInPersonStage, updateInPersonEvent, type InPersonStage,
 } from "@/lib/store/in-person";
 import { NETWORKING_OUTCOMES } from "@/lib/store/networking";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 const text = (form: FormData, key: string) => {
   const value = form.get(key);
@@ -67,6 +69,7 @@ function details(form: FormData) {
 }
 
 export async function addEventAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const zone = zoneOf(form);
     const startsAt = instant(form, "startsAt", zone);
@@ -77,6 +80,7 @@ export async function addEventAction(form: FormData): Promise<void> {
 }
 
 export async function importEventsAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const body = typeof form.get("text") === "string" ? String(form.get("text")) : "";
     const source = text(form, "sourceUrl");
@@ -90,6 +94,7 @@ export async function importEventsAction(form: FormData): Promise<void> {
 }
 
 export async function editEventAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const zone = zoneOf(form);
     const startsAt = instant(form, "startsAt", zone);
@@ -98,6 +103,7 @@ export async function editEventAction(form: FormData): Promise<void> {
 }
 
 export async function setStageAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const stage = text(form, "stage");
     if (!(IN_PERSON_STAGES as readonly string[]).includes(stage)) throw new Error("Pick a stage.");
@@ -111,6 +117,7 @@ export async function setStageAction(form: FormData): Promise<void> {
 }
 
 export async function addPersonMetAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     recordPeopleMet(Number(text(form, "id")), [{
       name: text(form, "name"), email: text(form, "email") || undefined,
@@ -120,18 +127,21 @@ export async function addPersonMetAction(form: FormData): Promise<void> {
 }
 
 export async function setFollowUpAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     recordPeopleMet(Number(text(form, "id")), [], { followUpAt: day(form, "followUpAt") });
   }, "Follow-up date saved.");
 }
 
 export async function removePersonAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     removePersonFromEvent(Number(text(form, "id")), Number(text(form, "personId")));
   }, "Removed from this event.");
 }
 
 export async function saveGroupAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const id = Number(text(form, "id"));
     saveNetworkingGroup({
@@ -143,12 +153,14 @@ export async function saveGroupAction(form: FormData): Promise<void> {
 }
 
 export async function deleteGroupAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     deleteNetworkingGroup(Number(text(form, "id")));
   }, "Group removed.");
 }
 
 export async function saveSettingsAction(form: FormData): Promise<void> {
+  enterProfile(await renderedProfile());
   await run(() => {
     const perMonth = text(form, "eventsPerMonth");
     const inPerson = {

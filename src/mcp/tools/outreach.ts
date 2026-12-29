@@ -14,11 +14,15 @@ const conversation = z.object({
     from: z.string().min(1), at: z.string().min(1), text: z.string(), mine: z.boolean().describe("The owner wrote it."),
   })).min(1).max(1_000).describe("Every message you can read, oldest first, word for word."),
 }).nullable().describe("The conversation as it is right now. null only when you looked and there is none yet.");
+const historyMessage = z.object({
+  from: z.string().min(1).max(320), at: z.string().min(1).max(100).describe("ISO time when you can tell it."),
+  text: z.string().max(20_000), mine: z.boolean().describe("The owner wrote it."), draft: z.boolean().optional().describe("The owner's unsent draft."),
+});
 
 export function registerOutreachTools(server: McpServer): void {
   server.registerTool("file_outreach", {
     title: "Ask the owner to approve a message",
-    description: "File one Gmail or LinkedIn message for the owner's passkey approval, as a reply or a new conversation. Sends nothing. The same draft gives the same request; changed text gives a new one that replaces it. A refused draft comes back with the owner's reason: change the text, don't ask again. again=true asks once more only after a request ended without an answer.",
+    description: "File one Gmail or LinkedIn message for the owner's passkey approval, as a reply or a new conversation. Sends nothing. GigRadar first builds the person's history on every channel: it refuses when the owner wrote last and nobody answered, or no reply is needed (a returned greeting, a sales sequence), unless ownerAsked; it marks the draft incomplete when a channel could not be read. The same draft gives the same request; changed text gives a new one that replaces it. A refused draft comes back with the owner's reason: change the text, don't ask again. again=true asks once more only after a request ended without an answer.",
     inputSchema: {
       channel: z.enum(OUTREACH_CHANNELS),
       account: z.string().trim().min(1).max(200).describe("The owner's address or profile it goes out from."),
@@ -31,6 +35,17 @@ export function registerOutreachTools(server: McpServer): void {
       company: z.string().trim().min(1).max(200).nullable().describe("The company the contact writes for, for the scam check. null only when there is none. The owner sees which."),
       gigKey: z.string().min(1).optional().describe("The gig this is about, if there is one."),
       conversation,
+      history: z.object({
+        read: z.array(z.object({
+          channel: z.string().trim().min(1).max(100).describe("\"linkedin\", \"email\", or a board id."),
+          account: z.string().trim().min(1).max(320).nullable().describe("The owner's mailbox or profile it was read in."),
+          messages: z.array(historyMessage).max(1_000),
+        })).max(20).optional().describe("Every other conversation with this person you read: LinkedIn, mailboxes GigRadar can't read itself. GigRadar reads its connected Gmail mailboxes on its own."),
+        unread: z.array(z.object({
+          channel: z.string().trim().min(1).max(100), account: z.string().trim().min(1).max(320).nullable(), reason: z.string().trim().min(1).max(500),
+        })).max(20).optional().describe("Channels you tried and could not read. The draft is then marked incomplete."),
+      }).optional().describe("The person's history on other channels (#671). Read it before you write: a draft from one thread alone stacks messages."),
+      ownerAsked: z.boolean().optional().describe("Only when the owner asked for this message: files it even when the owner wrote last or no reply is needed."),
       again: z.boolean().optional(),
     },
     annotations: WRITE_OPEN_WORLD,

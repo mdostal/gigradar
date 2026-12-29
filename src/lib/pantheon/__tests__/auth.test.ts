@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { authorize, getOperatorToken, resetOperatorTokenCache, type AuthDeps } from "../auth.js";
+import { authorize, getOperatorToken, OPERATOR_TOKEN_HEADER, resetOperatorTokenCache, type AuthDeps } from "../auth.js";
+import { handlePantheonRequest } from "../http.js";
+import { activeProfileId, runInProfile } from "../../store/profile-context.js";
 
 const TOKEN = "inbound-token-value";
 const quiet = { warn: vi.fn() };
@@ -82,5 +84,20 @@ describe("getOperatorToken", () => {
     value = "rotated";
     now = 61_000;
     expect(await getOperatorToken(d)).toBe("rotated");
+  });
+});
+
+describe("handlePantheonRequest", () => {
+  it("runs every request for the owner's search profile, whichever profile is picked (#660)", async () => {
+    const request = new Request("http://localhost/api/pantheon/shortlist", { headers: { [OPERATOR_TOKEN_HEADER]: TOKEN } });
+    const seen: string[] = [];
+    const response = await runInProfile("kim-fixture", () =>
+      handlePantheonRequest(request, () => {
+        seen.push(activeProfileId());
+        return { body: {} };
+      }, deps(async () => `GIGRADAR_INBOUND_TOKEN=${TOKEN}\n`)),
+    );
+    expect(response.status).toBe(200);
+    expect(seen).toEqual(["owner"]);
   });
 });
