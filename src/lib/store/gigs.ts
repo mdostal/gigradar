@@ -1253,7 +1253,7 @@ export function setCompAnomaly(key: string, flag: CompAnomaly, opts: DbOption & 
  */
 function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): void {
   const { sources, groups } = config;
-  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+  const ids = sources?.find(s => s.id === gig.sourceId)?.groupIds;
   const scoped = groups.filter(g => !ids || ids.includes(g.id));
   const populations: Record<string, number[]> = {};
   const buckets = { ...gig.matchedRankBuckets };
@@ -1275,13 +1275,14 @@ function rescoreStoredGig(gig: StoredGig, config: Config, db: DatabaseSync): voi
 }
 
 /**
- * A gig never scored (no tier, no fit score) is scored now from what is
+ * A gig never scored (no tier, no group tier, no fit score) is scored now from what is
  * stored (#749), so no submit path judges it as unscored: a red word in its
  * title or known pay under a private floor counts before anything is sent.
- * Returns the gig as stored afterwards; a scored gig is returned unchanged.
+ * Returns the gig as stored afterwards; a scored gig, or one with no group to
+ * score it against, is returned unchanged.
  */
 export function scoreUnscoredGig(gig: StoredGig, config: Config, opts: DbOption = {}): StoredGig {
-  if (gig.tier !== undefined || gig.matchScore !== undefined) return gig;
+  if (gig.tier !== undefined || gig.matchScore !== undefined || Object.keys(gig.matchedGroupTiers ?? {}).length || !config.groups?.length) return gig;
   const db = opts.db ?? getDb();
   return withTransaction(db, () => {
     rescoreStoredGig(gig, config, db);

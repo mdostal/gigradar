@@ -650,9 +650,9 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     registerSubmitAdapter({ id: MULTI_GROUP_ADAPTER_ID, prepare: async () => { throw new Error("Unexpected browser preparation"); } });
 
     const TWO_GROUPS = [
-      { id: "group-a", label: "Group A" },
-      { id: "group-b", label: "Group B" },
-    ];
+      { id: "group-a", label: "Group A", needs: { engagementProfiles: [] } },
+      { id: "group-b", label: "Group B", needs: { engagementProfiles: [] } },
+    ] as unknown as Config["groups"];
 
     /** Same shape as seedReadyGig() above, but stamps per-group matchedGroupTiers/matchedGroupBands instead of the flat tier/matchBand. */
     function seedReadyGigForGroups(externalId: string, matchedGroupTiers: Record<string, Gig["tier"]>, matchedGroupBands: Record<string, Gig["matchBand"]>): string {

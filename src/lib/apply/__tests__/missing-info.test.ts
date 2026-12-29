@@ -13,7 +13,7 @@ vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async
 
 import { closeDb, getDb } from "../../store/db.js";
 import { listAutoFireDecisions, saveDraft } from "../../store/drafts.js";
-import { recordScan } from "../../store/gigs.js";
+import { getGig, recordScan } from "../../store/gigs.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { DEFAULT_MISSING_INFO, evaluateAutoFire } from "../autofire.js";
@@ -184,5 +184,40 @@ describe("several kinds at once", () => {
     const key = seed("all-2", { rate: undefined });
     const d = evaluateAutoFire(key, { ...auto({ pay: "block" }), autoFire: { killSwitch: true, rules: [] } } as Config, { db, now: NOW });
     expect(d.refusals).toEqual([{ rule: "kill-switch", configKey: "autoFire.killSwitch", reason: "kill switch enabled" }]);
+  });
+});
+
+describe("a job is scored before it is judged (#749)", () => {
+  function scored(floor?: number): Config {
+    return {
+      ...auto({ tier: "allow" }),
+      profile: { roles: [], skills: [] },
+      sources: [{ id: SOURCE, enabled: true }],
+      groups: [{
+        id: "main", label: "Main", roleArea: { coreTitles: [], keywords: [], redKeywords: ["Sales"] },
+        needs: {
+          freshStageOnly: false, remoteOnly: false,
+          engagementProfiles: [{
+            id: "hourly", label: "Hourly", types: ["contract", "fractional"], rateUnit: "hour",
+            minRate: 100, highRate: 250, maxHours: 40, maxHoursAtHighRate: 20, ...(floor !== undefined && { privateFloor: floor }),
+          }],
+        },
+      }],
+    } as unknown as Config;
+  }
+
+  it("with tier allow, a never-scored job whose title has a red keyword is scored red and refused", () => {
+    const key = seed("score-first-red", { title: "Sales Director", tier: undefined, matchScore: undefined, matchBand: undefined });
+    const d = evaluateAutoFire(key, scored(), { db, now: NOW });
+    expect(d.fired).toBe(false);
+    expect(d.refusals).toContainEqual(expect.objectContaining({ rule: "fit-tier" }));
+    expect(getGig(key, { db })?.tier).toBe("red");
+  });
+
+  it("a posted pay under every private floor is refused, whatever the tier", () => {
+    const key = seed("under-floor", { rate: { min: 60, max: 80, unit: "hour" } });
+    const d = evaluateAutoFire(key, scored(120), { db, now: NOW });
+    expect(d.fired).toBe(false);
+    expect(d.refusals).toContainEqual({ rule: "pay-floor", configKey: "groups[].needs.engagementProfiles[].privateFloor", reason: "posted pay is below your configured pay floor" });
   });
 });
