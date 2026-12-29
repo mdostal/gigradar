@@ -29,6 +29,8 @@ export interface PendingRelease {
   kind: UpdateKind;
   notes: string;
   dataReversible: boolean;
+  /** The oldest version that may update straight to this release. Default: any. */
+  minFromVersion?: string;
 }
 
 interface ZodDef {
