@@ -16,6 +16,8 @@
     "allow-get-update-channel",
     "allow-get-update-status",
     "allow-install-update",
+    "allow-confirm-update",
+    "allow-restore-update-snapshot",
     "allow-snooze-update",
     "allow-embedded-webview-show",
     "allow-embedded-webview-hide",

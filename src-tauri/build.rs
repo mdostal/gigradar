@@ -26,6 +26,8 @@ fn main() {
             "get_update_channel",
             "get_update_status",
             "install_update",
+            "confirm_update",
+            "restore_update_snapshot",
             "snooze_update",
             "embedded_webview_show",
             "embedded_webview_hide",

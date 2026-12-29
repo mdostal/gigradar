@@ -84,7 +84,7 @@ fn embedded_webview_vision_type(_text: String) -> Result<(), String> {
 }
 
 mod updater;
-use updater::{get_update_channel, get_update_status, install_update, snooze_update, UpdateState};
+use updater::{confirm_update, get_update_channel, get_update_status, install_update, restore_update_snapshot, snooze_update, UpdateState};
 
 /// runner-registry-and-sidecar-lifecycle epic: the spawned Node sidecar's
 /// `CommandChild` handle, stashed here so the RunEvent::Exit handler
@@ -97,6 +97,17 @@ use updater::{get_update_channel, get_update_status, install_update, snooze_upda
 /// the Tauri process left an orphaned sidecar still holding port 3000.
 #[derive(Default)]
 struct SidecarHandle(Mutex<Option<CommandChild>>);
+
+/// Kills the sidecar if it runs: on exit, and before an update restore
+/// (updater.rs), which must not replace the store under a running server.
+fn stop_sidecar(app: &tauri::AppHandle) {
+    let child = app.state::<SidecarHandle>().0.lock().expect("gigradar: sidecar handle mutex poisoned").take();
+    if let Some(child) = child {
+        if let Err(err) = child.kill() {
+            log::error!("gigradar: failed to kill sidecar: {err}");
+        }
+    }
+}
 
 const SERVER_HOST: &str = "127.0.0.1";
 /// gigradar's documented default port (docs/gmail-oauth-setup.md tells users
@@ -198,6 +209,8 @@ pub fn run() {
             get_update_channel,
             get_update_status,
             install_update,
+            confirm_update,
+            restore_update_snapshot,
             snooze_update,
             embedded_webview_show,
             embedded_webview_hide,
@@ -394,7 +407,12 @@ pub fn run() {
                         // trigger") -- non-blocking, never delays the
                         // window that's already up by this point.
                         let update_check_handle = app_handle.clone();
+                        // #757: after an install, the version that just started
+                        // passes its health check first (or goes back).
                         tauri::async_runtime::spawn(async move {
+                            if !updater::finish_update(&update_check_handle, server_port).await {
+                                return;
+                            }
                             if let Err(err) = updater::check_for_updates(update_check_handle).await {
                                 log::error!("gigradar: launch-time update check failed: {err}");
                             }
@@ -435,17 +453,7 @@ pub fn run() {
             // GIGRADAR_PARENT_PID in the sidecar's env below and the
             // server bootstrap's own poll).
             if let RunEvent::Exit = event {
-                let child = app_handle
-                    .state::<SidecarHandle>()
-                    .0
-                    .lock()
-                    .expect("gigradar: sidecar handle mutex poisoned")
-                    .take();
-                if let Some(child) = child {
-                    if let Err(err) = child.kill() {
-                        log::error!("gigradar: failed to kill sidecar on exit: {err}");
-                    }
-                }
+                stop_sidecar(app_handle);
             }
         });
 }
