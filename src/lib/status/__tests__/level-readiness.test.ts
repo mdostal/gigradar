@@ -11,6 +11,8 @@ import type { UnleveledCause } from "../../matching/priority-level.js";
 import type { Config, SubmitPolicyConfig } from "../../types.js";
 import { ensureMatchingRules, MATCHING_RULES_VERSION } from "../../store/matching-rules.js";
 import { registerCurrentProcess, resetCodeFreshnessCache } from "../code-freshness.js";
+import { QUEUE_FILL_ISSUE } from "../../apply/queue-fill.js";
+import { raiseIssue } from "../../notify/issues.js";
 import { getLevelReadiness } from "../level-readiness.js";
 
 vi.mock("node:child_process", async (importOriginal) => ({
@@ -18,9 +20,11 @@ vi.mock("node:child_process", async (importOriginal) => ({
   execFileSync: vi.fn(),
 }));
 
+vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+
 const t = useTempDb("level-readiness");
 const CHECK_IDS = [
-  "levels-configured", "rules-current", "open-gigs-in-levels", "queued-gigs-in-levels", "daily-target",
+  "levels-configured", "rules-current", "open-gigs-in-levels", "queued-gigs-in-levels", "queue-fill-on", "last-fill", "daily-target",
   "eligible-levels", "dry-run-off", "kill-switch-off", "current-build",
 ];
 
@@ -32,6 +36,7 @@ beforeEach(() => {
   ensureMatchingRules({ ...config(), sources: [], groups: [] } as unknown as Config, { db: t.db(), now: at(0) });
   // An install where the dashboard runs the current build. `current-build` never passes on an empty table.
   running({ role: "dashboard", pid: 5001 });
+  filled({}, 0);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -45,6 +50,11 @@ function running(extra: Partial<ProcessInstance>, minute = 0) {
     launchMode: "terminal", packaged: true, pid: 5000, clientName: null, ...extra,
   }, new Date().toISOString(), { db: t.db() });
 }
+/** A stored fill of the queue. */
+function filled(added: Record<string, number>, minute: number) {
+  t.db().prepare("INSERT INTO queue_fill_runs (ran_at, result_json) VALUES (?, ?)")
+    .run(at(minute), JSON.stringify({ dryRun: false, added, leftOut: { limit: 2 }, topLeftOut: [] }));
+}
 const nothingRuns = () => t.db().exec("DELETE FROM process_instances");
 
 function config(overrides: Partial<Config> = {}): Partial<Config> {
@@ -55,6 +65,7 @@ function config(overrides: Partial<Config> = {}): Partial<Config> {
         { id: "steady", label: "Steady", rate: { atLeast: 163_000, unit: "year" } },
       ],
       pacing: { dailyTarget: 37, levelCeilings: { lead: 29 } },
+      queueFill: { enabled: true },
     },
     submitPolicy: { default: "auto", eligibleLevels: { auto: ["lead"] } },
     ...overrides,
@@ -110,7 +121,7 @@ describe("getLevelReadiness", () => {
   it("fails only the setting that is missing", () => {
     addGig("a", "lead");
     enqueue("a");
-    expect(failing(config({ apply: { priorityLevels: config().apply!.priorityLevels } }))).toEqual(["daily-target"]);
+    expect(failing(config({ apply: { ...config().apply, pacing: undefined } }))).toEqual(["daily-target"]);
     expect(failing(policy({ default: "auto", eligibleLevels: { auto: ["lead"] }, dryRun: true }))).toEqual(["dry-run-off"]);
     expect(failing(config({ autoFire: { killSwitch: true, rules: [] } }))).toEqual(["kill-switch-off"]);
     expect(check("dry-run-off", policy({ default: "manual", dryRun: true }))?.setting).toBe("submitPolicy.dryRun");
@@ -209,6 +220,22 @@ describe("getLevelReadiness", () => {
     t.db().prepare("INSERT INTO matching_rules_runs (version, ran_at, before_json, after_json, kept_manual) VALUES (?, ?, ?, ?, ?)")
       .run(MATCHING_RULES_VERSION, at(5), '{"(no level)":3}', '{"lead":2,"(no level)":1}', 4);
     expect(read().rules).toEqual({ version: MATCHING_RULES_VERSION, ranAt: at(5), before: { "(no level)": 3 }, after: { lead: 2, "(no level)": 1 }, keptManual: 4 });
+  });
+
+  it("says whether the queue fills itself and what the last fill did", async () => {
+    addGig("a", "lead");
+    enqueue("a");
+    filled({ lead: 3 }, 5);
+    expect(failing()).toEqual([]);
+    expect(read().lastFill).toEqual({ ranAt: at(5), dryRun: false, added: { lead: 3 }, leftOut: { limit: 2 }, topLeftOut: [] });
+    for (const queueFill of [undefined, { enabled: false }]) {
+      expect(failing(config({ apply: { ...config().apply, queueFill } }))).toEqual(["queue-fill-on"]);
+    }
+    await raiseIssue({ severity: "warning", source: QUEUE_FILL_ISSUE, title: "x", message: "x" }, { db: t.db() });
+    expect(failing()).toEqual(["last-fill"]);
+    t.db().exec("DELETE FROM issues; DELETE FROM queue_fill_runs");
+    expect(failing()).toEqual(["last-fill"]);
+    expect(read().lastFill).toBeNull();
   });
 
   it("does not count gigs without a level as progress", () => {

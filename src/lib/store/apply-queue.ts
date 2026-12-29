@@ -385,14 +385,15 @@ function claimApplyItem(db: DatabaseSync, id: number, lane: string | undefined, 
  * now has a position (levelPosition()), for example because it gained a level.
  * A row that cleanup would evict again stays parked, and so does one parked for
  * any other reason, or whose draft the owner rejected. At most one row per gig comes
- * back, the first in drain order.
+ * back, the first in drain order. `gigKeys` limits it to those gigs.
  */
-export function reviveEvictedApplyItems(config: ApplyConfigSource, opts: NowOption = {}): StoredApplyQueueItem[] {
+export function reviveEvictedApplyItems(config: ApplyConfigSource, opts: NowOption & { gigKeys?: ReadonlySet<string> } = {}): StoredApplyQueueItem[] {
   if (!config.apply?.priorityLevels?.length) return [];
   const db = opts.db ?? getDb();
   const now = iso(opts.now);
   return withTransaction(db, () => listApplyQueue({ state: "parked" }, { db }).filter((item) => {
     if (item.lastStatus !== "skipped" || !item.lastNote?.startsWith("evicted before apply")) return false;
+    if (opts.gigKeys && !opts.gigKeys.has(item.gigKey)) return false;
     const stored = getGig(item.gigKey, { db });
     if (!stored || stored.status !== "new") return false;
     // Judged by the current config, as cleanup judges a waiting row.

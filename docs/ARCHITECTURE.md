@@ -2841,6 +2841,44 @@ only rows whose note starts with "evicted before apply", never one the owner
 skipped, and never a gig with an application on record, a row that needs a check or
 another active row. The daily apply summary says how many came back.
 
+**Queue filling.** `fillApplyQueue()` (`apply/queue-fill.ts`) puts open, available
+gigs on the queue in the order the queue hands them out. `runRadar()` calls it after
+the scan is recorded and inbox leads are handled, when `apply.queueFill.enabled` is
+true and at least one source was recorded; `fill_apply_queue` calls it on request, as
+a dry run by default. `queueFill` also takes `levels` (default all), `perRun` (default
+twice `pacing.dailyTarget`, or 20) and `includePayNotPosted` (default true; naming
+levels does not switch it off). A fill needs no research on file, as the run does that
+before it applies, and it reserves and sends nothing.
+
+Each open gig is added or counted under the first reason that holds:
+
+| Reason | Meaning |
+|---|---|
+| `already-queued` | It has a queue row that `reviveEvictedApplyItems()` would not bring back. |
+| `no-position` | It is in no level and not in the "pay not posted" position. |
+| `level-not-chosen` | Its level is not in `queueFill.levels`, or `includePayNotPosted` is false. |
+| `red-title` | Cleanup would evict it for a red title word. |
+| `check-failed` | One of: no group in the config takes it, because its stored match is empty or names only deleted groups (a level set by hand counts only when a configured group would match it now); it is marked as a scam, by key or company; it is behind a paywall without an employer link; the owner rejected its draft; cleanup would evict it for another reason; or it was closed during the fill. |
+| `already-applied` | Its draft is being sent or was sent, or `findDuplicateApplication()` finds an application, also on another board. A lower bound: the second case is checked down the order only until `perRun` gigs are free, and for gigs `topLeftOut` would name. |
+| `limit` | `perRun` was reached. It gets its turn in a later fill. It is not yet checked for an application on another board, unless `topLeftOut` names it. |
+
+`topLeftOut` names at most ten gigs, without figures: first those the owner put in a
+level by hand that were left out as `check-failed` (not for a scam mark or a rejected
+draft), then the best paid left out for `limit`, `level-not-chosen`, `red-title` or
+`no-position`. Judging and the duplicate checks run outside the write lock, except
+that evicted rows are tried out under it and rolled back, in a dry run too. The write transaction then judges the chosen gigs again with
+the same function, so a gig that changed meanwhile is counted under its new reason
+and not added. An application recorded meanwhile on another board's copy is caught by
+the claim. Real fills are stored in
+`queue_fill_runs`, and `get_level_readiness` shows the last one. A fill that fails
+changes nothing, raises one issue and leaves the scan as it was; the next one that
+works closes the issue.
+
+Older code rejects a config with `apply.queueFill` or `turnGroup` on a level
+(accepted, not read yet). To switch filling on: deploy, restart the dashboard, the
+scheduler and every MCP client, look at a dry run, then set `enabled`. Before a
+rollback: remove both keys, restart the clients, then deploy the older build.
+
 Browser lanes reserve in that order before opening forms. The advisory
 `check_submit.pacing` counts free slots after reservations. A live slot
 can account for the last place. Check the reservation against the lane's

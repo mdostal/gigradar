@@ -147,6 +147,7 @@ describe("createServer: tool registration", () => {
         "enqueue_application",
         "explain_gate",
         "file_outreach",
+        "fill_apply_queue",
         "generate_draft",
         "generate_prep_packet",
         "generate_round_prep",

@@ -418,7 +418,7 @@ export function scoreQueueCandidate(
   return floorPriority * 100 + draftBonus + weighted - stalePenalty;
 }
 
-function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
+export function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupConfig[] {
   const groups = config.groups ?? [];
   if (groups.length === 0) return [];
   const source = config.sources?.find((s) => s.id === gig.sourceId);
@@ -426,8 +426,8 @@ function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): GroupCo
   return groups.filter((g) => scopedGroupIds.includes(g.id));
 }
 
-/** Works out a stored gig's tier (keyword groups) and bands again from the current config, and stores what changed. */
-export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
+/** Works out a stored gig's tier (keyword groups) and bands again from the current config. Writes nothing. */
+export function recheckStoredMatch(gig: StoredGig, config: ApplyPolicyConfig): StoredGig {
   const scopedGroups = resolveScopedGroups(gig, config);
   const primaryGroup = scopedGroups[0];
   if (!primaryGroup) return gig;
@@ -436,7 +436,6 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
   if (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword") {
     refreshed.tier = recheckedTier(gig.description, gig.tier,
       classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
-    if (refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
   }
 
   const groupBands: Record<string, MatchBand> = {};
@@ -445,15 +444,26 @@ export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db
   }
   const flatBand = groupBands[primaryGroup.id]!;
   if (flatBand !== gig.matchBand || JSON.stringify(groupBands) !== JSON.stringify(gig.matchedGroupBands ?? {})) {
-    setMatchBand(gig.key, flatBand, groupBands, { db });
     refreshed.matchBand = flatBand;
     refreshed.matchedGroupBands = groupBands;
   }
   return refreshed;
 }
 
+/** recheckStoredMatch(), and stores what changed. */
+export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
+  const refreshed = recheckStoredMatch(gig, config);
+  if (refreshed.tier && refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
+  // A new object only when the bands changed.
+  if (refreshed.matchedGroupBands !== gig.matchedGroupBands) setMatchBand(gig.key, refreshed.matchBand!, refreshed.matchedGroupBands!, { db });
+  return refreshed;
+}
+
 /** The note on a queue row that stays although its title has a red word. */
 export const KEPT_RED_NOTE = "kept: red title word, but a core title or keyword also matches";
+
+/** The eviction note for a red title word, or for any red tier outside a level. */
+export const RED_EVICTION = "evicted before apply: gig re-tiered red against current criteria";
 
 /**
  * What a red tier does to a waiting gig, or null when it does nothing. In a
@@ -498,7 +508,7 @@ export function queueEvictionReason(
   const fit = bestGroupFit(gig);
   const queueAgeDays = Math.max(0, (nowMs - Date.parse(row.createdAt)) / DAY_MS);
   if (redVerdict(gig, config) === "evict") {
-    return "evicted before apply: gig re-tiered red against current criteria";
+    return RED_EVICTION;
   }
   if (ranking.evictRedAndOutOfBand && bestGroupBand(gig) === "out-of-band" && gig.priorityLevel == null) {
     return "evicted before apply: gig rate is out-of-band";

@@ -14,6 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { answerNeeded, applyOverview, CompanyCapBlocked, enqueueGigForApply, ResearchGateBlocked } from "../../lib/apply/apply-loop.js";
+import { fillApplyQueue } from "../../lib/apply/queue-fill.js";
 import { ensureApplicationResearch } from "../../lib/research/public-info.js";
 import { BLOCKED_REASONS, reportBrowserApply } from "../../lib/apply/browser-report.js";
 import { peekRawConfig, readRawConfig } from "../../lib/config/save.js";
@@ -88,7 +89,7 @@ export function registerApplyTools(server: McpServer): void {
 
   server.registerTool("get_level_readiness", {
     title: "Check whether priority levels take effect",
-    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level, and how many stand in the \"pay not posted\" position, and shows the counts per level before and after core last placed stored gigs again. Names settings, never their values. Changes nothing.",
+    description: "Whether priority levels act on this install, and if not, each setting that stops them with why and how to fix it. Also counts open and queued gigs per level, and why open gigs have no level, and how many stand in the \"pay not posted\" position, and shows the counts per level before and after core last placed stored gigs again, and `lastFill`, what the last fill of the queue added and left out. Names settings, never their values. Changes nothing.",
     inputSchema: {},
     annotations: READ_ONLY,
   }, () => runTool(() => getLevelReadiness(peekRawConfig() as Partial<Config>)));
@@ -126,6 +127,14 @@ export function registerApplyTools(server: McpServer): void {
       throw error;
     }
   }));
+
+  server.registerTool("fill_apply_queue", {
+    title: "Fill the apply queue from the priority levels",
+    description:
+      "Put open gigs from the chosen priority levels on the apply queue, in level order, as the scan does when apply.queueFill is on. By default a dry run: it writes nothing and shows what a fill would do. `added` counts rows per level (or \"pay-not-posted\"), `leftOut` counts the other open gigs per reason, and `topLeftOut` names up to ten of them without figures: first gigs the owner put in a level by hand, then the best paid. One fill adds at most apply.queueFill.perRun; `limit` counts gigs that wait for the next one, not yet checked for an application on another board. So `already-applied` is a lower bound: that check runs only until perRun gigs are free, and for gigs topLeftOut would name. `check-failed` means no group in the config takes the gig, it is marked as a scam, its board asks for payment and no employer link is known, its draft was rejected, cleanup would evict it, or it closed during the fill. Researches, reserves and sends nothing.",
+    inputSchema: { dryRun: z.boolean().default(true).describe("false adds the rows and stores the result.") },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ dryRun }) => runTool(() => fillApplyQueue(peekRawConfig() as unknown as Config, { dryRun })));
 
   const checkpoint = z.object({
     holder: z.string().trim().min(1).max(200),

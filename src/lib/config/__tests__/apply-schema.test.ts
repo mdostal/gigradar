@@ -128,3 +128,16 @@ it("accepts apply.payNotPostedBefore only when it names a configured priority le
     .toEqual([expect.objectContaining({ path: ["apply", "payNotPostedBefore"], message: "Select a configured priority level" })]);
   expect(parse({ payNotPostedBefore: "top" }).success).toBe(false);
 });
+
+it("accepts queueFill with levels that exist, and turnGroup on levels", () => {
+  const priorityLevels = [{ id: "top", label: "Top", turnGroup: "side-by-side" }, { id: "part", label: "Part", turnGroup: "side-by-side" }];
+  const parse = (queueFill: unknown, levels: unknown[] = priorityLevels) => ConfigSchema.safeParse({ ...EXAMPLE, apply: { priorityLevels: levels, queueFill } });
+  for (const queueFill of [undefined, { enabled: false }, { enabled: true, levels: ["part", "top"], perRun: 5, includePayNotPosted: false }]) {
+    const result = parse(queueFill);
+    expect(result.success && result.data.apply).toEqual({ priorityLevels, ...(queueFill && { queueFill }) });
+  }
+  expect(parse({ enabled: true, levels: ["top", "gone"] }).error?.issues)
+    .toEqual([expect.objectContaining({ path: ["apply", "queueFill", "levels", 1], message: "Select a configured priority level" })]);
+  for (const bad of [{}, { enabled: true, perRun: 0 }, { enabled: true, perRun: 1.5 }, { enabled: true, limit: 3 }]) expect(parse(bad).success).toBe(false);
+  expect(parse(undefined, [{ id: "top", label: "Top", turnGroup: "Side by side" }]).success).toBe(false);
+});

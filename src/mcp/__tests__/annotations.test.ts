@@ -135,6 +135,7 @@ const EXPECTED = {
   get_apply_overview: READ_ONLY,
   list_apply_batch: READ_ONLY,
   get_level_readiness: READ_ONLY,
+  fill_apply_queue: WRITE_IDEMPOTENT,
   list_apply_queue: READ_ONLY,
   list_needs_answer: READ_ONLY,
   list_apply_attempts: READ_ONLY,

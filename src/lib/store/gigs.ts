@@ -868,7 +868,8 @@ export function isOutsideMatch(stored: StoredMatch): boolean {
   return !hasScore(stored) && !!stored.matchedGroupIds?.length;
 }
 
-const acceptedByAi = (gig: Pick<Gig, "aiFlags">, groupId: string) => gig.aiFlags?.[groupId]?.confirmed !== false;
+/** False only when the AI check turned the gig down for this group. */
+export const acceptedByAi = (gig: Pick<Gig, "aiFlags">, groupId: string) => gig.aiFlags?.[groupId]?.confirmed !== false;
 
 /**
  * A gig without a description was matched by someone who had read the posting,
