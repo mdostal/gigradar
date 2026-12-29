@@ -836,9 +836,10 @@ export async function stageApplication(
   // so-07: behind the setting, ask Sosia the same questions and write down
   // where it differs. The draft stays GigRadar's own either way, and is
   // already saved: nothing about asking Sosia can lose it or fail staging.
-  const requirements = config.sosia?.enabled ? draftRequirements(content, careerSkillNames(storeOpts)) : [];
-  if (requirements.length) {
+  if (config.sosia?.enabled) {
     try {
+      const requirements = draftRequirements(content, careerSkillNames(storeOpts));
+      if (requirements.length === 0) return { gig: r.gig, content, status: "draft" };
       const comparison = await compareWithSosia(requirements, sosiaClient ?? sosiaCommandClient(config.sosia!));
       const sosia = sosiaNote(comparison);
       if (stampDraftSosia(key, generatedAt, sosia, storeOpts)) content = { ...content, sosia };

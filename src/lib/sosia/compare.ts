@@ -98,6 +98,9 @@ export function sosiaCommandClient(config: SosiaConfig): SosiaClient {
           } catch {
             // Already gone.
           }
+          // A grandchild that left the group may still hold stdout; let go so GigRadar can exit.
+          child.stdout?.destroy();
+          child.unref();
         };
         const timer = setTimeout(() => {
           kill();
