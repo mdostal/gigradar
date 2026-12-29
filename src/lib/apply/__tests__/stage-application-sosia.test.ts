@@ -129,6 +129,15 @@ describe("stageApplication asks Sosia (so-07)", () => {
     ]);
   });
 
+  it("finishes staging on time when the command ignores SIGTERM", async () => {
+    const stubborn = [process.execPath, "-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)", "--"];
+    const started = Date.now();
+    const result = await stageApplication(match, makeConfig({ enabled: true, command: stubborn, timeoutMs: 500 }), credential, { db });
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(result.content.sosia).toEqual({ asked: 0, differences: 0, note: "Sosia did not answer (timed out after 500 ms). GigRadar used its own answer." });
+    expect(getDraft(key, { db })?.content.sosia).toEqual(result.content.sosia);
+  });
+
   it("asks only about skills: Sosia does not look up domains or deployments", async () => {
     upsertCareerNode({ kind: "domain", name: "Ceramics Retail" }, { db });
     upsertCareerNode({ kind: "deployment", name: "Studio Cloud" }, { db });
