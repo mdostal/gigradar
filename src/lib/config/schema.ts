@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 1;
+export const CONFIG_SCHEMA_VERSION = 2;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -634,8 +634,17 @@ export const MarketForensicsConfigSchema = z
   })
   .strict();
 
+// #727: see types.ts's Config.inPerson doc comment.
+export const InPersonConfigSchema = z.strictObject({
+  area: z.string().trim().min(1).max(200).optional(),
+  travelCities: z.array(z.string().trim().min(1).max(200)).max(30).optional(),
+  topics: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+  eventsPerMonth: z.number().int().min(0).max(60).optional(),
+});
+
 export const ConfigObjectSchema = z.object({
   applicationAnalytics: z.object({ minimumApplications: z.number().int().positive() }).optional(),
+  inPerson: InPersonConfigSchema.optional(),
   // PANT-3110: see types.ts's Config.platformAliases doc comment.
   platformAliases: z.record(
     z.string().trim().min(1).max(100),
