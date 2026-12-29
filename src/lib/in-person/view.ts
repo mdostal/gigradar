@@ -6,6 +6,7 @@ import { utcToZonedTime } from "../apply/zoned-time.js";
 import { ownerTimeZone } from "../config/owner-zone.js";
 import type { DbOption } from "../store/gigs.js";
 import { listInPersonEvents, type InPersonEvent } from "../store/in-person.js";
+import { milesBetween } from "../matching/gate.js";
 import { listInterviewRounds } from "../store/interview-rounds.js";
 import { foldText } from "../store/text-key.js";
 
@@ -15,6 +16,12 @@ export interface InPersonSettings {
   travelCities?: string[];
   topics?: string[];
   eventsPerMonth?: number;
+  /** Where distances are measured from (`profile.homeBase`). */
+  home?: { city: string; lat: number; lng: number };
+  /** How far an event may be and still come up: `inPerson.radiusMiles`, else the widest group radius. */
+  radiusMiles?: number;
+  /** Where the radius came from: the tab's own setting or the owner's groups. */
+  radiusSource?: "in-person" | "groups";
 }
 
 export interface Clash {
@@ -29,6 +36,12 @@ export interface ListedEvent extends InPersonEvent {
   clashes: Clash[];
   /** Which of the owner's places it is in: the area, a travel city, or null when no place is set up. */
   placeLabel: string | null;
+  /** Miles from the owner's home base, when both have coordinates. */
+  distanceMiles: number | null;
+  /** The distance against the radius, in words ("38 mi from Springfield, beyond your 25 mi radius"); null without a radius. */
+  distanceNote: string | null;
+  /** True when the event is measured beyond the radius: it is not listed as coming up. */
+  outsideRadius: boolean;
 }
 
 export interface InPersonView {
@@ -66,8 +79,29 @@ export function placeLabel(event: Pick<InPersonEvent, "venue" | "address">, sett
   return places.find((place) => where.includes(` ${foldText(place).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `)) ?? "";
 }
 
+/** Distance from home against the radius. Only an event it can measure is outside; the rest fall back to the place words. */
+export function distanceCheck(event: Pick<InPersonEvent, "lat" | "lng">, settings: InPersonSettings):
+  Pick<ListedEvent, "distanceMiles" | "distanceNote" | "outsideRadius"> {
+  const { home, radiusMiles } = settings;
+  const miles = home && event.lat !== null && event.lng !== null ? milesBetween(home, { lat: event.lat, lng: event.lng }) : null;
+  if (radiusMiles === undefined) return { distanceMiles: miles, distanceNote: null, outsideRadius: false };
+  if (!home) return { distanceMiles: null, distanceNote: `No home base set: set one in your profile to apply the ${radiusMiles} mi radius.`, outsideRadius: false };
+  if (miles === null) return { distanceMiles: null, distanceNote: `No coordinates for this event: distance unknown (limit ${radiusMiles} mi).`, outsideRadius: false };
+  const shown = miles < 10 ? miles.toFixed(1) : String(Math.round(miles));
+  return miles <= radiusMiles
+    ? { distanceMiles: miles, distanceNote: `${shown} mi from ${home.city}, limit ${radiusMiles} mi`, outsideRadius: false }
+    : { distanceMiles: miles, distanceNote: `${shown} mi from ${home.city}, beyond your ${radiusMiles} mi radius`, outsideRadius: true };
+}
+
 /** What the owner can do now about the next event. */
 export function nextAction(event: InPersonEvent, now: number): string {
+  if (event.stage === "found" && event.kind === "career-fair") {
+    return event.paid ? "Decide if the fair is worth the cost, then register on the site and mark Going."
+      : event.signUpUrl ? "Register on the fair's site if you want to go, then mark Going." : "Decide if you are going to the fair.";
+  }
+  if (event.stage === "going" && event.kind === "career-fair" && (Date.parse(event.startsAt) - now) / HOUR > 24) {
+    return "You are going. Look over the employers attending and bring copies of your resume.";
+  }
   if (event.stage === "found") {
     return event.paid ? "Decide if it is worth the cost, then sign up on the site and mark Going."
       : event.signUpUrl ? "Sign up on the site if you want to go, then mark Going." : "Decide if you are going.";
@@ -97,7 +131,7 @@ export function inPersonView(opts: DbOption & { now?: number; settings?: InPerso
         .map((other) => ({ kind: "event" as const, title: other.title, startsAt: other.startsAt, eventId: other.id })),
       ...others.filter((other) => overlaps(mine, other.span)).map(({ span: _span, ...clash }) => clash),
     ];
-    return { ...event, clashes, placeLabel: placeLabel(event, settings) };
+    return { ...event, clashes, placeLabel: placeLabel(event, settings), ...distanceCheck(event, settings) };
   };
 
   const upcoming = (event: InPersonEvent) => span(event.startsAt, event.endsAt)[1] > now;
@@ -111,7 +145,10 @@ export function inPersonView(opts: DbOption & { now?: number; settings?: InPerso
     else if (event.stage === "went") after.push(event);
     else if (event.checkReason) check.push(event);
     else if (!upcoming(event)) after.push(event);
-    else if (event.placeLabel === "") elsewhere.push(event);
+    // A measured distance wins over the place words: inside the radius comes up, beyond it is elsewhere.
+    else if (event.outsideRadius) elsewhere.push(event);
+    else if (event.placeLabel === "" && event.distanceMiles === null) elsewhere.push(event);
+    else if (event.placeLabel === "" && settings.radiusMiles === undefined) elsewhere.push(event);
     else comingUp.push(event);
   }
   past.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
@@ -160,6 +197,7 @@ export function eventIcs(event: InPersonEvent, now = Date.now()): string {
     event.cost && `Cost: ${event.cost}`,
     event.paid && "Paid event: not booked by GigRadar.",
     event.signUpUrl && `Sign up: ${event.signUpUrl}`,
+    event.employers.length > 0 && `Employers: ${event.employers.join(", ")}`,
   ].filter(Boolean).join("\n");
   const lines = [
     "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//gigradar//In person//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
