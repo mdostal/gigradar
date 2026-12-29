@@ -5095,6 +5095,31 @@ in this repo.
     session and lists what is still pending).
     A control still works once no question waits: `wrap_up` completes,
     `keep_going` and `skip_chapter` look for a next question.
+  - What is on file (PANT-3926). A topic interview asks only what is
+    missing. A summary the owner confirmed is not asked again, and a
+    stack or links question names what is confirmed ("You've confirmed Go
+    on Tessellate. Anything else…") instead of asking to confirm it.
+    Conflicts are asked first, as a choice (`conflictProbe()`, the
+    question's `choices`): `dateVariants` between sources become the
+    `dates` facet, so once answered they stay settled in later sessions;
+    an answer that disputes a source (`denies`/`unclear` against a
+    backing passage) is offered as the two passages, once per session.
+  - Conversation engines (PANT-3926, `src/lib/career-graph/conversation.ts`).
+    A voice agent holds the call, GigRadar picks the questions. An engine
+    is a `ConversationEngine` (`id`, `modality`, `ask`, optional `open`,
+    `say`, `close`) registered with `registerConversationEngine()`; the
+    core names none. `runCareerInterviewCall()` opens or resumes the
+    interview for a `nodeId` (an open session on it is resumed at its
+    pending question), puts each question to the engine and passes each
+    reply through `continueCareerInterview()`: voice replies as
+    transcripts, text as answers, plus `extracted`, `confirm`/`reject`,
+    `skip` and controls. Each reply is saved in its own transaction, so a
+    hang-up (`kind: "hangup"`, with or without last words) or an engine
+    error loses nothing said and pauses the session. With no question left
+    the session completes. Facts stay `proposed` until the owner confirms
+    them. `createTextConversationEngine()` runs the same call typed, with
+    no voice engine installed (a number picks a choice; `/skip`, `/next`,
+    `/skip-chapter`, `/wrap`, `/hangup`).
   - Surfaces. The MCP interview tools take `depthProfile`, `modality`,
     `confirmation`, `transcript`, `control` and `decisions`. The web page
     `/profile/interview` has a depth picker, push-to-talk through the
