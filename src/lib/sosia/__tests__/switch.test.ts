@@ -3,13 +3,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDailyEpisodeIntake } from "../../../scheduler/episodes.js";
-import { upsertCareerNode } from "../../store/career-graph.js";
+import { addCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import { recordCorpusSources } from "../../store/corpus-sources.js";
+import { getEvaluation } from "../../store/interview-evaluations.js";
 import { openIsolatedDb } from "../../store/db.js";
 import { upsertEpisode } from "../../store/episodes.js";
 import { SosiaUnavailableError } from "../compare.js";
 import {
   applySosiaSwitch,
   checkSosiaSwitch,
+  emptyCareerTables,
   readOnlyRefusal,
   readSosiaSwitch,
   SOSIA_OWNED_TABLES,
@@ -120,6 +123,81 @@ describe("checkSosiaSwitch", () => {
     const script = "process.argv.slice(1).join(' ') === 'switch state' ? console.log(JSON.stringify({ mode: 'own', switchedAt: '2026-03-02T10:00:00.000Z', wayBackUntil: null, wayBack: true })) : process.exit(2)";
     expect(await checkSosiaSwitch({ enabled: true, command: fakeSosia(script) }, { db })).toMatchObject({ asked: true, state: { mode: "own", switchedAt: SINCE } });
     expect(await checkSosiaSwitch({ enabled: true, command: fakeSosia("process.exit(2)") }, { db })).toMatchObject({ asked: false, state: { mode: "own" } });
+  });
+});
+
+describe("after the way back (PANT-4258)", () => {
+  const BEFORE = new Date("2026-03-10T00:00:00.000Z");
+  const AFTER = new Date("2026-03-16T10:00:00.000Z");
+  const count = (table: string) => (db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
+  const triggers = () => (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sosia_owns_%'").get() as { n: number }).n;
+
+  function records() {
+    const node = upsertCareerNode({ kind: "skill", name: "Kiln Firing" }, { db });
+    addCareerEvidence({ nodeId: node.id }, { sourceKind: "document", source: "notes.md", passage: "Fired the kilns at the pottery." }, { db });
+    upsertEpisode({ source: "circleback", externalId: "m1", occurredAt: SINCE, title: "Intro", body: "Hello" }, { db });
+    recordCorpusSources([{ source: "notes.md", kind: "document", status: "ingested" }], { db });
+  }
+
+  it("empties nothing before the way back ends, or when Sosia cannot be asked, or when the end is unknown", async () => {
+    records();
+    await checkSosiaSwitch(config, { db, now: BEFORE, ask: async () => own });
+    expect(emptyCareerTables({ db, now: BEFORE })).toBeNull();
+    // The last answer stands when Sosia cannot be asked, but an end GigRadar could not confirm is not taken as reached.
+    expect(await checkSosiaSwitch(config, { db, now: AFTER, ask: usage })).toMatchObject({ asked: false });
+    await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => ({ ...own, wayBackUntil: null }) });
+    expect(readSosiaSwitch({ db })?.emptiedAt).toBeUndefined();
+    expect([count("career_nodes"), count("career_evidence"), count("episodes")]).toEqual([1, 1, 1]);
+  });
+
+  it("empties every table Sosia owns once the way back is over, and keeps the tables and the triggers", async () => {
+    records();
+    await checkSosiaSwitch(config, { db, now: BEFORE, ask: async () => own });
+    const check = await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => own });
+    expect(check).toMatchObject({ asked: true, state: { mode: "own", emptiedAt: AFTER.toISOString() }, emptied: { emptiedAt: AFTER.toISOString(), keptEpisodes: 0 } });
+    for (const table of SOSIA_OWNED_TABLES) expect(count(table), table).toBe(0);
+    expect(triggers()).toBe(SOSIA_OWNED_TABLES.length * 3);
+    expect(() => upsertCareerNode({ kind: "skill", name: "Welding" }, { db })).toThrow("refused this insert on career_nodes");
+    expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sosia_owns_career_nodes_delete'").get()).toMatchObject({ sql: expect.stringContaining("refused this delete on career_nodes") });
+    // Once only: the next check finds nothing to do.
+    expect(await checkSosiaSwitch(config, { db, now: new Date("2026-04-01T00:00:00.000Z"), ask: async () => own })).not.toHaveProperty("emptied");
+    expect(readSosiaSwitch({ db })?.emptiedAt).toBe(AFTER.toISOString());
+  });
+
+  it("keeps an episode a GigRadar interview evaluation scores, so the evaluation is not deleted with it", async () => {
+    records();
+    upsertEpisode({ source: "circleback", externalId: "m2", occurredAt: SINCE, title: "Mock round", body: "Tell me about kilns." }, { db });
+    getEvaluation(0, { db }); // makes the evaluation tables
+    const episode = db.prepare("SELECT id, content_hash FROM episodes WHERE external_id = 'm2'").get() as { id: number; content_hash: string };
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.prepare("INSERT INTO interview_rounds (gig_key, type, source, created_at, updated_at) VALUES ('board:x', 'technical', 'test', ?, ?)").run(SINCE, SINCE);
+    db.exec("PRAGMA foreign_keys = ON");
+    db.prepare("INSERT INTO interview_evaluations (episode_id, content_hash, round_id, overall_score) VALUES (?, ?, 1, 7)").run(episode.id, episode.content_hash);
+    await checkSosiaSwitch(config, { db, now: BEFORE, ask: async () => own });
+    expect((await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => own })).asked && true).toBe(true);
+    expect(readSosiaSwitch({ db })?.emptiedAt).toBe(AFTER.toISOString());
+    expect(db.prepare("SELECT external_id FROM episodes").all()).toEqual([{ external_id: "m2" }]);
+    expect(count("interview_evaluations")).toBe(1);
+    expect(count("career_nodes")).toBe(0);
+  });
+
+  it("does not follow a mirror answer after the tables were emptied: the last answer stands", async () => {
+    await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => own });
+    expect(await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => mirror })).toMatchObject({
+      asked: false,
+      state: { mode: "own" },
+      reason: `GigRadar emptied its career tables on ${AFTER.toISOString()}, after the way back ended, so it cannot take the career records back. They are in Sosia.`,
+    });
+    expect(await checkSosiaSwitch(config, { db, now: AFTER, ask: usage })).toMatchObject({ asked: false, state: { mode: "own" } });
+    expect(() => applySosiaSwitch(mirror, { db })).toThrow("cannot take the career records back");
+    expect(triggers()).toBe(SOSIA_OWNED_TABLES.length * 3);
+  });
+
+  it("adds emptied_at to a state table from before it", () => {
+    db.exec("CREATE TABLE sosia_switch (id INTEGER PRIMARY KEY CHECK (id = 1), mode TEXT NOT NULL CHECK (mode IN ('mirror', 'own')), switched_at TEXT, way_back_until TEXT, checked_at TEXT NOT NULL) STRICT");
+    db.prepare("INSERT INTO sosia_switch VALUES (1, 'own', ?, ?, ?)").run(SINCE, own.wayBackUntil, SINCE);
+    expect(readSosiaSwitch({ db })).toEqual({ ...own, checkedAt: SINCE });
+    expect(emptyCareerTables({ db, now: AFTER })).toMatchObject({ emptiedAt: AFTER.toISOString() });
   });
 });
 
