@@ -418,5 +418,8 @@
   "inPerson.eventsPerMonth",
   "inPerson.topics",
   "inPerson.travelCities"
+ ],
+ "3": [
+  "sosia.env"
  ]
 }

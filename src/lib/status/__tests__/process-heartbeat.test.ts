@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { closeDb, getDb } from "../../store/db.js";
+import { closeDb, DEFAULT_BUSY_TIMEOUT_MS, getDb } from "../../store/db.js";
 import { listProcessInstances, writeProcessInstance } from "../../store/process-runtime.js";
 import { PROCESS_HEARTBEAT_MS, resetCodeFreshnessCache, setCurrentClientName, startProcessHeartbeat } from "../code-freshness.js";
 
@@ -123,7 +123,7 @@ describe("the sign of life", () => {
     expect(rows().map((row) => row.id)).not.toContain("gone");
   });
 
-  it("holds the program up less than 200 ms when another writer has the store, and the next beat works", async () => {
+  it("holds the program up far less than the store's usual wait when another writer has the store, and the next beat works", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     startProcessHeartbeat("mcp");
     const before = lastSeen();
@@ -135,8 +135,11 @@ describe("the sign of life", () => {
       return performance.now() - from;
     });
     expect(lastSeen()).toBe(before);
-    // The best of three: the machine that runs this test may itself be busy.
-    expect(Math.min(...held)).toBeLessThan(200);
+    // A beat waits 50 ms for the store, not the usual 5 seconds. The bound sits
+    // between the two, with room for a busy machine: a loaded host took over
+    // 300 ms for the 50 ms wait, and a fixed 200 ms made the test flaky.
+    // The best of three, for the same reason.
+    expect(Math.min(...held)).toBeLessThan(DEFAULT_BUSY_TIMEOUT_MS / 5);
     expect(error).not.toHaveBeenCalled();
     await ending(locker, () => locker.stdin.end());
     vi.advanceTimersByTime(PROCESS_HEARTBEAT_MS);

@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 2;
+export const CONFIG_SCHEMA_VERSION = 3;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -710,9 +710,12 @@ export const ConfigObjectSchema = z.object({
   // so-07: see types.ts's Config.sosia doc comment.
   sosia: z.object({
     enabled: z.boolean(),
-    command: z.array(z.string().min(1)).min(1),
+    command: z.array(z.string().min(1)).min(1).optional(),
     timeoutMs: z.number().int().positive().max(60_000).optional(),
-  }).strict().optional(),
+    env: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "must be an environment variable name")).optional(),
+  }).strict().refine((sosia) => !sosia.enabled || sosia.command !== undefined, {
+    message: "needs a command when enabled", path: ["command"],
+  }).optional(),
   historyImport: z.object({
     mailPlatforms: z.array(z.object({
       platform: z.string().trim().min(1),
