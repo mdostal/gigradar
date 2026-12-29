@@ -37,6 +37,7 @@ import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
 import { compareWithSosia, draftRequirements, sosiaCommandClient, sosiaNote, type SosiaClient } from "../sosia/compare.js";
+import { draftCareerFacts, type DraftFactsOptions } from "../sosia/switch.js";
 import { assessGig, scorePopulationsFor } from "./assess.js";
 
 /**
@@ -891,6 +892,8 @@ async function stageApplicationPinned(
   resumeId?: string,
   /** so-07: overrides the client built from `config.sosia.command` (tests). */
   sosiaClient?: SosiaClient,
+  /** so-25: overrides how Sosia is asked about the switch and the facts (tests). */
+  sosiaFacts?: Pick<DraftFactsOptions, "ask" | "client">,
 ): Promise<ApplicationDraft> {
   if (r.tier === "red") {
     throw new Error(
@@ -918,23 +921,29 @@ async function stageApplicationPinned(
   // rules and default). No choice means no resume grounding, never a guess.
   const choice = chooseResume(r.gig, config.applyProfile, resumeId === undefined ? override : { resumeId });
   const confirmedAnswers = listConfirmedDraftAnswers(storeOpts.db);
+  // so-25: once Sosia owns the career facts they come from Sosia, or no draft
+  // is made (SosiaOwnsCareerFactsError); GigRadar's own tables are not read.
+  const facts = await draftCareerFacts(r.gig, config, { ...storeOpts, ...sosiaFacts });
   const generated = await generateDraft(
     r.gig, config.profile, config.applyProfile, credential, format, choice.resumeId ?? null,
     draftPayTerms(r.gig, config), config.content ?? {}, confirmedAnswers, listAvoidedDraftPhrases(storeOpts.db),
     undefined, undefined, config.outbound,
     // What public research there is (PANT-2754). Read-only: drafting itself fetches nothing.
     researchPromptBlock(key, storeOpts),
+    facts?.requirements,
   );
   let content: DraftContent = choice.resumeId ? {
     ...generated,
     resumeReason: generated.resumeId ? choice.reason : `The chosen resume "${choice.label}" could not be read.`,
   } : generated;
+  if (facts) content = { ...content, sosia: facts.sosia };
   const generatedAt = new Date().toISOString();
   saveDraft(key, content, { ...storeOpts, now: generatedAt });
   // so-07: behind the setting, ask Sosia the same questions and write down
   // where it differs. The draft stays GigRadar's own either way, and is
   // already saved: nothing about asking Sosia can lose it or fail staging.
-  if (config.sosia?.enabled) {
+  // Once Sosia owns the facts there is no answer of GigRadar's left to compare.
+  if (config.sosia?.enabled && !facts) {
     try {
       const requirements = draftRequirements(content, careerSkillNames(storeOpts));
       if (requirements.length === 0) return { gig: r.gig, content, status: "draft" };

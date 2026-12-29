@@ -1,0 +1,285 @@
+// GigRadar's half of the switch (so-25 of Sosia's twin-of-its-own epic,
+// step 4 of "Moving out of GigRadar" in Sosia's docs/ARCHITECTURE.md).
+//
+// Sosia decides who owns the career records (`sosia switch`, so-15). GigRadar
+// learns it by asking, through the command `Config.sosia` already names
+// (`<command> switch state`), and keeps the last answer in `sosia_switch`.
+// There is no second setting here: the owner's way back in Sosia flips
+// GigRadar on the next ask.
+//
+// While Sosia owns, every career table refuses writes through SQLite
+// triggers, so every writer (the screens, MCP tools, the intake, scripts) is
+// refused with a message naming the table, what was tried and since when.
+// Nothing is lost silently: the refusal goes back to whoever tried. When
+// Sosia says mirror again (the way back, within two weeks), the triggers go
+// and the tables are exactly as they were at the switch.
+//
+// The tables are not dropped: the tailored resume still builds from them
+// (a follow-up moves it to Sosia), and GigRadar's schema checks would
+// create a dropped table again.
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import { domainsNamed, type RequirementEvidence } from "../career-graph/requirements.js";
+import { ensureCareerInterviewSchema } from "../store/career-interviews.js";
+import { ensureCorpusSourceSchema } from "../store/corpus-sources.js";
+import { getDb, withTransaction } from "../store/db.js";
+import { ensureEpisodeSchema } from "../store/episodes.js";
+import type { DbOption } from "../store/gigs.js";
+import type { Config, DraftContent, Gig, SosiaConfig } from "../types.js";
+import { ProofSchema, readSosia, runSosiaCommand, SOSIA_CONCURRENCY, SosiaUnavailableError, type SosiaProof } from "./compare.js";
+
+/** Every table Sosia's import copies (GRAPH_TABLES and CARRIED_TABLES in its import-gigradar.ts), and the interview's waiting proposals. */
+export const SOSIA_OWNED_TABLES = [
+  "career_nodes",
+  "career_edges",
+  "career_skill_versions",
+  "career_evidence",
+  "career_facets",
+  "episodes",
+  "corpus_sources",
+  "consolidation_proposals",
+  "interview_sessions",
+  "interview_turns",
+  "interview_proposals",
+] as const;
+export type SosiaOwnedTable = (typeof SOSIA_OWNED_TABLES)[number];
+
+const OPERATIONS = ["insert", "update", "delete"] as const;
+const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
+
+/** What `sosia switch state` prints. Anything else is not read. */
+const StateSchema = z.object({
+  mode: z.enum(["mirror", "own"]),
+  switchedAt: z.string().regex(ISO).nullable(),
+  wayBackUntil: z.string().regex(ISO).nullable(),
+});
+
+export interface SosiaSwitchState {
+  mode: "mirror" | "own";
+  switchedAt: string | null;
+  /** Until when the owner can go back. */
+  wayBackUntil: string | null;
+  /** When Sosia last said so. */
+  checkedAt: string;
+}
+
+/** A write GigRadar refused because Sosia owns the table. */
+export class CareerTablesReadOnlyError extends Error {
+  constructor(
+    readonly table: string,
+    readonly operation: string,
+    readonly since: string,
+  ) {
+    super(refusal(table, operation, since));
+    this.name = "CareerTablesReadOnlyError";
+  }
+}
+
+const refusal = (table: string, operation: string, since: string) =>
+  `GigRadar refused this ${operation} on ${table}: Sosia owns the career records since ${since}, so they are read-only here. Say it in Sosia instead.`;
+const REFUSAL = /GigRadar refused this (insert|update|delete) on (\w+): Sosia owns the career records since (\S+?), so/;
+
+/** The refusal a trigger raised, as a named error; null for any other error. */
+export function readOnlyRefusal(error: unknown): CareerTablesReadOnlyError | null {
+  if (error instanceof CareerTablesReadOnlyError) return error;
+  const found = error instanceof Error ? REFUSAL.exec(error.message) : null;
+  return found ? new CareerTablesReadOnlyError(found[2]!, found[1]!, found[3]!) : null;
+}
+
+const STATE_TABLE = `CREATE TABLE IF NOT EXISTS sosia_switch (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  mode TEXT NOT NULL CHECK (mode IN ('mirror', 'own')),
+  switched_at TEXT,
+  way_back_until TEXT,
+  checked_at TEXT NOT NULL
+) STRICT`;
+
+function open(opts: DbOption): DatabaseSync {
+  const db = opts.db ?? getDb();
+  db.exec(STATE_TABLE);
+  return db;
+}
+
+/** Sosia's last answer, or null when it was never asked. */
+export function readSosiaSwitch(opts: DbOption = {}): SosiaSwitchState | null {
+  const row = open(opts).prepare("SELECT mode, switched_at, way_back_until, checked_at FROM sosia_switch WHERE id = 1").get() as
+    | { mode: "mirror" | "own"; switched_at: string | null; way_back_until: string | null; checked_at: string }
+    | undefined;
+  return row ? { mode: row.mode, switchedAt: row.switched_at, wayBackUntil: row.way_back_until, checkedAt: row.checked_at } : null;
+}
+
+/** The switch, when Sosia owns the career records; null while GigRadar does. */
+export function sosiaOwnsCareerRecords(opts: DbOption = {}): SosiaSwitchState | null {
+  const state = readSosiaSwitch(opts);
+  return state?.mode === "own" ? state : null;
+}
+
+const triggerName = (table: string, operation: string) => `sosia_owns_${table}_${operation}`;
+const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
+
+/**
+ * Records Sosia's answer and makes the tables follow it, in one transaction:
+ * own installs the refusing triggers on every table (creating a missing one
+ * first, so a table made later cannot take writes), mirror removes them.
+ */
+export function applySosiaSwitch(state: Omit<SosiaSwitchState, "checkedAt">, opts: DbOption & { now?: Date } = {}): SosiaSwitchState {
+  const db = open(opts);
+  const checkedAt = (opts.now ?? new Date()).toISOString();
+  if (state.mode === "own") {
+    ensureCareerInterviewSchema(db);
+    ensureEpisodeSchema(db);
+    ensureCorpusSourceSchema(db);
+  }
+  withTransaction(db, () => {
+    db.prepare(
+      "INSERT INTO sosia_switch (id, mode, switched_at, way_back_until, checked_at) VALUES (1, ?, ?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET mode = excluded.mode, switched_at = excluded.switched_at, way_back_until = excluded.way_back_until, checked_at = excluded.checked_at",
+    ).run(state.mode, state.switchedAt, state.wayBackUntil, checkedAt);
+    for (const table of SOSIA_OWNED_TABLES) {
+      for (const operation of OPERATIONS) {
+        db.exec(`DROP TRIGGER IF EXISTS ${triggerName(table, operation)}`);
+        if (state.mode !== "own") continue;
+        const message = refusal(table, operation, state.switchedAt ?? "the switch");
+        db.exec(`CREATE TRIGGER ${triggerName(table, operation)} BEFORE ${operation.toUpperCase()} ON ${table} BEGIN SELECT RAISE(ABORT, ${sqlText(message)}); END`);
+      }
+    }
+  });
+  return { ...state, checkedAt };
+}
+
+export type SwitchCheck =
+  | { asked: true; state: SosiaSwitchState }
+  /** Sosia could not be asked: the last answer stands (null when there is none). */
+  | { asked: false; state: SosiaSwitchState | null; reason: string };
+
+/**
+ * Asks Sosia who owns the career records and makes GigRadar follow. A Sosia
+ * without a switch command (it answers with its usage, exit 2) has never
+ * switched. When Sosia cannot be asked the last answer stands: once own was
+ * seen, GigRadar never assumes mirror.
+ */
+export async function checkSosiaSwitch(
+  config: SosiaConfig,
+  opts: DbOption & { now?: Date; ask?: () => Promise<unknown> } = {},
+): Promise<SwitchCheck> {
+  const last = readSosiaSwitch(opts);
+  let answer: Omit<SosiaSwitchState, "checkedAt">;
+  try {
+    const { mode, switchedAt, wayBackUntil } = readSosia(StateSchema, await (opts.ask ?? (() => runSosiaCommand(config, ["switch", "state"])))());
+    answer = { mode, switchedAt, wayBackUntil };
+  } catch (error) {
+    const reason = error instanceof SosiaUnavailableError ? error.message : "it could not be asked";
+    if (!(error instanceof SosiaUnavailableError && error.exitCode === 2) || last?.mode === "own") return { asked: false, state: last, reason };
+    answer = { mode: "mirror", switchedAt: null, wayBackUntil: null };
+  }
+  if (last && last.mode === answer.mode && last.switchedAt === answer.switchedAt && last.wayBackUntil === answer.wayBackUntil) {
+    open(opts).prepare("UPDATE sosia_switch SET checked_at = ? WHERE id = 1").run((opts.now ?? new Date()).toISOString());
+    return { asked: true, state: { ...last, checkedAt: (opts.now ?? new Date()).toISOString() } };
+  }
+  return { asked: true, state: applySosiaSwitch(answer, opts) };
+}
+
+/** A draft that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
+export class SosiaOwnsCareerFactsError extends Error {
+  constructor(
+    readonly since: string,
+    readonly reason: string,
+  ) {
+    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no draft was made. Try again once Sosia answers.`);
+    this.name = "SosiaOwnsCareerFactsError";
+  }
+}
+
+export interface SosiaFactsClient {
+  /** `<command> named -- <text>`: the owner's skills the text names, each as prove gives it. */
+  named(text: string): Promise<SosiaProof[]>;
+  prove(skill: string): Promise<SosiaProof>;
+}
+
+/** A listing longer than this is cut before it is handed to Sosia as an argument. */
+export const NAMED_TEXT_LIMIT = 20_000;
+
+export function sosiaFactsClient(config: SosiaConfig): SosiaFactsClient {
+  return {
+    named: async (text) => readSosia(z.array(ProofSchema), await runSosiaCommand(config, ["named", "--", text])),
+    prove: async (skill) => readSosia(ProofSchema, await runSosiaCommand(config, ["prove", "--", skill])),
+  };
+}
+
+const FACT = /^sosia:fact\/(\d+)$/;
+
+/** One of Sosia's answers as a draft requirement. proven is direct experience with the evidence that counts; anything else is unknown, never no. */
+function requirementOf(requirement: string, proof: SosiaProof): RequirementEvidence {
+  const nodeId = Number(FACT.exec(proof.link ?? "")?.[1] ?? NaN);
+  if (proof.answer !== "proven" || !Number.isInteger(nodeId)) return { requirement, status: "unknown", direct: [], crossKnowledge: [] };
+  const evidence = (proof.evidence ?? [])
+    .filter((piece) => piece.counts && piece.stance !== "denies" && !piece.setAside && piece.says)
+    .map((piece) => ({ source: piece.link, passage: piece.says!, ownerConfirmed: proof.confirmed === true }));
+  return { requirement, status: "direct", direct: [{ nodeId, kind: "skill", name: proof.skill ?? requirement, evidence }], crossKnowledge: [] };
+}
+
+/**
+ * A draft's requirements once Sosia owns the facts: the owner's skills the
+ * listing names (Sosia's `named`), and a prove for every domain the listing's
+ * wording points to that was not already named. The same order and limit as
+ * careerGraphRequirements(). Cross-knowledge is not given by Sosia's door, so
+ * none comes back. Any question Sosia does not answer throws: the draft stops.
+ */
+export async function sosiaRequirements(texts: readonly string[], client: SosiaFactsClient, opts: { limit?: number } = {}): Promise<RequirementEvidence[]> {
+  const text = texts.join("\n").slice(0, NAMED_TEXT_LIMIT);
+  if (!text.trim()) return [];
+  const found = new Map<string, RequirementEvidence>();
+  for (const proof of await client.named(text)) {
+    const name = proof.skill ?? "";
+    if (name && !found.has(name.toLowerCase())) found.set(name.toLowerCase(), requirementOf(name, proof));
+  }
+  const domains = domainsNamed(texts)
+    .filter(({ domain, words }) => ![domain, ...words].some((word) => found.has(word.toLowerCase())))
+    .map(({ domain }) => domain);
+  let next = 0;
+  const ask = async () => {
+    while (next < domains.length) {
+      const domain = domains[next++]!;
+      found.set(domain.toLowerCase(), requirementOf(domain, await client.prove(domain)));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SOSIA_CONCURRENCY, domains.length) }, ask));
+  const order = { direct: 0, cross_knowledge: 1, unknown: 2 } as const;
+  return [...found.values()]
+    .sort((a, b) => order[a.status] - order[b.status] || a.requirement.localeCompare(b.requirement))
+    .slice(0, opts.limit ?? 12);
+}
+
+export interface DraftFactsOptions extends DbOption {
+  now?: Date;
+  /** Overrides asking `<command> switch state` (tests). */
+  ask?: () => Promise<unknown>;
+  /** Overrides the client built from `config.sosia.command` (tests). */
+  client?: SosiaFactsClient;
+}
+
+/**
+ * The career facts a draft is written from, and the note it carries. Undefined
+ * while GigRadar owns them: the draft reads its own tables (so-07 behaviour).
+ * Once Sosia owns them (asked now; the last answer stands when Sosia cannot
+ * be asked), they come from Sosia or the draft stops with
+ * SosiaOwnsCareerFactsError before anything is saved. A switch GigRadar
+ * already saw holds even with the setting turned off: the way back is in Sosia.
+ */
+export async function draftCareerFacts(
+  gig: Pick<Gig, "title" | "description">,
+  config: Pick<Config, "sosia">,
+  opts: DraftFactsOptions = {},
+): Promise<{ requirements: RequirementEvidence[]; sosia: NonNullable<DraftContent["sosia"]> } | undefined> {
+  const settings = config.sosia?.enabled ? config.sosia : undefined;
+  const state = settings ? (await checkSosiaSwitch(settings, opts)).state : readSosiaSwitch(opts);
+  if (state?.mode !== "own") return undefined;
+  const since = state.switchedAt ?? "the switch";
+  if (!settings) throw new SosiaOwnsCareerFactsError(since, "the Sosia setting is off");
+  try {
+    const requirements = await sosiaRequirements([gig.title, gig.description ?? ""], opts.client ?? sosiaFactsClient(settings));
+    return { requirements, sosia: { asked: requirements.length, differences: 0, note: `The career facts came from Sosia, which owns them since ${since}.` } };
+  } catch (error) {
+    throw new SosiaOwnsCareerFactsError(since, error instanceof SosiaUnavailableError ? error.message : "its answer could not be used");
+  }
+}

@@ -56,12 +56,16 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS corpus_sources (
 
 const ready = new WeakSet<DatabaseSync>();
 
+/** Creates the corpus_sources table on this connection if it is not there yet. Idempotent. */
+export function ensureCorpusSourceSchema(db: DatabaseSync): void {
+  if (ready.has(db)) return;
+  db.prepare(SCHEMA).run();
+  ready.add(db);
+}
+
 function open(opts: DbOption): DatabaseSync {
   const db = opts.db ?? getDb();
-  if (!ready.has(db)) {
-    db.prepare(SCHEMA).run();
-    ready.add(db);
-  }
+  ensureCorpusSourceSchema(db);
   return db;
 }
 

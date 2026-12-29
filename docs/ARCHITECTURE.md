@@ -1528,7 +1528,51 @@ environment decide that.
   nothing is asked and the draft is byte-for-byte what it was.
 
 The cover-letter action (`src/app/apply/actions.ts`) calls `generateDraft()`
-directly and does not ask Sosia.
+directly and does not compare with Sosia (it does follow the switch below).
+
+### After the switch (`src/lib/sosia/switch.ts`, so-25)
+
+Step 4 of moving the twin out of GigRadar, GigRadar's half. Sosia decides
+who owns the career records (`sosia switch`); GigRadar follows.
+
+- **How GigRadar learns.** It asks `<command> switch state` through the
+  same `Config.sosia` command, before each draft (`stageApplication()`, the
+  cover-letter action) and once a day in the episode intake, and keeps the
+  last answer in `sosia_switch` (`readSosiaSwitch()`). There is no second
+  setting in GigRadar, so the owner's way back in Sosia flips GigRadar on the
+  next ask. When Sosia cannot be asked the last answer stands: once own was
+  seen, GigRadar never assumes mirror, and a switch it saw holds even with
+  `Config.sosia` turned off. A Sosia without a `switch` command answers with
+  its usage (exit 2), which reads as never switched until own was seen.
+- **Read-only, refused and named.** While Sosia owns, SQLite triggers
+  (`sosia_owns_<table>_<insert|update|delete>`) on the eleven career tables
+  (`SOSIA_OWNED_TABLES`: the graph, episodes, corpus sources, consolidation
+  proposals and the interview's sessions, turns and proposals) abort every
+  write with "GigRadar refused this <write> on <table>: Sosia owns the career
+  records since <date>…". The triggers live in `gigs.db`, so every writer is
+  refused, MCP tools and scripts included, and the error goes back to
+  whoever tried. `readOnlyRefusal()` turns one into a
+  `CareerTablesReadOnlyError`. A write that matches no row changes nothing
+  and is not refused. The date is checked as an ISO time before it goes into
+  a trigger.
+- **Drafts ask Sosia, no fallback.** `draftCareerFacts()` gives
+  `generateDraft()` its requirements (`careerFacts`) from `sosia named
+  <listing>` and a `prove` per domain the listing points to
+  (`sosiaRequirements()`): proven becomes direct experience with the evidence
+  that counts, anything else unknown. Cross-knowledge is not given by
+  Sosia's door and is left out. If Sosia does not answer, the draft stops
+  with `SosiaOwnsCareerFactsError` before anything is saved; GigRadar's own
+  tables are never read for it. The so-07 comparison is skipped, and the
+  draft's `sosia.note` says the facts came from Sosia.
+- **The intake skips.** `runDailyEpisodeIntake()` returns a `skipped` note
+  for both sources while the tables are read-only, instead of failing on
+  every recording.
+- **The way back.** When Sosia says mirror again the triggers go. The tables
+  are exactly as they were at the switch, because nothing could write to
+  them.
+- **Not yet.** The tables stay (frozen) while the tailored resume still
+  builds from GigRadar's whole graph; a follow-up moves it to Sosia, then
+  empties the tables and keeps the triggers.
 
 ### The draft review/approve UI (`draft-review-ui` story)
 

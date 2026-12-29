@@ -9,6 +9,7 @@ import { answerNeeded, markApplicationSent, requeueApplication } from "@/lib/app
 import { dismissNeedsAnswer, getApplyItem } from "@/lib/store";
 import { coverLetterSettingsSchema, recommendCoverLetter } from "@/lib/apply/cover-letter";
 import { generateDraft } from "@/lib/apply/draft";
+import { draftCareerFacts, SosiaOwnsCareerFactsError } from "@/lib/sosia/switch";
 import { resolveLlmCredential } from "@/lib/config/env-store";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { listConfirmedDraftAnswers } from "@/lib/content/answer-sources";
@@ -105,12 +106,14 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
   if (choice === "skip") return { error: "Choose Write or Short note to draft for this application." };
 
   try {
+    // so-25: once Sosia owns the career facts the letter is written from Sosia's, or not at all.
+    const facts = await draftCareerFacts(posting, config);
     const draft = await generateDraft(
       posting, config.profile, config.applyProfile ?? { email: "" }, credential,
       "cover-letter", resume.id, undefined, config.content ?? {}, listConfirmedDraftAnswers(),
       listAvoidedDraftPhrases(), undefined,
       { recipient: choice === "short note" ? settings.recipient || "[Recipient name]" : undefined },
-      config.outbound,
+      config.outbound, undefined, facts?.requirements,
     );
     if (!draft.grounding) return { error: "The draft could not be checked against your saved evidence." };
     const unverified = new Set(draft.grounding.warnings.filter(({ reason }) => UNVERIFIED_CLAIM_REASONS.has(reason)).map(({ sentence }) => sentence));
@@ -120,7 +123,8 @@ export async function draftCoverLetterAction(id: number): Promise<{ text?: strin
     const warnings = [...draft.warnings ?? []];
     if (draft.sanitizedChanges?.length) warnings.push("Text normalized for delivery. Review the wording before use.");
     return text ? { text, warnings } : { error: "The provider returned an empty letter. Try drafting again." };
-  } catch {
+  } catch (error) {
+    if (error instanceof SosiaOwnsCareerFactsError) return { error: error.message };
     return { error: "Could not draft the letter. Check your drafting provider and try again." };
   }
 }
