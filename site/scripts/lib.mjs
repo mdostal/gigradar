@@ -175,3 +175,55 @@ export function countStories(yaml) {
 export function escapeTableCell(text) {
   return String(text).replace(/\|/g, "\\|").replace(/\n/g, " ");
 }
+
+/** Lowercase, dash-separated route segment. */
+export function slugify(text) {
+  return String(text)
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Sidebar title for an auto-discovered doc: its H1 without the ticket
+ * bookkeeping ("PANT-2751 · ", "(PANT-3931, GitHub #462)", "(#641)").
+ */
+export function noteTitle(h1) {
+  return String(h1)
+    .replace(/^PANT-\d+\s*[·:|-]\s*/i, "")
+    .replace(/\s*\((?:[^()]*(?:PANT-\d+|#\d+)[^()]*)\)\s*$/i, "")
+    .trim();
+}
+
+/** Where an unlisted docs/*.md lands: per-feature design notes. */
+export const AUTO_SECTION = "design/notes";
+
+/**
+ * Pages for docs/*.md files the manifest does not mention, so a new doc is
+ * published without a manifest edit. Each goes under AUTO_SECTION, titled
+ * from its H1 (ticket refs stripped) and routed by that title, or by its
+ * file name when the title is missing or its route is taken.
+ *
+ * @param {string[]} files   repo-relative paths, e.g. "docs/PANT-3931.md"
+ * @param {(rel: string) => string} read   returns a file's markdown
+ * @param {Set<string>} listed   sources already in PAGES or EXCLUDED
+ * @param {Set<string>} takenSlugs   slugs already in use
+ */
+export function discoverPages(files, read, listed, takenSlugs) {
+  const taken = new Set(takenSlugs);
+  const pages = [];
+  for (const src of [...files].sort()) {
+    if (!src.endsWith(".md") || listed.has(src)) continue;
+    const name = path.posix.basename(src, ".md");
+    const h1 = extractTitle(read(src)).title;
+    const title = h1 ? noteTitle(h1) || h1 : name;
+    let slug = `${AUTO_SECTION}/${slugify(title) || slugify(name)}`;
+    if (taken.has(slug)) slug = `${AUTO_SECTION}/${slugify(name)}`;
+    for (let n = 2; taken.has(slug); n++) slug = `${AUTO_SECTION}/${slugify(name)}-${n}`;
+    taken.add(slug);
+    pages.push({ src, slug, title });
+  }
+  return pages;
+}

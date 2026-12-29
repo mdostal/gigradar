@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { PAGES } from "./manifest.mjs";
+import { allPages } from "./manifest.mjs";
 
 const SITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = path.resolve(SITE, "..");
@@ -33,7 +33,7 @@ const redirect = (to) => `<!doctype html>
 <meta http-equiv="refresh" content="0; url=${to}">
 <p>This page moved to <a href="${to}">${to}</a>.</p>
 `;
-const route = new Map(PAGES.filter((p) => p.src.startsWith("docs/")).map((p) => [path.basename(p.src, ".md"), `${BASE}/${p.slug}/`]));
+const route = new Map(allPages(REPO).filter((p) => p.src.startsWith("docs/")).map((p) => [path.basename(p.src, ".md"), `${BASE}/${p.slug}/`]));
 let redirects = 0;
 for (const file of fs.readdirSync(path.join(REPO, "docs"))) {
   if (!file.endsWith(".md")) continue;
