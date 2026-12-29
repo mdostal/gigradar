@@ -33,7 +33,7 @@ describe("In person events", () => {
     }, opts);
     expect(merged).toBe(false);
     expect(event).toMatchObject({
-      sourceRef: "link:https://events.example.test/harbor/breakfast", platform: "events.example.test",
+      sourceRef: `link:https://events.example.test/harbor/breakfast|${at(7 * DAY)}`, platform: "events.example.test",
       startsAt: at(7 * DAY), timeZone: "Europe/Lisbon", venue: "Pier Room", cost: "EUR 15", paid: true,
       signUpUrl: "https://www.events.example.test/harbor/breakfast/?utm_source=mail", stage: "found", checkReason: null,
       history: [{ stage: "found", by: "owner" }],
@@ -66,7 +66,7 @@ describe("In person events", () => {
     const opts = { db: temp.db(), rawConfig };
     const { event } = addInPersonEvent({
       title: "Harbor Founders Breakfast", startsAt: "2026-03-10T08:00:00.000Z", url: "https://events.example.test/harbor/breakfast",
-      venue: "The owner's name for it",
+      venue: "Pier Room (upstairs)",
     }, opts);
     recordNetworkingMail(mailbox, [{
       id: "m1", threadId: "t1", receivedAt: Date.parse(at(0)), subject: "Event invitation: Harbor Founders Breakfast",
@@ -81,10 +81,35 @@ describe("In person events", () => {
     const events = listInPersonEvents(opts);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
-      id: event.id, venue: "The owner's name for it", endsAt: "2026-03-10T09:30:00.000Z", fromCalendar: true,
+      id: event.id, venue: "Pier Room (upstairs)", endsAt: "2026-03-10T09:30:00.000Z", fromCalendar: true,
       people: [{ name: "Mira Host" }],
     });
     expect(events[0]!.aliases).toHaveLength(1);
+  });
+
+  it("keeps a series sharing one link, and two events at one time in different places, apart", () => {
+    const opts = { db: temp.db() };
+    const url = "https://events.example.test/groups/data-folks";
+    const first = addInPersonEvent({ title: "Data Folks Drinks", startsAt: at(DAY), url, venue: "Tap House" }, opts);
+    const second = addInPersonEvent({ title: "Data Folks Drinks", startsAt: at(8 * DAY), url, venue: "Tap House" }, opts);
+    expect(second.merged).toBe(false);
+    const elsewhere = addInPersonEvent({ title: "Data Folks Drinks", startsAt: at(DAY), venue: "Harbor Hall" }, opts);
+    expect(elsewhere.merged).toBe(false);
+    const loose = addInPersonEvent({ title: "Data Leaders Breakfast Roundtable", startsAt: at(DAY + 30) }, opts);
+    expect(loose.merged).toBe(false);
+    expect(addInPersonEvent({ title: "Data Folks Drinks", startsAt: at(DAY), url, venue: "Tap House" }, opts))
+      .toMatchObject({ merged: true, event: { id: first.event.id } });
+    expect(listInPersonEvents(opts)).toHaveLength(4);
+  });
+
+  it("refuses an unknown time zone and reads a bad stored one as unset", () => {
+    const opts = { db: temp.db() };
+    expect(() => addInPersonEvent({ title: "Zone Test", startsAt: at(DAY), timeZone: "Mars/Olympus" }, opts)).toThrow(/time zone/i);
+    const { event } = addInPersonEvent({ title: "Zone Test", startsAt: at(DAY), timeZone: "Europe/Lisbon" }, opts);
+    expect(() => updateInPersonEvent(event.id, { timeZone: "Mars/Olympus" }, opts)).toThrow(/time zone/i);
+    temp.db().prepare("UPDATE networking_opportunities SET time_zone = 'Mars/Olympus' WHERE id = ?").run(event.id);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ timeZone: null });
+    expect(() => inPersonView({ ...opts, now: Date.parse(at(0)) })).not.toThrow();
   });
 
   it("puts a newsletter-like mail with no date or place under Check this, not Coming up", () => {
@@ -126,6 +151,32 @@ describe("In person events", () => {
     opts.db.prepare("UPDATE networking_opportunities SET stage = NULL, status = 'done', outcome = 'lead' WHERE id = ?").run(old.id);
     expect(getInPersonEvent(old.id, opts)).toMatchObject({ stage: "followed-up", stageDerived: true, outcome: "lead" });
     expect(inPersonResults(opts).leads).toMatchObject([{ id: old.id, outcome: "lead" }]);
+  });
+
+  it("reads whether the date of an event recorded before #727 is its own", () => {
+    const db = temp.db();
+    db.exec(`CREATE TABLE networking_opportunities (
+      id INTEGER PRIMARY KEY, source_ref TEXT NOT NULL UNIQUE, kind TEXT NOT NULL,
+      platform TEXT NOT NULL, title TEXT NOT NULL, date TEXT NOT NULL, url TEXT,
+      follow_up_at TEXT, status TEXT NOT NULL DEFAULT 'open', outcome TEXT, gig_key TEXT)`);
+    const insert = db.prepare("INSERT INTO networking_opportunities (source_ref, kind, platform, title, date, follow_up_at) VALUES (?, 'event', 'mail', ?, ?, ?)");
+    insert.run(JSON.stringify(["mail", mailbox, "t1", "event"]), "From an invite", "2026-03-10T08:00:00.000Z", "2026-03-11T08:00:00.000Z");
+    insert.run(JSON.stringify(["mail", mailbox, "t2", "event"]), "Dated by arrival", "2026-03-02T09:00:00.000Z", null);
+    insert.run("manual:legacy", "Typed in", "2026-03-12T18:00:00.000Z", null);
+    const byTitle = Object.fromEntries(listInPersonEvents({ db }).map((e) => [e.title, e.dateKnown]));
+    expect(byTitle).toEqual({ "From an invite": true, "Dated by arrival": false, "Typed in": true });
+  });
+
+  it("closes an event's follow-up when the older tool marks it done, and gives a dismissal a reason", () => {
+    const opts = { db: temp.db() };
+    const { event } = addInPersonEvent({ title: "Ops Breakfast", startsAt: at(DAY), venue: "Depot" }, opts);
+    setInPersonStage(event.id, "went", {}, { ...opts, now: Date.parse(at(DAY + 120)) });
+    updateNetworkingOpportunity(event.id, { status: "done" }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "followed-up" });
+    updateNetworkingOpportunity(event.id, { status: "open" }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "went" });
+    updateNetworkingOpportunity(event.id, { status: "dismissed" }, opts);
+    expect(getInPersonEvent(event.id, opts)).toMatchObject({ stage: "passed", passReason: expect.stringContaining("Dismissed") });
   });
 
   it("keeps the stage in step when the older networking tool changes status", () => {

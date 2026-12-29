@@ -2,6 +2,8 @@
 // up, Coming up (with clashes), After, Check this and Elsewhere, plus the
 // .ics file behind "Add to calendar". Read only: nothing here writes.
 import { listCalendarPlaceholders } from "../scheduling/calendar-placeholders.js";
+import { utcToZonedTime } from "../apply/zoned-time.js";
+import { ownerTimeZone } from "../config/owner-zone.js";
 import type { DbOption } from "../store/gigs.js";
 import { listInPersonEvents, type InPersonEvent } from "../store/in-person.js";
 import { listInterviewRounds } from "../store/interview-rounds.js";
@@ -114,7 +116,8 @@ export function inPersonView(opts: DbOption & { now?: number; settings?: InPerso
   }
   past.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
   const next = comingUp.find((event) => event.stage === "going") ?? comingUp[0] ?? null;
-  const month = new Date(now).toISOString().slice(0, 7);
+  const zone = ownerTimeZone();
+  const month = utcToZonedTime(new Date(now).toISOString(), zone).slice(0, 7);
   return {
     nextUp: next && { ...next, nextAction: nextAction(next, now) },
     comingUp,
@@ -123,7 +126,7 @@ export function inPersonView(opts: DbOption & { now?: number; settings?: InPerso
     elsewhere,
     past,
     thisMonth: {
-      going: events.filter((event) => event.dateKnown && event.startsAt.startsWith(month)
+      going: events.filter((event) => event.dateKnown && utcToZonedTime(event.startsAt, zone).startsWith(month)
         && ["going", "went", "followed-up"].includes(event.stage)).length,
       goal: settings.eventsPerMonth ?? null,
     },

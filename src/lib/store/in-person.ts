@@ -9,6 +9,7 @@
 // tools read the same thing the tab shows. Nothing here signs up, pays or
 // sends anything.
 import { randomUUID } from "node:crypto";
+import { isValidTimeZone } from "../apply/zoned-time.js";
 import { withTransaction } from "./db.js";
 import { canonicalEventUrl } from "./event-match.js";
 import type { DbOption } from "./gigs.js";
@@ -106,7 +107,7 @@ function toEvent(db: ReturnType<typeof networkingDb>, row: Row): InPersonEvent {
     id: row.id, sourceRef: row.sourceRef, platform: row.platform, title: row.title,
     aliases: (db.prepare("SELECT source_ref FROM networking_aliases WHERE opportunity_id = ? ORDER BY at, source_ref").all(row.id) as { source_ref: string }[])
       .map((alias) => alias.source_ref),
-    startsAt: row.date, endsAt: row.endsAt, timeZone: row.timeZone, dateKnown,
+    startsAt: row.date, endsAt: row.endsAt, timeZone: row.timeZone && isValidTimeZone(row.timeZone) ? row.timeZone : null, dateKnown,
     venue: row.venue, address: row.address, organizer: row.organizer, cost: row.cost, paid: row.paid === 1,
     signUpUrl: row.url, groupName: row.groupName, notes: row.notes, fromCalendar: row.fromCalendar === 1,
     stage, stageDerived: !row.stage, passReason: row.passReason, outcome: row.outcome, gigKey: row.gigKey,
@@ -152,11 +153,16 @@ export function addInPersonEvent(input: AddEventInput, opts: DbOption & { by?: S
   const title = input.title.trim();
   if (!title) throw new Error("Give the event a title.");
   if (Number.isNaN(Date.parse(input.startsAt))) throw new Error("Give the event a start date and time.");
+  // A source's zone it cannot name is dropped (the start is still an instant); a typed one is refused.
+  if (opts.by !== "source" && input.timeZone?.trim() && !isValidTimeZone(input.timeZone.trim())) {
+    throw new Error(`Unknown time zone: ${input.timeZone.trim().slice(0, 60)}.`);
+  }
   const url = input.url?.trim() || null;
   const canonical = canonicalEventUrl(url);
   const { title: _title, startsAt, url: _url, sourceRef, platform, ...event } = input;
   const recorded = recordNetworkingOpportunity({
-    sourceRef: sourceRef ?? (canonical ? `link:${canonical}` : `manual:${randomUUID()}`),
+    // A series shares one link across dates, so the start is part of a link's ref.
+    sourceRef: sourceRef ?? (canonical ? `link:${canonical}|${new Date(startsAt).toISOString()}` : `manual:${randomUUID()}`),
     kind: "event",
     platform: platform ?? (canonical ? new URL(canonical).hostname : "manual"),
     title: title.slice(0, 250),
@@ -199,6 +205,7 @@ export function updateInPersonEvent(id: number, edit: EventEdit, opts: DbOption 
       ["cost", "cost"], ["groupName", "group_name"]] as const) {
       if (edit[key] !== undefined) sets[column] = text(edit[key]);
     }
+    if (sets.time_zone && !isValidTimeZone(String(sets.time_zone))) throw new Error(`Unknown time zone: ${String(sets.time_zone).slice(0, 60)}.`);
     if (edit.notes !== undefined) sets.notes = text(edit.notes, 4000);
     if (edit.paid !== undefined) sets.paid = edit.paid == null ? null : edit.paid ? 1 : 0;
     if (edit.dateKnown !== undefined) sets.date_known = edit.dateKnown ? 1 : 0;

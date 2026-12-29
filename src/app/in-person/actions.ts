@@ -83,8 +83,9 @@ export async function importEventsAction(form: FormData): Promise<void> {
     if (!body.trim() || !source) throw new Error("Paste the feed or page and give its address.");
     const events = text(form, "format") === "page" ? parseEventPage(body, source) : parseCalendarFeed(body, source);
     if (!events.length) throw new Error("No dated events found in what was pasted.");
-    const { added, merged, skippedPast } = importEvents(events);
-    return `Imported: ${added} new, ${merged} already here${skippedPast ? `, ${skippedPast} past skipped` : ""}.`;
+    const { added, merged, skippedPast, failed } = importEvents(events);
+    return `Imported: ${added} new, ${merged} already here${skippedPast ? `, ${skippedPast} past skipped` : ""}`
+      + `${failed.length ? `, ${failed.length} not saved (${failed[0]!.title}: ${failed[0]!.error})` : ""}.`;
   }, "Imported.");
 }
 

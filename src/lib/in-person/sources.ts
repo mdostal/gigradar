@@ -156,14 +156,16 @@ export function parseEventPage(html: string, pageUrl: string, opts: { timeZone?:
       const place = placeOf(node.location);
       const online = place.online || /OnlineEventAttendanceMode$/.test(str(node.eventAttendanceMode) ?? "");
       const organizer = first(node.organizer);
-      const url = str(node.url) && /^https?:\/\//i.test(str(node.url)!) ? str(node.url)! : pageUrl;
+      const ownUrl = str(node.url) && /^https?:\/\//i.test(str(node.url)!) ? str(node.url)! : null;
+      const url = ownUrl ?? pageUrl;
       events.push({
         title: decodeEntities(title).slice(0, 250), startsAt, endsAt: endsAt && endsAt > startsAt ? endsAt : null,
         timeZone: zone, url, venue: place.venue, address: place.address,
         organizer: clip(isObject(organizer) ? str(organizer.name) : str(organizer)),
         ...costOf(node.offers),
         ...(online && !place.venue && !place.address ? { notes: "Online event: no place to go." } : {}),
-        sourceRef: `page:${canonicalEventUrl(url) ?? url}`.slice(0, 500), platform,
+        // A venue page can list several events under its own address.
+        sourceRef: `page:${canonicalEventUrl(url) ?? url}|${startsAt}${ownUrl ? "" : `|${title}`}`.slice(0, 500), platform,
       });
     }
   }
@@ -174,6 +176,8 @@ export interface ImportResult {
   added: number;
   merged: number;
   skippedPast: number;
+  /** Events that could not be saved, with why. The others are saved. */
+  failed: Array<{ title: string; error: string }>;
   ids: number[];
 }
 
@@ -184,13 +188,17 @@ export interface ImportResult {
  */
 export function importEvents(events: readonly SourcedEvent[], opts: DbOption & { now?: number } = {}): ImportResult {
   const now = opts.now ?? Date.now();
-  const result: ImportResult = { added: 0, merged: 0, skippedPast: 0, ids: [] };
+  const result: ImportResult = { added: 0, merged: 0, skippedPast: 0, failed: [], ids: [] };
   for (const event of events) {
     if (Date.parse(event.endsAt ?? event.startsAt) < now - 24 * 3600_000) { result.skippedPast++; continue; }
-    const { event: saved, merged } = addInPersonEvent(event, { ...opts, by: "source" });
-    if (merged) result.merged++;
-    else result.added++;
-    if (!result.ids.includes(saved.id)) result.ids.push(saved.id);
+    try {
+      const { event: saved, merged } = addInPersonEvent(event, { ...opts, by: "source" });
+      if (merged) result.merged++;
+      else result.added++;
+      if (!result.ids.includes(saved.id)) result.ids.push(saved.id);
+    } catch (error) {
+      result.failed.push({ title: event.title, error: error instanceof Error ? error.message : String(error) });
+    }
   }
   return result;
 }

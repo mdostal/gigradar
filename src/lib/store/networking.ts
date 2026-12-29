@@ -2,7 +2,8 @@ import { ensureIntroSchema, saveIntro, reconcileIntro } from "./intro-evidence.j
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
 import { ensurePeopleSchema, upsertPerson, type UpsertPersonInput } from "./people.js";
-import { sameEvent } from "./event-match.js";
+import { isValidTimeZone } from "../apply/zoned-time.js";
+import { sameEvent, type EventIdentity } from "./event-match.js";
 
 export const NETWORKING_KINDS = ["intro", "event", "community-post", "panel", "podcast-call"] as const;
 export const NETWORKING_STATUSES = ["open", "done", "dismissed"] as const;
@@ -43,7 +44,7 @@ export interface EventDetails {
   notes?: string | null;
   /** The date is the event's own start, not when a mail arrived. Default true. */
   dateKnown?: boolean;
-  /** It came from a calendar invite or feed, so it is already in a calendar. */
+  /** It came from a calendar invite, so it is already in the owner's calendar. A parsed community feed is not. */
   fromCalendar?: boolean;
 }
 
@@ -106,8 +107,17 @@ function ensureEventSchema(db: ReturnType<typeof getDb>) {
   const addColumns = (table: string, columns: ReadonlyArray<[string, string]>) => {
     const have = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
     for (const [name, type] of columns) if (!have.has(name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    return have;
   };
-  addColumns("networking_opportunities", EVENT_COLUMNS);
+  const had = addColumns("networking_opportunities", EVENT_COLUMNS);
+  // Events recorded before #727: a date is the event's own unless the mail
+  // sweep dated it by arrival. The sweep set a follow-up one day after the
+  // start only when it read the start from a calendar invite.
+  if (!had.has("date_known")) {
+    db.exec(`UPDATE networking_opportunities SET date_known = CASE
+      WHEN source_ref LIKE '["mail",%' AND coalesce(follow_up_at, '') <> strftime('%Y-%m-%dT%H:%M:%fZ', date, '+1 day') THEN 0
+      ELSE 1 END WHERE kind = 'event'`);
+  }
   addColumns("networking_people", [["note", "TEXT"], ["promised", "TEXT"]]);
   db.exec(`
     CREATE TABLE IF NOT EXISTS networking_stage_history (
@@ -153,7 +163,7 @@ function eventValues(event: EventDetails | undefined) {
   const text = (value: string | null | undefined) => value?.trim() ? value.trim().slice(0, 500) : null;
   return {
     ends_at: event?.endsAt ? new Date(event.endsAt).toISOString() : null,
-    time_zone: text(event?.timeZone),
+    time_zone: event?.timeZone && isValidTimeZone(event.timeZone.trim()) ? event.timeZone.trim() : null,
     venue: text(event?.venue),
     address: text(event?.address),
     organizer: text(event?.organizer),
@@ -174,9 +184,9 @@ function rowForRef(db: ReturnType<typeof open>, sourceRef: string) {
 }
 
 /** A known event that is the same as this one (event-match.ts), most recently added first. */
-function matchingEvent(db: ReturnType<typeof open>, input: { url: string | null; title: string; date: string; dateKnown: boolean }) {
-  const rows = db.prepare(`SELECT id, url, title, date, coalesce(date_known, 0) AS dateKnown FROM networking_opportunities
-    WHERE kind = 'event' ORDER BY id DESC`).all() as Array<{ id: number; url: string | null; title: string; date: string; dateKnown: number }>;
+function matchingEvent(db: ReturnType<typeof open>, input: EventIdentity) {
+  const rows = db.prepare(`SELECT id, url, title, date, coalesce(date_known, 0) AS dateKnown, venue, address FROM networking_opportunities
+    WHERE kind = 'event' ORDER BY id DESC`).all() as Array<Omit<EventIdentity, "dateKnown"> & { id: number; dateKnown: number }>;
   return rows.find((row) => sameEvent(input, { ...row, dateKnown: row.dateKnown === 1 }))?.id;
 }
 
@@ -224,7 +234,7 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
     if (isEvent) {
       const known = rowForRef(db, input.sourceRef);
       const matched = known ? undefined
-        : matchingEvent(db, { url: url?.href ?? null, title: input.title, date, dateKnown: values.date_known === 1 });
+        : matchingEvent(db, { url: url?.href ?? null, title: input.title, date, dateKnown: values.date_known === 1, venue: values.venue, address: values.address });
       if (known || matched) {
         const id = known?.id ?? matched!;
         if (matched) {
@@ -272,10 +282,13 @@ export function updateNetworkingOpportunity(
     db.prepare("UPDATE networking_opportunities SET status = ?, outcome = ?, gig_key = ?, follow_up_at = ? WHERE id = ?")
       .run(status, outcome, gigKey, followUpAt, id);
     // An event's stage follows a status this tool set, unless the two still agree (#727).
+    // Closing an event here closes its follow-up, so it is Followed up; reopening
+    // a followed-up one puts it back at Went.
     const { stage } = db.prepare("SELECT stage FROM networking_opportunities WHERE id = ?").get(id) as { stage: string | null };
-    const derived = stageFromStatus({ status, outcome });
+    const derived = status === "done" ? "followed-up" : status === "dismissed" ? "passed" : stage === "followed-up" ? "went" : "found";
     if (row.kind === "event" && stage && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
-      db.prepare("UPDATE networking_opportunities SET stage = ?, pass_reason = CASE WHEN ? = 'passed' THEN pass_reason END WHERE id = ?")
+      db.prepare(`UPDATE networking_opportunities SET stage = ?,
+        pass_reason = CASE WHEN ? = 'passed' THEN coalesce(pass_reason, 'Dismissed with update_networking_opportunity') END WHERE id = ?`)
         .run(derived, derived, id);
       recordStageChange(db, id, derived, "agent", `Status set to ${status}`);
     }

@@ -29,7 +29,7 @@ import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
 import { recomputePriorityLevels } from "../../lib/store/gigs.js";
 import { previewConfig, readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { isRawSecretValue } from "../../lib/config/secret-fields.js";
-import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
+import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, InPersonConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import type { Config } from "../../lib/types.js";
 import { LEGACY_DEFAULT_SUBMIT_MODE, resolveSubmitDailyCap } from "../../lib/apply/submit-policy.js";
@@ -104,6 +104,7 @@ export const ConfigSectionEditsSchema = z
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),
     hiringPosts: HiringPostsSchema.optional(),
+    inPerson: InPersonConfigSchema.optional(),
   })
   .strict()
   .refine((edits) => Object.keys(edits).length > 0, { message: "pass at least one section to save" });
