@@ -66,8 +66,8 @@ class FakeHost implements UpdateHost {
   guardedSettings() {
     return this.guarded;
   }
-  async holdAndStop() {
-    this.log.push("stop");
+  async holdAndStop(opts: { endSessions?: boolean } = {}) {
+    this.log.push(opts.endSessions ? "stop+sessions" : "stop");
     this.running = false;
   }
   async switchTo(dir: string) {
@@ -114,9 +114,13 @@ describe("runUpdate", () => {
     expect(asked.plan?.reasons).toEqual(["0.2.0 is a breaking release: Renames the digest setting."]);
     expect(host.log).toEqual([]);
 
+    host.stale = 1;
     const confirmed = await runUpdate(host, { confirmBreaking: true });
-    expect(confirmed).toMatchObject({ status: "updated", to: "0.2.0" });
+    expect(confirmed).toMatchObject({ status: "updated", to: "0.2.0", staleSessions: 0 });
     expect(host.log).toContain("snapshot 0.1.0->0.2.0");
+    // Open agent sessions end with the dashboard and scheduler: no old code on the changed data.
+    expect(host.log).toContain("stop+sessions");
+    expect(confirmed.message).toContain("Open agent sessions were ended");
   });
 
   it("a skipped breaking version makes the whole update ask first", async () => {

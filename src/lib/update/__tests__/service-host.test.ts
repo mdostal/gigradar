@@ -204,6 +204,24 @@ describe("service host", () => {
     expect(await back.healthCheck()).not.toContain("the scheduler did not start again");
   });
 
+  it("ends open agent sessions too when asked, as for a breaking update", async () => {
+    const layout = serviceRoot();
+    program(layout, "d", "dashboard", 101);
+    program(layout, "m", "mcp", 103);
+    const alive = new Set([101, 103]);
+    const signalled: number[] = [];
+    const host = createServiceHost(layout, {
+      now: () => NOW,
+      alive: (pid) => alive.has(pid),
+      signal: (pid) => {
+        signalled.push(pid);
+        alive.delete(pid);
+      },
+    });
+    await host.holdAndStop({ endSessions: true });
+    expect(signalled.sort()).toEqual([101, 103]);
+  });
+
   it("ends open agent sessions before it puts a snapshot back", async () => {
     const layout = serviceRoot();
     const host = createServiceHost(layout, { now: () => NOW });

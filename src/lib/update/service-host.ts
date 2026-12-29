@@ -155,6 +155,11 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       await sleep(2000);
     }
   };
+  const endSessions = async () => {
+    const sessions = recentInstances().filter((p) => p.role === "mcp" && p.pid !== process.pid && alive(p.pid));
+    for (const session of sessions) signal(session.pid);
+    await waitUntilStopped(sessions.map((p) => p.pid), "an open agent session");
+  };
   const recentInstances = () =>
     withDb((db) => listProcessInstances(new Date(now().getTime() - HEARTBEAT_WINDOW_MS).toISOString(), { db }));
 
@@ -206,9 +211,7 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       // MCP sessions keep the store open; replacing the file under them would
       // lose their writes or split the WAL. They end here, their clients
       // start new ones, and those wait at the hold.
-      const sessions = recentInstances().filter((p) => p.role === "mcp" && p.pid !== process.pid && alive(p.pid));
-      for (const session of sessions) signal(session.pid);
-      await waitUntilStopped(sessions.map((p) => p.pid), "an open agent session");
+      await endSessions();
       closeDb();
       const record = restoreSnapshot(layout.location, snapshot.id);
       expectedSchema = record.schema?.version ?? 0;
@@ -218,13 +221,14 @@ export function createServiceHost(layout: ServiceLayout, deps: ServiceHostDeps =
       return guardedSettingsFingerprint(peekRawConfig());
     },
 
-    async holdAndStop() {
+    async holdAndStop(opts: { endSessions?: boolean } = {}) {
       fs.writeFileSync(layout.holdFile, `${process.pid}\n`);
       heldAt = now();
       const programs = recentInstances().filter((p) => (p.role === "dashboard" || p.role === "scheduler") && p.launchMode === "service" && alive(p.pid));
       stoppedScheduler = stoppedScheduler || programs.some((p) => p.role === "scheduler");
       for (const program of programs) signal(program.pid);
       await waitUntilStopped(programs.map((p) => p.pid), "the dashboard or scheduler");
+      if (opts.endSessions) await endSessions();
     },
 
     async switchTo(dir: string) {

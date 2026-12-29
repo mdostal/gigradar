@@ -30,8 +30,12 @@ export interface UpdateHost {
   restore(snapshot: SnapshotListing): Promise<void>;
   /** A fingerprint of the schedule and submit policy, compared before and after. Never the values. */
   guardedSettings(): string;
-  /** Stops the dashboard and scheduler and keeps any of them, or a new MCP session, from starting. */
-  holdAndStop(): Promise<void>;
+  /**
+   * Stops the dashboard and scheduler and keeps any of them, or a new MCP
+   * session, from starting. With `endSessions`, open MCP sessions end too:
+   * their clients start new ones, which wait at the hold.
+   */
+  holdAndStop(opts?: { endSessions?: boolean }): Promise<void>;
   /** Points the install at `dir`; returns the folder it pointed at before. */
   switchTo(dir: string): Promise<string>;
   /** Lifts the hold: the dashboard and scheduler start again, on the same code. */
@@ -160,8 +164,11 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
 
   let previous: string | undefined;
   const problems: string[] = [];
+  // A breaking update ends open agent sessions as well: old code must not
+  // keep running on data the new version has changed.
+  const endSessions = plan.kind === "breaking";
   try {
-    await host.holdAndStop();
+    await host.holdAndStop({ endSessions });
     previous = await host.switchTo(prepared.dir);
     await host.release();
     problems.push(...(await host.healthCheck()));
@@ -171,8 +178,10 @@ export async function runUpdate(host: UpdateHost, opts: RunUpdateOptions = {}): 
   }
 
   if (problems.length === 0) {
-    const stale = host.staleSessions();
-    const sessions = stale > 0 ? ` Restart ${stale === 1 ? "the open agent session" : `the ${stale} open agent sessions`} to see the new tools.` : "";
+    const stale = endSessions ? 0 : host.staleSessions();
+    const sessions = endSessions
+      ? " Open agent sessions were ended; their clients start new ones on the new version."
+      : stale > 0 ? ` Restart ${stale === 1 ? "the open agent session" : `the ${stale} open agent sessions`} to see the new tools.` : "";
     return result("updated", plan.target, `Updated to ${plan.target}.${sessions}`, { plan, snapshotId: snapshot.id, staleSessions: stale, previousDir: previous });
   }
 

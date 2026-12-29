@@ -280,10 +280,11 @@ export function restoreSnapshot(location: SnapshotLocation, id: string): Snapsho
   const record = readSnapshotRecord(dir)!;
 
   fs.mkdirSync(path.dirname(location.dbPath), { recursive: true });
+  // The old WAL and shared-memory files belong to the replaced store. They go
+  // first: a crash in between must not leave the restored store beside them.
+  for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${location.dbPath}${suffix}`, { force: true });
   replaceFile(path.join(dir, STORE_COPY), location.dbPath);
   try {
-    // The old WAL and shared-memory files belong to the replaced store.
-    for (const suffix of ["-wal", "-shm"]) fs.rmSync(`${location.dbPath}${suffix}`, { force: true });
     for (const file of record.files) {
       const dest = path.join(location.dataDir, file.name);
       if (file.kept) continue;

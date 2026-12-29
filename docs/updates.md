@@ -94,9 +94,12 @@ and are pruned after the next successful update.
 
 ## Waiting for running work (`src/lib/update/busy.ts`)
 
-A scan, an apply run, a mail sweep or a recorded career interview marks
-itself in the `work_in_progress` table while it runs (rows from a program
-that died are ignored after their heartbeat goes stale). The updater waits
+A scan or a mail sweep marks itself in the `work_in_progress` table while
+it runs (rows from a program that died are ignored after their heartbeat
+goes stale). An apply run counts while its apply-queue lease is live, a
+scan started over HTTP while its adapter run is open (for up to 2 hours),
+and a career interview while its session was touched in the last 30
+minutes. The updater waits
 up to 30 minutes for all of them to finish; if one is still running it
 restarts nothing and the card says what was running, so the owner can try
 again later.
@@ -155,14 +158,17 @@ One that fails halfway (the store already replaced) keeps the snapshot's
 code, which matches the store, and asks to restore again. Error messages
 drop credentials from URLs (`https://user:token@host`).
 
-Known gap: an MCP session stays open during an update, so a scan it starts
-after the snapshot is lost if the update rolls back.
+Known gap: an MCP session stays open during an easy update, so a scan it
+starts after the snapshot is lost if the update rolls back.
 
 MCP servers are stdio processes owned by their client. New sessions wait
-at the hold and start on the new code; a session already open keeps the
-old code, and the card says how many to restart to see the new tools. A
-restore ends open sessions first (they keep the store open), so their
-clients start new ones on the restored data.
+at the hold and start on the new code. During an easy update a session
+already open keeps the old code, and the card says how many to restart to
+see the new tools. A breaking update ends open sessions together with the
+dashboard and scheduler, so old code never runs on the changed data; their
+clients start new ones on the new version. A restore ends open sessions
+first too (they keep the store open), so their clients start new ones on
+the restored data.
 
 The first update from a version whose `run.sh` has no hold wait leaves
 about five seconds in which systemd may restart a program on the old link;
