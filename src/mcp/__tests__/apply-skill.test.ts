@@ -52,7 +52,7 @@ describe("gigradar-apply skill", () => {
     const part = /## A gig started without an outcome\n([\s\S]*?)\n## /.exec(skill)?.[1]?.replace(/\s+/g, " ") ?? "";
     expect(part).toContain(STARTED_WITHOUT_OUTCOME);
     for (const words of ["own applications page", "confirmation mail", "**Proof:**", "`record_application`", "**No proof:**", "`resume_stuck_application`",
-      "`owner-cleared`", "**Undecided:**", "checkpoint", "at the end"]) expect(part).toContain(words);
+      "`owner-cleared`", "**Undecided:**", "send no report", "at the end", "`liveSend: true`"]) expect(part).toContain(words);
   });
 
   it("parks a doubtful gig, goes on, and asks all such questions together at the end", () => {
@@ -72,7 +72,7 @@ describe("gigradar-apply skill", () => {
     expect(text).not.toMatch(/[$€£]\s?\d|\d\s?[kK]\b|\d+\s*(?:\/|per |an? )\s*(?:h|hour|hr|month|year|yr)\b|\d{1,3},\d{3}/);
     expect(text).not.toMatch(/priorityLevels|levelCeilings|payNotPostedBefore|private ?floor/i);
     // Level ids are kebab-case. Any such name must be one of core's own words.
-    const own = new Set<string>([...BLOCKED_REASONS, "needs-answer", "rate-limited", "check-pay", "not-posted", "not-asked", "dry-run", "owner-cleared"]);
+    const own = new Set<string>([...BLOCKED_REASONS, "needs-answer", "rate-limited", "check-pay", "not-posted", "not-asked", "dry-run", "owner-cleared", "already-applied"]);
     const named = [...text.matchAll(/["`]([a-z0-9]+(?:-[a-z0-9]+)+)["`]/g)].map((m) => m[1]!);
     expect(named.filter((name) => !own.has(name) && name !== "current-build")).toEqual([]);
   });

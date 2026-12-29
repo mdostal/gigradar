@@ -4,13 +4,14 @@ import { localDay, localDayStartMs, validTimezone } from "../daily/settings.js";
 import { remainingToday } from "../apply/queue.js";
 import { getPlatformHold } from "./apply-queue.js";
 import { recordHoldEvent } from "./apply-hold-events.js";
+import { STARTED_WITHOUT_OUTCOME, unsettledStart } from "./apply-started.js";
 import { getDb, withTransaction } from "./db.js";
 export { finishReservation } from "./reservation-state.js";
 
 export const DEFAULT_RESERVATION_MS = 30 * 60_000;
 type Settings = Pick<Config, "apply"> & Partial<Pick<Config, "profile">>;
 type Options = { db?: DatabaseSync; now?: string; config: Settings };
-type Refusal = { gigKey: string; limitType: "daily-target" | "platform-day" | "level-ceiling" | "gig-closed"; reason: string };
+type Refusal = { gigKey: string; limitType: "daily-target" | "platform-day" | "level-ceiling" | "gig-closed" | "started-no-outcome"; reason: string };
 type Slot = { gigKey: string; reservationId: number; expiresAt: string };
 
 /**
@@ -138,6 +139,10 @@ export function reserveApplySlots(input: { platform: string; gigKeys: string[]; 
       const closed = needsCheck.get(gigKey, platform) ? undefined : closedGigReason(db, gigKey);
       if (closed) {
         refused.push({ gigKey, limitType: "gig-closed", reason: closed });
+        continue;
+      }
+      if (!plan.live.has(gigKey) && unsettledStart(db, gigKey, now)) {
+        refused.push({ gigKey, limitType: "started-no-outcome", reason: STARTED_WITHOUT_OUTCOME });
         continue;
       }
       const r = plan.refusal(gigKey, left === null ? null : left - reserved.length);

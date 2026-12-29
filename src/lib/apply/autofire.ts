@@ -540,7 +540,8 @@ export function evaluateSubmitFit(
 
 /**
  * Whether the run that reported `started` can still be the one asking, just
- * before its send: it holds the slot, or, with no daily target and so no
+ * before its send: it holds the slot (reserveApplySlots() gives none for a
+ * gig that is already held back), or, with no daily target and so no
  * slots, it started no longer ago than a slot lasts.
  */
 function startedByLiveRun(db: DatabaseSync, gigKey: string, startedAt: string, config: Config, now: string): boolean {

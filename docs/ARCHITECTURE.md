@@ -2857,14 +2857,16 @@ rows of closed gigs are the first to be left out. Gigs in a level that the batch
 
 **Started without an outcome.** A run can die between the send and
 `record_application`. `startedWithoutOutcome()` (`store/apply-started.ts`) finds each
-gig whose newest browser report is `started` and that has no application. Without a
+gig with a `started` browser report, no later report that ended the attempt and no application. Without a
 live reservation it is no new work: the batch skips it with "started without an outcome: look for
 proof of a send first" and its stuck `episodeId`, no claim takes it, and
-`evaluateAutoFire()` refuses it on every route (`started-no-outcome`). The run that
-holds the slot may send. With no daily target there are no slots, so for 30 minutes
-after the start `check_submit` only warns. Three things end the state: a recorded
+`evaluateAutoFire()` refuses it on every route (`started-no-outcome`). `reserve_apply_slots`
+gives it no slot either, so reserving first is no way past the hold, and the run that
+holds a slot may send. With no daily target there are no slots, so for 30 minutes
+after the first start `check_submit` only warns; a second `started` report does not extend that. Three things end the state: a recorded
 application; a later `blocked`, `needs-answer` or `filled` report, since that attempt
-stopped before its submit step; or, for as long as the lease lasts, `owner-cleared` on the stuck
+stopped before its submit step (but `page-error`, `form-tool-failure` and `other` can
+follow the click on submit, so they end it only with a checkpoint); or, for as long as the lease lasts, `owner-cleared` on the stuck
 application by whoever looked and found no proof. A queue row with `needs_check` (an
 automatic attempt that died) is still handed out to be checked: its batch item has
 `check` with the same words. `check_submit` refuses it as an application in flight, adds

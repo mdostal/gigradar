@@ -11,7 +11,7 @@ import { listIssues } from "../../lib/notify/issues.js";
 import { listConfirmedDraftAnswers } from "../../lib/content/answer-sources.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { listStuckApplications } from "../../lib/apply/stuck.js";
-import { STARTED_WITHOUT_OUTCOME } from "../../lib/store/apply-started.js";
+import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "../../lib/store/apply-started.js";
 import { enqueueApplication, getDb, getDraft, getGig, listAutoFireDecisions, markApplyItemNeedsCheck, recordScan, saveDraft } from "../../lib/store/index.js";
 import { registerSubmitAdapter } from "../../lib/submit/adapter.js";
 import type { Gig } from "../../lib/types.js";
@@ -335,8 +335,42 @@ describe("check_submit routes, priority levels and named refusals (#540)", () =>
     it("may go on after an attempt that ended before the submit step", async () => {
       const key = seedUndrafted("ended", paced);
       await report(key, 45, { status: "started" });
-      await report(key, 44, { status: "blocked", reason: "page-error" });
+      await report(key, 44, { status: "blocked", reason: "captcha" });
       expect(await check({ key, route: "browser" })).toMatchObject({ allowed: true });
+    });
+
+    it.each(["page-error", "form-tool-failure", "other"])("stays held after a %s report without a checkpoint, which can follow the submit click", async (reason) => {
+      const key = seedUndrafted("broke", paced);
+      await report(key, 45, { status: "started" });
+      await report(key, 44, { status: "blocked", reason });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [refusal] });
+    });
+
+    it("keeps a gig parked with a checkpoint as the owner's question", async () => {
+      const key = seedUndrafted("doubt", paced);
+      await report(key, 45, { status: "started" });
+      await report(key, 44, { status: "blocked", reason: "other",
+        checkpoint: { holder: "thread-1", tabId: "t1", page: "https://example.test/j", step: "fit", filledFields: [] } });
+      expect(startedWithoutOutcome(getDb(), key).size).toBe(0);
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [{ rule: "parked" }] });
+    });
+
+    it("gives a held gig no slot, in whatever order another run reserves, starts and checks", async () => {
+      const key = seedUndrafted("stranger", paced);
+      await report(key, 45, { status: "started" });
+      const reserve = async () => parseJsonResult(await callTool("reserve_apply_slots", { platform: "greenhouse", gigKeys: [key] }));
+      const held = { reserved: [], refused: [{ gigKey: key, limitType: "started-no-outcome", reason: STARTED_WITHOUT_OUTCOME }] };
+      expect(await reserve()).toEqual(held);
+      await report(key, 0, { status: "started" });
+      expect(await reserve()).toEqual(held);
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [refusal] });
+    });
+
+    it("does not let a second start extend the 30 minutes without a daily target", async () => {
+      const key = seedUndrafted("again", auto);
+      await report(key, 45, { status: "started" });
+      await report(key, 0, { status: "started" });
+      expect(await check({ key, route: "browser" })).toMatchObject({ allowed: false, refusals: [refusal] });
     });
 
     it("refuses an earlier automatic attempt that may have been sent, and says to look for proof", async () => {

@@ -41,7 +41,9 @@ mail when inbox access is available. Then:
 
 - **Proof:** the site or a mail shows the application. Call
   `record_application` with that text as `confirmation` and the time it shows
-  as `submittedAt`. Do not send again.
+  as `submittedAt`, and `liveSend: true` when that is less than 24 hours ago.
+  Do not send again. When `check_submit` says `already-applied`, the send is
+  on record already, maybe on another board's copy: do not record it again.
 - **No proof:** you could read the applications page, it is up to date, and
   neither it nor the mail you can reach shows this gig. For a row in
   `skipped` call `resume_stuck_application` with its `episodeId` and this
@@ -51,11 +53,13 @@ mail when inbox access is available. Then:
   An item with `check` stays refused until the owner presses "It was not
   sent: try again" on the Apply page. Go on, and ask for that at the end.
 - **Undecided:** you cannot open or trust the applications page, or the two
-  disagree. Do not apply. Report `blocked` with the reason `other` and a
-  checkpoint on that tab, go on, and ask at the end of the run.
+  disagree. Do not apply and send no report: the gig stays held by itself.
+  Leave the tab open, go on, and ask at the end of the run.
 
-An attempt that ended with a `blocked` or `needs-answer` report stopped before
-its submit step and is not held back this way.
+A `needs-answer` report or a wall such as `sign-in` or `captcha` ends an
+attempt before its submit step, so that gig is not held back this way. A
+`page-error`, `form-tool-failure` or `other` without a checkpoint is, because
+the page can also break after the click on submit.
 
 ## Dry run
 
@@ -184,7 +188,10 @@ evidence that turns a signed-in board green in `get_board_health`.
    required answers and validation state.
 4. Follow the owner's submit policy. Call `check_submit` immediately
    before every submit with the current form URL and the same stop rules.
-   A slot lasts 30 minutes. When yours has run out, reserve again first.
+   A slot lasts 30 minutes. When yours has run out, or
+   without a daily target 30 minutes after `started`, core holds your own gig
+   back as well. If you have not clicked submit, settle it as "No proof" above
+   with a note that says so, then reserve again. A second `started` changes nothing.
    For a stored draft sent through an adapter use `route: "draft"` before
    `submit_application` or an approval that triggers a send. For browser
    work use `route: "browser"`. Confirm acceptance on the site.

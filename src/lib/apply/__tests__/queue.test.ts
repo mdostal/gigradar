@@ -1101,7 +1101,7 @@ describe("what a batch says", () => {
     it("comes back when the attempt ended before the submit step, until it is started again", () => {
       add("left", "oak");
       report("left", 1, { status: "started" });
-      report("left", 2, { status: "blocked", reason: "other" });
+      report("left", 2, { status: "blocked", reason: "captcha" });
       expect(read(33).items.map((i) => i.gigKey)).toEqual(["src:left"]);
       report("left", 40, { status: "started" });
       expect(read(80).items).toEqual([]);
