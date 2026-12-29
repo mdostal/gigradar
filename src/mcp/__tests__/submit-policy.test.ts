@@ -225,8 +225,10 @@ describe("check_submit routes, priority levels and named refusals (#540)", () =>
     expect(verdict).toMatchObject({ allowed: true, route: "browser", refusals: [] });
     expect(verdict.reasons.join(" ")).not.toContain("draft");
     expect(listAutoFireDecisions(key)).toMatchObject([{ fired: false, allowed: true }]);
-    // The same gig on the draft route is refused by the draft rule, which names no config key.
-    expect((await check({ key, route: "draft" })).refusals).toEqual([{ rule: "draft", configKey: null, reason: "no draft exists for this gig" }]);
+    // The same gig on the draft route is refused for its missing draft, which the owner may allow for an agent (#657).
+    expect((await check({ key, route: "draft" })).refusals).toEqual([
+      { rule: "draft", configKey: "submitPolicy.missingInfo.draft", reason: "no draft exists for this gig", missing: "draft" },
+    ]);
     expect(listAutoFireDecisions(key)).toHaveLength(2);
   });
 

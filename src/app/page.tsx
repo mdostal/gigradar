@@ -5,6 +5,7 @@ import { Suspense } from "react";
 import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
 import { readRawConfig } from "@/lib/config/save";
 import { scamAlertBadge } from "@/lib/forensics/scam-alert-badge";
+import { payMarkers } from "@/lib/matching/pay-unknown";
 import type { ScamAlertSummary } from "@/lib/types";
 import { listIssues } from "@/lib/notify/issues";
 import { captureEligibleSourceIds } from "./issues/capture-eligible";
@@ -59,6 +60,11 @@ function GigList({ gigs }: { gigs: ReturnType<typeof fallbackGigRows>["rows"] })
           {gig.compAnomaly && (
             <span className="whitespace-nowrap rounded border border-theme-warn-border px-2 text-xs text-theme-warn-fg" title={gig.compAnomaly.reason}>
               ⚠ Pay {gig.compAnomaly.status}
+            </span>
+          )}
+          {payMarkers(gig).payUnknown && (
+            <span className="whitespace-nowrap rounded border border-theme-surface-border px-2 text-xs text-theme-text-dim" title="The listing posts no pay figure">
+              {payMarkers(gig).fractionalPitch ? "Pay unknown · fractional pitch?" : "Pay unknown"}
             </span>
           )}
           {gig.scamAlert && <ScamAlertChip alert={gig.scamAlert} />}

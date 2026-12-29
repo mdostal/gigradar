@@ -143,7 +143,7 @@ function shortlistRow(r, v, reload) {
       h("div", { class: "muted small" },
         r.pick ? badge("Top pick", "pick") : null,
         [r.company, r.sourceId, "seen " + fmtDate(r.firstSeen)].concat(scoreParts(r)).filter(Boolean).join(" · ")),
-      (r.compAnomaly || r.scamBadge) ? h("div", { class: "flags" }, advisoryBadges(r, r.scamBadge)) : null),
+      (r.compAnomaly || r.scamBadge || r.payUnknown) ? h("div", { class: "flags" }, advisoryBadges(r, r.scamBadge)) : null),
     h("td", { "data-label": "Tier" }, gigLevelPill(v, r), r.tier ? badge(r.tier, r.tier) : badge("untiered"), " ", badge(r.band, r.band === "in-band" ? null : "muted")),
     h("td", { "data-label": "Rate", class: r.rate ? null : "is-empty" }, fmtRate(r.rate), r.weeklyHours ? h("div", { class: "muted small" }, r.weeklyHours + " h/wk") : null),
     h("td", { "data-label": "Bucket", class: (v.rankBuckets && v.rankBuckets.length) || (r.rankBucket && r.rankBucket.bucket) ? null : "is-empty" }, bucketSelect(r.key, r.rankBucket, v.rankBuckets, groupId, reload)),

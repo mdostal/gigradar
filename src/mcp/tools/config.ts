@@ -434,7 +434,7 @@ export function registerConfigTools(server: McpServer): void {
     {
       title: "Set submit policy",
       description:
-        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
+        "Set who decides when an application is sent: the default mode (manual, on-approval, graduated or auto), per source/tier/group overrides, daily cap, dry run, the graduated rules, `missingInfo` (block or allow a gig with no tier, no fit score, no draft or unknown pay; defaults: tier block, fitScore allow, draft block, pay allow; graduated always needs a tier; an allowed missing draft applies only to channel agent (an agent filling the form itself, or gigradar's apply loop, which fills the form from answer memory) outside on-approval, never to a submit adapter), and the kill switch (an agent may turn it on, never off: only the owner clears it, from the dashboard). This is the user's setting; set it to what they ask for. Read get_submit_policy first and send `policy` complete.",
       inputSchema: SubmitPolicyEditsSchema,
       annotations: WRITE_IDEMPOTENT,
     },
