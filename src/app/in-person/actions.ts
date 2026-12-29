@@ -7,6 +7,7 @@ import { isValidTimeZone, zonedTimeToUtc } from "@/lib/apply/zoned-time";
 import { ownerTimeZone } from "@/lib/config/owner-zone";
 import { saveConfig } from "@/lib/config/save";
 import { splitList } from "@/lib/in-person/settings";
+import { importEvents, parseCalendarFeed, parseEventPage } from "@/lib/in-person/sources";
 import {
   addInPersonEvent, deleteNetworkingGroup, IN_PERSON_STAGES, recordPeopleMet, removePersonFromEvent,
   saveNetworkingGroup, setInPersonStage, updateInPersonEvent, type InPersonStage,
@@ -73,6 +74,18 @@ export async function addEventAction(form: FormData): Promise<void> {
     const { merged } = addInPersonEvent({ title: text(form, "title"), startsAt, ...details(form) });
     if (merged) return "That event was already here: one row kept, empty details filled in.";
   }, "Event added.");
+}
+
+export async function importEventsAction(form: FormData): Promise<void> {
+  await run(() => {
+    const body = typeof form.get("text") === "string" ? String(form.get("text")) : "";
+    const source = text(form, "sourceUrl");
+    if (!body.trim() || !source) throw new Error("Paste the feed or page and give its address.");
+    const events = text(form, "format") === "page" ? parseEventPage(body, source) : parseCalendarFeed(body, source);
+    if (!events.length) throw new Error("No dated events found in what was pasted.");
+    const { added, merged, skippedPast } = importEvents(events);
+    return `Imported: ${added} new, ${merged} already here${skippedPast ? `, ${skippedPast} past skipped` : ""}.`;
+  }, "Imported.");
 }
 
 export async function editEventAction(form: FormData): Promise<void> {

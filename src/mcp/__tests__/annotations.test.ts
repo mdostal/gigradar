@@ -111,6 +111,7 @@ const EXPECTED = {
   save_networking_group: WRITE_IDEMPOTENT,
   delete_networking_group: { ...WRITE_IDEMPOTENT, destructiveHint: true },
   get_in_person_results: READ_ONLY,
+  import_events: WRITE_IDEMPOTENT,
   list_unified_inbox: READ_ONLY,
   get_inbox_thread: READ_ONLY,
   triage_inbox_item: WRITE_IDEMPOTENT,

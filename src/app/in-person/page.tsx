@@ -9,7 +9,7 @@ import { inPersonView, type ListedEvent } from "@/lib/in-person/view";
 import { inPersonResults, listNetworkingGroups, type InPersonEvent } from "@/lib/store/in-person";
 import { NETWORKING_OUTCOMES } from "@/lib/store/networking";
 import {
-  addEventAction, addPersonMetAction, deleteGroupAction, editEventAction, removePersonAction, saveGroupAction,
+  addEventAction, addPersonMetAction, deleteGroupAction, editEventAction, importEventsAction, removePersonAction, saveGroupAction,
   saveSettingsAction, setFollowUpAction, setStageAction,
 } from "./actions";
 
@@ -263,6 +263,27 @@ export default async function InPersonPage({ searchParams }: { searchParams: Pro
         <form action={addEventAction} className="mt-3 grid gap-3 sm:grid-cols-2">
           <EventFields zone={zone} />
           <button className={`${primary} sm:col-span-2 sm:justify-self-start`}>Add event</button>
+        </form>
+      </details>
+
+      <details className={card}>
+        <summary className="cursor-pointer font-semibold">+ Import from a calendar feed or event page</summary>
+        <p className="mt-2 text-sm text-brand-text-dim">
+          Paste a community calendar feed (.ics text), or the page source of an event page you have open. gigradar fetches nothing and signs up for nothing.
+        </p>
+        <form action={importEventsAction} className="mt-3 grid gap-3">
+          <fieldset className="flex flex-wrap gap-4 text-sm">
+            <legend className="sr-only">What you are pasting</legend>
+            <label className="flex items-center gap-2"><input type="radio" name="format" value="ics" defaultChecked /> Calendar feed (.ics)</label>
+            <label className="flex items-center gap-2"><input type="radio" name="format" value="page" /> Event page source</label>
+          </fieldset>
+          <label className="text-sm">Feed or page address
+            <input name="sourceUrl" required maxLength={2000} placeholder="https://" className={control} />
+          </label>
+          <label className="text-sm">Pasted text
+            <textarea name="text" required rows={6} className={`${control} font-mono text-xs`} />
+          </label>
+          <button className={`${primary} justify-self-start`}>Import events</button>
         </form>
       </details>
 

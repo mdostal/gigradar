@@ -140,6 +140,7 @@ sites or an LLM over the network. The `merge_gigs` tool is marked destructive.
 | `save_networking_group` | write, idempotent | Add or edit a group (name, link, usual schedule, notes). |
 | `delete_networking_group` | write, idempotent, destructive | Remove a group. Its events stay. |
 | `get_in_person_results` | read-only | Events attended, people met, follow-ups done and due, events passed, and the calls, gigs or clients that came from an event. |
+| `import_events` | write, idempotent | Add events from a community calendar feed (`.ics` text) or an event page's HTML from the owner's own signed-in tab (schema.org Event data). gigradar fetches nothing; past events are skipped and a known event stays one row. Signs up for nothing. |
 | `detect_warm_leads` | write, idempotent | Find the hiring team and 1st/2nd/3rd-degree connections behind open applications and save each as a warm lead, with the questions to ask the owner about anyone not described yet. Sends nothing. |
 | `record_network_connection` | write, idempotent | Record a person from the owner's network with their connection degree, without duplicating people (matched by LinkedIn profile, handle, or name at the same company). Optionally adds them as a warm lead for a gig. |
 | `set_relationship_context` | write, idempotent | Save the owner's answers about a person: how they know them, warmth tier, shared context, notes, connection degree. |

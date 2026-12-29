@@ -5,6 +5,7 @@ import {
   recordNetworkingOpportunity, updateNetworkingOpportunity, weeklyNetworkingSuggestions,
 } from "../../lib/store/networking.js";
 import { readInPersonSettings } from "../../lib/in-person/settings.js";
+import { importEvents, parseCalendarFeed, parseEventPage } from "../../lib/in-person/sources.js";
 import { inPersonView } from "../../lib/in-person/view.js";
 import {
   addInPersonEvent, deleteNetworkingGroup, getInPersonEvent, IN_PERSON_STAGES, inPersonResults, listNetworkingGroups,
@@ -225,4 +226,19 @@ function registerInPersonTools(server: McpServer): void {
     inputSchema: { since: instant.optional() },
     annotations: READ_ONLY,
   }, ({ since }) => runTool(() => inPersonResults(since ? { since: new Date(since).toISOString() } : {})));
+
+  server.registerTool("import_events", {
+    title: "Import events from a calendar feed or event page",
+    description: "Add events from a community calendar feed (format ics: the .ics text) or from an event page the owner's own signed-in tab already shows (format page: its HTML, read for schema.org Event data). gigradar fetches nothing. Past events are skipped; one already known stays one row. Signs up for nothing. See docs/in-person-sources.md for each site's terms.",
+    inputSchema: {
+      format: z.enum(["ics", "page"]),
+      text: z.string().min(1).max(2_000_000),
+      source_url: z.string().trim().min(1).max(2000).describe("The feed's URL or label (ics), or the page's URL (page)."),
+      time_zone: z.string().optional().describe("Zone for page times written without an offset. Default: the owner's zone."),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ format, text: body, source_url, time_zone }) => runTool(() => {
+    const events = format === "ics" ? parseCalendarFeed(body, source_url) : parseEventPage(body, source_url, { ...(time_zone ? { timeZone: time_zone } : {}) });
+    return { found: events.length, ...importEvents(events) };
+  }));
 }
