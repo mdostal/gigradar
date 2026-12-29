@@ -136,7 +136,7 @@ export async function startCaptureAction(sourceId: string): Promise<ActionResult
   const allowedOrigins = resolveAllowedOrigins(sourceId, cfg);
 
   let seedStorageState: Awaited<ReturnType<typeof readSessionViaPortunus>> | undefined;
-  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId)) {
+  if (SOURCES_OFFERING_GOOGLE_SSO.includes(sourceId) && portunusSwitchedOn(() => raw)) {
     try {
       seedStorageState = await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
     } catch {
@@ -938,6 +938,7 @@ export async function assignGmailConnectionAction(fromSourceId: string, toSource
  * (Google isn't a configured source; there's nothing to look up).
  */
 export async function startGoogleCaptureAction(): Promise<ActionResult<{ captureId: string }>> {
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     const { captureId } = await startCapture("google", GOOGLE_SSO_LOGIN_URL, [...GOOGLE_SSO_ORIGINS]);
     return actionOk({ captureId });
@@ -960,6 +961,7 @@ export async function startGoogleCaptureAction(): Promise<ActionResult<{ capture
  */
 export async function finishGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
   forgetPageReadiness();
+  if (!portunusSwitchedOn()) return actionErr(new Error(GOOGLE_NEEDS_PORTUNUS));
   try {
     await finishCapture(captureId, "portunus");
     return actionOk(null);
@@ -967,6 +969,9 @@ export async function finishGoogleCaptureAction(captureId: string): Promise<Acti
     return actionErr(e);
   }
 }
+
+/** The shared Google connection lives only in Portunus, so it needs the plugin on (PANT-3931). */
+const GOOGLE_NEEDS_PORTUNUS = "The Google connection is kept in Portunus. Switch the Portunus plugin on in Settings → Plugins to use it.";
 
 /** Wraps `cancelCapture(captureId)` for the Google connection flow — byte-identical semantics to `cancelCaptureAction()` above. */
 export async function cancelGoogleCaptureAction(captureId: string): Promise<ActionResult<null>> {
@@ -987,11 +992,13 @@ export async function cancelGoogleCaptureAction(captureId: string): Promise<Acti
  * a status read for a UI badge, not a capability check that should block
  * anything.
  */
-export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean }>> {
+export async function getGoogleConnectionStatusAction(): Promise<ActionResult<{ connected: boolean; portunusOn: boolean }>> {
+  // The Portunus plugin switched off (PANT-3931) is a real off: no read, and the page hides the Google block.
+  if (!portunusSwitchedOn()) return actionOk({ connected: false, portunusOn: false });
   try {
     await readSessionViaPortunus("google", PORTUNUS_SESSION_ACCOUNT);
-    return actionOk({ connected: true });
+    return actionOk({ connected: true, portunusOn: true });
   } catch {
-    return actionOk({ connected: false });
+    return actionOk({ connected: false, portunusOn: true });
   }
 }

@@ -514,13 +514,27 @@ describe("startGoogleCaptureAction / finishGoogleCaptureAction / cancelGoogleCap
     const result = await getGoogleConnectionStatusAction();
 
     expect(readSessionViaPortunusMock).toHaveBeenCalledWith("google", "gigradar");
-    expect(result).toEqual({ ok: true, data: { connected: true } });
+    expect(result).toEqual({ ok: true, data: { connected: true, portunusOn: true } });
   });
 
   it("getGoogleConnectionStatusAction: {connected:false} (never an error) when nothing is stored yet", async () => {
     // readSessionViaPortunusMock already defaults to a rejection (beforeEach).
     const result = await getGoogleConnectionStatusAction();
 
-    expect(result).toEqual({ ok: true, data: { connected: false } });
+    expect(result).toEqual({ ok: true, data: { connected: false, portunusOn: true } });
+  });
+
+  it("with the Portunus plugin switched off, never touches Portunus for the Google connection (PANT-3931)", async () => {
+    writeConfig({ ...validConfigBase, sources: [], plugins: { "plugin.portunus": { enabled: false } } });
+    readSessionViaPortunusMock.mockResolvedValue({ cookies: [], origins: [] });
+    startCaptureMock.mockResolvedValue({ captureId: "capture-ateam" });
+
+    expect(await getGoogleConnectionStatusAction()).toEqual({ ok: true, data: { connected: false, portunusOn: false } });
+    await startCaptureAction("ateam");
+    expect(startCaptureMock).toHaveBeenCalledWith("ateam", SOURCE_LOGIN_URLS["ateam"], ["a.team", "platform.a.team"]);
+    expect(readSessionViaPortunusMock).not.toHaveBeenCalled();
+    expect(await startGoogleCaptureAction()).toMatchObject({ ok: false, error: expect.stringContaining("Switch the Portunus plugin on") });
+    expect(await finishGoogleCaptureAction("capture-google-1")).toMatchObject({ ok: false });
+    expect(finishCaptureMock).not.toHaveBeenCalled();
   });
 });
