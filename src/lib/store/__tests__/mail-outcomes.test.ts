@@ -29,6 +29,8 @@ function mail(sender: string, subject: string, body = "Your application was unsu
 it.each([
   mail("jobs@winterkite.test", "Update regarding Platform Engineer"),
   mail("no-reply@us.greenhouse-mail.io", "Winter Kite update", "Platform opening. Your application was unsuccessful."),
+  mail("Winter Kite <no-reply@wellfound.com>", "Your Platform Engineer submission"),
+  mail("jobs@linkedin.com", "Winter Kite • Platform Engineer"),
   mail("notify@gofractional.com", "Your introduction #ab123456"),
 ])("links one applied role and records rejection evidence once for $sender", (message) => {
   const db = temp.db();
@@ -64,4 +66,23 @@ it.each([
   recordInboxMessages(mailbox, [message], { db });
   expect(listAssessmentRequests({ db })).toHaveLength(expected ? 1 : 0);
   expect(listInboxOutcomes({ db }).map(row => row.outcome)).toEqual(expected ? ["assessment"] : []);
+});
+
+it("ignores a no-reply broadcast even when it contains a matching role and deadline", () => {
+  const db = temp.db();
+  apply("Platform Engineer");
+  recordInboxMessages(mailbox, [mail("Winter Kite <no-reply@winterkite.test>", "Platform Engineer at Winter Kite",
+    "Please complete the assessment within 48 hours.", true)], { db });
+  expect(db.prepare("SELECT * FROM inbox_followups").all()).toHaveLength(0);
+  expect(db.prepare("SELECT stage FROM applications").get()).toMatchObject({ stage: "applied" });
+});
+
+it("does not accept a spoofed vendor suffix or a quoted employer", () => {
+  const db = temp.db();
+  apply("Platform Engineer");
+  recordInboxMessages(mailbox, [
+    mail("hello@codesignal.com.example", "Coding challenge", "Weekly recap"),
+    { ...mail("jobs@linkedin.com", "Update", "Your application was unsuccessful.\n> Winter Kite"), id: "reply" },
+  ], { db });
+  expect(listInboxOutcomes({ db })).toMatchObject([{ outcome: "rejection", gigKey: null }]);
 });

@@ -12,7 +12,7 @@ import { recordNetworkingMail } from "../inbox/networking.js";
 import { recordDebriefMail } from "../episodes/mail.js";
 import { extractInboxLead } from "../inbox/leads.js";
 import type { Gig as LeadGig } from "../types.js";
-import { appliedMailCandidates, classifyMailOutcome, isBulkMail, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
+import { appliedMailCandidates, classifyMailOutcome, isBulkMail, isNoReplyBroadcast, matchMailOutcome, senderDomain, type MailOutcome } from "../inbox/outcomes.js";
 import { recordUndatedApplication } from "./application-stages.js";
 import { recordApplication, setApplicationStage } from "./applications.js";
 import { classifyInboxMessage, currentMessageBody, currentMessageText, type InboxMessage } from "../inbox/classify.js";
@@ -133,16 +133,17 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
         continue;
       }
       // Do not let a later change in the set of open gigs break a tie on replay.
-      if (pendingReview.get(mailbox, message.id)) continue;
+      if (pendingReview.get(mailbox, message.id) || isNoReplyBroadcast(message)) continue;
       const classification = classifyInboxMessage(message);
       const classifiedOutcome = classifyMailOutcome(message);
       const domain = senderDomain(message.sender);
       const text = currentMessageText(message);
       const terminal = classifiedOutcome === "rejection" || classifiedOutcome === "closed";
-      const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt);
       const assessmentContext = { mail: true, relativeTo: message.receivedAt, domains: [...(message.assessmentDomains ?? []), ...(domain ? [domain] : [])] };
       // A newsletter that talks about assessments is not one for the owner (#556).
       const request = terminal || isBulkMail(message) ? undefined : extractAssessment(text, assessmentContext);
+      const deadlines = terminal ? [] : extractDeadlines(text, message.receivedAt)
+        .filter(deadline => deadline.kind !== "assessment" || request);
       const outcome = classifiedOutcome === "other" && request ? "assessment" : classifiedOutcome;
       const at = new Date(message.receivedAt).toISOString();
       let gig: Gig | undefined;

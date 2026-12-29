@@ -48,11 +48,17 @@ function onDomain(domain: string, entries: readonly string[]): boolean {
  * interview or an assessment for the owner, whatever words it uses.
  */
 export function isBulkMail(message: InboxMessage): boolean {
-
   const address = message.sender.trim().match(/<([^<>]+)>$/)?.[1] ?? message.sender.trim();
   const domain = senderDomain(message.sender);
   if (message.mailingList && !(domain && onDomain(domain, ATS_MAIL_DOMAINS))) return true;
   return NEWSLETTER_SENDER.test(address) || (domain !== undefined && onDomain(domain, NEWSLETTER_DOMAINS));
+}
+
+/** A list broadcast must not create a task, deadline or stage change. */
+export function isNoReplyBroadcast(message: InboxMessage): boolean {
+  if (!message.mailingList || !isBulkMail(message)) return false;
+  const address = message.sender.trim().match(/<([^<>]+)>$/)?.[1] ?? message.sender.trim();
+  return /^(?:do[-_.]?)?no(?:t)?[-_.]?reply(?:[+._-][^@]*)?@/i.test(address);
 }
 
 export function senderDomain(sender: string): string | undefined {
@@ -185,7 +191,8 @@ export function appliedMailCandidates<T extends MatchableGig & { key: string }>(
 
   const shared = onDomain(domain, [...ATS_MAIL_DOMAINS, "linkedin.com", "gofractional.com"]);
   const tokens = words(text);
-  const phrase = ` ${tokens.join(" ")} `;
+  const displayName = message.sender.split("<")[0] ?? "";
+  const phrase = ` ${words(displayName).join(" ")} ${tokens.join(" ")} `;
   const candidates = applied.filter(gig => {
     const name = words(canonicalCompanyKey(gig.company)).join(" ");
     if (shared) return name.length >= 3 && phrase.includes(` ${name} `);
