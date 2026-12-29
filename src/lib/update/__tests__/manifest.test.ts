@@ -24,6 +24,9 @@ describe("compareVersions", () => {
     expect(compareVersions("v1.2.3", "1.2.3")).toBe(0);
     expect(compareVersions("1.2.0-dev.3", "1.2.0")).toBe(-1);
     expect(compareVersions("1.2.0-dev.10", "1.2.0-dev.9")).toBe(1);
+    expect(compareVersions("1.2.0-dev", "1.2.0-dev.1")).toBe(-1);
+    expect(compareVersions("1.2.0-1", "1.2.0-alpha")).toBe(-1);
+    expect(compareVersions("V1.2.3+build.7", "1.2.3")).toBe(0);
   });
 });
 
@@ -81,11 +84,12 @@ describe("planUpdate", () => {
     expect(plan?.reasons).toEqual(["0.2.0 does not support updating from 0.1.0 (oldest supported: 0.1.5)."]);
   });
 
-  it("only offers targets whose manifest records every check passing", () => {
+  it("only offers targets with a verified manifest that records every check passing", () => {
     const releases = [
       release("0.2.0"),
       release("0.3.0", { checks: { test: true, typecheck: true, evalApply: false } }),
       { version: "0.4.0", manifest: null, verified: false },
+      release("0.5.0", {}, false),
     ];
     expect(offerableVersions("0.1.0", releases)).toEqual(["0.2.0"]);
     expect(planUpdate("0.1.0", releases)?.target).toBe("0.2.0");
@@ -98,5 +102,28 @@ describe("planUpdate", () => {
       release("0.3.0"),
     ]);
     expect(plan).toMatchObject({ target: "0.3.0", kind: "breaking" });
+  });
+
+  it("matches tag names with a leading v to their manifests", () => {
+    const plan = planUpdate("v0.1.0", [{ version: "v0.2.0", manifest: manifest("0.2.0"), verified: true }]);
+    expect(plan).toMatchObject({ target: "v0.2.0", kind: "compatible", reasons: [] });
+  });
+
+  it("keeps an install on a release off dev builds, whose changes the next release sums up", () => {
+    const releases = [
+      { version: "0.2.0-dev.1", manifest: null, verified: false },
+      release("0.2.0-dev.2", { kind: "breaking" }),
+      release("0.2.0"),
+      release("0.3.0-dev.1"),
+    ];
+    const plan = planUpdate("0.1.0", releases);
+    expect(plan).toMatchObject({ target: "0.2.0", kind: "compatible" });
+    expect(plan?.steps.map((step) => step.version)).toEqual(["0.2.0"]);
+  });
+
+  it("offers an install on a dev build every newer build", () => {
+    const plan = planUpdate("0.2.0-dev.1", [release("0.2.0-dev.2", { kind: "breaking", notes: "Moves a table." }), release("0.2.0"), release("0.3.0-dev.1")]);
+    expect(plan).toMatchObject({ target: "0.3.0-dev.1", kind: "breaking" });
+    expect(plan?.steps.map((step) => step.version)).toEqual(["0.2.0-dev.2", "0.2.0", "0.3.0-dev.1"]);
   });
 });

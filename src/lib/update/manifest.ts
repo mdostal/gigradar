@@ -64,6 +64,7 @@ export interface UpdatePlan {
   reasons: string[];
 }
 
+/** Semver order. A leading `v` and `+build` metadata are ignored; a prerelease sorts before its release. */
 export function compareVersions(a: string, b: string): number {
   const [coreA, preA] = splitVersion(a);
   const [coreB, preB] = splitVersion(b);
@@ -71,18 +72,45 @@ export function compareVersions(a: string, b: string): number {
     const diff = (coreA[i] ?? 0) - (coreB[i] ?? 0);
     if (diff !== 0) return Math.sign(diff);
   }
-  // A prerelease sorts before its release: 1.2.0-dev.3 < 1.2.0.
-  if (preA === preB) return 0;
-  if (preA === null) return 1;
-  if (preB === null) return -1;
-  return preA.localeCompare(preB, "en", { numeric: true }) < 0 ? -1 : 1;
+  if (preA === null || preB === null) return preA === preB ? 0 : preA === null ? 1 : -1;
+  const idsA = preA.split(".");
+  const idsB = preB.split(".");
+  for (let i = 0; i < Math.max(idsA.length, idsB.length); i++) {
+    const idA = idsA[i];
+    const idB = idsB[i];
+    if (idA === undefined || idB === undefined) return idA === undefined ? -1 : 1;
+    const numA = /^\d+$/.test(idA);
+    const numB = /^\d+$/.test(idB);
+    if (numA && numB) {
+      const diff = Number(idA) - Number(idB);
+      if (diff !== 0) return Math.sign(diff);
+    } else if (numA !== numB) {
+      return numA ? -1 : 1;
+    } else if (idA !== idB) {
+      return idA < idB ? -1 : 1;
+    }
+  }
+  return 0;
 }
 
 function splitVersion(version: string): [number[], string | null] {
-  const clean = version.trim().replace(/^v/, "");
+  const clean = normalizeVersion(version).replace(/\+.*$/, "");
   const dash = clean.indexOf("-");
   const core = dash === -1 ? clean : clean.slice(0, dash);
   return [core.split(".").map((part) => Number.parseInt(part, 10) || 0), dash === -1 ? null : clean.slice(dash + 1)];
+}
+
+/** A tag name (`v0.59.0`) and a manifest version (`0.59.0`) name the same release. */
+function normalizeVersion(version: string): string {
+  return version.trim().replace(/^v/i, "");
+}
+
+function sameVersion(a: string, b: string): boolean {
+  return compareVersions(a, b) === 0;
+}
+
+function isPrerelease(version: string): boolean {
+  return splitVersion(version)[1] !== null;
 }
 
 function passedChecks(manifest: ReleaseManifest): boolean {
@@ -90,16 +118,25 @@ function passedChecks(manifest: ReleaseManifest): boolean {
 }
 
 /**
- * The versions worth offering as a target: newer than `current`, with a
- * manifest that records all three checks passing. Releases that fail this
- * still count as steps when an update skips over them.
+ * The releases on the running version's channel: an install on a release
+ * (`0.59.0`) sees only releases, whose manifests sum up the dev builds
+ * before them; an install on a dev build (`0.60.0-dev.3`) sees both.
+ */
+function onChannel(current: string, releases: FetchedRelease[]): FetchedRelease[] {
+  return isPrerelease(current) ? releases : releases.filter((release) => !isPrerelease(release.version));
+}
+
+/**
+ * The versions worth offering as a target: newer than `current`, on its
+ * channel, with a verified manifest that records all three checks passing.
+ * Releases that fail this still count as steps when an update skips them.
  */
 export function offerableVersions(current: string, releases: FetchedRelease[]): string[] {
-  return releases
+  return onChannel(current, releases)
     .filter((release) => compareVersions(release.version, current) > 0)
     .filter((release) => {
       const parsed = ReleaseManifestSchema.safeParse(release.manifest);
-      return parsed.success && parsed.data.version === release.version && passedChecks(parsed.data);
+      return release.verified && parsed.success && sameVersion(parsed.data.version, release.version) && passedChecks(parsed.data);
     })
     .map((release) => release.version)
     .sort(compareVersions);
@@ -119,7 +156,7 @@ function toStep(current: string, release: FetchedRelease): ReleaseStep {
   const manifest = parsed.data;
   const problems: string[] = [];
   if (!release.verified) problems.push("has a release manifest whose signature could not be verified");
-  if (manifest.version !== release.version) problems.push(`has a manifest for ${manifest.version}, not ${release.version}`);
+  if (!sameVersion(manifest.version, release.version)) problems.push(`has a manifest for ${manifest.version}, not ${release.version}`);
   // A skipped release that failed its checks is not installed itself, but
   // its changes ship in the target, so its notes and kind still apply.
   if (compareVersions(current, manifest.minFromVersion) < 0) {
@@ -141,8 +178,8 @@ function toStep(current: string, release: FetchedRelease): ReleaseStep {
 export function planUpdate(current: string, releases: FetchedRelease[], target?: string): UpdatePlan | null {
   const offered = offerableVersions(current, releases);
   const newest = target ?? offered.at(-1);
-  if (!newest || !offered.includes(newest)) return null;
-  const steps = releases
+  if (!newest || !offered.some((version) => sameVersion(version, newest))) return null;
+  const steps = onChannel(current, releases)
     .filter((release) => compareVersions(release.version, current) > 0 && compareVersions(release.version, newest) <= 0)
     .sort((a, b) => compareVersions(a.version, b.version))
     .map((release) => toStep(current, release));
