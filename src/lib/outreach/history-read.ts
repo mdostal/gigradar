@@ -135,7 +135,7 @@ export async function readPersonHistory(config: Config, request: HistoryRequest,
     ...(request.unread ?? []).map(({ channel, account, reason }) => ({ channel, account, error: reason })),
   ];
   const expected = [...(request.expected ?? []), ...(profiles.length > 0 ? [{ channel: "linkedin", account: null }] : [])];
-  return buildPersonHistory(reads, expected.filter((key) => key.channel !== "linkedin" || !reads.some((read) => read.channel === "linkedin" && "messages" in read)));
+  return buildPersonHistory(reads, expected.filter((key) => key.channel !== "linkedin" || !reads.some((read) => read.channel === "linkedin" && "messages" in read)), emails);
 }
 
 /** The history of one funnel contact: their address and profile, and the channels GigRadar can't read (LinkedIn, the phone) named as expected. */

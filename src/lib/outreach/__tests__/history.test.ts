@@ -150,4 +150,24 @@ describe("a person's history across channels", () => {
     ])]);
     expect(assessReply(history).verdict).toBe("reply");
   });
+
+  it("keeps the answers of an inline reply", () => {
+    const history = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T10:00:00Z", true, "Hi Robin, are you available in January? What rate?"),
+      msg("email", "2026-11-02T10:00:00Z", false, "Hi Sam,\n\n> Are you available in January?\nYes, from the 5th.\n> What rate?\n150 an hour."),
+    ])]);
+    expect(history.messages.at(-1)!.text).toBe("Hi Sam,\n\nYes, from the 5th.\n150 an hour.");
+    expect(assessReply(history).verdict).toBe("reply");
+  });
+
+  it("lets mail from someone else in copy speak for nobody", () => {
+    const history = buildPersonHistory([read("email", "owner@example.com", [
+      msg("email", "2026-11-01T10:00:00Z", true, "Would next week work?"),
+      msg("email", "2026-11-02T10:00:00Z", false, "Can you do Tuesday?"),
+      msg("email", "2026-11-02T11:00:00Z", false, "Interview invitation. Unsubscribe.", { from: "Scheduler <no-reply@ats.example.com>" }),
+    ])], [], ["robin@example.org"]);
+    expect(history.messages.at(-1)!.thirdParty).toBe(true);
+    expect(history.lastSpoke).toMatchObject({ who: "them", from: "Robin <robin@example.org>" });
+    expect(assessReply(history).verdict).toBe("reply");
+  });
 });
