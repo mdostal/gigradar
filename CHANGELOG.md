@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Career interviews by voice (PANT-3926).** A voice agent plugs in as a
+  `ConversationEngine` and `runCareerInterviewCall()` runs a career
+  interview for one project or employer over it: GigRadar picks the gaps,
+  never re-asks a confirmed fact, asks conflicting sources as a choice,
+  and saves every reply as it comes, so a hang-up pauses the interview to
+  resume at the same question. Extracted facts stay proposed until the
+  owner confirms them. `createTextConversationEngine()` runs the same
+  interview by text with no voice engine installed.
+
 - **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
   time: a panel on the page shows the company, role, what the company does,
   the pay asked, the resume and numbered steps, and highlights the control
@@ -115,6 +124,11 @@ All notable changes to this project are documented in this file.
   saves only unconfirmed answers, and no MCP tool can confirm one.
 
 ### Fixed
+
+- **Posting text no longer lifts a scam hold (#657).** `check_submit` kept
+  the posting details an agent passed in place of the stored text, which is
+  what the scam check reads. A clean description could release a job held as
+  a possible scam. A held job now keeps its stored text and pay.
 
 - **Braintrust history view no longer closes open applications (#664).**
   With "Show closed applications" on (`?history=1`) Braintrust lists open

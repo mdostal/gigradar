@@ -150,13 +150,16 @@ describe("rankGapProbes", () => {
     expect(rankGapProbes(snap, { profile: "staff_exec", nodeIds: [ledger.id], facets: ["summary", "outcomes", "stack"], asked, now: NOW })).toEqual([]);
   });
 
-  it("puts an ambiguous claim first and quotes both readings", () => {
+  it("puts an ambiguous claim first and asks it as a choice between both readings", () => {
     const snap = veteran();
     const router = snap.nodes.find((n) => n.name === "Route Optimizer")!;
     router.attributes.dateVariants = ["2010-2012", "2011-2014"];
     const probes = rankGapProbes(snap, { profile: "staff_exec", nodeIds: [router.id], facets: ["outcomes"], now: NOW });
-    expect(probes[0]).toMatchObject({ gap: "ambiguous_claim", probe: "ambiguity", facet: null });
-    expect(probes[0]!.text).toMatch(/2010-2012 vs 2011-2014/);
+    expect(probes[0]).toMatchObject({ gap: "ambiguous_claim", probe: "ambiguity", facet: "dates", choices: ["2010-2012", "2011-2014"] });
+    expect(probes[0]!.text).toMatch(/2010-2012 or 2011-2014/);
+    // Once the owner answered the dates, the conflict is settled and not asked again.
+    snap.facets.push({ nodeId: router.id, facet: "dates", status: "answered", value: "2011 to 2014" });
+    expect(rankGapProbes(snap, { profile: "staff_exec", nodeIds: [router.id], facets: ["outcomes"], now: NOW }).map((p) => p.probe)).not.toContain("ambiguity");
   });
 
   it("asks a freshness confirmation for a stale skill, not for a current one", () => {

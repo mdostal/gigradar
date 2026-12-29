@@ -15,6 +15,19 @@ import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // "yellow", the correct do-nothing default, not an error condition).
 import { z } from "zod";
 
+/**
+ * Which config keys this build knows. `list_apply_batch` returns it as
+ * `core.configSchema`, so a run can tell that the build that answers does not
+ * know a setting the run needs. Raise it by one whenever a key is added, at
+ * any depth: older builds refuse or drop that key. Version 1 is every key up
+ * to 2026-12-28; a build without this constant returns no `core` at all.
+ * Two branches that each add a key both take the same next number. The second
+ * one to merge takes the number after it, and lists its keys there; otherwise
+ * two builds that know different keys give the same number.
+ * config-schema-version.test.ts fails until the number and its key list are raised.
+ */
+export const CONFIG_SCHEMA_VERSION = 1;
+
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
   city: z.string(),
