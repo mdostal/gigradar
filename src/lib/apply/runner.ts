@@ -29,6 +29,8 @@ import type { DbOption, RecordScanOptions, SourceRunErrorClass, SourceRunInput, 
 import { recordSourceRun } from "../store/source-runs.js";
 import { SessionAuthError } from "../auth/browser-session.js";
 import { loadConfig } from "../config/load.js";
+import { activeOtherProfiles } from "../profiles/registry.js";
+import { isDefaultProfileActive, runInProfile } from "../store/profile-context.js";
 import { assertDraftPayEligible, draftPayTerms } from "./pay.js";
 import { researchPromptBlock } from "../research/public-info.js";
 import { generateDraft, resolveApplicationFormat } from "./draft.js";
@@ -282,7 +284,7 @@ export async function runRadar(
   config: Config,
   storeOpts: RecordScanOptions = {},
   /** `fullConfig`: give it when `config` holds only some of the configured sources. The matching rules judge stored gigs of every source. */
-  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config } = {},
+  runOpts: { credential?: LlmCredential; inboxSources?: readonly SourceConfig[]; snapshot?: Gig[]; fullConfig?: Config; prefetched?: SharedFetches } = {},
 ): Promise<{
   results: MatchResult[];
   passed: MatchResult[];
@@ -309,6 +311,13 @@ export async function runRadar(
    * `linkSourceRunsToCycle()`.
    */
   sourceRunIds?: number[];
+  /**
+   * Search profiles (#660): one entry per other active profile this full
+   * scan also ran for, with that profile's own outcome. Absent when the
+   * install has one profile, or the call was not a full scan of the
+   * default profile.
+   */
+  profileRuns?: ProfileRunSummary[];
 }> {
   ensureMatchingRules(runOpts.fullConfig ?? config, { db: storeOpts.db, now: storeOpts.now });
   const results: MatchResult[] = [];
@@ -326,6 +335,9 @@ export async function runRadar(
   // invocation, never module-scope state" discipline as
   // rankBucketAiOverlayCallsThisCycle above, for the SAME reasons.
   let aiVerifyCallsThisCycle = 0;
+
+  // Listings fetched this run from sources other profiles may reuse (sharedFetchKey()).
+  const capturedFetches: SharedFetches = new Map();
 
   let compCalls = 0;
   async function evaluateBatch(sc: SourceConfig, gigs: Gig[]) {
@@ -595,7 +607,15 @@ export async function runRadar(
         return read.gigs;
       }
       : src.fetch.bind(src);
+    // Search profiles (#660): a public board's listings are the same for
+    // everyone, so a scan fetches them once and every profile scores them.
+    const shareKey = runOpts.snapshot ? undefined : sharedFetchKey(sc, builtin);
+    const shared = shareKey ? runOpts.prefetched?.get(shareKey) : undefined;
     try {
+      if (shared) {
+        gigs = structuredClone(shared.gigs);
+        complete = shared.complete;
+      } else
       // scan-pipeline-per-source-timeout story: raced against a 60s
       // deadline (see fetchWithTimeout's own doc comment above) so a
       // source whose fetch() never settles can't block every source after
@@ -605,6 +625,7 @@ export async function runRadar(
         { id: src.id, fetch: (cfg, profile, credential) => fetchSourceListings({ fetch: fetchListings, pageExtractor: src.pageExtractor, browserPreferred: src.browserPreferred }, cfg, profile, credential) },
         sc, config.profile, runOpts.credential,
       );
+      if (shareKey && !shared && !runOpts.snapshot) capturedFetches.set(shareKey, { gigs: structuredClone(gigs), complete });
     } catch (e) {
       if (e instanceof PartialSourceFetchError) {
         // A paginated source failed on a later page after earlier pages
@@ -739,7 +760,58 @@ export async function runRadar(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  return { results, passed, errors, newlyInsertedKeys, sourceRunIds };
+  const fanOut = !storeOpts.db && !runOpts.snapshot && !runOpts.fullConfig && !runOpts.prefetched && isDefaultProfileActive();
+  const profileRuns = fanOut ? await runOtherProfiles(capturedFetches, runOpts.credential) : [];
+  return { results, passed, errors, newlyInsertedKeys, sourceRunIds, ...(profileRuns.length > 0 && { profileRuns }) };
+}
+
+/** One source's listings as fetched once in a scan, keyed by sharedFetchKey(). */
+export type SharedFetches = Map<string, { gigs: Gig[]; complete: boolean | null }>;
+
+export interface ProfileRunSummary {
+  profileId: string;
+  label: string;
+  ok: boolean;
+  passed: number;
+  newCount: number;
+  errors: SourceScanError[];
+}
+
+/** Kinds whose listings depend on who is signed in or which mailbox is read: never shared. */
+const UNSHARED_KINDS = new Set(["custom-llm", "gmail-digest", "imap-mailbox", "workday"]);
+
+/**
+ * The key two profiles' identical source configs share a fetch under, or
+ * undefined when the fetch must stay the profile's own: a source that
+ * signs in, holds a key, or reads a mailbox fetches what that one person
+ * can see.
+ */
+export function sharedFetchKey(sc: SourceConfig, source: Pick<Source, "auth"> | undefined): string | undefined {
+  if (!source || source.auth !== "none" || (sc.kind && UNSHARED_KINDS.has(sc.kind))) return undefined;
+  if (Object.values(sc.settings ?? {}).some((v) => typeof v === "string" && v.startsWith("env:"))) return undefined;
+  const { enabled: _enabled, groupIds: _groupIds, ...fetchShape } = sc;
+  return JSON.stringify(Object.entries(fetchShape).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * Runs the scan for every other active search profile (#660) in that
+ * profile's own context: its config, .env, sessions and store. Public
+ * listings the default profile's run already fetched are reused; anything
+ * signed in is fetched with the profile's own session. One profile's
+ * failure never stops another's.
+ */
+async function runOtherProfiles(fetched: SharedFetches, credential: LlmCredential | undefined): Promise<ProfileRunSummary[]> {
+  const summaries: ProfileRunSummary[] = [];
+  for (const profile of activeOtherProfiles()) {
+    try {
+      const run = await runInProfile(profile.id, () => runRadar(loadConfig(), {}, { credential, prefetched: fetched }));
+      summaries.push({ profileId: profile.id, label: profile.label, ok: true, passed: run.passed.length, newCount: run.newlyInsertedKeys.length, errors: run.errors });
+    } catch (e) {
+      summaries.push({ profileId: profile.id, label: profile.label, ok: false, passed: 0, newCount: 0,
+        errors: [{ sourceId: "profile", message: e instanceof Error ? e.message : String(e) }] });
+    }
+  }
+  return summaries;
 }
 
 /**
