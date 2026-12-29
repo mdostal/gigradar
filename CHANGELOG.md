@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
+  time: a panel on the page shows the company, role, what the company does,
+  the pay asked, the resume and numbered steps, and highlights the control
+  for the current step. Extra steps a posting asks for must be marked done
+  before the submit step; sent is recorded only from a success page or a
+  confirmation email; a form that refuses the owner's human check twice is
+  recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
+  `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
+  `finish_guided_application` MCP tools and a voice-adapter interface.
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out

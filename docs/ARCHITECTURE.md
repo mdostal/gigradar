@@ -4678,6 +4678,35 @@ trigger a sweep immediately. The scheduler sweeps every five minutes even
 when discovery is off. Read-only MCP views merge current evidence with saved
 issues without creating alerts. Only fixed messages reach desktop notifications.
 
+### Guided mode (`src/lib/apply/guided/`, PANT-3920)
+
+Guided mode walks the owner through the stuck applications one at a time.
+`session.ts` is a pure state machine; `service.ts` keeps it in
+`guided_sessions` (`src/lib/store/guided.ts`, revision-checked writes); the
+MCP tools in `src/mcp/tools/guided.ts` drive it.
+
+- One application is open. The next opens only when it is sent, skipped,
+  parked or blocked. Steps are numbered and marked in order. The agent marks
+  only its own steps and never a human check.
+- `findExtraSteps()` reads the posting for extra steps ("run this command
+  before applying"). They are owner steps, shown quoted, never executed, and
+  the submit step is refused while one is open.
+- Sent needs the site's success page URL or a confirmation email id and goes
+  through `recordApplication()` (channel `guided`), which closes the stuck
+  episode. Skipped, and blocked after `HUMAN_CHECK_REFUSAL_LIMIT` (2) refused
+  human checks on one form, abandon the episode, so it does not come up
+  again. Parked leaves it open.
+- The agent pressing Submit asks the submit policy (`checkSubmit`, route
+  `browser`) first; when it says no, the owner presses Submit and marks the
+  step. No mode is made unreachable.
+- After a failed submit, `checkAfterFailedSubmit()` compares the snapshot
+  with the answers the run filled, plans the restore through the driver and
+  returns labels only.
+- `overlay.ts` draws the panel (closed shadow root, text only) and the
+  highlight, and draws it again on every page load, so it comes back after a
+  reload. `voice.ts` speaks the current step and parses short replies for a
+  voice adapter (`GuidedVoicePort`). See [guided-mode.md](guided-mode.md).
+
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 
 Before gigradar applies to a gig, or drafts, reaches out or submits for a
