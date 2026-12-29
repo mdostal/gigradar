@@ -14,6 +14,9 @@ import { isReleaseVersion, type FetchedRelease } from "./manifest.js";
 /** The public half of the release signing key, kept in the repo. Missing until the pipeline signs releases. */
 export const RELEASE_KEY_FILE = path.join("release", "manifest-signing-key.pem");
 
+/** Where the updaters read the feed from unless GIGRADAR_RELEASE_FEED says otherwise. */
+export const DEFAULT_RELEASE_FEED = "https://github.com/mdostal/gigradar/releases/latest/download/release-feed.json";
+
 const FeedSchema = z.object({
   releases: z.array(
     z.object({

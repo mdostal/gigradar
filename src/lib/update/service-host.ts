@@ -20,14 +20,15 @@ import { closeDb, openIsolatedDb } from "../store/db.js";
 import { getDefaultDataDir } from "../store/path.js";
 import { listProcessInstances } from "../store/process-runtime.js";
 import { findBusyWork } from "./busy.js";
-import { fetchFeed, readReleaseKey } from "./feed.js";
+import { DEFAULT_RELEASE_FEED, fetchFeed, readReleaseKey } from "./feed.js";
 import { checkDashboard, checkMcpTools, checkStore, guardedSettingsFingerprint } from "./health.js";
 import { isReleaseVersion, type FetchedRelease, type UpdatePlan } from "./manifest.js";
 import type { PreparedRelease, UpdateHost } from "./runner.js";
 import { createSnapshot, pruneSnapshots, restoreSnapshot, type SnapshotListing, type SnapshotLocation } from "./snapshot.js";
 
+export { DEFAULT_RELEASE_FEED };
+
 export const DEFAULT_SERVICE_ROOT = "/pantheon/state/gigradar";
-export const DEFAULT_RELEASE_FEED = "https://github.com/mdostal/gigradar/releases/latest/download/release-feed.json";
 const READY_MARK = ".gigradar-release-ready";
 
 /** A folder holding a built copy of `version`: a release the updater built, or a checkout built by `run.sh build`. */

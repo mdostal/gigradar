@@ -76,6 +76,21 @@ fi
 # with NODE_OPTIONS=--require.
 cp scripts/parent-liveness-guard.cjs "$RES_DIR/parent-liveness-guard.cjs"
 
+# Desktop update steps (#757): src/lib/update/desktop-cli.ts as one file
+# with its dependencies inlined, so it needs nothing from the standalone
+# server's traced node_modules. updater.rs runs it with the bundled Node
+# before an install (plan, busy wait, snapshot) and after the restart
+# (health check). The public release key goes beside it so it can verify
+# the signed release feed; without one every update counts as breaking.
+npx esbuild src/lib/update/desktop-cli.ts --bundle --platform=node --format=esm --target=node22 \
+  --external:node:sqlite --log-level=warning \
+  --banner:js="import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" \
+  --outfile="$RES_DIR/desktop-update.mjs"
+if [ -f release/manifest-signing-key.pem ]; then
+  mkdir -p "$RES_DIR/release"
+  cp release/manifest-signing-key.pem "$RES_DIR/release/manifest-signing-key.pem"
+fi
+
 # llm-provider-harness epic: @anthropic-ai/claude-agent-sdk's query()
 # resolves its native `claude` CLI binary via a require.resolve()-style
 # lookup for @anthropic-ai/claude-agent-sdk-<platform>-<arch> (an
