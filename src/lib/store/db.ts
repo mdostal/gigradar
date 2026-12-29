@@ -16,7 +16,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import { braintrustCompany } from "../sources/braintrust-company.js";
-import { getDefaultDbPath, profileDbPath } from "./path.js";
+import { getDefaultDbPath, profileDataDir, profileDbPath } from "./path.js";
 import { activeProfileId, DEFAULT_PROFILE_ID } from "./profile-context.js";
 import { backfillStageHistory, repairUndatedMailRejections } from "./application-stages.js";
 import { MARKET_FORENSICS_SCHEMA_SQL, SCHEMA_SQL, PROFILE_SNAPSHOTS_SQL, TRACKER_RUNS_SQL } from "./schema.js";
@@ -468,6 +468,10 @@ export function getDb(opts: GetDbOptions = {}): DatabaseSyncType {
     );
   }
 
+  // A profile's directory is made by addProfile(); a missing one was removed (#660), so do not bring it back.
+  if (profileId !== DEFAULT_PROFILE_ID && dbPath !== ":memory:" && !fs.existsSync(profileDataDir(profileId))) {
+    throw new Error(`search profile "${profileId}" does not exist`);
+  }
   const db = openConnection(dbPath, opts.busyTimeoutMs ?? DEFAULT_BUSY_TIMEOUT_MS);
   connections.set(profileId, { db, path: dbPath });
   return db;

@@ -12,7 +12,7 @@ import { getConfigPath, getEnvPath, loadConfig, resolveEnvString } from "../../c
 import { readRawConfig, saveConfig } from "../../config/save.js";
 import { sessionStatePathFor } from "../../auth/session-capture.js";
 import { getResumeDir, saveResume } from "../../documents/resume-store.js";
-import { closeDb, getGig, listGigs, recordScan } from "../../store/index.js";
+import { closeDb, getDb, getGig, listGigs, recordScan } from "../../store/index.js";
 import { getDefaultDataDir } from "../../store/path.js";
 import { activeProfileId, DEFAULT_PROFILE_ID, runInProfile } from "../../store/profile-context.js";
 import type { Gig, SourceConfig } from "../../types.js";
@@ -214,6 +214,23 @@ describe("removing a profile", () => {
     expect(fs.existsSync(dir)).toBe(false);
     expect(listProfiles().map((p) => p.id)).toEqual([DEFAULT_PROFILE_ID]);
     expect(() => removeProfile(DEFAULT_PROFILE_ID, DEFAULT_PROFILE_ID)).toThrow(/cannot be removed/);
+  });
+  it("forgets the removed person's keys and never recreates their folder", () => {
+    saveOwnerConfig();
+    const friend = addFriend();
+    const dir = runInProfile(friend.id, () => {
+      fs.writeFileSync(getEnvPath(), "FIXTURE_FRIEND_TOKEN=friend-fixture-value\n", { mode: 0o600 });
+      expect(resolveEnvString("env:FIXTURE_FRIEND_TOKEN", "test")).toBe("friend-fixture-value");
+      return getDefaultDataDir();
+    });
+    removeProfile(friend.id, friend.id);
+
+    expect(() => runInProfile(friend.id, () => getDb())).toThrow(/does not exist/);
+    expect(fs.existsSync(dir)).toBe(false);
+
+    const again = addFriend();
+    expect(again.id).toBe(friend.id);
+    expect(() => runInProfile(again.id, () => resolveEnvString("env:FIXTURE_FRIEND_TOKEN", "test"))).toThrow(/FIXTURE_FRIEND_TOKEN/);
   });
 });
 

@@ -760,7 +760,8 @@ export async function runRadar(
     }
   }
   const passed = results.filter((r) => r.pass).sort((a, b) => b.score - a.score);
-  const fanOut = !storeOpts.db && !runOpts.snapshot && !runOpts.fullConfig && !runOpts.prefetched && isDefaultProfileActive();
+  // The scheduler's cycle passes fullConfig too; the other profiles still run, each with its full own config.
+  const fanOut = !storeOpts.db && !runOpts.snapshot && !runOpts.prefetched && isDefaultProfileActive();
   const profileRuns = fanOut ? await runOtherProfiles(capturedFetches, runOpts.credential) : [];
   return { results, passed, errors, newlyInsertedKeys, sourceRunIds, ...(profileRuns.length > 0 && { profileRuns }) };
 }

@@ -61,6 +61,12 @@ export function scopeToolsToSearchProfile(server: McpServer): void {
     const handler: Handler = scoped
       ? (args, extra) => {
           const { [SEARCH_PROFILE_PARAM]: requested, ...rest } = (args ?? {}) as Record<string, unknown>;
+          // An object schema's own refinements (e.g. "at least one edit") must not pass on searchProfile alone.
+          // Only an otherwise empty call is checked again: the rest is already parsed (transforms applied).
+          if (config.inputSchema instanceof z.ZodObject && Object.keys(rest).length === 0) {
+            const own = config.inputSchema.safeParse(rest);
+            if (!own.success) return toolError(new Error(own.error.issues.map((i) => i.message).join("; ")));
+          }
           return runScoped(requested as string | undefined, () => (hadSchema ? cb(rest, extra) : cb(extra)));
         }
       : (...args) => runScoped(undefined, () => cb(...args));

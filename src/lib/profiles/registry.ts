@@ -12,7 +12,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { getEnvPath, hasAnyEncryptedFile } from "../config/load.js";
+import { forgetProfileEnv, getEnvPath, hasAnyEncryptedFile } from "../config/load.js";
+import { forgetProfileMemoryBackends } from "../memory/index.js";
 import { readRawConfig, saveConfig } from "../config/save.js";
 import { getSource } from "../sources/source.js";
 import { decrypt, encrypt, getOrCreateKey, isEncryptedEnvelope } from "../security/vault.js";
@@ -274,6 +275,8 @@ export function removeProfile(id: string, confirm: string): { id: string; delete
     fs.rmSync(path.join(path.dirname(dbOverride), "profiles", id), { recursive: true, force: true });
   }
   fs.rmSync(dir, { recursive: true, force: true });
+  forgetProfileEnv(id);
+  forgetProfileMemoryBackends(id);
   writeRegistry({ ...doc, profiles: doc.profiles.filter((p) => p.id !== id) });
   return { id, deletedDir: dir };
 }

@@ -557,6 +557,11 @@ function loadDotEnvFile(): void {
  */
 const profileEnv = new Map<string, Record<string, string>>();
 
+/** Drops a removed search profile's .env values from memory (#660). */
+export function forgetProfileEnv(profileId: string): void {
+  profileEnv.delete(profileId);
+}
+
 function activeProfileEnv(): Record<string, string> {
   const id = activeProfileId();
   if (!profileEnv.has(id)) loadDotEnvFile();

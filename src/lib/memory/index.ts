@@ -28,7 +28,7 @@ import { getConfigPath } from "../config/load.js";
 import { readRawConfig } from "../config/save.js";
 import { raiseIssue, type RaiseIssueInput } from "../notify/issues.js";
 import { getDefaultDataDir } from "../store/path.js";
-import { isDefaultProfileActive } from "../store/profile-context.js";
+import { activeProfileId, isDefaultProfileActive } from "../store/profile-context.js";
 import type { MemoryConfig } from "../types.js";
 import {
   LOCAL_MEMORY_BACKEND_ID,
@@ -128,7 +128,8 @@ async function loadPlugin(spec: string): Promise<void> {
 }
 
 async function resolveBackend(config: MemoryConfig): Promise<Resolved> {
-  const cacheKey = JSON.stringify(config);
+  // Per search profile (#660): each resolves its own keys and keeps its own data dir.
+  const cacheKey = JSON.stringify([activeProfileId(), config]);
   const cached = instances.get(cacheKey);
   if (cached) return cached;
   if (!getMemoryBackendPlugin(config.backend) && config.plugin) await loadPlugin(config.plugin);
@@ -142,6 +143,11 @@ async function resolveBackend(config: MemoryConfig): Promise<Resolved> {
   const entry: Resolved = { backend: plugin.create(resolved, { dataDir: getDefaultDataDir() }), timeoutMs: config.timeoutMs ?? DEFAULT_MEMORY_TIMEOUT_MS, secrets };
   instances.set(cacheKey, entry);
   return entry;
+}
+
+/** Drops the backends a removed search profile resolved, with their keys (#660). */
+export function forgetProfileMemoryBackends(profileId: string): void {
+  for (const key of [...instances.keys()]) if ((JSON.parse(key) as unknown[])[0] === profileId) instances.delete(key);
 }
 
 function scrub(message: string, secrets: string[]): string {

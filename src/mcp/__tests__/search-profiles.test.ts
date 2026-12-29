@@ -79,6 +79,13 @@ describe("searchProfile on MCP tools", () => {
     expect(texts(result)[0]).toMatch(/does not exist/);
   });
 
+  it("still needs a real edit when the only argument is searchProfile", async () => {
+    ownerConfig();
+    await callTool("add_search_profile", friendArgs);
+    const result = await callTool("update_config", { searchProfile: "kim-fixture" });
+    expect(result.isError).toBe(true);
+  });
+
   it("pauses, lists and removes a profile", async () => {
     ownerConfig();
     await callTool("add_search_profile", friendArgs);
