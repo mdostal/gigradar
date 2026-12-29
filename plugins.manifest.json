@@ -33,9 +33,9 @@
         "path": "/health",
         "versionCli": { "command": "mnemosyne", "args": ["--version"] }
       },
-      "install": "curl -fsSL https://mdostal.github.io/mnemosyne/install.sh | bash",
+      "install": "d=\"$HOME/.local/share/mnemosyne/repo\"; { [ -d \"$d/.git\" ] || git clone https://github.com/mdostal/mnemosyne \"$d\"; } && git -C \"$d\" fetch --tags origin && git -C \"$d\" checkout v{pinned} && (cd \"$d\" && npm install) && mkdir -p \"$HOME/.local/bin\" && ln -sf \"$d/bin/mnemosyne\" \"$HOME/.local/bin/mnemosyne\"",
       "setup": [
-        "Install Mnemosyne with the command below.",
+        "Install the pinned version with the command below (the same clone and link as Mnemosyne's own install.sh, checked out at the pinned tag).",
         "Start GigRadar's own instance with `npm run memory:start` (port 8488), or set the address of yours here.",
         "Point memory at it in Settings: `memory.backend` with the memory-http plugin (docs/ARCHITECTURE.md, Memory)."
       ]
