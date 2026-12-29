@@ -341,11 +341,13 @@ export function recordInboxMessages(mailbox: string, messages: InboxMessage[], o
           setOutcome(gig.key, classification.reason, learned.evidence, learned);
           continue;
         }
-        if (outcome === "rejection" && !current?.stage) {
-          recordUndatedApplication(db, gig.key, { source: "mail", evidence: learned.evidence, at });
-        }
         if (outcome === "rejection") {
-          setApplicationStage(gig.key, "rejected", { source: "mail", evidence: learned.evidence, at }, { db });
+          const meta = { source: "mail" as const, evidence: learned.evidence, at };
+          if (!current?.stage) recordUndatedApplication(db, gig.key, meta);
+          const change = setApplicationStage(gig.key, "rejected", meta, { db });
+          // A tracker may already have recorded the stage. The explicit
+          // decline still supersedes its coarse "not selected" evidence.
+          if (!change.changed) setOutcome(gig.key, "rejected", learned.evidence, learned);
           continue;
         }
         setStatus(gig.key, "interview", learned);
