@@ -32,8 +32,9 @@ consistent.
   self-contained script (shadow DOM, `textContent` only, no page text as
   markup). `guidedPanelScript(view)` returns it; `start_guided_session` and
   `get_guided_session` return it as `panelScript`, and the agent's browser
-  runs it after every page load. The script also re-draws itself on `load`,
-  so the panel comes back after a reload. `set_guided_highlight` stores the
+  runs it again after every page load, which is how the panel comes back
+  after a reload. A Playwright page gigradar drives itself gets the same
+  from `attachGuidedOverlay(page)`, which re-injects on the page's `load`. `set_guided_highlight` stores the
   CSS selector of the current step's control.
 - `src/lib/apply/guided/voice.ts`: the same steps by voice. `speakStep()`
   says the current step; `parseVoiceReply()` turns what the owner says into

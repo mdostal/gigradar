@@ -148,6 +148,7 @@ describe("review fixes", () => {
     s = resolveCurrent(s, "board:1", "parked", now);
     s = addWaiting(s, [app(1), app(2)], now);
     expect(s.waiting.map(a => a.gigKey)).toEqual(["board:1"]);
+    expect(guidedView(s).progress).toEqual({ done: 0, total: 2 });
     s = resolveCurrent(s, "board:2", "skipped", now, "no");
     expect(guidedView(s).application?.gigKey).toBe("board:1");
     // A new episode of the skipped gig is a new wait and is offered.

@@ -352,8 +352,11 @@ export interface GuidedView {
 
 /** What the panel and the voice show: the open application and its numbered steps. */
 export function guidedView(state: GuidedState): GuidedView {
-  const total = state.outcomes.length + (state.current ? 1 : 0) + state.waiting.length;
-  const progress = { done: state.outcomes.length, total };
+  // A parked episode can come back into the queue: count each episode once,
+  // and as done only once it was sent, skipped or blocked.
+  const all = new Set([...state.outcomes, ...(state.current ? [state.current.app] : []), ...state.waiting].map(episodeKey));
+  const finished = new Set(state.outcomes.filter(o => o.outcome !== "parked").map(episodeKey));
+  const progress = { done: finished.size, total: all.size };
   const current = state.current;
   if (!current) {
     return { finished: true, progress, application: null, steps: [], currentStep: null, highlight: null, message: null, waitingForConfirmation: false };
