@@ -71,9 +71,9 @@ export type FreeBoard = "lensa" | "jooble" | "simplyhired" | "himalayas" | "remo
 export const FREE_BOARDS: readonly FreeBoard[] = ["lensa", "jooble", "simplyhired", "himalayas", "remotive", "weworkremotely", "hiringcafe"];
 
 /** Job boards that cross-post the same employers' roles (PANT-1963, PANT-1965). */
-export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "builtin" | "wellfound" | FreeBoard;
+export type JobBoard = "indeed" | "ziprecruiter" | "dice" | "glassdoor" | "builtin" | "wellfound" | "monster" | FreeBoard;
 
-export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound", ...FREE_BOARDS];
+export const JOB_BOARDS: readonly JobBoard[] = ["indeed", "ziprecruiter", "dice", "glassdoor", "builtin", "wellfound", "monster", ...FREE_BOARDS];
 
 /** Source ids that scan one of the JOB_BOARDS: each board's own id, plus Built In's signed-in source. */
 export const JOB_BOARD_SOURCE_IDS: readonly string[] = [...JOB_BOARDS, "builtin-signed-in"];
@@ -98,6 +98,7 @@ const hostIs = (hostname: string, domain: string) => hostname === domain || host
  * - Built In: `/job/<slug>/<digits>` on builtin.com or a city site
  *   (builtinnyc.com and the like).
  * - Wellfound: `/jobs/<digits>-<slug>`, optionally under `/company/<slug>`.
+ * - Monster (PANT-3981): `/job-openings/<slug>--<uuid>`; the uuid is the id.
  *
  * The free-tier boards (PANT-1965). Remotive, Himalayas and We Work
  * Remotely were checked against their public feeds on 2026-12-05; Jooble's
@@ -133,6 +134,10 @@ export function jobBoardListing(value: string): { board: JobBoard; id: string; k
   if (hostIs(host, "dice.com")) {
     const id = url.pathname.match(/^\/(?:job-detail|jobs\/detail\/[^/]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})\/?$/i)?.[1];
     return id ? out("dice", id.toLowerCase(), `https://www.dice.com/job-detail/${id.toLowerCase()}`) : undefined;
+  }
+  if (hostIs(host, "monster.com")) {
+    const m = url.pathname.match(/^\/job-openings\/([a-z0-9-]*?)--([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i);
+    return m ? out("monster", m[2]!.toLowerCase(), `https://www.monster.com/job-openings/${m[1]!.toLowerCase()}--${m[2]!.toLowerCase()}`) : undefined;
   }
   if (hostIs(host, "glassdoor.com")) {
     const id = param("jl", "jobListingId");

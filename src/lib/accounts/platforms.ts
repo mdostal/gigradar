@@ -447,6 +447,19 @@ export const BUILTIN_PLATFORMS: readonly PlatformDescriptor[] = [
     notificationPages: [],
     signInUrl: "https://www.glassdoor.com/profile/login_input.htm",
   },
+  // PANT-3981: Monster, a browser-session board with no tracker yet. Both
+  // addresses are guesses NOT live-verified (monster.com answered 403).
+  {
+    id: "monster",
+    label: "Monster",
+    home: "https://www.monster.com/",
+    sourceIds: ["monster"],
+    trackerIds: [],
+    profilePages: [page("Profile", "https://www.monster.com/profile/detail", false)],
+    programPages: [],
+    notificationPages: [],
+    signInUrl: "https://www.monster.com/profile/auth/login",
+  },
   // PANT-1965: free-tier long-tail boards, read-only (no board-side apply,
   // so no tracker). The feed boards need no account; the browser boards'
   // sign-in pages are guesses NOT live-verified.

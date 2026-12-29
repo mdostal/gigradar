@@ -6,7 +6,7 @@ import { redirectUriFor } from "@/lib/auth/oauth2";
 import { submitPolicySummary } from "@/lib/apply/submit-policy";
 import { readEnvVar } from "@/lib/config/env-store";
 import { readRawConfig } from "@/lib/config/save";
-import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR } from "@/lib/inbox/mailbox-setup";
+import { GMAIL_CLIENT_ID_VAR, GMAIL_CLIENT_SECRET_VAR, gmailGrantOverview } from "@/lib/inbox/mailbox-setup";
 import { receiptFilingOverview } from "@/lib/inbox/receipt-filing";
 import { resolveUiTheme } from "@/lib/ui-theme";
 import { ConfigClient } from "@/app/config/config-client";
@@ -97,7 +97,7 @@ export default async function SettingsPage() {
             sourcesWithOpenIssues={data.sourcesWithOpenIssues}
             trackerSourceIds={data.trackerSourceIds}
             accountOffers={data.accountOffers}
-            sections={["connections", "llm"]}
+            sections={["focus", "connections", "llm"]}
           />
         </section>
 
@@ -112,6 +112,7 @@ export default async function SettingsPage() {
                 port: process.env.PORT ?? "3000",
                 gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
                 filing: receiptFilingOverview(data.initial.sources),
+                grants: await gmailGrantOverview(data.initial.sources),
               }}
             />
           </HashDetails>

@@ -5,7 +5,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
-import { compareOffers, FigureSchema, lookBackOffer, OfferDraftSchema, readOfferLetter } from "../../lib/offers/index.js";
+import { compareOffers, FigureSchema, lookBackOffer, MAX_LETTER_LENGTH, OfferDraftSchema, readOfferLetter } from "../../lib/offers/index.js";
 import {
   confirmOffer,
   confirmedOffer,
@@ -62,9 +62,9 @@ export function registerOfferTools(server: McpServer) {
       description:
         "Reads the numbers from an offer letter's text (base, start date, bonus, sign-on by year, RSUs or options with strike and vesting, " +
         "private stock, refresh and side-work clauses), labels each 'letter' with the sentence it came from, and saves a draft. " +
-        "Returns what was found, what is missing (e.g. the market price on the offer day, to look up) and notes. The letter text is not stored.",
+        "Returns what was found, what is missing (e.g. the market price on the offer day, to look up) and notes. The full letter text is not stored; the sentence each figure came from is saved with the draft (in found) until the offer is deleted.",
       inputSchema: {
-        text: z.string().min(1).describe("The offer letter as plain text."),
+        text: z.string().min(1).describe(`The offer letter as plain text. Only the first ${MAX_LETTER_LENGTH} characters are read.`),
         label: z.string().trim().min(1).optional().describe("Name for this offer, e.g. the company."),
       },
       annotations: WRITE,
@@ -117,6 +117,7 @@ export function registerOfferTools(server: McpServer) {
       runTool(() => {
         const offerIds = ids ?? listOffers({ confirmedOnly: true }).map((o) => o.id);
         if (offerIds.length < 2) throw new Error("get_offer_comparison: needs at least two confirmed offers");
+        if (new Set(offerIds).size !== offerIds.length) throw new Error("get_offer_comparison: an offer is listed more than once; compare different offers");
         const offers = offerIds.map((id) => confirmedOffer(id));
         return compareOffers(offers, {
           ...(baseRaisePct ? { baseRaisePct } : {}),

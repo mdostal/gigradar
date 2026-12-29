@@ -12,6 +12,8 @@ import { addMailboxAction, removeMailboxAction, saveGmailClientAction, saveSched
 import { FiledReceiptsList, ReceiptFilingSettingsRow } from "./receipt-filing-client";
 import type { MailCoverage, MailboxStatus } from "@/lib/inbox/mailboxes";
 import type { ReceiptFilingOverview } from "@/lib/inbox/receipt-filing";
+import type { GmailGrantSummary } from "@/lib/inbox/mailbox-setup";
+import { scopeLabel } from "@/lib/auth/oauth-providers/gmail";
 
 import type { SchedulingPolicy } from "@/lib/types";
 
@@ -26,6 +28,8 @@ export interface MailSetup {
   sendRedirectUri?: string;
   /** Each mailbox's receipt-filing choice and the move log (#295). */
   filing: ReceiptFilingOverview;
+  /** Each Gmail mailbox's granted scopes, by source id (#490). Scope names only. */
+  grants?: Record<string, GmailGrantSummary>;
 }
 
 const STATE_LABEL: Record<MailboxStatus["state"], string> = {
@@ -50,6 +54,19 @@ function mailboxId(label: string): string {
 }
 
 type Note = { sourceId?: string; tone: "ok" | "error"; text: string };
+
+function GrantedScopes({ grant }: { grant: GmailGrantSummary }) {
+  if (grant.granted.length === 0) return <p className="text-xs text-theme-text-dim">Granted: nothing yet. Connect to Google.</p>;
+  return (
+    <p className="text-xs text-theme-text-dim" data-testid="granted-scopes">
+      Granted: {grant.granted.map(scopeLabel).join(" · ")}
+      {grant.sendGranted ? " · separate scheduling-send grant" : ""}
+      {grant.missing.length > 0 && (
+        <span className="text-theme-tier-yellow"> · missing {grant.missing.map(scopeLabel).join(", ")}</span>
+      )}
+    </p>
+  );
+}
 
 export function MailClient({ setup }: { setup: MailSetup }) {
   const router = useRouter();
@@ -186,8 +203,9 @@ export function MailClient({ setup }: { setup: MailSetup }) {
     <div className="mt-4 flex flex-col gap-6">
       <p className="text-sm text-theme-text-dim">
         gigradar reads each connected mailbox once a day, and on every scan, for confirmations, rejections, interview invitations and
-        replies to your applications. It never sends or deletes mail, and it only reads unless you turn on receipt filing for a mailbox
-        below; then it also moves automatic receipts under a label. Connect every address you apply from.
+        replies to your applications. It never sends or deletes mail. A Gmail sign-in also allows drafts and reading your calendar (the
+        same grant the google-workspace MCP uses); it moves automatic receipts under a label only if you turn on receipt filing for a mailbox
+        below. Connect every address you apply from.
       </p>
 
       {coverage.outcomesUnread && (
@@ -250,6 +268,9 @@ export function MailClient({ setup }: { setup: MailSetup }) {
               {m.lastOkAt && m.state !== "connected" ? ` · last read that worked ${new Date(m.lastOkAt).toLocaleString()}` : ""}
             </p>
             {m.state !== "connected" && m.lastRun?.error && <p className="text-xs text-theme-tier-red">{m.lastRun.error}</p>}
+            {m.kind === "gmail-digest" && setup.grants?.[m.sourceId] && (
+              <GrantedScopes grant={setup.grants[m.sourceId]!} />
+            )}
             {note?.sourceId === m.sourceId && (
               <p role="status" className={`text-sm ${note.tone === "ok" ? "text-theme-tier-green" : "text-theme-tier-red"}`}>{note.text}</p>
             )}
@@ -257,9 +278,17 @@ export function MailClient({ setup }: { setup: MailSetup }) {
               <button type="button" className={BUTTON} disabled={isPending} onClick={() => verify(m.sourceId)}>Verify</button>
               {m.kind === "gmail-digest" ? (
                 <>
-                  <button type="button" className={BUTTON} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
-                    {m.state === "connected" ? "Reconnect to Google" : "Connect to Google"}
-                  </button>
+                  {/* #490: a grant short of scopes gets Re-grant in place of Reconnect: the same trip to Google's
+                      consent screen in this visible tab, for the full scope set, keeping the mailbox. */}
+                  {(setup.grants?.[m.sourceId]?.missing.length ?? 0) > 0 ? (
+                    <button type="button" className={PRIMARY} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
+                      Re-grant: add {setup.grants![m.sourceId]!.missing.map(scopeLabel).join(", ")}
+                    </button>
+                  ) : (
+                    <button type="button" className={BUTTON} disabled={isPending} onClick={() => connectGoogle(m.sourceId)}>
+                      {m.state === "connected" ? "Reconnect to Google" : "Connect to Google"}
+                    </button>
+                  )}
                   <button type="button" className={BUTTON} disabled={isPending || m.state !== "connected"} onClick={() => connectGoogleSend(m.sourceId)}>
                     Enable scheduling sends
                   </button>
@@ -322,8 +351,9 @@ export function MailClient({ setup }: { setup: MailSetup }) {
                   create a project (any name).
                 </li>
                 <li>
-                  Under <b>APIs &amp; Services → OAuth consent screen</b>, choose <b>External</b>, add the scope{" "}
-                  <span className="font-theme-mono">https://www.googleapis.com/auth/gmail.readonly</span>, leave the app in Testing, and add
+                  Under <b>APIs &amp; Services → OAuth consent screen</b>, choose <b>External</b>, add the scopes{" "}
+                  <span className="font-theme-mono">gmail.readonly</span>, <span className="font-theme-mono">gmail.compose</span> (drafts) and{" "}
+                  <span className="font-theme-mono">calendar.readonly</span>, leave the app in Testing, and add
                   each address you will connect as a test user. If you will turn on receipt filing for a Gmail mailbox, also add{" "}
                   <span className="font-theme-mono">https://www.googleapis.com/auth/gmail.modify</span>; gigradar asks for it only for a
                   mailbox with filing on.
@@ -340,7 +370,7 @@ export function MailClient({ setup }: { setup: MailSetup }) {
                     the same on every launch.
                   </span>
                 </li>
-                <li>Under <b>APIs &amp; Services → Library</b>, find <b>Gmail API</b> and press <b>Enable</b>.</li>
+                <li>Under <b>APIs &amp; Services → Library</b>, find <b>Gmail API</b> and <b>Google Calendar API</b> and press <b>Enable</b> on each.</li>
                 <li>
                   Paste the client ID and client secret Google shows you. They are stored encrypted in your data directory&apos;s .env, never in
                   config.json.

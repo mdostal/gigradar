@@ -147,7 +147,8 @@ export async function storedObservations(raw: Record<string, unknown>, accountId
     .filter((c) => c.takenAt > since)
     .flatMap((c) => c.changes.filter((ch) => !ch.previous && ch.item.kind !== "notification").map((ch) => ({ item: ch.item, url: ch.item.url ?? c.url })));
   const joined = new Set((account.programs ?? []).map((p) => normalize(p.name)));
-  const audit = await auditProfiles({ ...opts, raw });
+  // Only the findings are used: no model call for wording nobody reads (#751).
+  const audit = await auditProfiles({ ...opts, raw, wording: false });
   const observed: SiteObservations = {
     auditFindings: audit.findings.filter(({ observed }) => "accountId" in observed.source && observed.source.accountId === accountId),
   };
