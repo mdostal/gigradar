@@ -22,6 +22,7 @@ import {
   startScheduler,
 } from "../index.js";
 import { BackoffTracker } from "../backoff.js";
+import * as sessionBackend from "../../lib/auth/session-backend.js";
 import type { KeepAliveTarget } from "../../lib/auth/session-keepalive.js";
 
 type RunRadarResult = {
@@ -1199,6 +1200,18 @@ describe("startScheduler: runCycle persists the real per-cycle completion signal
 // see src/lib/auth/session-keepalive.ts's own header comment for the full
 // diagnosis.
 describe("startScheduler: session keepalive (session-keepalive-refresh story)", () => {
+  // storedSource also discovers unconfigured sessions on disk and in Portunus.
+  // Only the sources supplied by each test should be available.
+  beforeEach(() => {
+    const dataHome = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-keepalive-"));
+    vi.stubEnv("XDG_DATA_HOME", dataHome);
+    vi.spyOn(sessionBackend, "isPortunusAvailable").mockResolvedValue(false);
+    return () => {
+      vi.unstubAllEnvs();
+      fs.rmSync(dataHome, { recursive: true, force: true });
+    };
+  });
+
   it("probes inbox sessions without a scan schedule and reloads disabled flags", async () => {
     const source = { id: "contra", enabled: true, settings: { sessionBackend: "portunus" } };
     const keepAliveSessionFn = vi.fn(async () => {});
