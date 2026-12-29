@@ -84,7 +84,7 @@ function badge(text, kind, title) {
   return h("span", { class: "badge" + (kind ? " badge-" + kind : ""), title: title || null }, text);
 }
 
-// Advisory flags on a gig: pay anomaly and the counterparty check. Same
+// Advisory flags on a gig: pay anomaly, the counterparty check and unknown pay. Same
 // wording and tone as the dashboard; the server picks the scam badge
 // (src/lib/forensics/scam-alert-badge.ts), this only maps its tone.
 var SCAM_TONE = { danger: "red", warn: "warn", ok: "green", muted: "muted" };
@@ -93,6 +93,8 @@ function advisoryBadges(gig, scamBadge) {
   return [
     gig.compAnomaly ? badge("Pay " + gig.compAnomaly.status, "warn", gig.compAnomaly.reason) : null,
     scamBadge ? badge(scamBadge.label, SCAM_TONE[scamBadge.tone] || "muted", scamBadge.title) : null,
+    gig.payUnknown ? badge("Pay unknown", "muted", "The listing posts no pay figure") : null,
+    gig.fractionalPitch ? badge("Fractional pitch?", "muted", "Full-time role with unknown pay: a candidate to pitch as fractional. Nothing is sent.") : null,
   ].filter(Boolean);
 }
 
