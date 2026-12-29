@@ -4726,6 +4726,36 @@ person.
 
 See [hiring-posts.md](hiring-posts.md).
 
+## In person events (`src/lib/store/in-person.ts`, `src/lib/in-person/`, `src/app/in-person/`, #727)
+
+Local networking events are rows in `networking_opportunities` with
+`kind = "event"`, so the inbox sweep, the daily brief and the older
+networking tools keep working on them. An event moves **Found → Going →
+Went → Followed up**, or **Passed** with a reason. Every stage change is a
+row in `networking_stage_history`, written by `owner`, `agent` or `source`.
+`stage` is written next to the older `status` and `outcome`; a row from
+before #727 reads its stage from them (`stageFromStatus`), and
+`update_networking_opportunity` keeps the two in step.
+
+- One event, one row: a source ref, an alias, the same canonical link, or a
+  close date plus shared title words (`event-match.ts`) is a match. A match
+  fills only empty details and records the other source in
+  `networking_aliases`.
+- An event needs a date and a place. Without both it is listed under
+  **Check this**, never under Coming up, so a newsletter stays out.
+- People met are `people` rows linked through `networking_people`, each with
+  a note and what was promised. A Went event keeps an open follow-up date,
+  and the existing `networking-follow-up` due item puts it in the daily
+  brief.
+- Nothing here signs up, pays or sends. Paid events are marked. Add to
+  calendar downloads an `.ics` (`/in-person/<id>/ics`) and is hidden for an
+  event that came from a calendar invite.
+- Sources (`src/lib/in-person/sources.ts`) only parse text they are given:
+  a community `.ics` feed, or a page's schema.org `Event` JSON-LD from the
+  owner's own tab. gigradar fetches nothing from these sites. See
+  [in-person-sources.md](in-person-sources.md) for each site's terms.
+- Settings: `Config.inPerson` `{ area, travelCities, topics, eventsPerMonth }`.
+
 ## Agent integration: MCP server (`agent-integration` epic)
 
 `src/mcp/server.ts` (`npm run mcp`) exposes gigradar over the Model Context
