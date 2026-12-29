@@ -98,7 +98,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `set_weekly_review_action_status` | write, idempotent | Set a local weekly review action to open, done, or dismissed. |
 | `get_board_care` | read-only | The weekly board care rota (#661): each account's weekday, the sites due today (missed days caught up oldest first, never past the daily maximum), what was fixed, fixes waiting for approval with their exact text, confirmed facts the policy lets you apply, at most three owner-only tasks, sites not checked in 7 days, and each site's latest check. |
 | `record_board_care_check` | write | Check one site from what you read (session, editor, the public page as a client sees it, resume on file, inbox, new features, owner tasks, similar members as counts only) plus the stored snapshots and audit. Returns a status per area and the fixes with their mode. Never edits the board. |
-| `set_board_care_item_status` | write, idempotent | Mark a board care fix applied, approved or dismissed, or an owner task done or dismissed. |
+| `set_board_care_item_status` | write, idempotent | Mark a board care fix applied, approved or dismissed, or an owner task done or dismissed. An `approved` mark is not proof the owner approved: the fix is listed under `markedApproved`, never as ready to apply. |
 | `get_platform_watch_plan` | read-only | Lists known account pages and returns a browser extractor for a supplied page. |
 | `import_platform_capture` | write, open-world | Saves a dated browser or HTML observation and returns changes. A configured model can add advice. |
 | `list_platform_captures` | read-only | Lists an account's dated captures and observed program states. |

@@ -21,8 +21,15 @@ export interface BoardCareBrief {
   needsOwner: {
     /** Changes waiting for approval, each with its exact text. */
     approvals: PlannedFix[];
-    /** Fixes cleared to make and not made yet: confirmed facts the policy allows, and changes the owner approved. */
+    /** Fixes cleared to make and not made yet: the confirmed facts the owner's policy allows. */
     ready: PlannedFix[];
+    /**
+     * Fixes marked `approved` through `set_board_care_item_status`. Anyone
+     * with the tool can set that mark, so it is not proof the owner said
+     * yes (#751): they are never ready, and stay here until the owner
+     * confirms and the fix is applied, or it is dismissed.
+     */
+    markedApproved: PlannedFix[];
     /** At most three owner-only tasks. */
     tasks: OwnerTask[];
     tasksWaiting: number;
@@ -57,7 +64,8 @@ export function boardCareBrief(input: {
       .map((i) => ({ accountId: i.item.accountId, text: i.kind === "fix" ? i.item.text : i.item.title })),
     needsOwner: {
       approvals: fixes.filter((f) => f.mode === "approve"),
-      ready: [...fixes.filter((f) => f.mode === "apply"), ...approved],
+      ready: fixes.filter((f) => f.mode === "apply"),
+      markedApproved: approved,
       tasks: offered,
       tasksWaiting: waiting,
     },

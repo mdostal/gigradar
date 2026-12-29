@@ -90,6 +90,13 @@ All notable changes to this project are documented in this file.
   `boardCare.freeOnly`. Similar members are compared as counts only.
   The daily brief gains a `boardCare` section. MCP: `get_board_care`,
   `record_board_care_check`, `set_board_care_item_status`.
+  A fix marked `approved` through the MCP tool is listed under
+  `markedApproved` and never counts as the owner's approval (#751).
+  **Rollback note:** a build from before board care drops the
+  `boardCare` section the next time it saves the config, so
+  `boardCare.enabled: false` (and any other board care setting) is lost
+  and board care is on again once you return to this version. After a
+  rollback, set it again (#751).
 
 - **Offer comparison (#725).** Compares two or more job offers over four
   years with one formula, in three cases: no growth, expected growth and

@@ -88,7 +88,7 @@ describe("board care", () => {
     expect(readBoardCare(raw, { db, now: monday })!.brief.needsOwner.ready).toEqual([]);
   });
 
-  it("drops an open fact fix once the owner's fact changes, and keeps approved fixes on the ready list", async () => {
+  it("drops an open fact fix once the owner's fact changes, and lists fixes marked approved apart, never as ready", async () => {
     const check = await recordBoardCareCheck(raw, "delta", {
       editor: { location: "Shelbyville", completenessHints: [] }, resume: { title: "Resume 2019" },
     }, { db, now: at("2026-12-27T09:00:00Z") });
@@ -100,7 +100,9 @@ describe("board care", () => {
     expect(setCareItemStatus(deletion.id, "approved", "2026-12-27T10:00:00Z", { db })).toBe(true);
     const brief = readBoardCare(moved, { db, now: monday })!.brief;
     expect(brief.needsOwner.approvals).toEqual([]);
-    expect(brief.needsOwner.ready.map((f) => f.kind)).toEqual(["deletion"]);
+    // The mark is not proof the owner approved (#751): the fix is never ready on it alone.
+    expect(brief.needsOwner.ready).toEqual([]);
+    expect(brief.needsOwner.markedApproved.map((f) => f.kind)).toEqual(["deletion"]);
   });
 
   it("treats an unflagged feature named like a paid one as paid under free only, and trusts the reader's flag", async () => {

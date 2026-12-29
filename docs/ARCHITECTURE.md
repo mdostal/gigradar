@@ -4667,14 +4667,17 @@ A staggered weekly check of every account in the registry, on unless
   an item's area and no longer raised it marks an open or approved item
   `resolved`; raised again, a resolved or applied item opens again.
   Reader-reported owner tasks and new-feature fixes are never resolved
-  this way (nothing shows them gone); they stay until marked. Approved
-  fixes stay on the brief's ready list until applied.
+  this way (nothing shows them gone); they stay until marked. Anyone with
+  the MCP tool can mark a fix `approved`, so the mark is not proof the
+  owner approved (#751): approved fixes are listed in the brief's
+  `markedApproved`, never in `ready`, and no step treats the mark as the
+  owner's approval.
 - **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
   `recordBoardCareCheck()` merges what the caller read with the stored
   snapshots (editor or preview, public or client), the profile audit and
   new platform watch items since the last check, then stores the check.
   The daily brief carries `boardCare` (what was fixed since yesterday,
-  approvals, ready facts, three owner tasks, today's sites and any site
+  approvals, ready facts, fixes marked approved, three owner tasks, today's sites and any site
   not checked in the last 7 days) when an account is registered. MCP:
   `get_board_care`, `record_board_care_check`,
   `set_board_care_item_status`.
