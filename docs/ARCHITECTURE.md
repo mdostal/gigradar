@@ -4478,6 +4478,86 @@ The section is optional; ids are unique.
 
 Nothing here signs in, edits a profile or sends a message.
 
+### Board care (`src/lib/accounts/board-care/`, #661)
+
+A staggered weekly check of every account in the registry, on unless
+`Config.boardCare.enabled` is `false`.
+
+- **Rota** (`rota.ts`): `planRota()` gives each account one of
+  `boardCare.days` (Monday to Friday by default): the owner's day in
+  `boardCare.sites[id].day` first, then the stored day, then the lightest
+  day for a new account (the earlier day on a tie). `sites[id].paused`
+  leaves a site out; `sites[id].skip` lists local dates it is skipped.
+  `dueToday()` dates each site's weekly check on its day, in the owner's
+  time zone: outstanding checks run oldest date first, at most
+  `dailyMax` (3) a day, counting the checks already made that day, so a
+  missed day is caught up without doubling the load. A week missed
+  entirely owes one check; a site placed after its day waits for next
+  week. On a day outside `boardCare.days`, only the sites the owner put on
+  that day run. `overCapacity` says when the days cannot hold
+  every site. The rota is computed on read; the scheduler's daily brief job
+  stores new accounts' days (`refreshBoardCareRota()`, given only the
+  account ids, `boardCare` and the time zone), so a site keeps its day when
+  others are added.
+- **Check** (`check.ts`, pure): `checkSite()` returns a status per area
+  (signed in, published, location, resume, availability, roles, setup,
+  images, features, inbox), `unknown` for an area nothing was read for.
+  Published reads the public page as a signed-out client sees it: a page
+  that does not load, `published: false`, visibility `hidden` or
+  `private`, or a saved editor field (headline, summary, location,
+  availability, rate, titles, skills, roles, image count, offer) the public
+  page shows differently is a finding. A field the public page does not
+  show at all is not compared, and order, case and spacing do not count.
+  The resume area compares the file the board has on file (title, upload
+  date where shown) with the labels and file names of
+  `applyProfile.resumes`; a title in `boardCare.retiredResumes` or one not
+  in the current set is a fix-now item naming the current file, and an
+  upload date older than the current resume is noted.
+  Roles come from the profile audit's employment findings.
+- **Fixes** (`fixes.ts`): every fix carries its exact text, a kind and a
+  mode. Only a `fact` the owner confirmed (`boardCare.facts`, the home
+  base city, the one current resume, an end date from the career record)
+  gets mode `apply`, and only under `boardCare.fixPolicy.confirmedFacts:
+  "apply"`. Claims, rates, headlines, deletions, messages, joins and terms
+  always wait for approval. A feature is paid when the reader says so or
+  leaves it unflagged and its title reads like a paid plan (`PAID` in
+  `index.ts`); with
+  `boardCare.freeOnly` it is dropped from the fixes and the notes and only
+  counted in `suppressed`. Stored items are read under the current policy,
+  so a policy change applies at once, and an open location or
+  availability fix whose fact the owner has since changed is dropped.
+- **Similar members** (`peers.ts`): only counts are taken from members the
+  board shows (introduction length, roles, images, testimonials, offer
+  words, whether the offer names a price); `comparePeers()` reports where
+  the owner sits below the median of at least three. No peer text is ever
+  stored or returned.
+- **Owner queue** (`owner-queue.ts`): interviews, tests, videos, sign-ins
+  and agreements, each with minutes, why and a link; setup steps are
+  classified by `ownerTaskKind()`. `offerOwnerTasks()` offers three at a
+  time, sign-ins first, then the quickest.
+- **Store** (`src/lib/store/board-care.ts`): `board_care_rota`,
+  `board_care_checks` (each check's result) and `board_care_items` (fixes
+  and owner tasks). A fix can be marked `applied`, `approved` or
+  `dismissed`, an owner task `done` or `dismissed`. A later check that read
+  an item's area and no longer raised it marks an open or approved item
+  `resolved`; raised again, a resolved or applied item opens again.
+  Reader-reported owner tasks and new-feature fixes are never resolved
+  this way (nothing shows them gone); they stay until marked. Approved
+  fixes stay on the brief's ready list until applied.
+- **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
+  `recordBoardCareCheck()` merges what the caller read with the stored
+  snapshots (editor or preview, public or client), the profile audit and
+  new platform watch items since the last check, then stores the check.
+  The daily brief carries `boardCare` (what was fixed since yesterday,
+  approvals, ready facts, three owner tasks, today's sites and any site
+  not checked in the last 7 days) when an account is registered. MCP:
+  `get_board_care`, `record_board_care_check`,
+  `set_board_care_item_status`.
+
+Board care never signs in, edits a board or sends a message: the agent
+reads the site in its own browser and records what it saw, and marks a
+fix applied only after it applied it.
+
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
 A line of work is a config group. For each line and local day
