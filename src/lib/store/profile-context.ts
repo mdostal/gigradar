@@ -67,3 +67,14 @@ export function pinProfile<T>(fn: () => T): T {
 export function setProcessProfile(profileId: string): void {
   (globalThis as Holder)[SELECTED] = assertValidProfileId(profileId);
 }
+
+/**
+ * Sets the profile for the rest of the calling async function and
+ * everything it awaits, without wrapping it in a callback. Only the
+ * dashboard's server actions call this, first thing, so an action runs for
+ * the profile its page was rendered for (src/app/profile-binding.ts) even
+ * when the switcher moves on while it runs. It never reaches the caller.
+ */
+export function enterProfile(profileId: string): void {
+  scope.enterWith(assertValidProfileId(profileId));
+}

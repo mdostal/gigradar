@@ -16,6 +16,8 @@ import { syncTracker, type TrackerSyncResult } from "@/lib/trackers/reconcile";
 import { registerAllTrackers } from "@/lib/trackers/register-all";
 import { ensureApplicationResearch, researchPromptBlock } from "@/lib/research/public-info";
 import type { MatchResult, RankBucketAssignment } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 /**
  * rank-buckets epic, rank-bucket-filter-and-confirm-everywhere story. The
@@ -29,6 +31,7 @@ import type { MatchResult, RankBucketAssignment } from "@/lib/types";
  * rule evaluator.
  */
 export async function confirmRankBucketAction(key: string, groupId: string, bucket: string | null): Promise<ActionResult<{ key: string; groupId: string; assignment: RankBucketAssignment }>> {
+  enterProfile(await renderedProfile());
   const assignment: RankBucketAssignment = { bucket, source: "manual", confirmed: true };
   try {
     setRankBucket(key, groupId, assignment);
@@ -54,6 +57,7 @@ export async function confirmRankBucketAction(key: string, groupId: string, buck
 // ---------------------------------------------------------------------------
 
 export async function bulkMarkAppliedElsewhereAction(keys: string[]): Promise<ActionResult<{ updated: number; errors: { key: string; message: string }[] }>> {
+  enterProfile(await renderedProfile());
   const errors: { key: string; message: string }[] = [];
   let updated = 0;
   for (const key of keys) {
@@ -118,6 +122,7 @@ const MISSING_API_KEY_ERROR =
  * generic failure message.
  */
 export async function generateDraftAction(key: string, resumeId?: string): Promise<ActionResult<{ gigKey: string }>> {
+  enterProfile(await renderedProfile());
   const gig = getGig(key);
   if (!gig) {
     return actionErr(new Error(`gigradar apply: no gig found for key "${key}".`));
@@ -219,6 +224,7 @@ async function runPrepPacketGeneration(key: string, resumeId?: string): Promise<
 }
 
 export async function generatePrepPacketAction(key: string, resumeId?: string): Promise<ActionResult<PrepPacketContent>> {
+  enterProfile(await renderedProfile());
   const result = await runPrepPacketGeneration(key, resumeId);
   if (result.ok) revalidatePath("/");
   return result;
@@ -238,6 +244,7 @@ function refreshGigViews(): void {
 }
 
 export async function mergeGigsAction(keepKey: string, duplicateKey: string): Promise<ActionResult<{ id: number }>> {
+  enterProfile(await renderedProfile());
   try {
     const result = mergeGigs(keepKey, duplicateKey);
     refreshGigViews();
@@ -248,6 +255,7 @@ export async function mergeGigsAction(keepKey: string, duplicateKey: string): Pr
 }
 
 export async function undoGigMergeAction(id: number): Promise<ActionResult<{ id: number }>> {
+  enterProfile(await renderedProfile());
   try {
     const result = undoGigMerge(id);
     refreshGigViews();
@@ -258,6 +266,7 @@ export async function undoGigMergeAction(id: number): Promise<ActionResult<{ id:
 }
 
 export async function reconcileTrackerAction(trackerId: string): Promise<ActionResult<TrackerSyncResult>> {
+  enterProfile(await renderedProfile());
   try {
     registerAllTrackers();
     const result = await syncTracker(trackerId, loadConfig());
@@ -289,6 +298,7 @@ export interface SweepResult {
 }
 
 export async function sweepNowAction(): Promise<ActionResult<SweepResult>> {
+  enterProfile(await renderedProfile());
   let config;
   try {
     config = loadConfig();

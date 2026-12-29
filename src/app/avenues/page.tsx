@@ -3,11 +3,14 @@ import { redirect } from "next/navigation";
 import { loadAccountsView } from "@/lib/accounts/registry";
 import { readRawConfig } from "@/lib/config/save";
 import { importAvenues, isEvent, kinds, listAvenues, saveAvenue, stages } from "@/lib/store/avenues";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 export const dynamic = "force-dynamic";
 
 async function save(form: FormData) {
   "use server";
+  enterProfile(await renderedProfile());
   const input = Object.fromEntries([...form].filter(([key, value]) => !key.startsWith("$") && value !== ""));
   try {
     saveAvenue({
@@ -26,6 +29,7 @@ async function save(form: FormData) {
 
 async function upload(form: FormData) {
   "use server";
+  enterProfile(await renderedProfile());
   try {
     const file = form.get("starter");
     if (!(file instanceof File) || file.size > 1024 * 1024) throw Error("Invalid file");

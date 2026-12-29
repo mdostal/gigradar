@@ -18,6 +18,8 @@ import { isMailboxSource } from "@/lib/inbox/mailboxes";
 import { DEFAULT_RECEIPT_LABEL, receiptLabelProblem } from "@/lib/inbox/receipt-filing";
 import { getMailMove } from "@/lib/store/mail-moves";
 import type { SourceConfig } from "@/lib/types";
+import { enterProfile } from "@/lib/store/profile-context";
+import { renderedProfile } from "@/app/profile-binding";
 
 function rawSources(): SourceConfig[] {
   const raw = readRawConfig();
@@ -38,6 +40,7 @@ function mailboxRow(sourceId: string): SourceConfig {
 
 /** Saves the Google OAuth client every Gmail mailbox signs in through. Both values go to `.env`. */
 export async function saveGmailClientAction(clientId: string, clientSecret: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   if (!clientId.trim() || !clientSecret.trim()) return actionErr(new Error("gigradar mail: paste both the client ID and the client secret."));
   for (const [name, value] of [[GMAIL_CLIENT_ID_VAR, clientId], [GMAIL_CLIENT_SECRET_VAR, clientSecret]] as const) {
     const written = setEnvVar(name, value.trim());
@@ -50,6 +53,7 @@ export type AddMailboxInput = NewMailbox & { /** IMAP only: the app password, st
 
 /** Adds a mailbox as its own source row. A Gmail mailbox still has to be connected; an IMAP one is ready to verify. */
 export async function addMailboxAction(input: AddMailboxInput): Promise<ActionResult<{ sourceId: string }>> {
+  enterProfile(await renderedProfile());
   try {
     const { password, ...mailbox } = input;
     const source = mailboxSourceFrom(mailbox);
@@ -80,6 +84,7 @@ function readRawSourcesVerbatim(): unknown[] {
 
 /** Replaces an IMAP mailbox's app password (after the old one was revoked or expired). */
 export async function setMailboxPasswordAction(sourceId: string, password: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const source = mailboxRow(sourceId);
     if (source.kind !== "imap-mailbox") throw new Error("gigradar mail: only an IMAP mailbox has an app password.");
@@ -102,6 +107,7 @@ export interface VerifiedMailbox {
 
 /** Verifies a mailbox with one read and records the result as its health. */
 export async function verifyMailboxAction(sourceId: string): Promise<ActionResult<VerifiedMailbox>> {
+  enterProfile(await renderedProfile());
   try {
     const result = await verifyMailbox(mailboxRow(sourceId));
     refresh();
@@ -113,6 +119,7 @@ export async function verifyMailboxAction(sourceId: string): Promise<ActionResul
 
 /** Removes a mailbox's source row and, for Gmail, its stored grant. Its env vars are left in `.env`. */
 export async function removeMailboxAction(sourceId: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const source = mailboxRow(sourceId);
     if (source.kind === "gmail-digest") {
@@ -129,6 +136,7 @@ export async function removeMailboxAction(sourceId: string): Promise<ActionResul
 }
 
 export async function saveSchedulingPolicyAction(policy: unknown): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const result = saveConfig({ schedulingPolicy: SchedulingPolicySchema.parse(policy) });
     if (!result.ok) return actionErr(result.error);
@@ -154,6 +162,7 @@ export interface ReceiptFilingInput {
  * has to go through Google's consent screen again before anything moves.
  */
 export async function saveReceiptFilingAction(sourceId: string, input: ReceiptFilingInput): Promise<ActionResult<{ reconnect: boolean }>> {
+  enterProfile(await renderedProfile());
   try {
     const source = mailboxRow(sourceId);
     const label = input.label.trim() || DEFAULT_RECEIPT_LABEL;
@@ -178,6 +187,7 @@ export async function saveReceiptFilingAction(sourceId: string, input: ReceiptFi
 
 /** Puts one filed receipt back in its inbox and takes the label off (#295). */
 export async function undoMailMoveAction(moveId: number): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
   try {
     const move = Number.isInteger(moveId) ? getMailMove(moveId) : undefined;
     if (!move) throw new Error("gigradar mail: that move is not in the log.");
