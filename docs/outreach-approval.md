@@ -44,6 +44,10 @@ one of them has, and says so if the words differ. A text part GigRadar did not r
 note at the top. An attached mail is counted there too. The formatted text is read with a parser that follows the HTML standard, and a mail that is broken
 or too large to read in full gets its own note, and so does one with anything that is not ordinary in a mail, such as a form, `<svg>` with text, `<math>`, `<template>` or a frame. Only an icon whose title repeats the shown text, and an element that is empty, give no note. Descriptions of pictures, and other attributes that a program can show (`alt`, `title`, `value`, `label`, `placeholder`), are listed when the text lacks them. A style that can show text of its own (such as `content: "…"`, the full list is in `src/lib/outreach/css.ts`), that can bring a script or the title on screen, that is loaded from somewhere else, or that can't be read, gives the note too. Text that only Outlook shows (`<!--[if mso]>`), other styles, scripts and the title in the head are not shown. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
 
+**Names** of senders and companies can hold characters that show nothing, turn the text around or only look like a space. The request writes them out, such as `[U+200D]`, which
+is part of some emoji. So two names can't look the same because of one. In the text of a message they stay as they are, and Votum warns about them. The addresses a message
+goes to are never changed: a hidden character in one is refused.
+
 **Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
 decode them into another address than the one the scam check saw.
 

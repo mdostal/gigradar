@@ -2,11 +2,11 @@
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
+import { visibleAt, visibleFrom } from "./visible.js";
 import { addressesIn, notIn, readHtmlMail, saysTheSame, workForOneMail, type HtmlMail, type MailLink, type Work } from "./links.js";
 
 /** Votum's limit for a whole conversation, counting `from`, `at` and `text`. */
 const MAX_CONVERSATION = 40_000;
-const MAX_FROM = 320;
 /** How much of a message may be notes about its links. */
 const MAX_LINK_NOTES = 10_000;
 const CUT = "\n[GigRadar cut this message here. Open the thread to read the rest.]";
@@ -19,7 +19,7 @@ function newest(messages: Entry[]): Entry[] {
   let room = MAX_CONVERSATION;
   for (const message of [...messages].reverse()) {
     const entry = { ...message, text: message.text.trim() ? message.text : "[no text]" };
-    const head = entry.from.length + entry.at.length;
+    const head = visibleFrom(entry.from).length + visibleAt(entry.at).length; // As Votum gets them.
     if (head + entry.text.length > room) {
       if (kept.length > 0) break;
       entry.text = entry.text.slice(0, room - head - CUT.length) + CUT;
@@ -36,7 +36,8 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
   return { id, state, unanswered: messages.at(-1)!.mine, messages: newest(messages) };
 }
 
-const oneLine = (text: string) => text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim().slice(0, MAX_FROM) || "unknown";
+/** Sender or time on one line, still with its hidden characters. They are written out when it goes to Votum. */
+const oneLine = (text: string) => text.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, "") || "unknown";
 
 /** A link of one version of the mail: the formatted one or the AMP one. */
 type VersionLink = MailLink & { version: string };
@@ -131,7 +132,7 @@ export function gmailConversation(threadId: string, messages: GmailMessage[]): C
  */
 export function readConversation(id: string, messages: Entry[]): Conversation {
   const words = messages.map(({ from, text, mine }) => ({ from: oneLine(from), mine, text: text.replace(/\s+/g, " ").trim() }));
-  return conversation(id, sha256(canonicalJson(words)), messages.map((message) => ({ ...message, from: oneLine(message.from), at: oneLine(message.at).slice(0, 40) })));
+  return conversation(id, sha256(canonicalJson(words)), messages.map((message) => ({ ...message, from: oneLine(message.from), at: oneLine(message.at) })));
 }
 
 /** The message exactly as it will go out, so that the owner approves that text and not an earlier one. */

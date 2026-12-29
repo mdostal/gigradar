@@ -211,6 +211,11 @@ All notable changes to this project are documented in this file.
   mail, the links that only its AMP version has, and a note for every text
   part GigRadar did not read. A long site name is never cut, and a draft with
   `site:pw@other.example` or a `%` in a site without `https://` is refused.
+- **A hidden character in a name no longer stops a draft (PANT-3743, #771).** Votum
+  refused a request when the sender's name had one, as in some emoji. The owner
+  now sees it written out, such as `[U+200D]`, so two names can't look the same.
+  Addresses are never changed.
+
 - **No mail made to hold GigRadar up (PANT-3743, #771).** Crafted mails could
   keep GigRadar busy for minutes, in the owner's view of a mail and in the inbox
   sweep. All parts of a mail now share one limit, and a mail beyond it gets the

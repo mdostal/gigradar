@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { visibleAt, visibleFrom } from "../outreach/visible.js";
 
 export interface VotumSettings {
   /** Votum's socket, `<log>.service/votum.sock`. */
@@ -212,7 +213,7 @@ export async function openMessage(settings: VotumSettings, opening: MessageOpeni
     method: "POST", path: "/v1/ballots", idempotencyKey: `${ballotId}-open`,
     body: {
       ballotId, subject: { action: "message.send", id: subjectId }, message,
-      ...(thread ? { thread } : { newConversation: true }),
+      ...(thread ? { thread: { ...thread, messages: thread.messages.map((entry) => ({ ...entry, from: visibleFrom(entry.from), at: visibleAt(entry.at) })) } } : { newConversation: true }),
       contactType, about: { why, askedBy: { name: "GigRadar" } },
     },
   }, 201);

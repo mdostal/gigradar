@@ -12,6 +12,7 @@ import { NO_THREAD, sha256, canonicalJson, type ContactType, type Conversation, 
 import { finishOutreach, getOutreach, refreshApproval, releaseApproval, requestApproval, type OutreachRow } from "./approval.js";
 import { approvalOn } from "./marker.js";
 import { gmailConversation, outgoing, readConversation } from "./conversation.js";
+import { visibleName, visibleText } from "./visible.js";
 import { requireHonestLinks } from "./links.js";
 import { assessReply, historyNote, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
 import { readPersonHistory, type GmailReader } from "./history-read.js";
@@ -135,7 +136,7 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   const ref = `${channel}:${sha256(canonicalJson([account.toLowerCase(), thread?.id ?? [...to].sort()])).slice(0, 24)}`;
   const row = await requestApproval(config, {
     source: "draft", ref, mode: "on-approval", thread, contactType, message, about,
-    why: `${why}\n${companies.length ? `Company: ${companies.join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`,
+    why: `${visibleText(why)}\n${companies.length ? `Company: ${companies.map((name) => visibleName(name, 200)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`,
   }, { db: opts.db, again: input.again });
   const { lastSpoke, read, unread } = history;
   return { ...view(row), status: assessment.status, history: { lastSpoke, read, unread, reasons: assessment.reasons, checks: assessment.checks } };

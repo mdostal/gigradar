@@ -3,6 +3,7 @@
 // that person, so that a reply is never written from one thread alone, and it
 // goes to Cardea with the draft as context. The pure part says who spoke last,
 // which channels could not be read, and whether a reply is wanted at all.
+import { visibleAt, visibleName } from "./visible.js";
 import { hasNewsletterFooter, isAutomatedSender } from "../inbox/automated-sender.js";
 
 export interface HistoryMessage {
@@ -65,7 +66,9 @@ const MAX_MESSAGES = 200;
 
 const sameKey = (a: ChannelKey, b: ChannelKey) =>
   a.channel === b.channel && (a.account ?? "").toLowerCase() === (b.account ?? "").toLowerCase();
-const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
+/** How long a name can be in the lines the owner reads. */
+const MAX_NAME = 200;
+const label = ({ channel, account }: ChannelKey) => visibleName(account ? `${channel} (${account})` : channel, MAX_NAME);
 /** What the message itself says: quoted earlier mail and a signature are cut, so they can't speak for the sender. */
 export function ownWords(text: string): string {
   // Only the start is read: what is kept is cut far shorter anyway, and a huge mail must not stall the split.
@@ -212,7 +215,7 @@ function mandateCheck(history: PersonHistory): string | undefined {
   const first = spoken.find((message) => !message.recorded);
   if (!first || first.mine) return undefined;
   const said = spoken.find((message) => !message.mine && /\bmandates?\b/i.test(message.text));
-  return said ? `Cold outreach from ${said.from} calls the job a "mandate". Check that the company exists and that the sender works there before replying.` : undefined;
+  return said ? `Cold outreach from ${visibleName(said.from, MAX_NAME)} calls the job a "mandate". Check that the company exists and that the sender works there before replying.` : undefined;
 }
 
 export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean } = {}): ReplyAssessment {
@@ -277,7 +280,7 @@ export function historyNote(history: PersonHistory, assessment: ReplyAssessment)
   const { lastSpoke } = history;
   const missing = [...history.unread.map(label), ...(history.messages.some((message) => message.partial) ? ["part of a mail"] : [])];
   return [
-    lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : lastSpoke.from}, on ${label(lastSpoke)}, ${lastSpoke.at}.` : "No earlier messages with this person on any channel read.",
+    lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : visibleName(lastSpoke.from, MAX_NAME)}, on ${label(lastSpoke)}, ${visibleAt(lastSpoke.at)}.` : "No earlier messages with this person on any channel read.",
     `Read: ${history.read.map(label).join(", ") || "nothing"}.`,
     ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${missing.join(", ") || "order unknown"} could not be read.`] : []),
     ...assessment.checks.map(({ reason }) => `CHECK: ${reason}`),
