@@ -176,7 +176,8 @@ export function createTextConversationEngine(io: TextConversationIo, id = "text"
       if (!text) return { kind: "skip" };
       if (turn.question.nodeId !== null) return { kind: "answer", text };
       const about = await io.read(`What is that about? Name it as kind: name (${["project", "employer", "role", "client"].join(", ")}…)\n> `);
-      if (about === null) return { kind: "hangup", text };
+      if (about === null || about.trim() === "/hangup") return { kind: "hangup", text };
+      if (TEXT_COMMANDS[about.trim()]) return TEXT_COMMANDS[about.trim()]!;
       const attachTo = readAttach(about);
       return attachTo ? { kind: "answer", text, attachTo } : { kind: "answer", text };
     },

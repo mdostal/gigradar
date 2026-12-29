@@ -62,6 +62,8 @@ export interface SnapshotEvidence {
   passage: string;
   ownerConfirmed: boolean;
   stance: CareerEvidenceStance | null;
+  /** A fact an interview extracted and staged for the owner's confirmation: not the owner disputing a source. */
+  proposal?: boolean;
 }
 
 export interface SnapshotFacet {
@@ -629,7 +631,7 @@ export function conflictProbe(
     return { text: `Your sources disagree on the dates for ${node.name}: ${choices.join(" or ")}. Which is right?`, choices, facet: "dates" };
   }
   const own = evidence.filter((item) => item.target === `node:${node.id}`);
-  const doubting = own.find((item) => item.stance === "denies" || item.stance === "unclear");
+  const doubting = own.find((item) => !item.proposal && (item.stance === "denies" || item.stance === "unclear"));
   const backing = own.find((item) => item.stance === null && item.sourceKind !== "owner" && item.sourceKind !== "answer");
   if (doubting && backing) {
     const choices = [backing.passage.slice(0, 140), doubting.passage.slice(0, 140)];

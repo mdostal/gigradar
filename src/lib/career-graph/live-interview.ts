@@ -459,14 +459,17 @@ export function gapQuestion(node: CareerNode, facet: CareerFacet, opts: DbOption
   return { probe: "gap", text: QUESTIONS[facet](node) };
 }
 
-/** When the owner last answered a source-vs-answer conflict on the node, in any interview (null if never). */
+/** Evidence of a fact an interview staged (`interview:<session>:turn:<turn>:p<proposal>`), not an answer disputing a source. */
+const isProposalSource = (source: string) => /^interview:\d+:turn:\d+:p\d+$/.test(source);
+
+/** When the owner last answered (or skipped) a source-vs-answer conflict on the node, in any interview (null if never). */
 function conflictAnsweredAt(nodeId: number, opts: DbOption): string | null {
   let latest: string | null = null;
   for (const session of listInterviewSessions({}, opts)) {
     const turns = listInterviewTurns(session.id, opts);
     turns.forEach((turn, i) => {
       const asked = turns[i - 1];
-      const answered = turn.role === "owner" && !turn.retractedAt && turn.mutations.length > 0;
+      const answered = turn.role === "owner" && !turn.retractedAt && (turn.mutations.length > 0 || turn.text === "(skip)");
       if (answered && asked?.role === "interviewer" && asked.probe === "ambiguity" && asked.nodeId === nodeId && asked.facet === null) {
         if (!latest || turn.createdAt > latest) latest = turn.createdAt;
       }
@@ -482,7 +485,7 @@ function conflictAnsweredAt(nodeId: number, opts: DbOption): string | null {
  * the doubting answer was recorded, so a new doubt is asked again.
  */
 function conflictQuestion(node: CareerNode, opts: DbOption): ReturnType<typeof conflictProbe> {
-  const items = listAllEvidenceFor(`node:${node.id}`, opts);
+  const items = listAllEvidenceFor(`node:${node.id}`, opts).filter((item) => !isProposalSource(item.source));
   const evidence = items.map((item) => ({
     target: item.target,
     sourceKind: item.sourceKind,
@@ -567,6 +570,7 @@ export function buildGraphSnapshot(opts: DbOption = {}): GraphSnapshot {
       passage: item.passage,
       ownerConfirmed: item.ownerConfirmed,
       stance: item.stance,
+      proposal: isProposalSource(item.source),
     })),
     facets: nodes.flatMap((node) => listCareerFacets(node.id, opts).map((facet) => ({ nodeId: facet.nodeId, facet: facet.facet, status: facet.status, value: facet.value }))),
   };

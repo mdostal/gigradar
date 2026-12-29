@@ -369,6 +369,16 @@ describe("settled on file across calls", () => {
     expect(startCareerInterview({ nodeId: project.id }).question).toMatchObject({ probe: "ambiguity" });
   });
 
+  it("does not read the facts an engine extracted as the owner disputing a source", async () => {
+    const project = seedCrawledProject();
+    const engine = scriptedEngine((_, i) =>
+      i === 0 ? { kind: "answer", text: "Yes, that's right.", extracted: { claims: ["About 40 ferries used it"] }, moveOn: true } : { kind: "control", control: "wrap_up" },
+    );
+    await runCareerInterviewCall({ engine, nodeId: project.id });
+    expect(listCareerEvidence({ nodeId: project.id }).some((item) => item.stance === "unclear")).toBe(true);
+    expect(startCareerInterview({ nodeId: project.id }).question?.probe).not.toBe("ambiguity");
+  });
+
   it("asks a summary again when a later crawl replaced the one the owner confirmed", async () => {
     const project = upsertCareerNode({ kind: "project", name: "Kelpwatch", summary: "Sensor dashboards for seaweed farms.", confirmationState: "owner_confirmed" });
     addCareerEvidence({ nodeId: project.id }, { sourceKind: "owner", source: "owner:earlier", passage: "Kelpwatch: sensor dashboards for seaweed farms.", ownerConfirmed: true });
