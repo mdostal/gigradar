@@ -156,6 +156,39 @@ describe("runUpdate", () => {
     const result = await runUpdate(host);
     expect(result.status).toBe("rollback-failed");
     expect(result.message).toContain("snap-1");
+    expect(host.log.at(-1)).toBe("start");
+  });
+
+  it("lifts the hold and changes nothing when the programs do not stop", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    host.holdAndStop = async () => {
+      host.log.push("stop");
+      throw new Error("the dashboard or scheduler did not stop within a minute");
+    };
+    const result = await runUpdate(host);
+    expect(result.status).toBe("failed");
+    expect(result.message).toContain("nothing was changed");
+    expect(host.log).toEqual(["prepare 0.2.0", "snapshot 0.1.0->0.2.0", "stop", "start"]);
+    expect(host.currentVersion()).toBe("0.1.0");
+    expect(host.data).toBe("data-before");
+  });
+
+  it("takes the snapshot again when work started while it was taken", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    const scan: BusyWork = { kind: "scan", since: "2026-12-01T10:00:00Z", label: "a scan is running" };
+    host.busy = [[], [scan], [], []];
+    const result = await runUpdate(host, { pollMs: 1000 });
+    expect(result.status).toBe("updated");
+    expect(host.log.filter((step) => step.startsWith("snapshot"))).toHaveLength(2);
+  });
+
+  it("gives up without a restart when work keeps starting during the snapshot", async () => {
+    const host = new FakeHost([release("0.2.0")]);
+    const scan: BusyWork = { kind: "scan", since: "2026-12-01T10:00:00Z", label: "a scan is running" };
+    host.busy = [[], [scan], [], [scan], [], [scan]];
+    const result = await runUpdate(host, { pollMs: 1000 });
+    expect(result.status).toBe("busy");
+    expect(host.log).not.toContain("stop");
   });
 
   it("waits for running work, then goes on", async () => {
@@ -215,6 +248,18 @@ describe("runRestore", () => {
     const result = await runRestore(host, snapshot);
     expect(result.status).toBe("restore-failed");
     expect(host.log).toEqual([]);
+  });
+
+  it("switches the code back when the data could not be put back", async () => {
+    const host = new FakeHost([]);
+    host.codeDir = "/install/releases/0.2.0";
+    host.restore = async () => {
+      throw new Error("snapshot snap-1 fails its check");
+    };
+    const result = await runRestore(host, snapshot, { codeDir: "/install/releases/0.1.0" });
+    expect(result.status).toBe("restore-failed");
+    expect(host.currentVersion()).toBe("0.2.0");
+    expect(host.log).toEqual(["stop", "switch 0.1.0", "switch 0.2.0", "start"]);
   });
 
   it("waits for running work like an update", async () => {

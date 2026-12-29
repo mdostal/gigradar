@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../../store/db.js";
 import { writeProcessInstance, type ProcessInstance } from "../../store/process-runtime.js";
-import { createServiceHost, type Exec, type ServiceLayout } from "../service-host.js";
+import { createServiceHost, isReadyCodeDir, type Exec, type ServiceLayout } from "../service-host.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -50,6 +50,7 @@ function program(layout: ServiceLayout, id: string, role: ProcessInstance["role"
 function fakeExec(calls: string[]): Exec {
   return async (file, args, opts) => {
     calls.push(`${file} ${args[0]}`);
+    if (file === "git" && args[0] === "remote") return "https://example.invalid/gigradar.git\n";
     if (file === "git" && args[0] === "clone") {
       const dest = args.at(-1)!;
       fs.mkdirSync(dest, { recursive: true });
@@ -67,12 +68,40 @@ describe("service host", () => {
     const host = createServiceHost(layout, { exec: fakeExec(calls), now: () => NOW });
     const prepared = await host.prepare("0.2.0");
     expect(prepared.dir).toBe(path.join(layout.releases, "0.2.0"));
-    expect(calls).toEqual(["git fetch", "git clone", "npm ci", "npm run"]);
+    expect(calls).toEqual(["git remote", "git clone", "npm ci", "npm run"]);
     expect(host.currentVersion()).toBe("0.1.0");
 
     calls.length = 0;
     await host.prepare("0.2.0");
     expect(calls).toEqual([]);
+  });
+
+  it("clones from the upstream, never from the running copy", async () => {
+    const layout = { ...serviceRoot(), releaseRepo: "https://example.invalid/upstream.git" };
+    const cloned: string[][] = [];
+    const exec = fakeExec([]);
+    const host = createServiceHost(layout, {
+      exec: async (file, args, opts) => {
+        if (file === "git") cloned.push(args);
+        return exec(file, args, opts);
+      },
+      now: () => NOW,
+    });
+    await host.prepare("0.2.0");
+    expect(cloned).toHaveLength(1);
+    expect(cloned[0]).toContain("https://example.invalid/upstream.git");
+    expect(cloned[0]).toContain("v0.2.0");
+  });
+
+  it("knows a built copy of a version from an unbuilt or other one", () => {
+    const layout = serviceRoot();
+    const checkout = path.join(layout.root, "checkout");
+    expect(isReadyCodeDir(checkout, "0.1.0")).toBe(false);
+    fs.mkdirSync(path.join(checkout, ".next"));
+    fs.writeFileSync(path.join(checkout, ".next", "BUILD_ID"), "build-1");
+    expect(isReadyCodeDir(checkout, "0.1.0")).toBe(true);
+    expect(isReadyCodeDir(checkout, "0.2.0")).toBe(false);
+    expect(isReadyCodeDir(path.join(layout.root, "missing"), "0.1.0")).toBe(false);
   });
 
   it("refuses to build when `current` is a folder, so nothing gets switched", async () => {
@@ -131,6 +160,54 @@ describe("service host", () => {
       },
     });
     await expect(host.holdAndStop()).rejects.toThrow(/did not stop/);
+  });
+
+  it("counts the scheduler as back only once it signs in after the stop", async () => {
+    const layout = serviceRoot();
+    program(layout, "s", "scheduler", 102);
+    let clock = NOW.getTime();
+    const alive = new Set([102]);
+    const deps = {
+      now: () => new Date(clock),
+      alive: (pid: number) => alive.has(pid),
+      signal: (pid: number) => void alive.delete(pid),
+      sleep: async (ms: number) => {
+        clock += ms;
+      },
+      fetch: (async () => new Response("{}", { status: 200 })) as typeof fetch,
+      listTools: async () => ["list_gigs"],
+    };
+    const quiet = createServiceHost(layout, deps);
+    await quiet.holdAndStop();
+    await quiet.release();
+    expect(await quiet.healthCheck()).toContain("the scheduler did not start again");
+
+    alive.add(102);
+    const back = createServiceHost(layout, deps);
+    await back.holdAndStop();
+    program(layout, "s2", "scheduler", 202, "service", new Date(clock + 1000).toISOString());
+    await back.release();
+    expect(await back.healthCheck()).not.toContain("the scheduler did not start again");
+  });
+
+  it("ends open agent sessions before it puts a snapshot back", async () => {
+    const layout = serviceRoot();
+    const host = createServiceHost(layout, { now: () => NOW });
+    const plan = { current: "0.1.0", target: "0.2.0", kind: "compatible" as const, steps: [], dataReversible: true, reasons: [], schemaVersion: 2 };
+    const snapshot = await host.snapshot(plan);
+    program(layout, "m", "mcp", 103);
+    const alive = new Set([103]);
+    const signalled: number[] = [];
+    const restoring = createServiceHost(layout, {
+      now: () => NOW,
+      alive: (pid) => alive.has(pid),
+      signal: (pid) => {
+        signalled.push(pid);
+        alive.delete(pid);
+      },
+    });
+    await restoring.restore(snapshot);
+    expect(signalled).toEqual([103]);
   });
 
   it("snapshots and restores the store", async () => {
