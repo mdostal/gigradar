@@ -1,6 +1,7 @@
 // Links in outreach that show one address and open another (PANT-3743): refused in a
 // draft, and written out in a mail the owner reads before deciding.
 import { defaultTreeAdapter, parse, parseFragment, type DefaultTreeAdapterTypes as Tree } from "parse5";
+import { HAS_WORDS, hiddenElement, stylesShowText, type HiddenElement } from "./css.js";
 
 const MAX_SHOWN = 200;
 const NAMED_SITE = /(?:[\p{L}\p{N}-]+\.)+\p{L}{2,}/giu;
@@ -174,9 +175,11 @@ export interface HtmlMail {
   text: string;
   /** Only the words. */
   words: string;
+  /** Texts in attributes, such as the description of a picture. */
+  extras: string[];
   /** Everything that opens an address. */
   links: MailLink[];
-  /** A tag, comment or script is never closed, browsers may read a part in another way, or GigRadar gave up on the mail: some of it may be missing here. */
+  /** A tag, comment or script is never closed, something in it is not ordinary for a mail, or GigRadar gave up on the mail: some of it may be missing here. */
   unclosed: boolean;
 }
 
@@ -213,15 +216,68 @@ function mailLink(label: string, href: string): MailLink {
 
 const LINK_ATTRIBUTES = ["href", "xlink:href", "action", "formaction"];
 
+/** Attributes that a program can show as text. */
+const TEXT_ATTRIBUTES = ["value", "label", "placeholder", "alt", "title"];
+
 /**
- * Addresses in the source, however broken or commented out it is. Mail
- * programs don't agree on how to read HTML, so what the parser skipped may
- * still be a link for one of them.
+ * What may still be read of one mail, in characters. All its parts share it, so
+ * many small parts cost no more than one large one. Ordinary mails stay far
+ * below. When something is used up, the mail gets a note.
  */
-function addressesInSource(html: string): string[] {
-  const attributes = html.matchAll(/(?<=[\s"'/])(?:(?:xlink:)?href|(?:form)?action)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*))/gi);
-  const found = [...attributes].map(([, double, single, bare]) => double ?? single ?? bare!);
-  return withoutEntities(found).map((address) => address.trim()).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
+export interface Work {
+  /** The HTML. */
+  html: number;
+  /** The values of attributes, counted again where they overlap. */
+  values: number;
+  /** The selectors of styles, counted again for every element they are compared with. */
+  compared: number;
+}
+export const workForOneMail = (): Work => ({ html: 1_000_000, values: 5_000_000, compared: 20_000_000 });
+/** How much is compared at most to find texts in the shown one: the length of both, multiplied. Beyond it they count as missing. */
+const MAX_SEARCHED = 10_000_000_000;
+
+/**
+ * The values of these attributes in the source, however broken or commented
+ * out it is. Mail programs don't agree on how to read HTML, so what the parser
+ * skipped may still count for one of them. Matches may overlap: a quote can
+ * open a value for one program and close it for another. Throws when a hostile
+ * mail nests them so deep that reading them would take minutes.
+ */
+function valuesInSource(html: string, names: string[], work: Work): string[] {
+  const attributes = html.matchAll(new RegExp(String.raw`(?<=[\s"'/])(?=(?:${names.join("|")})\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>][^\s>]*)))`, "gi"));
+  const values: string[] = [];
+  for (const [, double, single, bare] of attributes) {
+    const value = double ?? single ?? bare!;
+    if ((work.values -= value.length) < 0) throw new Error("The attributes of this mail are nested too deep.");
+    values.push(value);
+  }
+  return withoutEntities(values).map((value) => value.trim());
+}
+
+const addressesInSource = (html: string, work: Work) =>
+  valuesInSource(html, LINK_ATTRIBUTES, work).filter((address) => URL.canParse(address) || /^[/\\]{2}/.test(address));
+
+/** The texts without the hints that Outlook puts on links, when a link of the mail opens the same address, directly or behind Outlook's protection. */
+function withoutLinkHints(texts: string[], links: MailLink[]): string[] {
+  let opened: Set<string | undefined> | undefined;
+  return texts.filter((text) => {
+    const address = /^Original URL: (\S+?)\.?(?: Click (?:or tap if you trust this|to follow) link\.)?$/.exec(text)?.[1];
+    const key = address && addressKey(address);
+    if (!key) return true;
+    opened ??= new Set(links.flatMap((link) => {
+      const url = URL.canParse(`https://${link.key}`) ? new URL(`https://${link.key}`) : undefined;
+      return [link.key, url?.hostname.endsWith(".safelinks.protection.outlook.com") ? addressKey(url.searchParams.get("url") ?? "") : undefined];
+    }));
+    return !opened.has(key);
+  });
+}
+
+/** The texts that do not stand in the shown one as they are. */
+export function notIn(shownText: string, texts: string[]): string[] {
+  const spaced = (text: string) => ` ${text.replace(/[\s[\]"'()<>]+/g, " ").trim()} `;
+  const all = spaced(shownText);
+  const length = texts.reduce((sum, text) => sum + text.length, 0);
+  return texts.length > MAX_REPEATS || length * all.length > MAX_SEARCHED ? texts : texts.filter((text) => !all.includes(spaced(text)));
 }
 
 // The mail is read with a parser that follows the HTML standard, and its text is taken
@@ -229,25 +285,39 @@ function addressesInSource(html: string): string[] {
 
 /** Elements that stand inside a line. All others, also unknown ones, have a space around them. */
 const INLINE = new Set("a abbr acronym b bdi bdo big cite code data del dfn em font i ins kbd label mark nobr q s samp small span strike strong time tt u var wbr".split(" "));
-const NEVER_SHOWN = new Set(["script", "style", "template"]);
-/** Browsers and our parser read what is in these in different ways, and ordinary mails have no words there. Words in them always give a note (#770). */
-const READ_DIFFERENTLY = new Set(["math", "svg", "select", "template"]);
-const MAX_ICON_TITLES = 100;
+/**
+ * What ordinary mails are made of, and what is read here in full. Everything
+ * else always gives a note (#770): programs show it in different ways, read it
+ * in another way than our parser, or load it from somewhere else.
+ */
+const ORDINARY = new Set([...INLINE, ...(
+  "html head body title meta link base style script div p br hr center pre address blockquote h1 h2 h3 h4 h5 h6 ul ol li dl dt dd sub sup o:p " +
+  "table caption colgroup col thead tbody tfoot tr td th img picture source map area section article header footer main nav aside figure figcaption"
+).split(" ")]);
+["bdo", "data", "label"].forEach((name) => ORDINARY.delete(name));
+/** What browsers hide although it may hold words. The other hidden elements are empty, or always give a note. */
+const HIDDEN = new Set(["head", "title", "style", "script"]);
+/** What an icon is drawn with. */
+const DRAWING = new Set("svg g path circle ellipse rect line polyline polygon defs use symbol lineargradient radialgradient stop clippath mask title".split(" "));
+/** How many texts are looked up in the shown one. */
+const MAX_REPEATS = 1_000;
 /** Ordinary mails stay far below these. Beyond them a hostile one could take minutes. */
-const MAX_HTML = 1_000_000;
 const MAX_TAG = 50_000;
 const MAX_ELEMENTS = 100_000;
 const MAX_DEPTH = 1_000;
-const HAS_WORDS = /[\p{L}\p{N}]/u;
+/** What Outlook doesn't show of the text only it shows: its settings, styles and scripts. */
+const OUTLOOK_HIDDEN = new Set(["script", "style", "template", "xml"]);
 const EMOJI_ONLY = /^[\p{Extended_Pictographic}\p{Emoji_Component}\u200d\ufe0f\s]+$/u;
 /** The title of an icon that the text can show without a note: a name such as `LinkedIn`. */
 const PLAIN_ICON = /^[\p{L}\p{M}' &.-]{1,40}$/u;
+/** How many icons may have a name shown without a note. Beyond it a hostile mail could hide words in them. */
+const MAX_ICON_TITLES = 100;
 
 /** The parsed mail. Throws when it is too large or too deep, or when browsers would show none of its text. */
-function parseMail(html: string): { document: Tree.Document; endsIn: Set<string> } {
+function parseMail(html: string, work: Work): { document: Tree.Document; endsIn: Set<string> } {
   // A picture written into the mail (`data:`) is long, but it is no text (#771).
   const tooLong = ([tag]: RegExpMatchArray) => tag.length > MAX_TAG && tag.replace(/data:[\w/+.-]*(?:;[\w=.-]+)*,[\w+/=%\s-]*/gi, "").length > MAX_TAG;
-  if (html.length > MAX_HTML || [...html.matchAll(/<[^<>]*/g)].some(tooLong)) throw new Error("The mail is too large.");
+  if ((work.html -= html.length) < 0 || [...html.matchAll(/<[^<>]*/g)].some(tooLong)) throw new Error("The mail is too large.");
   let elements = 0;
   const endsIn = new Set<string>();
   const depth = new WeakMap<object, number>();
@@ -275,23 +345,27 @@ function parseMail(html: string): { document: Tree.Document; endsIn: Set<string>
   return { document, endsIn };
 }
 
-export function readHtmlMail(source: string): HtmlMail {
+export function readHtmlMail(source: string, work: Work): HtmlMail {
   const html = source.replace(/\r\n?/g, "\n");
   const links: MailLink[] = [];
   /** Links that have no place in the text. `files`: what the mail only loads. */
   const unplaced = (files: string[] = []) => {
     const known = new Set([...links.map(({ key }) => key), ...files.map((href) => mailLink("", href).key)]);
-    const others = addressesInSource(html).map((href) => mailLink("", href)).filter(({ key }) => !known.has(key) && known.add(key));
+    const others = addresses.map((href) => mailLink("", href)).filter(({ key }) => !known.has(key) && known.add(key));
     links.push(...others);
     return others.map(({ shown: address }) => ` [another link opens ${address}]`).join("");
   };
   const collapse = (parts: string[]) => parts.join("").replace(/\s+/g, " ").trim();
+  let addresses: string[] = [];
+  let extras: string[] = [];
   let parsed: ReturnType<typeof parseMail>;
   try {
-    parsed = parseMail(html);
+    addresses = addressesInSource(html, work);
+    extras = [...new Set(valuesInSource(html, TEXT_ATTRIBUTES, work).map((value) => collapse([value])).filter((value) => HAS_WORDS.test(value)))];
+    parsed = parseMail(html, work);
   } catch {
     const words = collapse([html.replace(/<[^<>]*>/g, " ")]);
-    return { text: `[GigRadar could not read this mail in full. Open the thread to read it.]\n${words}${unplaced()}`, words, links, unclosed: true };
+    return { text: `[GigRadar could not read this mail in full. Open the thread to read it.]\n${words}${unplaced()}`, words, extras, links, unclosed: true };
   }
 
   const words: string[] = [];
@@ -312,21 +386,19 @@ export function readHtmlMail(source: string): HtmlMail {
   };
   bases(parsed.document);
 
-  /** Whether there are words in it, also in comments. The parser drops tags in a `<select>`, so that one is looked up in the source. */
-  const holdsWords = (node: Tree.ChildNode | Tree.DocumentFragment): boolean => {
-    if ("value" in node || "data" in node) return HAS_WORDS.test("value" in node ? node.value : node.data);
-    if (node.nodeName === "select") {
-      const { startTag, endTag } = (node as Tree.Element).sourceCodeLocation ?? {};
-      if (HAS_WORDS.test(html.slice(startTag?.endOffset, endTag?.startOffset).replace(/<\/?(?:option|optgroup|hr)(?=[\s/>])(?![^<>]*label)[^<>]*>/gi, ""))) return true;
-    }
-    return ("content" in node && holdsWords(node.content)) || ("childNodes" in node && node.childNodes.some(holdsWords));
-  };
-  /** The title of an icon that has no other words. */
-  const iconTitle = (node: Tree.Element) => {
-    const [title, ...others] = node.childNodes.filter(holdsWords);
-    if (node.tagName !== "svg" || title?.nodeName !== "title" || others.length) return "";
-    const parts = (title as Tree.Element).childNodes.map((child) => "value" in child ? child.value : undefined);
-    return parts.includes(undefined) ? "" : collapse(parts as string[]);
+  /** An element that shows nothing in any program: without content, and without anything to load or to show in its attributes. */
+  const empty = (node: Tree.Element) => !("content" in node && (node.content as Tree.DocumentFragment).childNodes.length)
+    && node.attrs.every(({ name }) => ["id", "class", "style"].includes(name)) && node.childNodes.every((child) => "value" in child && !child.value.trim());
+  /** Only drawn, without any words, also in comments. */
+  const drawn = (node: Tree.ChildNode): boolean => "value" in node ? !HAS_WORDS.test(node.value) : "data" in node ? !HAS_WORDS.test(node.data)
+    : "tagName" in node && DRAWING.has(node.tagName.toLowerCase()) && node.namespaceURI.endsWith("/svg") && node.childNodes.every(drawn);
+  /** The title of an icon, or "" when it has none. Undefined when it is no icon. */
+  const iconTitle = (node: Tree.Element): string | undefined => {
+    const [title, ...others] = node.childNodes.filter((child) => !drawn(child));
+    if (node.tagName !== "svg" || others.length) return undefined;
+    if (!title) return "";
+    const text = title.nodeName === "title" ? (title as Tree.Element).childNodes : [];
+    return text.length === 1 && "value" in text[0]! ? collapse([text[0].value]) : undefined;
   };
   const icons = new Set<string>();
   let iconCount = 0;
@@ -338,7 +410,7 @@ export function readHtmlMail(source: string): HtmlMail {
     const parts: string[] = [];
     const walk = (node: Tree.ChildNode) => {
       if ("value" in node) parts.push(node.value);
-      else if ("tagName" in node && !NEVER_SHOWN.has(node.tagName) && node.tagName !== "xml") {
+      else if ("tagName" in node && !OUTLOOK_HIDDEN.has(node.tagName)) {
         if (!INLINE.has(node.tagName)) parts.push(" ");
         node.childNodes.forEach(walk);
         if (!INLINE.has(node.tagName)) parts.push(" ");
@@ -348,8 +420,25 @@ export function readHtmlMail(source: string): HtmlMail {
     const found = collapse(parts);
     return HAS_WORDS.test(found) ? found : "";
   };
+  const sheets: string[] = [];
+  const ownStyles: { css: string; hidden: boolean }[] = [];
+  const hidden: HiddenElement[] = [];
+  let loadsStyles = false;
+  const styles = (node: Tree.ParentNode) => {
+    for (const child of node.childNodes) {
+      if (!("tagName" in child)) continue;
+      const isHidden = HIDDEN.has(child.tagName);
+      const style = attribute(child, "style");
+      if (style) ownStyles.push({ css: style, hidden: isHidden });
+      if (isHidden) hidden.push(hiddenElement(child.tagName, child.attrs));
+      if (child.tagName === "style") sheets.push(child.childNodes.map((text) => "value" in text ? text.value : "").join(""));
+      if (child.tagName === "link" && /(?:^|\s)stylesheet(?:\s|$)/i.test(attribute(child, "rel") ?? "")) loadsStyles = true;
+      styles(child);
+    }
+  };
+  styles(parsed.document);
 
-  const read = (node: Tree.ChildNode, parent: string, checked = false) => {
+  const read = (node: Tree.ChildNode, parent: string) => {
     if ("value" in node) return say(node.value);
     if ("data" in node) {
       if (node.data.startsWith("[CDATA[") && HAS_WORDS.test(node.data)) unclosed = true;
@@ -360,27 +449,24 @@ export function readHtmlMail(source: string): HtmlMail {
     }
     if (!("tagName" in node)) return;
     const name = node.tagName;
-    if (!checked && !unclosed && READ_DIFFERENTLY.has(name)) {
-      checked = true;
+    if (!unclosed && !(ORDINARY.has(name) && node.namespaceURI.endsWith("/xhtml")) && !empty(node)) {
       const icon = iconTitle(node);
-      if (icon) { icons.add(icon); iconCount++; return; }
-      if (holdsWords(node)) unclosed = true;
+      if (icon) { icons.add(icon); iconCount++; }
+      if (icon !== undefined) return;
+      unclosed = true;
     }
-    if (NEVER_SHOWN.has(name) || (name === "title" && parent === "head")) {
+    if (name === "script" || name === "style" || (name === "title" && parent === "head")) {
       const { startTag, endTag } = node.sourceCodeLocation ?? {};
       return leaveOut(startTag ? html.slice(startTag.endOffset) : "", Boolean(endTag));
     }
     if (name === "link" || name === "base") files.push(attribute(node, "href") ?? "");
-    // A picture's description is shown when pictures are off. An emoji drawn as a picture is a word of the mail (#771).
+    // An emoji drawn as a picture is a word of the mail (#771). Other descriptions are listed with the extras.
     const alt = name === "img" ? collapse([attribute(node, "alt") ?? ""]) : "";
-    // It counts as words, so a plain version that leaves it out gets a note.
     if (alt && EMOJI_ONLY.test(alt)) say(alt);
-    else if (HAS_WORDS.test(alt)) { words.push(` ${alt} `); text.push(` [image: ${cut(alt)}] `); }
     const block = !INLINE.has(name);
     if (block) say(" ");
     const start = words.length;
-    if (name === "input" && attribute(node, "type")?.toLowerCase() !== "hidden") say(attribute(node, "value") || attribute(node, "placeholder") || "");
-    for (const child of node.childNodes) read(child, name, checked);
+    for (const child of node.childNodes) read(child, name);
     if (/^(?:a|area|form|button|input)$/.test(name)) {
       for (const written of LINK_ATTRIBUTES.map((key) => attribute(node, key))) {
         if (!written) continue;
@@ -396,9 +482,8 @@ export function readHtmlMail(source: string): HtmlMail {
   };
   for (const node of parsed.document.childNodes) read(node, "");
   // The title of an icon only repeats what stands next to it. If not, it is shown, with a note.
-  const all = ` ${collapse(words)} `;
-  const news = icons.size > MAX_ICON_TITLES ? [...icons] : [...icons].filter((icon) => !all.includes(` ${icon} `));
   // A short name, such as a social media logo, is shown without a note. It counts as words, so a plain version without it gets one (#771).
+  const news = notIn(collapse(words), [...icons]);
   const named = iconCount <= MAX_ICON_TITLES ? news.filter((icon) => PLAIN_ICON.test(icon) && icon.split(" ").length <= 3) : [];
   const others = news.filter((icon) => !named.includes(icon));
   if (named.length) { words.push(` ${named.join(" ")} `); text.push(` [icons: ${named.join(", ")}]`); }
@@ -408,7 +493,10 @@ export function readHtmlMail(source: string): HtmlMail {
   const wordList = (text: string) => ` ${Array.from(text.toLowerCase().matchAll(WORD), ([word]) => word).join(" ")} `;
   const said = outlookTexts.length ? wordList(collapse(words)) : "";
   for (const outlook of outlookTexts) if (!said.includes(wordList(outlook))) words.push(` ${outlook} `);
-  return { text: collapse(text) + unplaced(files), words: collapse(words), links, unclosed };
+  if (loadsStyles || stylesShowText(sheets, ownStyles, hidden, work)) unclosed = true;
+  extras = withoutLinkHints(extras, links);
+  const more = notIn(collapse(words), extras).map((extra) => ` [also says: ${extra}]`).join("");
+  return { text: collapse(text) + more + unplaced(files), words: collapse(words), extras, links, unclosed };
 }
 
 // --- Two versions of one mail --------------------------------------------------

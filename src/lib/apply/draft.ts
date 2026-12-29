@@ -278,6 +278,8 @@ export async function generateDraft(
   coverOnly?: { recipient?: string },
   outbound?: Config["outbound"],
   publicResearch?: string,
+  /** so-25: the requirements as Sosia gives them once it owns the career facts; GigRadar's own graph is then not read. */
+  careerFacts?: RequirementEvidence[],
 ): Promise<DraftContent> {
   const matches = searchProfile(dependencies ? await dependencies.readProfile?.() ?? null : await readProfile(), `${gig.title} ${gig.description ?? ""}`, 8);
   const profileEvidence = matches.flatMap(({ node }) => node.evidence.slice(0, 3));
@@ -289,7 +291,7 @@ export async function generateDraft(
   }
   // PANT-2012: direct experience, transferable experience and unknowns, kept apart.
   const listingTexts = [gig.title, gig.description ?? ""];
-  const requirements = dependencies ? dependencies.careerGraph?.(listingTexts) ?? [] : careerGraphRequirements(listingTexts);
+  const requirements = careerFacts ?? (dependencies ? dependencies.careerGraph?.(listingTexts) ?? [] : careerGraphRequirements(listingTexts));
   const graphBlock = careerGraphPromptBlock(requirements);
   const termsBlock = terms ? applicationTermsBlock(gig, terms) : undefined;
   // `null` means the caller chose no resume (PANT-1840): no resume grounding and no guess.

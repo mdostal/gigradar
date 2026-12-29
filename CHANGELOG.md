@@ -211,12 +211,24 @@ All notable changes to this project are documented in this file.
   mail, the links that only its AMP version has, and a note for every text
   part GigRadar did not read. A long site name is never cut, and a draft with
   `site:pw@other.example` or a `%` in a site without `https://` is refused.
+- **Nothing left out of an approval request without a word (PANT-3743).** A very
+  long mail could push the earlier ones out of the request. Now long mails share
+  the room, and the request says what is cut or not shown, from whom and from
+  when. The history before a draft names its limits too.
+
+- **No mail made to hold GigRadar up (PANT-3743, #771).** Crafted mails could
+  keep GigRadar busy for minutes, in the owner's view of a mail and in the inbox
+  sweep. All parts of a mail now share one limit, and a mail beyond it gets the
+  note that some of its text may be missing.
+
 - **No formatted part swallowed by the one before it (PANT-3743, #768).**
   Each formatted part of a mail is read by itself, with a parser that follows
-  the HTML standard (`parse5`). A broken, unusual or very large mail gets a note, and
-  so does every word, number or address that only the formatted version
-  shows. An attached mail no longer counts as
-  the sender's own words. A mail with a part GigRadar did not read makes a
+  the HTML standard (`parse5`). A broken or very large mail gets a note, and so
+  does anything that is not ordinary in a mail, such as a form or a frame,
+  and any style that can show text of its own or is loaded from somewhere else.
+  Descriptions of pictures that the text lacks are listed. A word, number or
+  address that only the formatted version shows gives a note too. An attached
+  mail no longer counts as the sender's own words. A mail with a part GigRadar did not read makes a
   draft to that person incomplete. More disguised addresses without
   `https://` are refused in drafts.
 
