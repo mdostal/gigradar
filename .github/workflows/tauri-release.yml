@@ -126,3 +126,131 @@ jobs:
           else
             echo "dev-manifest already up to date for ${{ github.ref_name }}"
           fi
+
+  # #756: the release feed the service-install updater reads
+  # (docs/updates.md, "Release feed"). The three checks run here on the
+  # tagged commit; each step's real outcome goes into the manifest, and a
+  # check that failed, was skipped or never ran is recorded as false.
+  release-checks:
+    runs-on: ubuntu-latest
+    outputs:
+      test: ${{ steps.test.outcome }}
+      typecheck: ${{ steps.typecheck.outcome }}
+      evalApply: ${{ steps.evalApply.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: "npm"
+
+      - id: install
+        run: npm ci
+
+      - id: typecheck
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: npm run typecheck
+
+      - id: test
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: npm test
+
+      - id: evalApply
+        if: steps.install.outcome == 'success'
+        continue-on-error: true
+        run: npm run eval:apply
+
+  release-feed:
+    # After publish-tauri, so the GitHub release exists (it is created here
+    # when that job failed). Runs whatever the checks found: a release whose
+    # checks failed is in the feed, but no install is offered it.
+    needs: [publish-tauri, release-checks]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    # One feed at a time, so two tags never both start from the same
+    # previous feed and drop each other's entry.
+    concurrency:
+      group: release-feed
+      cancel-in-progress: false
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+          cache: "npm"
+
+      - run: npm ci
+
+      - name: fetch the previous feed
+        # The feed adds up on the dev-manifest branch (every tag, both
+        # channels). Through the API, not raw.githubusercontent.com, whose
+        # cache could hand back a feed missing the last tag. Only a 404 (no
+        # feed yet) starts an empty one; any other failure stops the job.
+        run: |
+          set -euo pipefail
+          if gh api "repos/${{ github.repository }}/contents/release-feed.json?ref=dev-manifest" \
+              -H "Accept: application/vnd.github.raw+json" > previous-feed.json 2> fetch-error.txt; then
+            echo "PREVIOUS_FEED=--previous previous-feed.json" >> "$GITHUB_ENV"
+          elif grep -q "HTTP 404" fetch-error.txt; then
+            echo "No release feed yet; starting one."
+            echo "PREVIOUS_FEED=" >> "$GITHUB_ENV"
+          else
+            cat fetch-error.txt
+            exit 1
+          fi
+
+      - name: write and sign the feed
+        env:
+          # The private half of the Ed25519 key whose public half is
+          # release/manifest-signing-key.pem. Created and set by the owner.
+          RELEASE_MANIFEST_SIGNING_KEY: ${{ secrets.RELEASE_MANIFEST_SIGNING_KEY }}
+        run: |
+          npx tsx scripts/release-feed.ts --tag "$TAG" $PREVIOUS_FEED --out release-feed.json \
+            --check "test=${{ needs.release-checks.outputs.test }}" \
+            --check "typecheck=${{ needs.release-checks.outputs.typecheck }}" \
+            --check "evalApply=${{ needs.release-checks.outputs.evalApply }}"
+
+      - name: publish the feed on the release
+        # src/lib/update/service-host.ts's DEFAULT_RELEASE_FEED reads it
+        # from the latest release; dev installs read the dev-manifest copy.
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" > /dev/null 2>&1; then
+            PRERELEASE=()
+            if [[ "$TAG" == *-dev.* ]]; then PRERELEASE=(--prerelease); fi
+            gh release create "$TAG" --verify-tag --title "gigradar $TAG" --notes "" "${PRERELEASE[@]}"
+          fi
+          gh release upload "$TAG" release-feed.json --clobber
+
+      - name: publish the feed on the dev-manifest branch
+        # publish-tauri of another tag may push latest.json to the same
+        # branch meanwhile, so a rejected push starts again from its tip.
+        run: |
+          set -euo pipefail
+          MANIFEST_DIR="$(mktemp -d)"
+          git -C "$MANIFEST_DIR" init -q
+          git -C "$MANIFEST_DIR" config user.name "github-actions[bot]"
+          git -C "$MANIFEST_DIR" config user.email "github-actions[bot]@users.noreply.github.com"
+          git -C "$MANIFEST_DIR" remote add origin "https://x-access-token:${GITHUB_TOKEN}@github.com/${{ github.repository }}.git"
+          for attempt in 1 2 3; do
+            if git -C "$MANIFEST_DIR" fetch -q origin dev-manifest; then
+              git -C "$MANIFEST_DIR" checkout -q -B dev-manifest FETCH_HEAD
+            else
+              git -C "$MANIFEST_DIR" checkout -q --orphan dev-manifest
+            fi
+            cp release-feed.json "$MANIFEST_DIR/release-feed.json"
+            git -C "$MANIFEST_DIR" add release-feed.json
+            if git -C "$MANIFEST_DIR" diff --cached --quiet; then exit 0; fi
+            git -C "$MANIFEST_DIR" commit -q -m "release feed -> $TAG"
+            if git -C "$MANIFEST_DIR" push -q origin dev-manifest; then exit 0; fi
+            sleep 5
+          done
+          echo "Could not push release-feed.json to dev-manifest" >&2
+          exit 1
