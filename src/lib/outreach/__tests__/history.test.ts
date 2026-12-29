@@ -172,7 +172,10 @@ describe("a person's history across channels", () => {
     expect(own("Yes\nOn Tue, Nov 1, 2026, Owner Jr.\n<owner@example.com> wrote:\n> Are you free?")).toBe("Yes");
     expect(own("On second thought, Friday\nis better, as Owner wrote:\n> Are you free?")).toBe("On second thought, Friday\nis better, as Owner wrote:");
     expect(own("Yes, from the 5th.\n\nFrom: Owner <owner@example.com>\nSent: Tuesday, November 1, 2026 10:00\nTo: Robin\nSubject: January\n\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
-    expect(own("Yes, from the 5th.\n________________________________\nFrom: Owner\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
+    expect(own("Yes, from the 5th.\n________________________________\nFrom: Owner <owner@example.com>\nSent: Tuesday, November 1, 2026 10:00\nHello Robin, are you free?")).toBe("Yes, from the 5th.");
+    expect(own("Setlist below.\nFrom: the venue\nDate: Friday the 9th works for us.\nThanks")).toBe("Setlist below.\nFrom: the venue\nDate: Friday the 9th works for us.\nThanks");
+    expect(own("Name: ________\nSign here\n__________\nThanks, Robin")).toBe("Name: ________\nSign here\n__________\nThanks, Robin");
+    expect(own("On Friday we play.\nRobin <robin@example.org> wrote:\n> Are you free?")).toBe("On Friday we play.\nRobin <robin@example.org> wrote:");
   });
 
   it("counts mail from another of the owner's mailboxes as the owner's", () => {
