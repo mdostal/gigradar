@@ -2398,8 +2398,10 @@ cycle; if that reload fails the cycle is skipped.
   draft `block`, pay `allow`. Tier, fit score and pay are judged in
   `graduated` and `auto`. `graduated` always needs a tier, because its rule
   is picked by tier. A missing draft can be allowed only on the draft
-  route, for `channel: "agent"`, outside `on-approval`. A submit adapter
-  has nothing to send, so for it a missing draft always blocks. A refusal
+  route, for `channel: "agent"`, outside `on-approval`. That channel is an
+  agent filling the form itself, and also gigradar's own apply loop
+  (`apply-loop.ts`), which fills the form from answer memory. A submit
+  adapter has nothing to send, so for it a missing draft always blocks. A refusal
   for missing information carries `missing: <kind>`. An allowed kind adds
   the note "allowed with missing information: ... (submitPolicy.missingInfo.X
   = allow)" to the `autofire_decisions` row. `check_submit` returns

@@ -1014,8 +1014,9 @@ export interface SubmitPolicyConfig {
    * than wrong (#657): `block` refuses, `allow` lets the decision pass with a
    * note in its reasons. Omitted keys keep the behavior from before the
    * setting: `tier` and `draft` block, `fitScore` and `pay` allow. A missing
-   * draft is allowed only for an agent that fills the form itself (channel
-   * `agent`); a send through a SubmitAdapter always needs its draft.
+   * draft is allowed only for channel `agent` (an agent that fills the form
+   * itself, or the apply loop, which fills it from answer memory); a send
+   * through a SubmitAdapter always needs its draft.
    */
   missingInfo?: Partial<Record<MissingInfoKind, MissingInfoSetting>>;
 }

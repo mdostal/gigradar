@@ -2,7 +2,7 @@
 // anything outside src/lib/store should use — see docs/ARCHITECTURE.md.
 export { DEFAULT_BUSY_TIMEOUT_MS, closeDb, getDb, withTransaction } from "./db.js";
 export { getDefaultDataDir, getDefaultDbPath } from "./path.js";
-export { addToMatch, ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, isOutsideMatch, listAwaitingPageRead, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier, updateGigPosting, withPosting } from "./gigs.js";
+export { addToMatch, ensureGig, getCompAnomaly, getGig, getLastSeenMax, gigKey, isOutsideMatch, listAwaitingPageRead, listGigs, listGroupScores, listStoredReadings, recordScan, resolveGigKey, setCompAnomaly, setOutcome, setPriorityLevel, recomputePriorityLevels, setRankBucket, setStatus, setTier, updateGigPosting, withPosting, getPostingDetails, withStoredPostingDetails } from "./gigs.js";
 export type { DbOption, GigPosting, RecordScanOptions } from "./gigs.js";
 export { ARCHIVE_AFTER_DAYS, RETIER_AFTER_DAYS, backfillCompAnomalies, runStaleGigMaintenance } from "./maintenance.js";
 export type { StaleGigMaintenanceResult } from "./maintenance.js";

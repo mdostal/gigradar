@@ -1314,13 +1314,41 @@ export function updateGigPosting(key: string, posting: GigPosting, opts: DbOptio
       }
       return gig;
     }
-    db.prepare("UPDATE gigs SET rate_min=?, rate_max=?, rate_unit=?, description=?, employment_type=?, location=?, assessment=? WHERE key=?").run(
+    // Pay read on the page replaces a heuristic pay flag on the old figure; a manual one was kept above.
+    const learnedPay = !samePay && !keepPay;
+    if (learnedPay && gig.compAnomaly) {
+      delete next.compAnomaly;
+      db.prepare("UPDATE gigs SET comp_anomaly = NULL WHERE key = ?").run(key);
+    }
+    const details = { ...getPostingDetails(key, { db }), ...(learnedPay && { pay: next.rate }), ...(posting.engagementType && { engagementType: posting.engagementType }) };
+    db.prepare("UPDATE gigs SET rate_min=?, rate_max=?, rate_unit=?, description=?, employment_type=?, location=?, assessment=?, posting_details=? WHERE key=?").run(
       next.rate?.min ?? null, next.rate?.max ?? null, next.rate?.unit ?? null, next.description ?? null,
-      next.employmentType ?? null, next.location ?? null, next.assessment ?? null, key,
+      next.employmentType ?? null, next.location ?? null, next.assessment ?? null,
+      Object.keys(details).length ? JSON.stringify(details) : null, key,
     );
     rescoreStoredGig(next, opts.config, db);
     return getGig(key, { db })!;
   });
+}
+
+/** Pay and engagement type an agent read on the live page (#657), kept across scans whose listing shows neither. */
+export function getPostingDetails(key: string, opts: DbOption = {}): Pick<GigPosting, "pay" | "engagementType"> {
+  const row = (opts.db ?? getDb()).prepare("SELECT posting_details FROM gigs WHERE key = ?").get(key) as { posting_details: string | null } | undefined;
+  return row?.posting_details ? JSON.parse(row.posting_details) : {};
+}
+
+/**
+ * The scanned gig with what an agent read on the live page filled in where
+ * the listing shows nothing (#657): a board that posts no pay does not erase
+ * pay learned from the employer's page. A figure the listing posts wins.
+ */
+export function withStoredPostingDetails<T extends Gig>(gig: T, details: Pick<GigPosting, "pay" | "engagementType">): T {
+  const noFigure = gig.rate?.min == null && gig.rate?.max == null;
+  return {
+    ...gig,
+    ...(noFigure && details.pay && { rate: details.pay }),
+    ...(!gig.employmentType && details.engagementType && { employmentType: details.engagementType }),
+  };
 }
 
 /** Drops the gig's pay flag, so its posted pay counts again. The caller matches the gig and sets its level again. */
