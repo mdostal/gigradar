@@ -5,7 +5,25 @@ import { ensurePeopleSchema, upsertPerson, type UpsertPersonInput } from "./peop
 import { isValidTimeZone } from "../apply/zoned-time.js";
 import { sameEvent, type EventIdentity } from "./event-match.js";
 
-export const NETWORKING_KINDS = ["intro", "event", "community-post", "panel", "podcast-call"] as const;
+export const NETWORKING_KINDS = ["intro", "event", "community-post", "panel", "podcast-call", "career-fair"] as const;
+/**
+ * Kinds the In person tab lists (#727, #461): a local event, or a career fair /
+ * employer hiring event. Both share the event columns, the matching and the stages.
+ */
+export const IN_PERSON_KINDS = ["event", "career-fair"] as const;
+export type InPersonKind = (typeof IN_PERSON_KINDS)[number];
+/** SQL list of IN_PERSON_KINDS, for `kind IN (...)`. */
+export const IN_PERSON_KIND_SQL = IN_PERSON_KINDS.map((kind) => `'${kind}'`).join(", ");
+const isInPersonKind = (kind: string): kind is InPersonKind => (IN_PERSON_KINDS as readonly string[]).includes(kind);
+
+// A title that names a career fair or an employer hiring event. Matched on the
+// title only: a mail or page that merely mentions hiring is not a fair.
+const CAREER_FAIR_TITLE = /\b(?:career|job|jobs|hiring|employment|recruit(?:ing|ment)|internship|talent)\s+(?:fair|expo|fest|festival|day|event|open house|showcase)s?\b|\bhiring\s+(?:blitz|spree)\b|\bjob\s+fair\b/i;
+
+/** True when a title names a career fair or a hiring event ("Spring Career Fair", "Hiring Event at ..."). */
+export function looksLikeCareerFair(title: string): boolean {
+  return CAREER_FAIR_TITLE.test(title);
+}
 export const NETWORKING_STATUSES = ["open", "done", "dismissed"] as const;
 export const NETWORKING_OUTCOMES = ["met", "no-reply", "lead", "application"] as const;
 
@@ -23,7 +41,7 @@ export interface NetworkingInput {
   url?: string;
   people?: UpsertPersonInput[];
   followUpAt?: string | null;
-  /** In person details (#727); only read for kind "event". */
+  /** In person details (#727); only read for the In person kinds ("event", "career-fair"). */
   event?: EventDetails;
   /** Who recorded it, for the stage history. Default "source". */
   by?: StageActor;
@@ -46,6 +64,11 @@ export interface EventDetails {
   dateKnown?: boolean;
   /** It came from a calendar invite, so it is already in the owner's calendar. A parsed community feed is not. */
   fromCalendar?: boolean;
+  /** Where the event is, when the source states it (schema.org geo, iCalendar GEO). Used for the radius. */
+  lat?: number | null;
+  lng?: number | null;
+  /** Employers the source says attend (a career fair's exhibitors). Matches add to the list, never remove. */
+  employers?: string[] | null;
 }
 
 export interface NetworkingOpportunity {
@@ -101,6 +124,8 @@ const EVENT_COLUMNS: ReadonlyArray<[string, string]> = [
   ["stage", "TEXT"], ["pass_reason", "TEXT"], ["ends_at", "TEXT"], ["time_zone", "TEXT"],
   ["venue", "TEXT"], ["address", "TEXT"], ["organizer", "TEXT"], ["cost", "TEXT"], ["paid", "INTEGER"],
   ["group_name", "TEXT"], ["notes", "TEXT"], ["date_known", "INTEGER"], ["from_calendar", "INTEGER"],
+  // Career fairs (#461, PANT-3983): where it is and who attends.
+  ["lat", "REAL"], ["lng", "REAL"], ["employers", "TEXT"],
 ];
 
 function ensureEventSchema(db: ReturnType<typeof getDb>) {
@@ -159,6 +184,35 @@ export function listNetworkingOpportunities(opts: DbOption = {}) {
   return rows.map((row) => review(db, row, Date.now()));
 }
 
+/** Both coordinates, in range, or neither. */
+function coordinates(event: EventDetails | undefined): { lat: number | null; lng: number | null } {
+  const lat = event?.lat;
+  const lng = event?.lng;
+  return typeof lat === "number" && typeof lng === "number" && Number.isFinite(lat) && Number.isFinite(lng)
+    && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : { lat: null, lng: null };
+}
+
+/** Trimmed, de-duplicated (case aside) employer names as a JSON array, or null for none. */
+export function employerList(names: readonly string[] | null | undefined, more: readonly string[] = []): string | null {
+  const seen = new Map<string, string>();
+  for (const name of [...more, ...(names ?? [])]) {
+    const clean = typeof name === "string" ? name.trim().replace(/\s+/g, " ").slice(0, 200) : "";
+    if (clean && !seen.has(clean.toLowerCase())) seen.set(clean.toLowerCase(), clean);
+  }
+  return seen.size ? JSON.stringify([...seen.values()].slice(0, 200)) : null;
+}
+
+/** The stored employers column as a list. */
+export function readEmployers(value: string | null | undefined): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return Array.isArray(parsed) ? parsed.filter((name): name is string => typeof name === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 function eventValues(event: EventDetails | undefined) {
   const text = (value: string | null | undefined) => value?.trim() ? value.trim().slice(0, 500) : null;
   return {
@@ -173,6 +227,8 @@ function eventValues(event: EventDetails | undefined) {
     notes: event?.notes?.trim() ? event.notes.trim().slice(0, 4000) : null,
     date_known: event?.dateKnown === false ? 0 : 1,
     from_calendar: event?.fromCalendar ? 1 : null,
+    ...coordinates(event),
+    employers: employerList(event?.employers),
   };
 }
 
@@ -186,16 +242,27 @@ function rowForRef(db: ReturnType<typeof open>, sourceRef: string) {
 /** A known event that is the same as this one (event-match.ts), most recently added first. */
 function matchingEvent(db: ReturnType<typeof open>, input: EventIdentity) {
   const rows = db.prepare(`SELECT id, url, title, date, coalesce(date_known, 0) AS dateKnown, venue, address FROM networking_opportunities
-    WHERE kind = 'event' ORDER BY id DESC`).all() as Array<Omit<EventIdentity, "dateKnown"> & { id: number; dateKnown: number }>;
+    WHERE kind IN (${IN_PERSON_KIND_SQL}) ORDER BY id DESC`).all() as Array<Omit<EventIdentity, "dateKnown"> & { id: number; dateKnown: number }>;
   return rows.find((row) => sameEvent(input, { ...row, dateKnown: row.dateKnown === 1 }))?.id;
 }
 
 /** Fill the event columns that are still empty. What the owner typed is never overwritten. */
 function fillEmpty(db: ReturnType<typeof open>, id: number, values: ReturnType<typeof eventValues>, url: string | null, date: string) {
-  const sets = Object.keys(values).filter((key) => key !== "date_known" && values[key as keyof typeof values] !== null)
+  // Employers are a list: a second source adds the names it knows. The two
+  // coordinates move together, so a row never pairs one source's lat with another's lng.
+  const { employers, lat, lng, ...rest } = values;
+  const sets = Object.keys(rest).filter((key) => key !== "date_known" && rest[key as keyof typeof rest] !== null)
     .map((key) => `${key} = coalesce(${key}, :${key})`);
   db.prepare(`UPDATE networking_opportunities SET ${[...sets, "url = coalesce(url, :url)"].join(", ")} WHERE id = :id`)
-    .run({ ...Object.fromEntries(Object.entries(values).filter(([key, v]) => key !== "date_known" && v !== null)), url, id });
+    .run({ ...Object.fromEntries(Object.entries(rest).filter(([key, v]) => key !== "date_known" && v !== null)), url, id });
+  if (lat !== null && lng !== null) {
+    db.prepare("UPDATE networking_opportunities SET lat = ?, lng = ? WHERE id = ? AND (lat IS NULL OR lng IS NULL)").run(lat, lng, id);
+  }
+  if (employers) {
+    const { employers: had } = db.prepare("SELECT employers FROM networking_opportunities WHERE id = ?").get(id) as { employers: string | null };
+    db.prepare("UPDATE networking_opportunities SET employers = ? WHERE id = ?")
+      .run(employerList(JSON.parse(employers) as string[], readEmployers(had)), id);
+  }
   // A known start date replaces a mail's arrival date.
   if (values.date_known) {
     db.prepare("UPDATE networking_opportunities SET date = ?, date_known = 1 WHERE id = ? AND coalesce(date_known, 0) = 0").run(date, id);
@@ -213,10 +280,12 @@ export function recordStageChange(db: ReturnType<typeof open>, id: number, stage
   db.prepare("INSERT INTO networking_stage_history (opportunity_id, stage, at, by, note) VALUES (?, ?, ?, ?, ?)").run(id, stage, at, by, note);
 }
 
-export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity & { merged?: boolean } {
+export function recordNetworkingOpportunity(given: NetworkingInput, opts: DbOption = {}): NetworkingOpportunity & { merged?: boolean } {
+  // An event whose title names a career fair or hiring event is stored as one (#461).
+  const input: NetworkingInput = given.kind === "event" && looksLikeCareerFair(given.title) ? { ...given, kind: "career-fair" } : given;
   const date = new Date(input.date).toISOString();
   const defaultFollowUp = input.kind === "intro" ? date
-    : input.kind === "event" && input.people?.length ? new Date(Date.parse(date) + DAY).toISOString() : null;
+    : isInPersonKind(input.kind) && input.people?.length ? new Date(Date.parse(date) + DAY).toISOString() : null;
   const followUpAt = input.followUpAt === undefined ? defaultFollowUp
     : input.followUpAt === null ? null : new Date(input.followUpAt).toISOString();
   const url = input.url ? new URL(input.url) : null;
@@ -225,7 +294,7 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
   }
   const db = open(opts);
   return withTransaction(db, () => {
-    const isEvent = input.kind === "event";
+    const isEvent = isInPersonKind(input.kind);
     const values = eventValues(input.event);
     const link = db.prepare("INSERT OR IGNORE INTO networking_people (opportunity_id, person_id) VALUES (?, ?)");
     const linkPeople = (id: number) => {
@@ -243,6 +312,8 @@ export function recordNetworkingOpportunity(input: NetworkingInput, opts: DbOpti
           linkPeople(id);
         }
         fillEmpty(db, id, values, url?.href ?? null, date);
+        // A source that knows it is a career fair makes the row one; nothing turns a fair back into a plain event.
+        if (input.kind === "career-fair") db.prepare("UPDATE networking_opportunities SET kind = 'career-fair' WHERE id = ?").run(id);
         const row = db.prepare(`${select} WHERE id = ?`).get(id) as unknown as Omit<NetworkingOpportunity, "people">;
         return { ...withPeople(db, row), merged: true };
       }
@@ -289,7 +360,7 @@ export function updateNetworkingOpportunity(
     const stage = saved ?? stageFromStatus({ status, outcome });
     const derived = status === "done" ? "followed-up" : status === "dismissed" ? "passed" : stage === "followed-up" ? "went" : "found";
     const statusSet = input.status !== undefined || input.outcome !== undefined;
-    if (row.kind === "event" && statusSet && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
+    if (isInPersonKind(row.kind) && statusSet && stage !== derived && !(status === "open" && ["found", "going", "went"].includes(stage))) {
       db.prepare(`UPDATE networking_opportunities SET stage = ?,
         pass_reason = CASE WHEN ? = 'passed' THEN coalesce(pass_reason, 'Dismissed with update_networking_opportunity') END WHERE id = ?`)
         .run(derived, derived, id);
@@ -302,6 +373,7 @@ export function updateNetworkingOpportunity(
 const actions: Record<Kind, string> = {
   intro: "Reply to the introduction",
   event: "Sign up for the event",
+  "career-fair": "Sign up for the career fair",
   "community-post": "Reply to the community post",
   panel: "Respond to the panel invitation",
   "podcast-call": "Respond to the podcast invitation",
