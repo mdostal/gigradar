@@ -7,6 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { addProfile, pauseProfile, removeProfile, requireProfile, resumeProfile, type SearchProfile } from "@/lib/profiles/registry";
+import { forgetPageReadiness } from "./config/readiness-cache";
 import { starterNeedsGroup } from "@/lib/profiles/starter";
 import { activeProfileId, DEFAULT_PROFILE_ID, setProcessProfile } from "@/lib/store/profile-context";
 import type { EngagementType } from "@/lib/types";
@@ -29,6 +30,7 @@ export async function selectSearchProfileAction(id: string): Promise<ActionResul
   try {
     const profile = requireProfile(id);
     setProcessProfile(profile.id);
+    forgetPageReadiness();
     return done(profile);
   } catch (e) {
     return actionErr(e);
@@ -87,6 +89,7 @@ export async function removeSearchProfileAction(id: string, confirm: string): Pr
     if (confirm !== id) throw new Error(`to remove search profile "${id}" and delete its data, type its id`);
     if (activeProfileId() === id) setProcessProfile(DEFAULT_PROFILE_ID);
     removeProfile(id, confirm);
+    forgetPageReadiness();
     return done({ id });
   } catch (e) {
     return actionErr(e);

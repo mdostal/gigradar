@@ -207,6 +207,16 @@ score of #658 is not built yet.
 has more than one profile ends each result with a `Search profile:` line.
 The dashboard shows a switcher in the header when there is more than one
 profile and a "Search profiles" section in Settings.
+Because the pick is one value per process, every dashboard server action
+starts with `enterProfile(await renderedProfile())`
+(`src/app/profile-binding.ts`): the switcher adds the header
+`x-gigradar-profile` (the profile the page was rendered for) to the tab's
+own requests, and the action runs for that profile even when another tab
+or a switch mid-action has picked someone else since. Without the header
+the action runs for the pick at its start. `src/app/__tests__/profile-binding.test.ts`
+fails when a server action skips the binding. Cached session readiness
+(`src/app/config/readiness-cache.ts`) is kept per profile and cleared on
+a switch.
 
 **Not yet.** The scheduler's auto-draft, auto-submit and notifications
 run for the owner's profile only, and its per-source backoff tracks the

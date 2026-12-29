@@ -1,7 +1,9 @@
 // Search profiles (#660) over MCP: every tool takes `searchProfile`,
 // defaults to the owner's, and names the active profile once the install
 // runs more than one search. Invented fixtures only.
-import { describe, expect, it } from "vitest";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { saveConfig } from "../../lib/config/save.js";
 import { recordScan } from "../../lib/store/index.js";
@@ -9,6 +11,10 @@ import { runInProfile } from "../../lib/store/profile-context.js";
 import { callTool, connectedClient, makeGig, useIsolatedGigradarHome, validConfigDoc } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
+
+// Removing a profile asks Portunus for its entries; never reach the host's own vault.
+beforeEach(() => vi.stubEnv("PATH", path.join(os.tmpdir(), "gigradar-no-host-binaries")));
+afterEach(() => vi.unstubAllEnvs());
 
 type Content = { type: string; text: string }[];
 const texts = (r: unknown) => (((r as { content?: unknown }).content ?? []) as Content).map((c) => c.text);
