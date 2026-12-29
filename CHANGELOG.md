@@ -50,6 +50,16 @@ All notable changes to this project are documented in this file.
   `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
   `finish_guided_application` MCP tools and a voice-adapter interface.
 
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
+
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
   lightest day; the owner can move, pause or skip a site), missed days
