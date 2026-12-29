@@ -4425,6 +4425,86 @@ The section is optional; ids are unique.
 
 Nothing here signs in, edits a profile or sends a message.
 
+### Board care (`src/lib/accounts/board-care/`, #661)
+
+A staggered weekly check of every account in the registry, on unless
+`Config.boardCare.enabled` is `false`.
+
+- **Rota** (`rota.ts`): `planRota()` gives each account one of
+  `boardCare.days` (Monday to Friday by default): the owner's day in
+  `boardCare.sites[id].day` first, then the stored day, then the lightest
+  day for a new account (the earlier day on a tie). `sites[id].paused`
+  leaves a site out; `sites[id].skip` lists local dates it is skipped.
+  `dueToday()` dates each site's weekly check on its day, in the owner's
+  time zone: outstanding checks run oldest date first, at most
+  `dailyMax` (3) a day, counting the checks already made that day, so a
+  missed day is caught up without doubling the load. A week missed
+  entirely owes one check; a site placed after its day waits for next
+  week. On a day outside `boardCare.days`, only the sites the owner put on
+  that day run. `overCapacity` says when the days cannot hold
+  every site. The rota is computed on read; the scheduler's daily brief job
+  stores new accounts' days (`refreshBoardCareRota()`, given only the
+  account ids, `boardCare` and the time zone), so a site keeps its day when
+  others are added.
+- **Check** (`check.ts`, pure): `checkSite()` returns a status per area
+  (signed in, published, location, resume, availability, roles, setup,
+  images, features, inbox), `unknown` for an area nothing was read for.
+  Published reads the public page as a signed-out client sees it: a page
+  that does not load, `published: false`, visibility `hidden` or
+  `private`, or a saved editor field (headline, summary, location,
+  availability, rate, titles, skills, roles, image count, offer) the public
+  page shows differently is a finding. A field the public page does not
+  show at all is not compared, and order, case and spacing do not count.
+  The resume area compares the file the board has on file (title, upload
+  date where shown) with the labels and file names of
+  `applyProfile.resumes`; a title in `boardCare.retiredResumes` or one not
+  in the current set is a fix-now item naming the current file, and an
+  upload date older than the current resume is noted.
+  Roles come from the profile audit's employment findings.
+- **Fixes** (`fixes.ts`): every fix carries its exact text, a kind and a
+  mode. Only a `fact` the owner confirmed (`boardCare.facts`, the home
+  base city, the one current resume, an end date from the career record)
+  gets mode `apply`, and only under `boardCare.fixPolicy.confirmedFacts:
+  "apply"`. Claims, rates, headlines, deletions, messages, joins and terms
+  always wait for approval. A feature is paid when the reader says so or
+  leaves it unflagged and its title reads like a paid plan (`PAID` in
+  `index.ts`); with
+  `boardCare.freeOnly` it is dropped from the fixes and the notes and only
+  counted in `suppressed`. Stored items are read under the current policy,
+  so a policy change applies at once, and an open location or
+  availability fix whose fact the owner has since changed is dropped.
+- **Similar members** (`peers.ts`): only counts are taken from members the
+  board shows (introduction length, roles, images, testimonials, offer
+  words, whether the offer names a price); `comparePeers()` reports where
+  the owner sits below the median of at least three. No peer text is ever
+  stored or returned.
+- **Owner queue** (`owner-queue.ts`): interviews, tests, videos, sign-ins
+  and agreements, each with minutes, why and a link; setup steps are
+  classified by `ownerTaskKind()`. `offerOwnerTasks()` offers three at a
+  time, sign-ins first, then the quickest.
+- **Store** (`src/lib/store/board-care.ts`): `board_care_rota`,
+  `board_care_checks` (each check's result) and `board_care_items` (fixes
+  and owner tasks). A fix can be marked `applied`, `approved` or
+  `dismissed`, an owner task `done` or `dismissed`. A later check that read
+  an item's area and no longer raised it marks an open or approved item
+  `resolved`; raised again, a resolved or applied item opens again.
+  Reader-reported owner tasks and new-feature fixes are never resolved
+  this way (nothing shows them gone); they stay until marked. Approved
+  fixes stay on the brief's ready list until applied.
+- **Entry points** (`index.ts`): `readBoardCare()` writes nothing;
+  `recordBoardCareCheck()` merges what the caller read with the stored
+  snapshots (editor or preview, public or client), the profile audit and
+  new platform watch items since the last check, then stores the check.
+  The daily brief carries `boardCare` (what was fixed since yesterday,
+  approvals, ready facts, three owner tasks, today's sites and any site
+  not checked in the last 7 days) when an account is registered. MCP:
+  `get_board_care`, `record_board_care_check`,
+  `set_board_care_item_status`.
+
+Board care never signs in, edits a board or sends a message: the agent
+reads the site in its own browser and records what it saw, and marks a
+fix applied only after it applied it.
+
 ## Daily brief per line of work (`src/lib/daily/`, PANT-1910)
 
 A line of work is a config group. For each line and local day
@@ -4710,6 +4790,39 @@ trigger a sweep immediately. The scheduler sweeps every five minutes even
 when discovery is off. Read-only MCP views merge current evidence with saved
 issues without creating alerts. Only fixed messages reach desktop notifications.
 
+### Guided mode (`src/lib/apply/guided/`, PANT-3920)
+
+Guided mode walks the owner through the stuck applications one at a time.
+`session.ts` is a pure state machine; `service.ts` keeps it in
+`guided_sessions` (`src/lib/store/guided.ts`, revision-checked writes); the
+MCP tools in `src/mcp/tools/guided.ts` drive it.
+
+- One application is open. The next opens only when it is sent, skipped,
+  parked or blocked. Steps are numbered and marked in order. The agent marks
+  only its own steps and never a human check.
+- `findExtraSteps()` reads the posting for extra steps ("run this command
+  before applying"). They are owner steps, shown quoted, never executed, and
+  the submit step is refused while one is open.
+- Sent needs the site's success page URL or a confirmation email id and goes
+  through `recordApplication()` (channel `guided`), which closes the stuck
+  episode. Skipped, and blocked after `HUMAN_CHECK_REFUSAL_LIMIT` (2) refused
+  human checks on one form, abandon the episode, so it does not come up
+  again. Parked leaves it open, and it comes back the next time guided mode
+  starts. A refusal counts only after the owner marked the check done.
+- The agent pressing Submit asks the submit policy (`checkSubmit`, route
+  `browser`) first; when it says no, the owner presses Submit and marks the
+  step. No mode is made unreachable.
+- After a failed submit, `checkAfterFailedSubmit()` compares the snapshot
+  with the answers the run filled, plans the restore through the driver and
+  returns labels only (MCP `audit_guided_form`, read-only).
+- `overlay.ts` draws the panel (closed shadow root, text only) and the
+  highlight, and draws it again on every page load, so it comes back after a
+  reload. `voice.ts` speaks the current step and parses short replies for a
+  voice adapter (`GuidedVoicePort`); `voice-turn.ts` (`guided_voice_turn`)
+  applies one utterance to the stored session. The start/get tools return
+  the panel as `panelScript`. `by: "owner"` is the caller's word, not proof
+  a person acted. See [guided-mode.md](guided-mode.md).
+
 ## Public research gate (`src/lib/research/public-info.ts`, PANT-2754)
 
 Before gigradar applies to a gig, or drafts, reaches out or submits for a
@@ -4757,6 +4870,44 @@ person.
   networking follow-up (`hiring-post:<id>:message`) is open.
 
 See [hiring-posts.md](hiring-posts.md).
+
+## Offer comparison (`src/lib/offers/`, `src/lib/store/offers.ts`, #725)
+
+Compares two or more job offers over four years and shows every
+assumption behind the numbers. The math is pure: it makes no network
+calls and reads no config. Share prices come in as figures the caller
+looked up.
+
+- Every number is a `Figure` `{value, source}`. The source is `letter`,
+  `looked-up` or `estimate`. A `looked-up` figure must also carry
+  `lookedUpFrom` and `asOf`, or the schema refuses it. Defaults the core
+  fills in (3% raise, 5% share price growth) are labelled `estimate`.
+- One formula for every row (`FORMULA` in `compare.ts`), in three cases:
+  no growth, expected growth, and equity worth 0. Rows: base, guaranteed
+  bonus, target bonus above the guarantee, sign-on by the year it is paid,
+  benefits, and one row per grant.
+- Equity vests on the real schedule (`vestEvents()`): the cliff,
+  monthly/quarterly/yearly periods, and back-loaded year percents.
+  Options count only above the strike. A public grant is valued at the
+  market price, not the offer price. The tool warns when the two differ
+  by more than the tolerance, or when the market price is not from the
+  offer day. A private grant uses the common-share value, never the
+  preferred price. It is counted apart from cash as "cannot be sold
+  today" and left out of the total. A refresh grant counts only when it
+  is in writing.
+- `readOfferLetter()` reads the numbers out of a letter's text with plain
+  patterns and gives each one with the sentence it came from. It lists
+  what is missing, such as the market price on the offer day. It calls no
+  model.
+- The store keeps an offer as a draft until the owner confirms it
+  (`confirm_offer`). Only confirmed offers can be compared, and editing an
+  offer makes it a draft again. The letter text itself is never stored.
+- `lookBackOffer()` values an old offer at the real price on each vest
+  date. A vest with no price is listed, never guessed.
+
+MCP tools: `list_offers`, `save_offer`, `read_offer_letter`,
+`confirm_offer`, `get_offer_comparison`, `get_offer_look_back`,
+`delete_offer`.
 
 ## Agent integration: MCP server (`agent-integration` epic)
 

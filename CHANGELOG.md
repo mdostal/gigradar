@@ -6,6 +6,42 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Guided mode (PANT-3920, #722).** Finish waiting applications one at a
+  time: a panel on the page shows the company, role, what the company does,
+  the pay asked, the resume and numbered steps, and highlights the control
+  for the current step. Extra steps a posting asks for must be marked done
+  before the submit step; sent is recorded only from a success page or a
+  confirmation email; a form that refuses the owner's human check twice is
+  recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
+  `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
+  `finish_guided_application` MCP tools and a voice-adapter interface.
+
+- **Board care (#661).** On by default: every account in the registry gets
+  a weekday (spread evenly, at most three a day, new accounts on the
+  lightest day; the owner can move, pause or skip a site), missed days
+  are caught up oldest first under the same maximum, and one check per
+  site covers sign-in, whether clients can see the profile (the public
+  page against the editor), location, the resume on file, availability,
+  roles, setup steps, images, new features, inbox and matches. Confirmed
+  facts can be applied under `boardCare.fixPolicy`; everything else waits
+  for approval with its exact text, and paid upgrades are left out under
+  `boardCare.freeOnly`. Similar members are compared as counts only.
+  The daily brief gains a `boardCare` section. MCP: `get_board_care`,
+  `record_board_care_check`, `set_board_care_item_status`.
+
+- **Offer comparison (#725).** Compares two or more job offers over four
+  years with one formula, in three cases: no growth, expected growth and
+  equity worth 0. Vesting follows the real schedule (cliffs, back-loaded).
+  Options count only above the strike. A public grant is checked against
+  the market price on the offer day. Private equity is kept apart from
+  cash as "cannot be sold today". A refresh grant counts only when it is
+  in writing. Every number is labelled letter, looked-up (with source and
+  date) or estimate. An offer is typed in or read from a letter, and the
+  owner confirms it before it counts. A look-back values an old offer at
+  the real price on each vest date. Adds the `list_offers`, `save_offer`,
+  `read_offer_letter`, `confirm_offer`, `get_offer_comparison`,
+  `get_offer_look_back` and `delete_offer` tools.
+
 - **Outreach approval with a passkey, through Votum (PANT-3743).** Off by
   default. With `outreachApproval` on, scheduling and assessment replies
   (also in `auto` mode) and messages agents file with `file_outreach` go out
