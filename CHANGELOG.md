@@ -6,15 +6,21 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
-- **One history per person before any draft (#671).** `file_outreach` reads
-  the person's history across every connected Gmail mailbox (sent mail and
-  drafts too), people memory and what the agent read itself (`history`),
-  says who spoke last, where and when, and marks the draft `incomplete`
-  when a channel couldn't be read. It drafts nothing when the owner's
-  message is last and unanswered, or after a returned greeting or a sales
-  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
-  calls a job a "mandate" is flagged for a company and sender check. The
-  Cardea dispatch can carry the same history per contact.
+- **Refer out (#659).** Good gigs the owner passes on, or that score well
+  on everything except match, can be marked "refer out" and matched to
+  people in the owner's network. Each person needs a recorded yes to being
+  matched and can be removed. Matches use the same five-part score from
+  the person's side, with reasons. GigRadar drafts a note asking the
+  employer whether they accept introductions and on what terms; nothing is
+  sent, and a person's name or resume is released only after they said yes
+  to that role and the employer agreed to terms. Tracks terms,
+  introduction date, outcome and fee. Gigs the owner applied to are left
+  out by default and never shown in the shared list. Employers that refuse
+  agency or third-party submissions are marked and skipped. Contracts,
+  invoicing and recruiting-licence rules are out of scope; check them
+  before charging a fee. Adds 17 tools, from `list_refer_out` to
+  `update_referral_outcome`, and the shared five-part combiner
+  (`src/lib/matching/five-part.ts`).
 
 - **Career interviews by voice (PANT-3926).** A voice agent plugs in as a
   `ConversationEngine` and `runCareerInterviewCall()` runs a career
@@ -34,6 +40,16 @@ All notable changes to this project are documented in this file.
   recorded as blocked. Adds the `start_guided_session`, `get_guided_session`,
   `mark_guided_step`, `set_guided_highlight`, `report_guided_submit` and
   `finish_guided_application` MCP tools and a voice-adapter interface.
+
+- **One history per person before any draft (#671).** `file_outreach` reads
+  the person's history across every connected Gmail mailbox (sent mail and
+  drafts too), people memory and what the agent read itself (`history`),
+  says who spoke last, where and when, and marks the draft `incomplete`
+  when a channel couldn't be read. It drafts nothing when the owner's
+  message is last and unanswered, or after a returned greeting or a sales
+  sequence, unless the owner asked (`ownerAsked`). Cold outreach that
+  calls a job a "mandate" is flagged for a company and sender check. The
+  Cardea dispatch can carry the same history per contact.
 
 - **Board care (#661).** On by default: every account in the registry gets
   a weekday (spread evenly, at most three a day, new accounts on the
