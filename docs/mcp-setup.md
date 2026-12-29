@@ -533,6 +533,13 @@ runs from the project directory itself, no explicit path is needed:
 Run `claude` inside the repo and approve the server when prompted (`/mcp`
 to check status).
 
+## Google Workspace MCP on gigradar's Gmail sign-in
+
+To run the google-workspace MCP next to gigradar on the same Google OAuth
+client and sign-in (read mail, drafts, read calendar; no send), register
+`npm run --silent mcp:google-workspace` as its command. See
+[`gmail-oauth-setup.md`](gmail-oauth-setup.md#one-sign-in-for-the-google-workspace-mcp).
+
 ## Config and secrets
 
 Neither snippet needs an `env` block: `npm run mcp` reads your gigradar
