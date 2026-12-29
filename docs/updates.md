@@ -201,12 +201,44 @@ and its message. An easy update is one click. A breaking one lists every
 reason, including skipped breaking releases, and needs a second click.
 While an unexpired snapshot exists, Restore puts the latest one back.
 
+## Desktop app (`src-tauri/src/updater.rs`, `src/lib/update/desktop.ts`)
+
+Tauri's updater still finds, downloads and signature-checks the bundle.
+Before it installs, the Rust side runs `resources/server/desktop-update.mjs`
+(`desktop-cli.ts`, bundled by `scripts/prepare-tauri-sidecars.sh`) with the
+bundled Node. That program reads the same signed feed and plans with
+`planUpdateTo()`, so skipped releases add up, and a feed it cannot read or
+verify makes the update breaking.
+
+- Easy: the toast counts down, then installs.
+- Breaking: the toast shows the plan's reasons and the Update card's
+  button text, and nothing happens until it is clicked.
+- Running work (a scan, an apply run, a mail sweep, an interview) holds
+  the restart. The toast says what it waits for and it retries every
+  minute.
+- Just before the install it takes a checked snapshot and writes
+  `desktop-update.json` to the data dir. A copy of the running `.app`
+  goes to `desktop-bundles/previous.app`.
+- After the restart, `finish` checks the store schema, the dashboard and
+  the guarded settings. When the check fails and the kept bundle is the
+  version from before, the app stops the server, restores the snapshot,
+  swaps the old bundle back and restarts on it. Without a kept bundle the
+  toast offers Restore, which brings back the data only.
+- A version that failed its check is asked about the next time it is
+  offered (`desktop-update-failed.json`), so it is never reinstalled on
+  its own.
+
+There is no MCP check on the desktop: the app does not ship the MCP
+server. The results land in `update-state.json`, the same file the card
+reads.
+
 ## Still to come
 
 - CI publishing the signed feed with each release, the check results
   filled in by the pipeline, and committing the public key at
   `release/manifest-signing-key.pem` (#756). Until then nothing verifies,
   so the card offers no update.
-- The desktop updater (`src-tauri/src/updater.rs`) reading the same
-  manifest and snapshot (#757).
+- The desktop app treats every update as breaking until the signed feed
+  is published (#756). A dev-channel build that is not in the feed is
+  also breaking.
 - Pruning old `releases/<version>` folders.
