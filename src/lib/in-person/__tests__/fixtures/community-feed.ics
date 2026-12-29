@@ -1,0 +1,51 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Port Example Tech Calendar//EN
+X-WR-CALNAME:Port Example Tech
+X-WR-TIMEZONE:Europe/Lisbon
+BEGIN:VTIMEZONE
+TZID:Europe/Lisbon
+BEGIN:STANDARD
+DTSTART:19701025T020000
+TZOFFSETFROM:+0100
+TZOFFSETTO:+0000
+END:STANDARD
+END:VTIMEZONE
+BEGIN:VEVENT
+UID:harbor-breakfast-2026-03@calendar.example.test
+SUMMARY:Harbor Founders Breakfast
+DTSTART;TZID=Europe/Lisbon:20260310T080000
+DTEND;TZID=Europe/Lisbon:20260310T093000
+LOCATION:Pier Room\, 4 Dock Lane\, Port Example
+URL:https://events.example.test/harbor/breakfast
+ORGANIZER;CN=Harbor Founders:mailto:hello@harbor.example.test
+DESCRIPTION:Monthly breakfast for founders and operators. Coffee is on the hou
+ se.
+END:VEVENT
+BEGIN:VEVENT
+UID:data-drinks-2026-03@calendar.example.test
+SUMMARY:Data Folks Drinks
+DTSTART:20260312T180000Z
+DTEND:20260312T200000Z
+LOCATION:Taproom\, 9 Malt Street\, Port Example
+RRULE:FREQ=MONTHLY;BYDAY=2TH
+END:VEVENT
+BEGIN:VEVENT
+UID:old-meetup-2026-01@calendar.example.test
+SUMMARY:January Retro Night
+DTSTART:20260115T180000Z
+LOCATION:Library
+END:VEVENT
+BEGIN:VEVENT
+UID:cancelled-2026-03@calendar.example.test
+SUMMARY:Cancelled Panel
+DTSTART:20260314T180000Z
+STATUS:CANCELLED
+LOCATION:Hall
+END:VEVENT
+BEGIN:VEVENT
+UID:allday-2026-03@calendar.example.test
+SUMMARY:Spring Fair (all day)
+DTSTART;VALUE=DATE:20260320
+END:VEVENT
+END:VCALENDAR

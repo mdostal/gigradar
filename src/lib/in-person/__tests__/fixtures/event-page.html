@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <title>Harbor Founders Breakfast | Example Events</title>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":"Example Events"}</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "WebPage", "name": "Harbor Founders Breakfast" },
+      {
+        "@type": "SocialEvent",
+        "name": "Harbor Founders Breakfast",
+        "startDate": "2026-03-10T08:00:00+00:00",
+        "endDate": "2026-03-10T09:30:00+00:00",
+        "eventStatus": "https://schema.org/EventScheduled",
+        "eventAttendanceMode": "https://schema.org/OfflineEventAttendanceMode",
+        "url": "https://www.events.example.test/harbor/breakfast/?utm_source=share",
+        "location": {
+          "@type": "Place",
+          "name": "Pier Room",
+          "address": { "@type": "PostalAddress", "streetAddress": "4 Dock Lane", "addressLocality": "Port Example", "addressCountry": "XE" }
+        },
+        "organizer": { "@type": "Organization", "name": "Harbor Founders" },
+        "offers": [
+          { "@type": "Offer", "price": "0", "priceCurrency": "EUR", "name": "Members" },
+          { "@type": "Offer", "price": "15.00", "priceCurrency": "EUR", "name": "Guest" }
+        ]
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json">[{"@type":"Event","name":"Remote Design Crit","startDate":"2026-03-11T17:00","location":{"@type":"VirtualLocation","url":"https://video.example.test/crit"},"offers":{"price":0}}]</script>
+</head>
+<body><h1>Harbor Founders Breakfast</h1></body>
+</html>
