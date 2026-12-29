@@ -138,6 +138,7 @@ describe("postingRefusesAgencies", () => {
     "We are not working with agencies at this time.",
     "Recruitment agencies: please don't send CVs.",
     "No C2C.",
+    "No third-party vendors.",
   ])("finds %s", (text) => {
     expect(postingRefusesAgencies(`We are hiring. ${text} Thanks.`)).toBe(text);
   });

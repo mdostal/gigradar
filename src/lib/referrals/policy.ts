@@ -7,7 +7,7 @@
  */
 const AGENCY = String.raw`(?:recruit(?:er|ment)s?|recruit(?:ing|ment)\s+(?:firms?|agenc(?:y|ies))|(?:staffing\s+|recruitment\s+)?agenc(?:y|ies)|third[-\s]part(?:y|ies)|staffing\s+(?:firms?|agenc(?:y|ies))|headhunters?)`;
 // "No agency experience required" or "no third-party cookies" is about the job, not about submissions.
-const NOT_ABOUT_SUBMISSIONS = String.raw`(?!\s+(?:experience|background|knowledge|skills?|required|needed|necessary|cookies|tools?|integrations?|data|software|apps?|vendors?)\b)`;
+const NOT_ABOUT_SUBMISSIONS = String.raw`(?!\s+(?:experience|background|knowledge|skills?|required|needed|necessary|cookies|tools?|integrations?|data|software|apps?)\b)`;
 const NO_AGENCY_PATTERNS: RegExp[] = [
   new RegExp(String.raw`\bno\s+(?:${AGENCY}|c2c|corp[-\s]to[-\s]corp)\b${NOT_ABOUT_SUBMISSIONS}`, "i"),
   new RegExp(String.raw`\b${AGENCY}\b[^.!?\n]{0,60}\b(?:need\s+not\s+apply|will\s+not\s+be\s+(?:accepted|considered)|(?:are\s+)?not\s+accepted|unsolicited)\b`, "i"),
