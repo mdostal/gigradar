@@ -50,6 +50,13 @@ export const ProfileFieldsSchema = z.strictObject({
   links: z.array(ProfileUrlSchema).max(500).optional(),
   testimonialCount: z.number().int().nonnegative().optional(),
   completenessHints: list,
+  // #661 board care: what decides whether clients see the profile, and what boards add.
+  published: z.boolean().optional(),
+  visibility: z.enum(["public", "unlisted", "hidden", "private"]).optional(),
+  imageCount: z.number().int().nonnegative().optional(),
+  coverImage: z.boolean().optional(),
+  resumeFile: z.strictObject({ title: text, uploadedAt: text.optional() }).optional(),
+  offer: text.optional(),
 });
 
 export const ProfileCaptureSchema = z.strictObject({
@@ -119,6 +126,12 @@ export function mergeProfileFields(base: ProfileFields, incoming: ProfileFields)
     links: mergeUniqueStrings(base.links, incoming.links),
     testimonialCount: incoming.testimonialCount ?? base.testimonialCount,
     completenessHints: mergeUniqueStrings(base.completenessHints, incoming.completenessHints),
+    published: incoming.published ?? base.published,
+    visibility: incoming.visibility ?? base.visibility,
+    imageCount: incoming.imageCount ?? base.imageCount,
+    coverImage: incoming.coverImage ?? base.coverImage,
+    resumeFile: incoming.resumeFile ?? base.resumeFile,
+    offer: incoming.offer ?? base.offer,
   };
   for (const key of Object.keys(merged) as (keyof ProfileFields)[]) {
     if (merged[key] === undefined) delete merged[key];
