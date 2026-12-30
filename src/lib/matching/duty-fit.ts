@@ -209,15 +209,15 @@ function listedAs(gig: Pick<Gig, "title">, main: DutyFitResult["mainFunction"]):
   return main ? ` Listed as "${title}", mostly ${main.label}.` : ` Listed as "${title}".`;
 }
 
-/**
- * Judges one listing for one group. `roleArea` supplies the title
- * tie-break and, when `config.functions` is unset, the functions.
- */
 /** True when a duty-fit group could not read the listing yet: its plain description is shorter than minDescriptionChars. */
 export function isListingUnread(description: string | undefined, config: DutyFitConfig): boolean {
   return plainListingText(description).length < (config.minDescriptionChars ?? DUTY_FIT_DEFAULTS.minDescriptionChars);
 }
 
+/**
+ * Judges one listing for one group. `roleArea` supplies the title
+ * tie-break and, when `config.functions` is unset, the functions.
+ */
 export function dutyFit(
   gig: Pick<Gig, "title" | "description">,
   roleArea: RoleAreaConfig | undefined,
