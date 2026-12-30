@@ -1559,8 +1559,12 @@ who owns the career records (`sosia switch`); GigRadar follows.
   `generateDraft()` its requirements (`careerFacts`) from `sosia named
   <listing>` and a `prove` per domain the listing points to
   (`sosiaRequirements()`): proven becomes direct experience with the evidence
-  that counts, anything else unknown. Cross-knowledge is not given by
-  Sosia's door and is left out. If Sosia does not answer, the draft stops
+  that counts. Each requirement Sosia does not prove is asked once more,
+  `sosia bears <requirement>` (PANT-4259): what transfers to it becomes
+  cross-knowledge (the edge, the work it comes from, the owner's reason and
+  whether they said yes), never direct experience; nothing that bears stays
+  unknown. A Sosia from before `bears` answers with its usage, and then the
+  draft has no cross-knowledge, as before. If Sosia does not answer, the draft stops
   with `SosiaOwnsCareerFactsError` before anything is saved; GigRadar's own
   tables are never read for it. The so-07 comparison is skipped, and the
   draft's `sosia.note` says the facts came from Sosia.

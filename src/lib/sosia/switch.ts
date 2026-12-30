@@ -194,7 +194,23 @@ export interface SosiaFactsClient {
   /** `<command> named -- <text>`: the owner's skills the text names, each as prove gives it. */
   named(text: string): Promise<SosiaProof[]>;
   prove(skill: string): Promise<SosiaProof>;
+  /** `<command> bears -- <name>`: the transferable experience that bears on one skill or domain (PANT-4259). */
+  bears(name: string): Promise<SosiaBears>;
 }
+
+/** What `sosia bears` prints. Anything else is not read. */
+const BearsSchema = z.object({
+  answer: z.enum(["transfers", "unknown"]),
+  transfers: z.array(z.object({
+    from: z.string(),
+    fromKind: z.string(),
+    to: z.string(),
+    edge: z.number().int(),
+    rationale: z.string(),
+    confirmed: z.boolean(),
+  })),
+});
+export type SosiaBears = z.infer<typeof BearsSchema>;
 
 /** A listing longer than this is cut before it is handed to Sosia as an argument. */
 export const NAMED_TEXT_LIMIT = 20_000;
@@ -203,6 +219,7 @@ export function sosiaFactsClient(config: SosiaConfig): SosiaFactsClient {
   return {
     named: async (text) => readSosia(z.array(ProofSchema), await runSosiaCommand(config, ["named", "--", text])),
     prove: async (skill) => readSosia(ProofSchema, await runSosiaCommand(config, ["prove", "--", skill])),
+    bears: async (name) => readSosia(BearsSchema, await runSosiaCommand(config, ["bears", "--", name])),
   };
 }
 
@@ -222,8 +239,11 @@ function requirementOf(requirement: string, proof: SosiaProof): RequirementEvide
  * A draft's requirements once Sosia owns the facts: the owner's skills the
  * listing names (Sosia's `named`), and a prove for every domain the listing's
  * wording points to that was not already named. The same order and limit as
- * careerGraphRequirements(). Cross-knowledge is not given by Sosia's door, so
- * none comes back. Any question Sosia does not answer throws: the draft stops.
+ * careerGraphRequirements(). Every requirement Sosia does not prove is asked
+ * once more (Sosia's `bears`): what transfers to it becomes cross-knowledge,
+ * never direct experience. A Sosia from before `bears` answers with its usage
+ * (exit 2): then no cross-knowledge comes back, as before PANT-4259. Any other
+ * question Sosia does not answer throws: the draft stops.
  */
 export async function sosiaRequirements(texts: readonly string[], client: SosiaFactsClient, opts: { limit?: number } = {}): Promise<RequirementEvidence[]> {
   const text = texts.join("\n").slice(0, NAMED_TEXT_LIMIT);
@@ -244,10 +264,38 @@ export async function sosiaRequirements(texts: readonly string[], client: SosiaF
     }
   };
   await Promise.all(Array.from({ length: Math.min(SOSIA_CONCURRENCY, domains.length) }, ask));
+  await withCrossKnowledge([...found.values()], client);
   const order = { direct: 0, cross_knowledge: 1, unknown: 2 } as const;
   return [...found.values()]
     .sort((a, b) => order[a.status] - order[b.status] || a.requirement.localeCompare(b.requirement))
     .slice(0, opts.limit ?? 12);
+}
+
+/** Fills in what transfers to each requirement Sosia does not prove: cross-knowledge, strongest first, as Sosia ranks it. */
+async function withCrossKnowledge(requirements: RequirementEvidence[], client: SosiaFactsClient): Promise<void> {
+  const open = requirements.filter((requirement) => requirement.status === "unknown");
+  let next = 0;
+  let known = true;
+  const ask = async () => {
+    while (known && next < open.length) {
+      const requirement = open[next++]!;
+      let answer: SosiaBears;
+      try {
+        answer = await client.bears(requirement.requirement);
+      } catch (error) {
+        // A Sosia without `bears` answers with its usage: it has nothing to say on transfers, which is not "no".
+        if (error instanceof SosiaUnavailableError && error.exitCode === 2) {
+          known = false;
+          return;
+        }
+        throw error;
+      }
+      if (answer.answer !== "transfers" || !answer.transfers.length) continue;
+      requirement.status = "cross_knowledge";
+      requirement.crossKnowledge = answer.transfers.map(({ edge, from, fromKind, to, rationale, confirmed }) => ({ edgeId: edge, from, fromKind, to, rationale, ownerConfirmed: confirmed }));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SOSIA_CONCURRENCY, open.length) }, ask));
 }
 
 export interface DraftFactsOptions extends DbOption {
