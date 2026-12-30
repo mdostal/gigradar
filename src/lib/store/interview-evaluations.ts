@@ -31,6 +31,7 @@ export type Improvement = ScoredTurn["improvements"][number] & {
   id: number; evaluationId: number; turnIndex: number; conceptTopic: string;
   handoffStatus: z.infer<typeof statusSchema>;
   observedAt: string; interviews: number; verifiedAt: string | null;
+  roundType: string; interviewedAt: string;
   destination: "suada" | "gigradar";
 };
 export interface Evaluation {
@@ -101,6 +102,7 @@ export function listImprovements(filter: { episodeId?: number; roundId?: number;
     FROM ${current} JOIN interview_turn_scores t ON t.evaluation_id=e.id GROUP BY 1
   )
   SELECT i.id, strftime('%Y-%m-%dT%H:%M:%SZ',e.created_at) observedAt, interviews,
+    (SELECT type FROM interview_rounds WHERE id=e.round_id) roundType, date(p.occurred_at) interviewedAt,
     (SELECT max(verified_at) FROM interview_learning_signals WHERE item_id=i.id) verifiedAt, evaluation_id evaluationId, turn_index turnIndex, category, severity,
     concept_topic conceptTopic, suggested_fix suggestedFix, correction, node_id nodeId, node_name nodeName,
     handoff_status handoffStatus, CASE WHEN category IN ('delivery','framing') THEN 'gigradar' ELSE 'suada' END destination
@@ -125,12 +127,12 @@ export function queueLearning(ids: number[], opts: DbOption = {}, preview?: stri
       !["new", "sent_to_suada"].includes(i.handoffStatus)))
       throw new Error("Unknown improvement, inactive item or local coaching item cannot be sent to Suada.");
     const turn = db.prepare("SELECT scorecard FROM interview_turn_scores WHERE evaluation_id=? AND turn_index=?");
-    const groups = items.map(item => learningPreview(item,
-      JSON.parse(String(turn.get(item.evaluationId, item.turnIndex)!.scorecard))));
-    if (preview !== undefined && JSON.stringify(groups) !== preview)
+    const scorecard = (item: Improvement) => JSON.parse(String(turn.get(item.evaluationId, item.turnIndex)!.scorecard));
+    if (preview !== undefined && JSON.stringify(items.map(item => learningPreview(item, scorecard(item)))) !== preview)
       throw new Error("Learning signals changed. Refresh to review the updated preview.");
     const insert = db.prepare("INSERT INTO interview_learning_signals(item_id,payload,queued_at) VALUES(?,?,?)");
     const now = new Date().toISOString();
+    const groups = items.map(item => learningPreview(item, scorecard(item), now));
     for (const [index, item] of items.entries()) {
       if (item.handoffStatus === "sent_to_suada" &&
           db.prepare("SELECT 1 FROM interview_learning_signals WHERE item_id=?").get(item.id)) continue;

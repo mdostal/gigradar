@@ -1,4 +1,5 @@
 import type { Evaluation, Improvement } from "../store/interview-evaluations.js";
+import { ROUND_TYPES } from "../store/round-types.js";
 
 // Never try to enumerate secrets. Only emit public concepts and bounded
 // fragments of the owner's scored answer. All other prose stays local.
@@ -30,7 +31,8 @@ function ownerExcerpt(text: string) {
   }
 }
 
-export function learningPreview(item: Improvement, turn: Evaluation["turns"][number]) {
+// queuedAt is stamped when the owner offloads, so the preview shown before that omits it.
+export function learningPreview(item: Improvement, turn: Evaluation["turns"][number], queuedAt?: string) {
   const topic = vocabulary.find(word => word.toLowerCase() === item.conceptTopic.trim().toLowerCase());
   const subject = topic ?? (item.category === "jargon_gap" ? "Technical terminology" :
     item.category === "depth" ? "Technical depth" : "Technical accuracy");
@@ -43,7 +45,10 @@ export function learningPreview(item: Improvement, turn: Evaluation["turns"][num
     item.category === "depth" ? rubric.depth : rubric.accuracy;
   return [
     { ...common, kind: "gap", sourceRef: ref, evidence: [{ ref, ...(passage ? { passage } : {}) }],
-      detail: { severity: item.severity, category: item.category } },
+      detail: { severity: item.severity, category: item.category,
+        roundType: ROUND_TYPES.find(type => type === item.roundType) ?? "other",
+        ...(/^\d{4}-\d{2}-\d{2}$/.test(item.interviewedAt ?? "") ? { interviewedAt: item.interviewedAt } : {}),
+        ...(queuedAt ? { queuedAt } : {}) } },
     { ...common, kind: "external_result", sourceRef: ref + "-result", evidence: [{ ref }],
       detail: { score, outOf: 10, rubric } },
     ...(!topic || item.interviews < 2 ? [] : [

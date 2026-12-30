@@ -29,6 +29,23 @@ uses the evaluation time for observedAt and emits an external score on a
 at queue time. An unrecognized topic falls back to a broad skill, with no
 demand signal. Evidence omits passage when no safe fragment matches.
 
+A `gap` item's `detail` carries `severity` and `category`, plus three
+optional fields (PANT-4335) that readers may ignore:
+
+- `roundType`: the round the recording was scored against, from the fixed
+  round vocabulary (`recruiter`, `hiring-manager`, `technical`, `panel`,
+  `ai-recorded`, `assessment`, `offer`, `other`). An unknown value reads
+  as `other`.
+- `interviewedAt`: the UTC calendar day of the recording (`YYYY-MM-DD`).
+  Left out when the recording has no valid date.
+- `queuedAt`: the UTC time the owner offloaded the gap. Reopening and
+  offloading again gives a new `queuedAt` and a new cursor position, so a
+  repeat handover can be told apart from the first.
+
+These carry no company, role, person, link, note or pay figure. The preview
+shows `roundType` and `interviewedAt` as sent and marks `queuedAt` as set
+when you offload.
+
 The local stdio MCP caller is trusted to obtain learner approval and attest
 to the attempt record. The two Suada LearningEvent variants do not carry
 approval or sourceRef. Wrap the original event in `accept_learning_event`
