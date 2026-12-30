@@ -4,6 +4,7 @@ import { DRAFT_CHECKS } from "../draft-quality/checks.js";
 import { runDraftEvals } from "../draft-quality/run.js";
 import { runCrossKnowledgeEvals } from "../cross-knowledge/run.js";
 import { runThinListingEvals } from "../thin-listing/run.js";
+import { runDutyFitEvals } from "../duty-fit/run.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadEngineSuite } from "./engine-suite.js";
@@ -49,6 +50,7 @@ export async function runApplyEvals(opts: {
       report.draftQuality = await runDraftEvals();
       report.crossKnowledge = await runCrossKnowledgeEvals();
       report.thinListing = await runThinListingEvals();
+      report.dutyFit = await runDutyFitEvals();
     }
     reports.push(report);
   }
@@ -59,7 +61,8 @@ export function evalReportPassed(report: EvalReport): boolean {
   return report.fixturesPassed === report.fixturesTotal
     && (report.draftQuality?.results.every(({ pass }) => pass) ?? true)
     && (report.crossKnowledge?.results.every(({ pass }) => pass) ?? true)
-    && (report.thinListing?.results.every(({ pass }) => pass) ?? true);
+    && (report.thinListing?.results.every(({ pass }) => pass) ?? true)
+    && (report.dutyFit?.results.every(({ pass }) => pass) ?? true);
 }
 
 /** Human-readable scorecard, one block per suite, failures spelled out. */
@@ -96,6 +99,14 @@ export function formatReport(report: EvalReport): string {
     for (const result of results) {
       const failed = Object.entries(result.checks).filter(([, ok]) => !ok).map(([check]) => check);
       lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id}${failed.length ? `: ${failed.join(", ")}` : ""}`);
+    }
+  }
+  if (report.dutyFit) {
+    const { passed, results, wrongRefusals, wrongPasses, titleOnly } = report.dutyFit;
+    lines.push(`duty-fit evals: ${passed}/${results.length} listings pass; wrong refusals ${wrongRefusals}, wrong passes ${wrongPasses} (title-only tier: ${titleOnly.wrongRefusals} and ${titleOnly.wrongPasses})`);
+    for (const result of results) {
+      const failed = Object.entries(result.checks).filter(([, ok]) => !ok).map(([check]) => check);
+      lines.push(`  ${result.pass ? "PASS" : "FAIL"} ${result.id} (${result.engagement}) expected=${result.expect} got=${result.outcome}/${result.tier}${result.error ? ` ${result.error}` : ""}${failed.length ? `: ${failed.join(", ")}` : ""}`);
     }
   }
   return lines.join("\n");

@@ -101,7 +101,8 @@ export function quoteListing(text: string): string {
 
 const LEAD_IN = String.raw`(?:\d+\s*\+?\s*(?:-|to)?\s*\d*\s*\+?\s*years?(?:['’]s?)?\s+(?:of\s+)?(?:(?:professional|hands-on|proven|relevant|direct|practical|industry)\s+)*(?:experience\s+)?(?:with|in|of|using|building|leading|managing|running|working\s+with|as)?|experience\s+(?:with|in|building|leading|managing|running|using|working\s+with|as)|(?:proficiency|proficient|expertise|expert|background|fluency|fluent|skilled|familiarity|familiar|track\s+record|hands-on)\s+(?:in|with|of)|(?:strong|deep|solid|working|good|excellent|expert)\s+(?:knowledge|understanding|command)\s+of|knowledge\s+of|understanding\s+of)`;
 const REQUIREMENT_RE = new RegExp(`\\b${LEAD_IN}\\s+([^.;:!?\\n()]{2,120})`, "gi");
-const SPLIT_RE = /\s*(?:,|\/|&|\band\b|\bor\b|\bas well as\b|\bincluding\b|\bsuch as\b|\be\.g\b|\bi\.e\b)\s*/i;
+// A slash splits a list ("Kubernetes/Terraform") but not a short token: z/OS, S/4HANA, CI/CD, I/O.
+const SPLIT_RE = /\s*(?:,|(?<!(?:^|[^\p{L}])\p{L}{1,2})\/(?!\d)|&|\band\b|\bor\b|\bas well as\b|\bincluding\b|\bsuch as\b|\be\.g\b|\bi\.e\b)\s*/iu;
 const LEADING_FILLER = /^(?:a|an|the|strong|deep|solid|proven|modern|large|complex|one|some|any|other|related|similar|relevant|at least|both|either|working|hands-on|in|with|of)\s+/i;
 const TRAILING_FILLER = /\s+(?:is|are|a|an|the|preferred|required|desired|strongly|highly|plus|nice|bonus|ideally|environments?|technologies|tools|frameworks|platforms?|systems?|etc|is a plus)$/i;
 const ONLY_FILLER = /^(?:experience|years?|work|working|skills?|knowledge|ability|teams?|people|others|similar|related|relevant|plus|etc|preferred|required|\d+)$/i;

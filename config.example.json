@@ -38,6 +38,17 @@
         "coreTitles": ["Fractional CTO", "Principal Architect"],
         "keywords": ["fractional", "advisory", "architecture"],
         "redKeywords": ["junior", "intern"]
+      },
+      "dutyFit": {
+        "enabled": false,
+        "functions": [
+          { "label": "architecture", "phrases": ["architecture", "technical strategy", "platform"] },
+          { "label": "sales", "phrases": ["sales", "quota", "pipeline"], "exclude": true }
+        ],
+        "passShare": 0.6,
+        "holdShare": 0.3,
+        "minRequirements": 2,
+        "minDescriptionChars": 300
       }
     }
   ],

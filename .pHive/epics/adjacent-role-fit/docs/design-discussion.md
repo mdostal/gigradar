@@ -132,11 +132,29 @@ Pressure points raised before building, and the answers:
 
 - *Graph empty or thin → everything yellow?* Yes, by design: too little on
   record is "can't tell", not "no". The owner sees it and the interview fills it.
-- *Regex extraction misses requirements.* The graph-named pass catches every
-  node the owner has; extraction only adds "not on record" names. Both are
-  literal and explainable; an LLM pass can be added later behind the same lookup.
+- *Regex extraction misses requirements.* Requirements come only from the
+  listing's own requirement sentences ("experience with X", "must have Y"),
+  never from the graph's names, so the record can't inflate the count in its
+  own favour. Fewer than `minRequirements` is "too little" (yellow), not a
+  pass. Literal and explainable; an LLM pass can be added later behind the
+  same lookup.
 - *A held-back red gig could pick a more permissive per-tier policy?* Red is
   the most restrictive tier in every default; per-tier overrides are the
   owner's own setting and are unchanged.
 - *Cost at scan time.* One lookup per pass with a cache keyed by requirement;
   nothing is read from the graph for groups without `dutyFit`.
+
+### Independent grill (an agent that did not write the plan), scored 0-100
+
+| # | Score | Finding | Resolution |
+|---|---|---|---|
+| G1 | 90 | `addToMatch` keeps stored tiers for a gig with no description, so reassessment could never move a title-only red. | `nextStoredMatch` / `rematchGroups` take `fresh: true`; reassessment re-tiers from scratch. |
+| G2 | 85 | A yellow "unread" placeholder could auto-submit where `autoTiers` admits yellow. | `evaluateAutoFire()` refuses `graduated`/`auto` for a listing unread in any duty-fit group (`fit-tier`, `groups.<id>.dutyFit.minDescriptionChars`). |
+| G3 | 75 | The gate's role-fit fallback dropped unread listings from the group. | Unread passes the fallback with a non-blocking `duty-fit` info rule. |
+| G4 | 72 | Many call sites tier gigs; a missed one would silently use the title. | One lookup per pass threaded through every path; a duty-fit group tiered without one throws. |
+| G5 | 70 | `explain_gate` would explain the keyword tier, not the stored duty tier. | `gateViewFor` computes the same `groupRoleTier` with the graph lookup. |
+| G6 | 68 | Bias toward passing if the graph's names seed the requirement list. | Requirements are read from the listing only (above). |
+| G7 | 68 | No real anonymised listings to evaluate against. | Invented fixtures in the shape of real ones, both directions, in `eval:apply`; real ones are named as missing live verification. |
+| G8 | 65 | Owners' existing `redKeywords` would be lost. | With `functions` unset, `redKeywords` act as excluded functions, judged on the main duties. |
+| G9 | 62 | The reassessment preview should show group membership changes, not only tiers. | Preview lists groups gained and lost per listing. |
+| G10 | 60 | Graph reads per gig and import cycles. | One knowledge snapshot per pass, lazy and cached; `matching/` imports only the lookup type. |
