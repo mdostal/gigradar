@@ -166,6 +166,10 @@ function request(socket: string, call: Call): Promise<{ status: number; json: un
       signal: AbortSignal.timeout(call.timeoutMs ?? TIMEOUT_MS),
       headers: {
         host: "localhost",
+        // Without an agent each socket is closed after the answer anyway. With
+        // "connection: close" a Node server on macOS hangs up while some request
+        // sizes are still being written, and the answer is lost to EPIPE.
+        connection: "keep-alive",
         ...(call.token ? { authorization: `Bearer ${call.token}` } : {}),
         ...(body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) }),
         ...(call.idempotencyKey ? { "idempotency-key": call.idempotencyKey } : {}),
