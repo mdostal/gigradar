@@ -63,6 +63,28 @@
       ]
     },
     {
+      "id": "plugin.kuebiko",
+      "name": "Kuebiko",
+      "role": "Learning engine: lessons on a gap or before a round, held by voice or chat through Cardea",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/kuebiko",
+      "compatible": ">=0.4.0 <0.5.0",
+      "pinned": "0.4.0",
+      "probe": {
+        "kind": "http",
+        "urlEnv": "KUEBIKO_URL",
+        "defaultUrl": "http://127.0.0.1:8762",
+        "path": "/health",
+        "versionCli": { "command": "kuebiko", "args": ["version"] }
+      },
+      "install": "git clone https://github.com/mdostal/kuebiko && cd kuebiko && KUEBIKO_INSTALL_DIR=\"$HOME/.local/share/kuebiko\" scripts/install --tag v{pinned}",
+      "setup": [
+        "Install the pinned version with the command below (Kuebiko's own installer, docs/install.md; it needs Node 24 and a KUEBIKO_HOME outside the install folder).",
+        "Start it with `kuebiko start` (port 8762). From another machine, set its address here and list GigRadar's host in KUEBIKO_PROXY_HOSTS.",
+        "Press Check again. To start lessons from GigRadar, also set `practice` in Settings (docs/PANT-4336.md)."
+      ]
+    },
+    {
       "id": "plugin.rolodex",
       "name": "Rolodex",
       "role": "Contact graph and trust tiers",

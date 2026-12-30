@@ -5,6 +5,7 @@ import type { ActionResult } from "@/lib/actions/result";
 import type { Evaluation } from "@/lib/store/interview-evaluations";
 import { learningPreview } from "@/lib/episodes/learning-signals";
 import { judgeAction, checklistAction, offloadAction } from "./judge-actions";
+import { PracticeLesson } from "./practice-lesson";
 
 const button = "rounded border border-theme-surface-border px-2 py-1 hover:border-theme-accent disabled:opacity-50";
 export type RoundChoice = { id: number; label: string };
@@ -83,6 +84,7 @@ export function InterviewScorecard({ evaluation, episodeId, rounds = [] }: {
             <p>{item.nodeName && <strong>{item.nodeName} · </strong>}{item.suggestedFix}</p>
             {eligible.includes(item) && offload([item])}
             {item.verifiedAt && <strong>Gap Closed (Verified in Suada)</strong>}
+            {item.destination === "suada" && item.handoffStatus === "sent_to_suada" && <PracticeLesson topic={item.conceptTopic} />}
             {item.handoffStatus === "closed" || item.handoffStatus === "dismissed" ?
               <button type="button" className={button} disabled={pending} onClick={() => run(() => checklistAction(item.id, "new"))}>Reopen</button> :
               <div className="flex gap-2">
