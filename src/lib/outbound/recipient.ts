@@ -32,11 +32,16 @@ function withoutNames(value: string): string | undefined {
  * a bracket, also in a quoted name or a comment: a program that decodes first
  * reads it there too (#768). UTF-7 has its own way to write an `@`.
  */
-function hidesAddress(value: string): boolean {
+function hidesAddress(value: string, address: string): boolean {
   return [...value.matchAll(/=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi)].some(([, charset, kind, text]) => {
-    const decoded = kind!.toLowerCase() === "b" ? Buffer.from(text!, "base64").toString("latin1")
-      : text!.replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-    return /[<>@]/.test(decoded) || /^(?:unicode-1-1-)?utf-?7/i.test(charset!);
+    const bytes = kind!.toLowerCase() === "b" ? Buffer.from(text!, "base64")
+      : Buffer.from(text!.replace(/_/g, " ").replace(/=([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16))), "latin1");
+    if (/^(?:unicode-1-1-)?utf-?7/i.test(charset!)) return true;
+    // Read as UTF-8 too, and with wide signs made plain: `\uff20` is an `@` for some programs (#771).
+    const readings = [bytes.toString("latin1"), bytes.toString("utf8")].map((decoded) => decoded.normalize("NFKC"));
+    return readings.some((decoded) => /[<>]/.test(decoded) ||
+      // The name may repeat the address it comes from, as many programs write it. Any other address is refused.
+      decoded.split(/[\s"'()[\]{},;]+/).some((word) => word.includes("@") && word.toLowerCase() !== address));
   });
 }
 
@@ -58,8 +63,8 @@ export function mailboxAddress(value: string): string | undefined {
   // An encoded word belongs in a name only. In the address a mail program may decode it into another one (PANT-4066).
   if (!ADDRESS.test(address) || address.includes("=?")) return undefined;
   // Nor may a name hide an address or a bracket in an encoded word.
-  if (hidesAddress(value)) return undefined;
+  if (hidesAddress(value, address)) return undefined;
   // Many programs write the address as the name too. Another one there is a second recipient or a trick.
-  const others = name.split(/\s+/).filter((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{]+|['\]}]+$/g, "") !== address);
+  const others = name.normalize("NFKC").split(/\s+/).filter((word) => /[^@]@[^@]/.test(word) && word.toLowerCase().replace(/^['[{]+|['\]}]+$/g, "") !== address);
   return others.length ? undefined : address;
 }

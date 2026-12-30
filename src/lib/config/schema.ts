@@ -804,6 +804,17 @@ export const ConfigObjectSchema = z.object({
       }),
     )
     .optional(),
+  // Practice lessons through Kuebiko and Cardea (PANT-4336): see types.ts's Config.practice.
+  practice: z
+    .strictObject({
+      cardeaReceptionist: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, "Use the receptionist's slug as Cardea shows it, such as kuebiko-tutor"),
+      cardeaToken: z
+        .string()
+        .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_TOKEN", never the token'),
+    })
+    .optional(),
   // Accounts registry (PANT-1941): see types.ts's Config.accounts.
   accounts: z
     .array(AccountConfigSchema)

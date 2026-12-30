@@ -443,6 +443,9 @@
   "groups[].dutyFit.passShare",
   "groups[].dutyFit.holdShare",
   "groups[].dutyFit.minRequirements",
-  "groups[].dutyFit.minDescriptionChars"
+  "groups[].dutyFit.minDescriptionChars",
+  "practice",
+  "practice.cardeaReceptionist",
+  "practice.cardeaToken"
  ]
 }

@@ -906,6 +906,17 @@ export interface Config {
    */
   plugins?: Record<string, { enabled?: boolean; url?: string }>;
   /**
+   * Practice lessons (PANT-4336): "Practise this" on a handed-over gap or a
+   * round's preparation asks Kuebiko for a carried session on that topic and
+   * Cardea to hold it. Kuebiko's and Cardea's addresses come from
+   * `plugins` (plugin.kuebiko, plugin.cardea). `cardeaReceptionist` is the
+   * slug of the receptionist whose model is Kuebiko's carrier;
+   * `cardeaToken` is an "env:VAR" reference to a Cardea operator token with
+   * write scope, never the token. Omitted => no lesson is offered and
+   * nothing else changes. See `src/lib/practice/lesson.ts`.
+   */
+  practice?: { cardeaReceptionist: string; cardeaToken: string };
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.

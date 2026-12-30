@@ -76,8 +76,10 @@ describe("interview judge", () => {
     expect(await invoke("list_interview_improvements", { roundId })).toMatchObject({ total: 4 });
     expect(renderToStaticMarkup(<InterviewScorecard evaluation={result} episodeId={episodeId} />)).toContain(miss.correction);
     model.mockResolvedValueOnce({ output: { focus: "Design", likelyQuestions: [], talkingPoints: [], followUps: [], questionsToAsk: [] } });
-    const packet = await invoke("generate_round_prep", { roundId: next }) as { prep: { topFixes: string[] } };
+    const packet = await invoke("generate_round_prep", { roundId: next }) as { prep: { topFixes: string[]; practiceTopics: string[] } };
     expect(packet.prep.topFixes).toHaveLength(3);
+    // PANT-4336: open gap topics, deduplicated, for "Practise this"; topics only.
+    expect(packet.prep.practiceTopics).toEqual([...new Set(result.improvements.map(i => i.conceptTopic))].slice(0, 3));
     expect(packet.prep.topFixes[0]).toContain(miss.correction);
     expect(await invoke("get_call_cheatsheet", { roundId: next })).toMatchObject({ notes: { topFixes: packet.prep.topFixes } });
     expect(JSON.stringify(await invoke("get_call_cheatsheet", { roundId }))).not.toContain(miss.correction);
