@@ -262,6 +262,25 @@ export function extractBodyText(payload: GmailMessagePart | undefined, preferPla
 /** The text parts GigRadar reads of a message. Every other text part is in `hidden`. */
 const READ_PARTS = ["text/plain", "text/html", "text/x-amp-html"];
 
+/** Types that are never text a person wrote: pictures, sound, film, fonts and models. */
+const NO_TEXT = /^(?:image|audio|video|font|model)\//;
+/** Files whose name says they are text, also when the sender gave them another type. */
+const TEXT_FILE = /\.(?:txt|text|md|csv|tsv|rtf|htm|html|xhtml|eml|log|json|xml)$/i;
+
+/**
+ * Whether a part that is not `text/*` may still be text that a mail program
+ * shows: no type, a type it doesn't know (`foo/bar`), RTF, or a text file
+ * sent as `application/octet-stream` (#771). Pictures, PDFs and office files
+ * are attachments the owner sees as such.
+ */
+function mayHoldText(type: string, filename: string | undefined): boolean {
+  if (filename && TEXT_FILE.test(filename)) return true;
+  if (!type || type === "application/rtf" || type === "application/x-rtf") return true;
+  if (type.startsWith("multipart/") || NO_TEXT.test(type)) return false;
+  // Other `application/` types are files such as a PDF or a signature. Mail programs show them as attachments.
+  return !type.startsWith("application/");
+}
+
 /** A text part that was not read. */
 export interface HiddenPart { type: string }
 
@@ -291,6 +310,8 @@ export function gmailMessageBodies(payload: GmailMessagePart | undefined): { pla
       if (data && !part.filename && texts[type]) texts[type].push(Buffer.from(data, "base64url").toString("utf8"));
       else if (!data && !part.filename && type !== "text/plain" && texts[type]) unreadHtml = true;
       else hidden.push({ type });
+    } else if (!part.parts?.length && (data || attachmentId || size) && mayHoldText(type, part.filename)) {
+      hidden.push({ type: type || "unknown" });
     }
     part.parts?.forEach(walk);
   };

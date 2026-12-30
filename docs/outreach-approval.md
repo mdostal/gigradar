@@ -42,7 +42,11 @@ In a mail you got, the request shows the real address after each link whose labe
 plain part of the mail. If a mail also has a formatted version or an AMP version (which Gmail shows for some senders), the request lists every link address that only
 one of them has, and says so if the words differ. A text part GigRadar did not read, such as an attached text or HTML file or a part Gmail keeps apart, is counted in a
 note at the top. An attached mail is counted there too. The formatted text is read with a parser that follows the HTML standard, and a mail that is broken
-or too large to read in full gets its own note, and so does one with anything that is not ordinary in a mail, such as a form, `<svg>` with text, `<math>`, `<template>` or a frame. Only an icon whose title repeats the shown text, and an element that is empty, give no note. Descriptions of pictures, and other attributes that a program can show (`alt`, `title`, `value`, `label`, `placeholder`), are listed when the text lacks them. A style that can show text of its own (such as `content: "…"`, the full list is in `src/lib/outreach/css.ts`), that can bring a script or the title on screen, that is loaded from somewhere else, or that can't be read, gives the note too. Text that only Outlook shows (`<!--[if mso]>`), other styles, scripts and the title in the head are not shown. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
+or too large to read in full gets its own note, and so does one with anything that is not ordinary in a mail, such as a form, `<svg>` with text, `<math>`, `<template>` or a frame. Only an icon whose title repeats the shown text or is a short name, and an element that is empty, give no note. A short icon name (such as `LinkedIn`) is shown as `[icons: …]`; a longer icon title still gets the note. Descriptions of pictures, and other attributes that a program can show (`alt`, `title`, `value`, `label`, `placeholder`), are listed when the text lacks them; an emoji drawn as a picture counts as a word. A style that can show text of its own (such as `content: "…"`, the full list is in `src/lib/outreach/css.ts`), that can bring a script or the title on screen, that is loaded from somewhere else, or that can't be read, gives the note too. A part of unknown type (none, `foo/bar`, RTF, or a `.txt` file sent as bytes) counts as a part not read; pictures, PDFs and other files don't.
+Text that only Outlook shows (`<!--[if mso]>…<![endif]-->`) is shown as `[Only Outlook shows: …]`, also in its drawings. A plain version that leaves it or a short icon name out gets the "says something else" note, except Outlook's copy of a button that the mail shows anyway.
+Other styles, scripts and the title in the head (`<title>`) are not shown, because mail programs don't show them either. Comparing the two versions counts amounts (`$.50` is not `$50`),
+signs between numbers (`5 - 6` is not `5 + 6`), emoji and the order of addresses; a shortened link label (`news.example/2026/…`) or a `[LinkedIn Profile]` picture label is
+not a difference. All of this only works when GigRadar reads the thread itself. Pictures, frames and other content that a mail only loads are not listed.
 
 **Names** of senders and companies can hold characters that show nothing, turn the text around or only look like a space. The request writes them out, such as `[U+200D]`, which
 is part of some emoji. So two names can't look the same because of one. In the text of a message they stay as they are, and Votum warns about them. The addresses a message
@@ -55,8 +59,12 @@ the reason for asking has a line with the hidden characters written out. Any oth
 one long mail can't push out the others. Each cut message ends with a line that says how much is missing. The reason for asking says how many earlier messages are
 not shown, and the first line of the conversation from whom they are and from when to when. You find them in the thread. The message that goes out is never cut.
 
-**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds an address or a bracket, are refused: a mail program could
-decode them into another address than the one the scam check saw.
+Known limits: a newsletter whose plain version leaves out words still gets a note, so read the formatted version in Gmail. Some honest drafts are refused because a name
+stands right before a site (`jane.doe@good.example/+49 30 123`, `At 9.15:jane@good.example`, `deploy.prod@host.example.com:22`); put a space or a word between them.
+Allowing them would let through forms that browsers open as another site.
+
+**Recipients** with an encoded word (`=?utf-8?q?...?=`) in the address, or with an encoded name that holds another address, a full-width `@` or a bracket, are refused: a mail program could
+decode them into another address than the one the scam check saw. An encoded name that is just the mail's own address is read.
 
 ## What it promises
 
