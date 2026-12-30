@@ -6,6 +6,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import type { Seen } from "../outreach/history.js";
 import path from "node:path";
 
 export interface VotumSettings {
@@ -47,8 +48,8 @@ export interface MessageOpening {
   thread: Conversation | null;
   contactType: ContactType;
   why: string;
-  /** What `why` says about the history. Kept to see whether it changed, never sent. */
-  facts?: string;
+  /** What the history behind `why` was made from. Kept to see whether there is anything new, never sent. */
+  seen?: Seen;
 }
 
 export interface Approver {

@@ -10,6 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { guardIn } from "../../../../guard/__tests__/harness.js";
+import { getOutreach } from "../../outreach/approval.js";
 import { fileDraft, readDraft, recordDraftResult, releaseDraft, type DraftInput } from "../../outreach/drafts.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import type { Config } from "../../types.js";
@@ -61,6 +62,7 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
     const text = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request({ socketPath: socket(), method, path: url, headers: { host: "localhost", authorization: `Bearer ${bearer}`, ...(text ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}) } }, (res) => {
       let answer = "";
+      res.setEncoding("utf8"); // An emoji can be split over two chunks.
       res.on("data", (chunk) => { answer += chunk; });
       res.on("end", () => (res.statusCode === 200 ? resolve(JSON.parse(answer)) : reject(new Error(answer))));
     });
@@ -145,6 +147,21 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
       expect(request.why).toMatch(/Last message: .*\[U\+[0-9A-F]{4,6}\]/u);
       expect(await release(id, conversation)).toMatchObject({ released: true, release: { message: { to: input.to } } });
     }
+  });
+
+  it("takes a joined emoji in a subject, exactly, and files anew what it refused before", async () => {
+    const subject = "Re: \u{1F469}\u200d\u{1F4BB} The menu";
+    const input = draft(70, { subject });
+    // Stored by a version that didn't write out hidden characters: Votum refuses it.
+    await expect(fileDraft({ ...config, outreachApproval: { ...config.outreachApproval!, socket: `${socket()}.none` } }, input, opts())).rejects.toThrow();
+    temp.db().prepare("UPDATE outreach_messages SET opening = json_set(opening, '$.why', ?) WHERE id = (SELECT MAX(id) FROM outreach_messages)").run("Pri\u200bya asked for the menu.");
+    const { id } = await fileDraft(config, input, opts());
+    expect(getOutreach(id - 1, { db: temp.db() })).toMatchObject({ state: "ended", reason: "invalid-input" });
+    const request = await person("approve");
+    expect(request.message.subject).toBe(subject);
+    expect(request.why).toContain("written out: Re: \u{1F469}[U+200D]\u{1F4BB} The menu");
+    const released = await release(id, input.conversation);
+    expect(released).toMatchObject({ released: true, release: { message: { subject } } });
   });
 
   it("ends an approval when the conversation changed or a newer text replaced it", async () => {

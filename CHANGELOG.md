@@ -214,8 +214,9 @@ All notable changes to this project are documented in this file.
 - **A hidden character in a name no longer stops a draft (PANT-3743, #771).** Votum
   refused a request when the sender's name had one, as in some emoji. The owner
   now sees it written out, such as `[U+200D]`, so two names can't look the same.
-  Addresses are never changed. Filing a draft again now makes a new request when
-  the facts about the history changed.
+  Addresses are never changed. Filing a draft again makes a new request when there
+  is something new for the owner to know, but not when a mailbox only fails now
+  and then. A joined emoji such as 👩‍💻 can be in the subject of a draft.
 - **Nothing left out of an approval request without a word (PANT-3743).** A very
   long mail could push the earlier ones out of the request. Now long mails share
   the room, and the request says what is cut or not shown, from whom and from

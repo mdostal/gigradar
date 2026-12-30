@@ -43,9 +43,17 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { afterAll } from "vitest";
 
-process.env.XDG_DATA_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-data-"));
-process.env.XDG_CONFIG_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-default-xdg-config-"));
+// Everything below goes into one folder, which is removed when the test file
+// ends, also when a test fails. Registered here, so it runs after the file's
+// own afterAll hooks. vitest.global-setup.ts removes what is left.
+const folder = fs.mkdtempSync(path.join(process.env.GIGRADAR_TEST_ROOT ?? os.tmpdir(), "file-"));
+afterAll(() => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 }));
+const make = (name: string) => { const made = path.join(folder, name); fs.mkdirSync(made, { mode: 0o700 }); return made; };
+
+process.env.XDG_DATA_HOME = make("data");
+process.env.XDG_CONFIG_HOME = make("config");
 
 // PANT-2010: no test run may pop a real OS notification (notify-send /
 // osascript) on the machine running it. src/lib/notify/desktop.ts honours
@@ -61,6 +69,6 @@ process.env.GIGRADAR_DISABLE_RESEARCH_FETCH = "1";
 // counted them as extra targets. A `portunus` that always fails goes first on
 // PATH, which is what a machine without Portunus looks like to the app. Tests
 // of the Portunus path mock the spawn itself, so they are unaffected.
-const stubBin = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-test-bin-"));
+const stubBin = make("bin");
 fs.writeFileSync(path.join(stubBin, "portunus"), "#!/bin/sh\nexit 127\n", { mode: 0o755 });
 process.env.PATH = `${stubBin}${path.delimiter}${process.env.PATH ?? ""}`;

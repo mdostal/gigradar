@@ -105,6 +105,7 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
 
   const server = http.createServer((req, res) => {
     let text = "";
+    req.setEncoding("utf8"); // An emoji can be split over two chunks.
     req.on("data", (chunk) => { text += chunk; });
     req.on("end", () => {
       const call = `${req.method} ${req.url}`;
