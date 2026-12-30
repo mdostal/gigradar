@@ -11,7 +11,7 @@ import { findPersonByHandle, linkedinProfileHandle, listInteractions, type Store
 import type { Config, SourceConfig } from "../types.js";
 import { extraNotes, oneLine, partNotes } from "./conversation.js";
 import { notIn, readHtmlMail, saysTheSame, workForOneMail } from "./links.js";
-import { buildPersonHistory, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
+import { buildPersonHistory, messageMarks, type ChannelKey, type ChannelRead, type HistoryMessage, type PersonHistory } from "./history.js";
 
 const MAX_MAIL = 50;
 const PARALLEL = 5;
@@ -99,11 +99,11 @@ export async function readMailboxes(config: Config, emails: string[], readGmail:
       const { account, messages, more } = await readGmail(source, emails, AbortSignal.timeout(60_000));
       reads.push({
         channel: "email", account, messages: messages.map((message) => mailMessage(account, message)),
-        ...(more ? { newest: MAX_MAIL } : {}),
+        source: source.id, ...(more ? { newest: MAX_MAIL } : {}),
       });
     } catch (error) {
       // The reason only, never the error text: it may quote what Google sent back.
-      reads.push({ channel: "email", account: source.id, error: isSignInError(error) ? "The mailbox's sign-in no longer works." : "The mailbox could not be read." });
+      reads.push({ channel: "email", account: source.id, source: source.id, error: isSignInError(error) ? "The mailbox's sign-in no longer works." : "The mailbox could not be read." });
     }
   }
   return reads;
@@ -153,7 +153,9 @@ export async function readPersonHistory(config: Config, request: HistoryRequest,
     ...(request.unread ?? []).map(({ channel, account, reason }) => ({ channel, account, error: reason })),
   ];
   const expected = [...(request.expected ?? []), ...(profiles.length > 0 ? [{ channel: "linkedin", account: null }] : [])];
-  return buildPersonHistory(reads, expected.filter((key) => key.channel !== "linkedin" || !reads.some((read) => read.channel === "linkedin" && "messages" in read)), emails);
+  const history = buildPersonHistory(reads, expected.filter((key) => key.channel !== "linkedin" || !reads.some((read) => read.channel === "linkedin" && "messages" in read)), emails);
+  // What the caller read counts as seen also when the mailbox itself stands in for it. The next time that mailbox may fail.
+  return { ...history, seen: { ...history.seen, messages: messageMarks([...reads, ...supplied]) } };
 }
 
 /** The history of one funnel contact: their address and profile, and the channels GigRadar can't read (LinkedIn, the phone) named as expected. */

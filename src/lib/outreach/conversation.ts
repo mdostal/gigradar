@@ -1,6 +1,7 @@
 // A Gmail thread as the owner sees it when they are asked to approve a reply (PANT-3743).
 import { shorten, startOf, whoAndWhen } from "./history.js";
-import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
+import { subjectPieces } from "./subject.js";
+import { requireSafeOutbound, sanitizeOutboundText, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
 import { visibleAt, visibleFrom } from "./visible.js";
@@ -171,12 +172,21 @@ export function readConversation(id: string, messages: Entry[]): Conversation {
   return conversation(id, sha256(canonicalJson(words)), pageMessages(messages));
 }
 
-/** The message exactly as it will go out, so that the owner approves that text and not an earlier one. */
-export function outgoing(message: OutgoingMessage, asciiOnlyDomains?: string[]): OutgoingMessage {
+/**
+ * The message exactly as it will go out, so that the owner approves that text and not an earlier one.
+ * `emojiInSubject`: a joined emoji can stay in the subject. Only for messages GigRadar doesn't send itself:
+ * its own mails go through the general check once more, which refuses the joiner.
+ */
+export function outgoing(message: OutgoingMessage, asciiOnlyDomains?: string[], opts: { emojiInSubject?: boolean } = {}): OutgoingMessage {
+  const whole = message.subject?.trim();
+  const pieces = opts.emojiInSubject && whole ? subjectPieces(whole) : undefined;
+  // The general check sees a plain emoji in place of each one.
+  const subject = pieces ? pieces.map(({ text, emoji }) => (emoji ? "\u{1F600}" : text)).join("") : whole;
   const checked = message.to.concat(message.cc ?? []).map((recipient) =>
-    verifyOutboundDraft({ recipient, platform: message.channel, subject: message.subject?.trim(), body: message.body, asciiOnlyDomains }));
+    verifyOutboundDraft({ recipient, platform: message.channel, subject, body: message.body, asciiOnlyDomains }));
   checked.forEach(({ warnings }) => requireSafeOutbound(warnings));
   const strictest = checked.find(({ profile }) => profile === "ascii-strict") ?? checked[0]!;
+  const sent = pieces ? pieces.map(({ text, emoji }) => (emoji ? text : sanitizeOutboundText(text, strictest.profile).sanitized)).join("") : strictest.subject;
   const { subject: _subject, ...rest } = message;
-  return { ...rest, ...(strictest.subject ? { subject: strictest.subject } : {}), body: strictest.body };
+  return { ...rest, ...(sent ? { subject: sent } : {}), body: strictest.body };
 }

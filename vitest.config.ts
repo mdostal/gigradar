@@ -39,6 +39,7 @@ export default defineConfig({
     // test should ever be able to write to the owner's real gigradar
     // database, even incidentally.
     setupFiles: ["./vitest.setup.ts"],
+    globalSetup: ["./vitest.global-setup.ts"],
     // playwright-e2e-scaffold-and-ci story: tests/e2e/*.spec.ts are real
     // Playwright specs (run via `npm run test:e2e`), not vitest tests --
     // they use @playwright/test's own test()/expect(), incompatible with
