@@ -46,7 +46,10 @@ or too large to read in full gets its own note, and so does one with anything th
 
 **Names** of senders and companies can hold characters that show nothing, turn the text around or only look like a space. The request writes them out, such as `[U+200D]`, which
 is part of some emoji. So two names can't look the same because of one. In the text of a message they stay as they are, and Votum warns about them. The addresses a message
-goes to are never changed: a hidden character in one is refused.
+goes to are never changed: a hidden character in one is refused. Letters that only look alike, such as a Cyrillic `р`, and names over 320 characters that differ only in the middle are not covered.
+
+**Subjects:** a joined emoji such as 👩‍💻 has a hidden character in it. It can stay in the subject of a draft when it is an emoji Unicode lists. The subject goes out exactly like that, and
+the reason for asking has a line with the hidden characters written out. Any other hidden character in a subject is refused. Replies that GigRadar sends itself still refuse both.
 
 **Long conversations:** Votum takes 1,000 messages and 40,000 characters. When a conversation is longer, the request shows the newest messages and cuts long ones, so that
 one long mail can't push out the others. Each cut message ends with a line that says how much is missing. The reason for asking says how many earlier messages are
@@ -83,7 +86,7 @@ Before `file_outreach` asks anybody, GigRadar builds one history of the person a
 - A mail with a part that GigRadar did not read, such as an attached mail or text, or with a formatted version that says something else, also makes the draft `incomplete`. An invitation or a contact card next to a text doesn't.
 - A channel nobody could read is named in `history.unread`, and the draft is `status: "incomplete"`, not `ready`. The note on the approval screen says so. IMAP mailboxes are not read by GigRadar yet, and LinkedIn is expected whenever the person has a profile on file: read them and pass them in `history.read`, or say in `history.unread` why you couldn't.
 - The history has limits: the newest 50 mails of each Gmail mailbox, 200 messages, and the start of a long one (4,000 characters). What is left out is named in the note on the approval screen (`NOT IN FULL:`) and in `history.reasons`. This alone doesn't make the draft `incomplete`.
-- Filing the same draft again gives the same request. But when what it says about the history has changed, such as a channel that can't be read any more, it is replaced by a new one, also if you had already approved it. A refused draft is not asked again because of that.
+- Filing the same draft again gives the same request, unless there is something new for you to know: a message the request was not based on, a channel that can't be read and that it neither had read nor named, or a mailbox over its limit that it didn't name. Then a new request replaces it, also if you had already approved it. A history that was only read worse than before, such as from a mailbox that fails now and then, has nothing new, so your approval stays. A refused draft is not asked again because of new facts.
 - When the owner's message is the last one and unanswered, there is no draft (`Wait: no draft.`). When the other side only returned a greeting, or their messages are an automated or sales sequence, there is none either (`No reply needed.`). Pass `ownerAsked: true` only when the owner asked for this message.
 - Cold outreach that calls the job a "mandate" gets a `CHECK:` line: check that the company exists and the sender works there.
 

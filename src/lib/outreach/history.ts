@@ -3,6 +3,7 @@
 // that person, so that a reply is never written from one thread alone, and it
 // goes to Cardea with the draft as context. The pure part says who spoke last,
 // which channels could not be read, and whether a reply is wanted at all.
+import { createHash } from "node:crypto";
 import { visibleAt, visibleName } from "./visible.js";
 import { hasNewsletterFooter, isAutomatedSender } from "../inbox/automated-sender.js";
 
@@ -31,8 +32,9 @@ export interface HistoryMessage {
 
 /** One channel as it was read, or why it could not be. */
 export type ChannelRead =
-  | { channel: string; account: string | null; messages: HistoryMessage[]; /** Only this many of the newest messages were read, and there are more. */ newest?: number }
-  | { channel: string; account: string | null; error: string };
+  | { channel: string; account: string | null; messages: HistoryMessage[]; /** Only this many of the newest messages were read, and there are more. */ newest?: number; source?: string }
+  /** `source`: the mailbox in the settings. While it can't be read, its address may not be known. */
+  | { channel: string; account: string | null; error: string; source?: string };
 
 export interface ChannelKey {
   channel: string;
@@ -63,6 +65,20 @@ export interface PersonHistory {
   gaps: string[];
   /** What is left out or cut because of a limit, in plain words. The draft can still be ready, but nobody is left to guess. */
   limits: string[];
+  seen: Seen;
+}
+
+/**
+ * What a history was made from, to tell later whether another one has anything
+ * new for the owner. Messages are hashes. A channel is its names: the address,
+ * and the mailbox in the settings.
+ */
+export interface Seen {
+  messages: string[];
+  read: string[][];
+  unread: string[][];
+  /** Read only in part, because of the limit for one mailbox. */
+  cut: string[][];
 }
 
 /** A text of at most this many characters. A longer one keeps its two ends, such as a name and the address after it. */
@@ -146,6 +162,26 @@ function timeline(channels: HistoryMessage[][]): HistoryMessage[] {
   return keyed.sort((a, b) => a.at - b.at || a.index - b.index).map(({ message }) => message);
 }
 
+const channelName = ({ channel, account }: ChannelKey) => `${channel} ${(account ?? "").toLowerCase()}`;
+
+/**
+ * The same message gives the same mark each time it is read. A mail never
+ * changes, and GigRadar reads it in two ways, so its sender and its time to the
+ * second stand for it. Elsewhere the text counts, and a time only if it is one:
+ * "yesterday" changes by itself.
+ */
+function messageMark(message: HistoryMessage): string {
+  const { channel, from, at, text, recorded } = message;
+  const what = channel === "email" && /\dT\d{2}:\d{2}:\d{2}/.test(at) && time(at) !== null
+    ? [senderAddress(from) ?? from] : [recorded ? "" : from, message.mine, text];
+  return createHash("sha256").update(JSON.stringify([channelName(message), time(at), ...what])).digest("hex").slice(0, 24);
+}
+
+export function messageMarks(reads: ChannelRead[]): string[] {
+  return [...new Set(reads.flatMap((read) => ("messages" in read ? read.messages.filter((message) => !message.draft)
+    .map((message) => messageMark({ ...message, channel: message.channel || read.channel, account: message.account ?? read.account })) : [])))].sort();
+}
+
 /**
  * The history from what was read. `expected` names every channel that should
  * have been read: one that has neither a read nor an error is unread too.
@@ -200,8 +236,13 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
     ...(shortened.length ? [`Only the start of ${shortened.length} long ${shortened.length === 1 ? "message" : "messages"} was read for the history: ${when(shortened)}.`] : []),
   ];
   const last = messages.filter((message) => !message.thirdParty).at(-1);
+  const names = (key: ChannelKey) => [channelName(key), ...reads.flatMap((read) => (read.source && sameKey(read, key) ? [`source ${read.source}`] : []))];
+  const seen: Seen = {
+    messages: messageMarks(reads),
+    read: read.map(names), unread: unread.map(names), cut: cut.map(names),
+  };
   return {
-    messages, drafts, read, unread, gaps, limits, orderKnown, complete: gaps.length === 0,
+    messages, drafts, read, unread, gaps, limits, seen, orderKnown, complete: gaps.length === 0,
     lastSpoke: last ? { who: last.mine ? "owner" : "them", channel: last.channel, account: last.account, at: last.at, from: last.from } : null,
   };
 }
@@ -339,13 +380,18 @@ export function historyNote(history: PersonHistory, assessment: ReplyAssessment)
 }
 
 /**
- * What the owner was told about the history, to see whether it changed. Times
- * like "yesterday" are left out: they change by themselves.
+ * Whether the owner has something new to know since a request with `before`:
+ * a message, a channel that could not be read and that the request neither had
+ * read nor named, or a mailbox over its limit that it did not name. A history
+ * that was only read worse than before has nothing new, and nor has a better
+ * one without another message.
  */
-export function factsOf(history: PersonHistory, assessment: ReplyAssessment): string {
-  const { lastSpoke, read, unread, limits, orderKnown, messages } = history;
-  return JSON.stringify({
-    last: lastSpoke && { ...lastSpoke, at: time(lastSpoke.at) }, read: read.map(label), unread: unread.map(label), orderKnown, status: assessment.status,
-    parts: messages.filter((message) => message.partial).length, limits: limits.map((limit) => limit.split(": ")[0]), checks: assessment.checks,
-  });
+export function hasNews(before: Seen, now: Seen): boolean {
+  const messages = new Set(before.messages);
+  const unread = new Set(before.unread.flat());
+  const known = new Set([...before.read.flat(), ...unread]);
+  const cut = new Set([...before.cut.flat(), ...unread]);
+  return now.messages.some((message) => !messages.has(message))
+    || now.unread.some((names) => !names.some((name) => known.has(name)))
+    || now.cut.some((names) => !names.some((name) => cut.has(name)));
 }

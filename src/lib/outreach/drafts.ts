@@ -14,7 +14,7 @@ import { approvalOn } from "./marker.js";
 import { gmailConversation, gmailMessages, outgoing, pageMessages, readConversation } from "./conversation.js";
 import { visibleName, visibleText } from "./visible.js";
 import { requireHonestLinks } from "./links.js";
-import { assessReply, factsOf, historyNote, shorten, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
+import { assessReply, historyNote, shorten, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
 import { readPersonHistory, type GmailReader } from "./history-read.js";
 
 export const OUTREACH_CHANNELS = ["gmail", "linkedin"] as const;
@@ -122,7 +122,7 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   if (gigKey && !gig) throw new Error(`There is no gig with the key ${gigKey}.`);
   const companies = [...new Set([company, gig?.company].filter((name): name is string => Boolean(name)))];
   const about = { companies, gigKeys: gigKey ? [gigKey] : [] };
-  const message = outgoing({ channel, account, to, ...(cc.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains);
+  const message = outgoing({ channel, account, to, ...(cc.length ? { cc } : {}), subject, body }, config.outbound?.asciiOnlyDomains, { emojiInSubject: true });
   const now = await threadNow(config, channel, account, conversation, opts);
   const thread = now?.thread ?? null;
   requireNoScam(message, about, thread?.id, opts);
@@ -138,12 +138,14 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   if (assessment.verdict !== "reply") throw new NoDraftError(assessment);
   // One request at a time for one conversation, or for one group of people without one.
   const ref = `${channel}:${sha256(canonicalJson([account.toLowerCase(), thread?.id ?? [...to].sort()])).slice(0, 24)}`;
-  const facts = `\n${companies.length ? `Company: ${companies.map((name) => visibleName(name, 100)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`;
+  // The subject itself stays as it is. Votum only warns that it has something hidden, so the owner reads here what.
+  const subjectShown = visibleName(message.subject ?? "", 200);
+  const facts = `\n${subjectShown.includes("[U+") ? `Subject, with hidden characters written out: ${subjectShown}\n` : ""}${companies.length ? `Company: ${companies.map((name) => visibleName(name, 100)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`;
   const row = await requestApproval(config, {
     source: "draft", ref, mode: "on-approval", thread, contactType, message, about,
     // Only the agent's own reason is ever shortened, and it shows. What GigRadar found out stays.
     why: `${shorten(visibleText(why), Math.max(MAX_WHY - facts.length, 100))}${facts}`,
-    facts: factsOf(history, assessment),
+    seen: history.seen,
   }, { db: opts.db, again: input.again });
   const { lastSpoke, read, unread } = history;
   return { ...view(row), status: assessment.status, history: { lastSpoke, read, unread, reasons: assessment.reasons, checks: assessment.checks } };

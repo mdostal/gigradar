@@ -126,14 +126,14 @@ describe("a hidden character in a name, and the facts around it", () => {
     const long = `${"N\u200b".repeat(400)} <priya@example.com>`;
     const messages = Array.from({ length: 1_000 }, () => ({ from: long, at: "\u200b".repeat(90), text: `mandate ${"x".repeat(30_000)}`, mine: false }));
     const filed = await fileDraft(config, draft({
-      why: "\u200b".repeat(1_000), company: "C\u200b".repeat(100), conversation: { id: "t1", messages },
+      why: "\u200b".repeat(1_000), subject: "\u{1F469}\u200d\u{1F4BB}".repeat(100), company: "C\u200b".repeat(100), conversation: { id: "t1", messages },
       history: { unread: Array.from({ length: 20 }, (_, n) => ({ channel: `board${n}${"b".repeat(90)}`, account: "a".repeat(320), reason: "Signed out." })) },
     }), { ...opts(), readMailbox: reader(() => true) });
     expect(filed.state).toBe("waiting");
     const { why } = votum.only().opened.about;
     expect(why).toMatch(/^NOT IN FULL: Only the newest 50 mails with this person were read in box0\..* and 29 more\. The older ones are not in the history\.$/m);
     expect(why.match(/newest 50 mails/g)).toHaveLength(1);
-    for (const text of ["INCOMPLETE, not ready: ", "CHECK: Cold outreach", "NOT SHOWN IN FULL: "]) expect(why).toContain(text);
+    for (const text of ["Subject, with hidden", "INCOMPLETE, not ready: ", "CHECK: Cold outreach", "NOT SHOWN IN FULL: "]) expect(why).toContain(text);
   });
 
   it("asks again when the facts about the history changed, and only then", async () => {
