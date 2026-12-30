@@ -27,9 +27,9 @@ export function InterviewScorecard({ evaluation, episodeId, rounds = [] }: {
   const eligible = evaluation?.improvements.filter(i => i.destination === "suada" && i.handoffStatus === "new") ?? [];
   function offload(items: typeof eligible) {
     if (!evaluation || !items.length) return null;
-    const preview = items.map(item =>
-      learningPreview(item, evaluation.turns.find(t => t.index === item.turnIndex)!));
-    const payload = JSON.stringify(preview);
+    const turn = (item: typeof items[number]) => evaluation.turns.find(t => t.index === item.turnIndex)!;
+    const payload = JSON.stringify(items.map(item => learningPreview(item, turn(item))));
+    const preview = items.map(item => learningPreview(item, turn(item), "set when you offload"));
     return <div className="space-y-1">
       <details>
         <summary className="cursor-pointer">Preview stripped data · {preview.map(group => group[0]!.subject).join(", ")}</summary>
