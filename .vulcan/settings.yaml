@@ -1,0 +1,41 @@
+# GigRadar's suite map for Pantheon's tiered test policy (PANT-4228 pilot).
+# Before a PR and at the dev gate: lint, typecheck and only the vitest files
+# that import what the PR changed (vitest --changed against the working branch).
+# The release candidate runs every suite, including the whole vitest run, the
+# Next build and the Playwright e2e specs.
+schema_version: 1
+test_policy:
+  reason: PANT-4228 pilot; one vitest project, so the impacted run uses vitest's own module graph
+  suites:
+    unit:
+      command: NODE_OPTIONS=--experimental-sqlite npx vitest run --changed origin/dev --passWithNoTests
+      paths:
+        - src/**
+        - electron/**
+        - guard/**
+        - plugins/**
+        - scripts/**
+        - t3/**
+    smoke:
+      command: NODE_OPTIONS=--experimental-sqlite npx vitest run src/lib/store src/lib/config
+    site:
+      command: npm --prefix site ci && npm --prefix site test
+      paths:
+        - site/**
+    all:
+      command: npm test
+      release_only: true
+    build:
+      command: npm run build
+      release_only: true
+    e2e:
+      command: npm run test:e2e
+      release_only: true
+  force_all:
+    - vitest.config.ts
+    - vitest.setup.ts
+    - vitest.global-setup.ts
+    - next.config.js
+    - tsconfig.json
+    - playwright.config.ts
+  smoke: smoke
