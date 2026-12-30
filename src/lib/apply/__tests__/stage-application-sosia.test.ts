@@ -165,7 +165,8 @@ describe("stageApplication asks Sosia (so-07)", () => {
 
 describe("stageApplication once Sosia owns the career facts (so-25)", () => {
   const switched = { mode: "own", switchedAt: "2026-03-02T10:00:00.000Z", wayBackUntil: "2026-03-16T10:00:00.000Z" };
-  const owns = { ask: async () => switched };
+  // Inside the two weeks of the way back: after them GigRadar empties its tables (PANT-4258).
+  const owns = { ask: async () => switched, now: new Date("2026-03-03T00:00:00.000Z") };
   const listing: MatchResult = { ...match, gig: { ...gig, description: "We need kiln firing and welding." } };
   const facts = (named: SosiaFactsClient["named"]): SosiaFactsClient & { asked: string[] } => {
     const asked: string[] = [];

@@ -100,6 +100,18 @@ export interface TailorResumeOptions extends DbOption {
   now?: string;
   /** The stored resume the rules pick for this listing (loadBaseResume()), whose bullets go first. */
   baseResume?: BaseResume | null;
+  /** The career graph to build from instead of GigRadar's own, once Sosia owns the records (sosia/resume.ts). */
+  facts?: ResumeFacts;
+}
+
+/**
+ * A career graph that is not GigRadar's own: Sosia's answer for one listing,
+ * loaded in memory (sosia/resume.ts). Its facts are read from `db` and cited
+ * as `cite(nodeId)` (`sosia:fact/<id>`), never as `graph:<id>`.
+ */
+export interface ResumeFacts {
+  db: NonNullable<DbOption["db"]>;
+  cite: (nodeId: number) => string;
 }
 
 export interface TailoredResumeResult {
@@ -209,12 +221,12 @@ interface Builder {
   cite: (node: CareerNode) => string;
 }
 
-function builder(opts: DbOption): Builder {
+function builder(opts: DbOption, citeAs: (nodeId: number) => string = (nodeId) => `graph:${nodeId}`): Builder {
   const sources = new Map<string, string>();
   return {
     sources,
     cite: (node) => {
-      const id = `graph:${node.id}`;
+      const id = citeAs(node.id);
       if (!sources.has(id)) sources.set(id, nodeSourceText(node, opts));
       return id;
     },
@@ -315,13 +327,15 @@ function headlineLine(b: Builder, text: string): ResumeLine[] {
 export function composeTailoredResume(
   listing: { title: string; description?: string | null },
   header: ResumeHeader,
-  opts: DbOption & { baseResume?: BaseResume | null } = {},
+  opts: DbOption & { baseResume?: BaseResume | null; facts?: ResumeFacts } = {},
 ): { resume: ResumeDocument; sources: Map<string, string>; requirements: RequirementEvidence[]; richness: ResumeRichness } {
-  const requirements = careerGraphRequirements([listing.title, listing.description ?? ""], { ...opts, limit: 40 });
-  const b = builder(opts);
-  const nodes = listCareerNodes({}, opts);
+  // The graph the facts come from: GigRadar's own, or Sosia's answer for this listing.
+  const g: DbOption = opts.facts ? { db: opts.facts.db } : opts;
+  const requirements = careerGraphRequirements([listing.title, listing.description ?? ""], { ...g, limit: 40 });
+  const b = builder(g, opts.facts?.cite);
+  const nodes = listCareerNodes({}, g);
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  const edges = listCareerEdges({}, opts);
+  const edges = listCareerEdges({}, g);
   const plain = edges.filter(({ relation }) => relation !== "cross_knowledge");
 
   const direct = requirements.filter(({ status }) => status === "direct");
@@ -334,7 +348,7 @@ export function composeTailoredResume(
   const relevance = (node: CareerNode) => {
     const links = plain.filter((e) => (e.fromId === node.id && wanted.has(e.toId)) || (e.toId === node.id && wanted.has(e.fromId))).length;
     const transfers = edges.filter((e) => e.relation === "cross_knowledge" && e.fromId === node.id && crossEdges.has(e.id)).length;
-    const text = padded(nodeSourceText(node, opts));
+    const text = padded(nodeSourceText(node, g));
     const named = terms.filter((term) => text.includes(term)).length;
     return links * 3 + transfers * 2 + named;
   };
@@ -364,6 +378,8 @@ export function composeTailoredResume(
       .sort((x, y) => y.hits - x.hits || x.order - y.order)
       .map(({ text }) => ({ text, citations: [{ id: baseId, quote: text }] }));
   };
+  // The work node behind each Experience and Projects entry.
+  const workOf = new Map<ResumeEntry, number>();
   const experience: ResumeEntry[] = rank("employer").slice(0, MAX_EMPLOYERS).flatMap(({ node }) => {
     const roles = plain
       .filter((e) => e.relation === "role_at" && e.toId === node.id)
@@ -371,14 +387,16 @@ export function composeTailoredResume(
       .filter((role): role is CareerNode => !!role && isResumeSafe(role.name))
       .sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id);
     const bullets: ResumeLine[] = [];
-    for (const line of [...baseLines(node), ...bestSentences(b, [node, ...roles], terms, MAX_EXPERIENCE_BULLETS, RICH_BULLETS, opts)]) {
+    for (const line of [...baseLines(node), ...bestSentences(b, [node, ...roles], terms, MAX_EXPERIENCE_BULLETS, RICH_BULLETS, g)]) {
       if (bullets.length < MAX_EXPERIENCE_BULLETS && !bullets.some(({ text }) => sameClaim(text, line.text))) bullets.push(line);
     }
     // Accomplishments ahead of a bare list of tools; an employer with none is dropped.
     const ordered = [...bullets.filter(({ text }) => isSubstantiveBullet(text)), ...bullets.filter(({ text }) => !isSubstantiveBullet(text))];
     if (!ordered.some(({ text }) => isSubstantiveBullet(text))) return [];
     for (const { citations } of ordered) if (citations[0]?.id === baseId) baseUsed.push(citations[0].quote);
-    return [{ title: nameLine(b, node), lines: roles.map((role) => nameLine(b, role)), bullets: ordered }];
+    const entry: ResumeEntry = { title: nameLine(b, node), lines: roles.map((role) => nameLine(b, role)), bullets: ordered };
+    workOf.set(entry, node.id);
+    return [entry];
   });
   if (baseUsed.length) b.sources.set(baseId, baseUsed.join("\n"));
   if (experience.length) sections.push({ title: "Experience", entries: experience });
@@ -390,7 +408,7 @@ export function composeTailoredResume(
   const topProject = rankedProjects[0]?.score ?? 0;
   const projects: ResumeEntry[] = rankedProjects.flatMap(({ node, score }) => {
     if (score < topProject * PROJECT_SCORE_SHARE) return [];
-    const said = bestSentences(b, [node], terms, MAX_BULLETS, 0, opts);
+    const said = bestSentences(b, [node], terms, MAX_BULLETS, 0, g);
     if (new Set(said.flatMap(({ text }) => termHits(text, terms))).size < PROJECT_TERMS) return [];
     const out = plain.filter((e) => e.fromId === node.id);
     const linked = (relation: CareerEdge["relation"]) =>
@@ -402,12 +420,14 @@ export function composeTailoredResume(
       const url = deploymentUrl(deployment);
       return url ? [{ text: `Live: ${url}`, citations: [{ id: b.cite(deployment), quote: `Live: ${url}` }] }] : [];
     });
-    return [{ title: nameLine(b, node), lines: [], bullets: [...said, ...outcomes, ...live] }];
+    const entry: ResumeEntry = { title: nameLine(b, node), lines: [], bullets: [...said, ...outcomes, ...live] };
+    workOf.set(entry, node.id);
+    return [entry];
   }).slice(0, MAX_PROJECTS);
   if (projects.length) sections.push({ title: "Projects", entries: projects });
 
   // Skills: the listing's matched skills first, then the rest the chosen work used, with versions.
-  const chosenWork = new Set([...experience, ...projects].map((entry) => Number(entry.title!.citations[0]!.id.slice("graph:".length))));
+  const chosenWork = new Set([...experience, ...projects].map((entry) => workOf.get(entry)!));
   const used = plain
     .filter((e) => e.relation === "uses_skill" && chosenWork.has(e.fromId))
     .map((e) => e.toId);
@@ -418,7 +438,7 @@ export function composeTailoredResume(
     .slice(0, MAX_SKILLS)
     .map((node): ResumeLine => {
       const id = b.cite(node);
-      const versions = versionsLine(node, opts);
+      const versions = versionsLine(node, g);
       return {
         text: versions ? `${node.name} ${versions}` : node.name,
         citations: [{ id, quote: node.name }, ...(versions ? [{ id, quote: versions }] : [])],
@@ -463,8 +483,8 @@ export function composeTailoredResume(
   // The richness gate: the most recent employers the graph knows, and how many of them carry enough accomplishments.
   const recent = [...employers].sort((x, y) => latest(y).localeCompare(latest(x)) || x.id - y.id).slice(0, RECENT_EMPLOYERS);
   const rich = experience.filter((entry) => entry.bullets.filter(({ text }) => isSubstantiveBullet(text)).length >= RICH_BULLETS)
-    .map((entry) => entry.title!.citations[0]!.id);
-  const richRecent = recent.filter((node) => rich.includes(`graph:${node.id}`)).map(({ name }) => name);
+    .map((entry) => workOf.get(entry)!);
+  const richRecent = recent.filter((node) => rich.includes(node.id)).map(({ name }) => name);
   const needed = Math.min(RICH_EMPLOYERS, employers.length || RICH_EMPLOYERS);
   const richness: ResumeRichness = {
     recentEmployers: recent.map(({ name }) => name),
@@ -552,10 +572,10 @@ export function reviewTailoredResume(resume: ResumeDocument, sources: Map<string
  * the role instead. The title alone is not enough: it says what the role is
  * called, not what it asks for.
  */
-export function tailoringFallbackReason(listing: { description?: string | null }, opts: DbOption = {}): string | null {
+export function tailoringFallbackReason(listing: { description?: string | null }, opts: DbOption & { facts?: ResumeFacts } = {}): string | null {
   const description = listing.description?.trim() ?? "";
   if (!description) return "the listing has no description to tailor to";
-  const requirements = careerGraphRequirements([description], opts);
+  const requirements = careerGraphRequirements([description], opts.facts ? { db: opts.facts.db } : opts);
   if (!requirements.some((r) => r.direct.length > 0 || r.crossKnowledge.some((c) => c.ownerConfirmed))) {
     return "the listing's description names no requirement the career graph backs";
   }
@@ -577,7 +597,7 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
   if (!gig) throw new Error(`No gig "${gigKey}"`);
   const template = opts.template ?? "classic";
   if (!RESUME_TEMPLATES.includes(template)) throw new Error(`Unknown resume template "${template}"`);
-  const { resume, sources, requirements, richness } = composeTailoredResume(gig, opts.header, { db, baseResume: opts.baseResume });
+  const { resume, sources, requirements, richness } = composeTailoredResume(gig, opts.header, { db, baseResume: opts.baseResume, facts: opts.facts });
   const backed = requirements.some((r) => r.direct.length > 0 || r.crossKnowledge.some((c) => c.ownerConfirmed));
   const review = reviewTailoredResume(resume, sources, backed);
   const pdf = renderResumePdf(resume, template);
@@ -601,7 +621,9 @@ export function tailorResume(gigKey: string, opts: TailorResumeOptions): Tailore
  * Re-checks a stored resume against the graph as it is now: every quote
  * cited to a graph node or cross-knowledge edge must still occur in that
  * fact. `stale` lists the lines whose facts changed or were removed;
- * profile and base resume lines are not graph facts and are listed under `unchecked`.
+ * profile and base resume lines are not graph facts and are listed under
+ * `unchecked`, as are lines cited to Sosia (`sosia:`): those facts are
+ * Sosia's, and GigRadar no longer holds them to check.
  */
 export function verifyTailoredResume(id: number, opts: DbOption = {}) {
   const record = getTailoredResume(id, opts);
@@ -611,7 +633,7 @@ export function verifyTailoredResume(id: number, opts: DbOption = {}) {
   const unchecked = new Set<string>();
   for (const citation of record.citations) {
     for (const { id: source, quote } of citation.quotes) {
-      if (source.startsWith("profile:") || source.startsWith("resume:")) {
+      if (source.startsWith("profile:") || source.startsWith("resume:") || source.startsWith("sosia:")) {
         unchecked.add(source);
         continue;
       }

@@ -1574,9 +1574,25 @@ who owns the career records (`sosia switch`); GigRadar follows.
 - **The way back.** When Sosia says mirror again the triggers go. The tables
   are exactly as they were at the switch, because nothing could write to
   them.
-- **Not yet.** The tables stay (frozen) while the tailored resume still
-  builds from GigRadar's whole graph; a follow-up moves it to Sosia, then
-  empties the tables and keeps the triggers.
+- **The tailored resume asks Sosia** (`src/lib/sosia/resume.ts`, PANT-4258).
+  `resumeCareerFacts()` asks `<command> resume -- <listing>`, one door
+  question about the listing, and loads the answer into an in-memory graph
+  that lives as long as one resume. `tailorResume()` and
+  `tailoringFallbackReason()` take it as `facts` and run unchanged over it;
+  every line is cited `sosia:fact/<id>`, and `verifyTailoredResume()` lists
+  those as unchecked (GigRadar does not hold them). Cross-knowledge is not
+  carried. No fallback: if Sosia does not answer, `tailor_resume` fails with
+  `SosiaOwnsCareerFactsError`, and the apply loop uses the stored resume
+  file, never the frozen tables.
+- **Emptied after the way back.** On the first switch check where Sosia
+  answers own and `wayBackUntil` has passed, `emptyCareerTables()` empties
+  the eleven tables once, in one transaction, and puts the triggers back.
+  The tables are never dropped: GigRadar's schema checks would create them
+  again. Episodes that a GigRadar interview evaluation scores are kept, or
+  the evaluation would cascade away. An answer GigRadar only remembers, or a
+  missing `wayBackUntil`, never empties anything. `sosia_switch.emptied_at`
+  records it, and from then on a mirror answer is refused (the records are
+  in Sosia; GigRadar has nothing to take back).
 
 ### The draft review/approve UI (`draft-review-ui` story)
 

@@ -14,9 +14,13 @@
 // Sosia says mirror again (the way back, within two weeks), the triggers go
 // and the tables are exactly as they were at the switch.
 //
-// The tables are not dropped: the tailored resume still builds from them
-// (a follow-up moves it to Sosia), and GigRadar's schema checks would
-// create a dropped table again.
+// Once the way back is over (Sosia says own, and `wayBackUntil` has passed)
+// nothing reads the tables any more: drafts and the tailored resume ask
+// Sosia (sosia/resume.ts, PANT-4258). So on that check GigRadar empties them
+// once (emptyCareerTables) and keeps the triggers. The tables are emptied,
+// never dropped: GigRadar's schema checks would create a dropped table
+// again. After that a mirror answer is not followed: there is nothing left
+// here to go back to.
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { domainsNamed, type RequirementEvidence } from "../career-graph/requirements.js";
@@ -61,6 +65,8 @@ export interface SosiaSwitchState {
   wayBackUntil: string | null;
   /** When Sosia last said so. */
   checkedAt: string;
+  /** When GigRadar emptied the tables, after the way back ended. Absent until then. */
+  emptiedAt?: string;
 }
 
 /** A write GigRadar refused because Sosia owns the table. */
@@ -91,21 +97,31 @@ const STATE_TABLE = `CREATE TABLE IF NOT EXISTS sosia_switch (
   mode TEXT NOT NULL CHECK (mode IN ('mirror', 'own')),
   switched_at TEXT,
   way_back_until TEXT,
-  checked_at TEXT NOT NULL
+  checked_at TEXT NOT NULL,
+  emptied_at TEXT
 ) STRICT`;
 
+const ready = new WeakSet<DatabaseSync>();
 function open(opts: DbOption): DatabaseSync {
   const db = opts.db ?? getDb();
+  if (ready.has(db)) return db;
   db.exec(STATE_TABLE);
+  // A table from before PANT-4258 has no emptied_at yet.
+  if (!(db.prepare("PRAGMA table_info(sosia_switch)").all() as Array<{ name: string }>).some(({ name }) => name === "emptied_at")) {
+    db.exec("ALTER TABLE sosia_switch ADD COLUMN emptied_at TEXT");
+  }
+  ready.add(db);
   return db;
 }
 
 /** Sosia's last answer, or null when it was never asked. */
 export function readSosiaSwitch(opts: DbOption = {}): SosiaSwitchState | null {
-  const row = open(opts).prepare("SELECT mode, switched_at, way_back_until, checked_at FROM sosia_switch WHERE id = 1").get() as
-    | { mode: "mirror" | "own"; switched_at: string | null; way_back_until: string | null; checked_at: string }
+  const row = open(opts).prepare("SELECT mode, switched_at, way_back_until, checked_at, emptied_at FROM sosia_switch WHERE id = 1").get() as
+    | { mode: "mirror" | "own"; switched_at: string | null; way_back_until: string | null; checked_at: string; emptied_at: string | null }
     | undefined;
-  return row ? { mode: row.mode, switchedAt: row.switched_at, wayBackUntil: row.way_back_until, checkedAt: row.checked_at } : null;
+  if (!row) return null;
+  const state: SosiaSwitchState = { mode: row.mode, switchedAt: row.switched_at, wayBackUntil: row.way_back_until, checkedAt: row.checked_at };
+  return row.emptied_at ? { ...state, emptiedAt: row.emptied_at } : state;
 }
 
 /** The switch, when Sosia owns the career records; null while GigRadar does. */
@@ -122,9 +138,11 @@ const sqlText = (text: string) => `'${text.replace(/'/g, "''")}'`;
  * own installs the refusing triggers on every table (creating a missing one
  * first, so a table made later cannot take writes), mirror removes them.
  */
-export function applySosiaSwitch(state: Omit<SosiaSwitchState, "checkedAt">, opts: DbOption & { now?: Date } = {}): SosiaSwitchState {
+export function applySosiaSwitch(state: Omit<SosiaSwitchState, "checkedAt" | "emptiedAt">, opts: DbOption & { now?: Date } = {}): SosiaSwitchState {
   const db = open(opts);
   const checkedAt = (opts.now ?? new Date()).toISOString();
+  const emptiedAt = readSosiaSwitch({ db })?.emptiedAt;
+  if (emptiedAt && state.mode !== "own") throw new Error(emptiedRefusal(emptiedAt));
   if (state.mode === "own") {
     ensureCareerInterviewSchema(db);
     ensureEpisodeSchema(db);
@@ -144,11 +162,70 @@ export function applySosiaSwitch(state: Omit<SosiaSwitchState, "checkedAt">, opt
       }
     }
   });
-  return { ...state, checkedAt };
+  return emptiedAt ? { ...state, checkedAt, emptiedAt } : { ...state, checkedAt };
+}
+
+const emptiedRefusal = (emptiedAt: string) =>
+  `GigRadar emptied its career tables on ${emptiedAt}, after the way back ended, so it cannot take the career records back. They are in Sosia.`;
+
+// Children before parents, so no row is left pointing at a deleted one.
+const EMPTY_ORDER: readonly SosiaOwnedTable[] = [
+  "career_evidence",
+  "career_skill_versions",
+  "career_facets",
+  "career_edges",
+  "career_nodes",
+  "interview_proposals",
+  "interview_turns",
+  "interview_sessions",
+  "consolidation_proposals",
+  "episodes",
+  "corpus_sources",
+];
+
+/**
+ * Empties every table Sosia owns, once, after the way back has ended
+ * (Sosia's own answer, `wayBackUntil` passed). The tables stay, and so do
+ * the refusing triggers: the delete trigger is lifted for this one
+ * transaction and put back. An episode that a GigRadar interview evaluation
+ * scores is kept (deleting it would delete the evaluation, which is
+ * GigRadar's, not Sosia's); `keptEpisodes` counts them. Does nothing, and
+ * returns null, unless Sosia owns, the way back is over and the tables were
+ * not emptied yet. An unknown `wayBackUntil` is never "over".
+ */
+export function emptyCareerTables(opts: DbOption & { now?: Date } = {}): { emptiedAt: string; keptEpisodes: number } | null {
+  const db = open(opts);
+  const state = readSosiaSwitch({ db });
+  const now = opts.now ?? new Date();
+  if (state?.mode !== "own" || state.emptiedAt || !state.wayBackUntil || now.getTime() < Date.parse(state.wayBackUntil)) return null;
+  const emptiedAt = now.toISOString();
+  const since = state.switchedAt ?? "the switch";
+  const exists = (table: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+  const scored = exists("interview_evaluations");
+  // A table that was never made holds nothing to empty.
+  const tables = EMPTY_ORDER.filter(exists);
+  let keptEpisodes = 0;
+  withTransaction(db, () => {
+    for (const table of tables) db.exec(`DROP TRIGGER IF EXISTS ${triggerName(table, "delete")}`);
+    for (const table of tables) {
+      if (table === "episodes" && scored) {
+        db.exec("DELETE FROM episodes WHERE id NOT IN (SELECT episode_id FROM interview_evaluations)");
+        keptEpisodes = (db.prepare("SELECT count(*) AS n FROM episodes").get() as { n: number }).n;
+      } else {
+        db.exec(`DELETE FROM ${table}`);
+      }
+    }
+    for (const table of tables) {
+      db.exec(`CREATE TRIGGER ${triggerName(table, "delete")} BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, ${sqlText(refusal(table, "delete", since))}); END`);
+    }
+    db.prepare("UPDATE sosia_switch SET emptied_at = ? WHERE id = 1").run(emptiedAt);
+  });
+  return { emptiedAt, keptEpisodes };
 }
 
 export type SwitchCheck =
-  | { asked: true; state: SosiaSwitchState }
+  /** `emptied` is set on the check that emptied the tables (emptyCareerTables). */
+  | { asked: true; state: SosiaSwitchState; emptied?: { emptiedAt: string; keptEpisodes: number } }
   /** Sosia could not be asked: the last answer stands (null when there is none). */
   | { asked: false; state: SosiaSwitchState | null; reason: string };
 
@@ -156,7 +233,9 @@ export type SwitchCheck =
  * Asks Sosia who owns the career records and makes GigRadar follow. A Sosia
  * without a switch command (it answers with its usage, exit 2) has never
  * switched. When Sosia cannot be asked the last answer stands: once own was
- * seen, GigRadar never assumes mirror.
+ * seen, GigRadar never assumes mirror. When Sosia says own and the way back
+ * is over, the tables are emptied (emptyCareerTables); after that a mirror
+ * answer is not followed and the last answer stands.
  */
 export async function checkSosiaSwitch(
   config: SosiaConfig,
@@ -172,20 +251,27 @@ export async function checkSosiaSwitch(
     if (!(error instanceof SosiaUnavailableError && error.exitCode === 2) || last?.mode === "own") return { asked: false, state: last, reason };
     answer = { mode: "mirror", switchedAt: null, wayBackUntil: null };
   }
+  if (last?.emptiedAt && answer.mode !== "own") return { asked: false, state: last, reason: emptiedRefusal(last.emptiedAt) };
   if (last && last.mode === answer.mode && last.switchedAt === answer.switchedAt && last.wayBackUntil === answer.wayBackUntil) {
     open(opts).prepare("UPDATE sosia_switch SET checked_at = ? WHERE id = 1").run((opts.now ?? new Date()).toISOString());
-    return { asked: true, state: { ...last, checkedAt: (opts.now ?? new Date()).toISOString() } };
+  } else {
+    applySosiaSwitch(answer, opts);
   }
-  return { asked: true, state: applySosiaSwitch(answer, opts) };
+  // Only on Sosia's own fresh answer: a way back GigRadar could not ask about is never taken as over.
+  const emptied = emptyCareerTables(opts);
+  const state = readSosiaSwitch(opts)!;
+  return emptied ? { asked: true, state, emptied } : { asked: true, state };
 }
 
-/** A draft that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
+/** A draft or tailored resume that was not made because Sosia owns the facts and did not answer. GigRadar never falls back to its own tables. */
 export class SosiaOwnsCareerFactsError extends Error {
   constructor(
     readonly since: string,
     readonly reason: string,
+    /** What was not made: a draft, or a tailored resume (sosia/resume.ts). */
+    readonly what: "draft" | "tailored resume" = "draft",
   ) {
-    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no draft was made. Try again once Sosia answers.`);
+    super(`GigRadar no longer keeps its own career facts: Sosia owns them since ${since}. Sosia did not answer (${reason}), so no ${what} was made. Try again once Sosia answers.`);
     this.name = "SosiaOwnsCareerFactsError";
   }
 }
