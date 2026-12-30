@@ -6,6 +6,10 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Round type, interview date and queue time on learning gaps
+  (PANT-4335).** A `gap` item from `list_learning_signals` now carries
+  optional `roundType`, `interviewedAt` and `queuedAt` in its `detail`, and
+  the offload preview shows them. See `docs/suada-signals.md`.
 - **Unknown pay ranks on the rest of a job's fit, with a setting
   (#657, #749).** A queued job whose listing posts no pay is no longer
   ranked as if it paid nothing: its pay is left out of the score, and under
