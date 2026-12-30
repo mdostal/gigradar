@@ -4559,6 +4559,15 @@ Replies to applications are read from the owner's mailboxes. A mailbox is a
   (`gmail-sweep.ts` or `imap-sweep.ts`) and hands the messages to the same
   `recordInboxMessages()`. Callers loop over the enabled mailboxes; one
   failing does not stop the others.
+- **Application outcomes (#488).** After exact listing, role and trusted thread
+  matches, the sweep checks applied gigs for employer evidence. Shared board
+  senders need a company name or a GoFractional posting number. Title words
+  can narrow the set. A single match follows the existing stage and date
+  checks. A tie stores only the candidate keys in `inbox_followups.candidate_gig_keys`
+  and exposes them as `candidateGigKeys` on the unmatched mail outcome.
+  Replaying that message cannot resolve a tie by elimination.
+  Assessment mail needs vendor evidence or an explicit invitation. A
+  no-reply list broadcast is skipped unless it comes from a recognized ATS.
 - **Incremental reads (#463).** `mailbox_cursors` holds, per mailbox and
   pass, how far mail was last read completely. A Gmail sweep reads from
   there, 3 to 30 days back (`mailWindowDays()`), and only that read decides

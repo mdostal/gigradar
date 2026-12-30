@@ -1,6 +1,6 @@
 import { extractDeadlines } from "../inbox/deadlines.js";
 import type { AssessmentKind } from "../types.js";
-import { assessmentProviders } from "./providers.js";
+import { assessmentMailDomains, assessmentProviders } from "./providers.js";
 
 const oneWay = /\b(?:one[- ]way|pre[- ]recorded|recorded|asynchronous|on[- ]demand) (?:video )?interview\b|\brecord (?:your )?(?:video )?(?:answers|responses)\b/i;
 const aiInterview = /\bAI[- ](?:powered |conducted |led |video )?interview\b/i;
@@ -18,6 +18,7 @@ export function extractAssessment(text: string, context: {
   domains?: string[];
   earlyStage?: boolean;
   board?: boolean;
+  mail?: boolean;
 } = {}) {
   const domains = [...(context.domains ?? [])];
   const visible = text.replace(urlPattern, (url) => {
@@ -31,9 +32,18 @@ export function extractAssessment(text: string, context: {
     : coding.test(visible) ? "Coding assessment"
     : quiz.test(visible) ? "Online quiz"
     : systemDesign.test(visible) ? "System-design conversation" : null;
-  if ((!format && !request.test(visible) && !(context.board && /^assessment\b/i.test(visible)))
-    && !/\b(?:invited to|please) (?:take|complete) (?:this |the |your |a )?test\b/i.test(visible)
-    || completed.test(visible)) return undefined;
+  if (completed.test(visible)) return undefined;
+  if (context.mail) {
+    const vendor = domains.some(host => assessmentMailDomains.some(domain => host === domain || host.endsWith(`.${domain}`)));
+    const invitation = /\b(?:assessment|quiz|test|challenge) (?:invite|invitation)\b/i.test(visible)
+      || /\b(?:invite you to|invited to|invitation to) (?:[\w-]+ ){0,5}(?:assessment|quiz|test|challenge|take-home)\b/i.test(visible)
+      || /\b(?:please|you must|we ask you to) (?:take|complete|start|submit|finish|record) (?:[\w-]+ ){0,5}(?:assessment|quiz|test|challenge|take-home|interview|exercise)\b/i.test(visible)
+      || /\b(?:take|complete|start|submit) (?:your|the|this) (?:[\w-]+ ){0,3}(?:assessment|quiz|test|challenge|take-home)\b/i.test(visible);
+    if (!invitation && !(vendor && (format || /\b(?:assessment|challenge|test|invitation|invite)\b/i.test(visible)))) return undefined;
+  } else if (!format && !request.test(visible) && !(context.board && /^assessment\b/i.test(visible))
+    && !/\b(?:invited to|please) (?:take|complete) (?:this |the |your |a )?test\b/i.test(visible)) {
+    return undefined;
+  }
 
   const named = assessmentProviders.filter(({ name, domain }) =>
     new RegExp(`\\b${name}\\b`, "i").test(visible) ||

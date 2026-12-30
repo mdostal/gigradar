@@ -38,4 +38,5 @@ export const assessmentProviders = [
  * Words the mail sweeps search for so an assessment invite is read even when
  * it never says "assessment" (PANT-1966: a quiz invite was never read).
  */
-export const ASSESSMENT_MAIL_KEYWORDS = ["quiz", "challenge", "test invitation", ...assessmentProviders.map(({ name }) => name)];
+export const assessmentMailDomains = [...assessmentProviders.map(({ domain }) => domain), "testgorilla.com", "karat.com"];
+export const ASSESSMENT_MAIL_KEYWORDS = ["TestGorilla", "Karat", "quiz", "challenge", "test invitation", ...assessmentProviders.map(({ name }) => name)];
