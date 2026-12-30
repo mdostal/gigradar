@@ -81,8 +81,8 @@ describe("practice lesson through Kuebiko and Cardea (PANT-4336)", () => {
 
     // Kuebiko got the topic and the carrier, nothing else; Cardea got the slug.
     expect(calls[0]).toMatchObject({ url: "http://kuebiko.test:8762/api/v1/sessions", body: { purpose: "teach", concepts: ["Kafka consumer groups"], carrier: "external" } });
-    expect(Object.keys(calls[0].body).sort()).toEqual(["carrier", "concepts", "purpose"]);
-    expect(calls[0].headers.authorization).toBeUndefined();
+    expect(Object.keys(calls[0]!.body).sort()).toEqual(["carrier", "concepts", "purpose"]);
+    expect(calls[0]!.headers.authorization).toBeUndefined();
     expect(calls[1]).toMatchObject({ url: "http://cardea.test:8752/api/v1/operations/talk.start", body: { slug: "practice-desk" } });
     // gigradar never asked Kuebiko for answers, grades or progress.
     expect(calls.filter((c) => c.url.startsWith(setup.kuebikoUrl)).map((c) => c.url)).toEqual(["http://kuebiko.test:8762/api/v1/sessions"]);

@@ -1,6 +1,7 @@
 "use client";
 
 import { InterviewScorecard } from "@/app/profile/interview-scorecard";
+import { PracticeLesson } from "@/app/profile/practice-lesson";
 
 // The rounds of one application (#298): add or change a round, read one in
 // from a calendar invite, write up how it went and what was asked, and
@@ -165,6 +166,11 @@ function RoundPrep({ prep }: { prep: RoundPrepContent }) {
       <p className="text-sm text-theme-text">{prep.focus}</p>
       {prep.verifiedGaps?.map(gap => <span key={gap} className="w-fit rounded border px-2 py-1 text-sm">{gap}</span>)}
       <List title="Top 3 Fixes Before Next Interview" items={prep.topFixes} />
+      {!!prep.practiceTopics?.length && (
+        <div className="flex flex-col gap-2 text-sm text-theme-text">
+          {prep.practiceTopics.map(topic => <PracticeLesson key={topic} topic={topic} named />)}
+        </div>
+      )}
       {prep.carriedForward.length > 0 && (
         <div>
           <h4 className="text-sm font-semibold text-theme-text">From earlier rounds</h4>

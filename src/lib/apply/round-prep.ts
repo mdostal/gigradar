@@ -38,9 +38,17 @@ export function learningSummary(round: StoredInterviewRound, opts: DbOption = {}
     .filter(item => item.handoffStatus === "new" || item.handoffStatus === "sent_to_suada")
     .map(item => item.conceptTopic + " — " + (item.correction ?? item.suggestedFix));
   const topFixes = [...new Set(active)].slice(0, 3);
+  // Topics a lesson can be started on before this round (PANT-4336); only the topic goes to Kuebiko.
+  const practiceTopics = [...new Set(items
+    .filter(item => item.handoffStatus === "new" || item.handoffStatus === "sent_to_suada")
+    .map(item => item.conceptTopic.trim()).filter(Boolean))].slice(0, 3);
   const verifiedGaps = [...new Set(items.filter(item => item.verifiedAt && item.handoffStatus === "closed")
     .map(item => "Gap Closed (Verified in Suada) · " + item.conceptTopic))];
-  return { ...(topFixes.length && { topFixes }), ...(verifiedGaps.length && { verifiedGaps }) };
+  return {
+    ...(topFixes.length && { topFixes }),
+    ...(verifiedGaps.length && { verifiedGaps }),
+    ...(practiceTopics.length && { practiceTopics }),
+  };
 }
 
 // A write-back may arrive after the packet was generated.
@@ -49,6 +57,7 @@ export function refreshLearning(round: StoredInterviewRound) {
   const prep = { ...round.prep } as Partial<RoundPrepContent>;
   delete prep.topFixes;
   delete prep.verifiedGaps;
+  delete prep.practiceTopics;
   return { ...round, prep: { ...prep, ...learningSummary(round) } };
 }
 
@@ -66,6 +75,8 @@ export interface CarriedRound {
 export interface RoundPrepContent {
   topFixes?: string[];
   verifiedGaps?: string[];
+  /** Open gap topics from earlier rounds, for "Practise this" (PANT-4336). */
+  practiceTopics?: string[];
   focus: string;
   likelyQuestions: string[];
   talkingPoints: string[];
