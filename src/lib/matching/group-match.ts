@@ -20,6 +20,8 @@
 import type { Gig, GroupConfig, MatchBand, Profile, Tier } from "../types.js";
 import { gate } from "./gate.js";
 import { EMPTY_ROLE_AREA_CONFIG, tier } from "./tiering.js";
+import { isDutyFitOn, type ExperienceLookup } from "./duty-fit.js";
+import { groupRoleTier } from "./role-tier.js";
 import { computeTier } from "./score-tiering.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "./match-band.js";
 
@@ -75,6 +77,7 @@ export function matchGroups(
   groups: GroupConfig[],
   profile: Profile,
   scorePopulations: Record<string, number[]> = {},
+  experience?: ExperienceLookup,
 ): GroupMatchResult {
   const matchedGroupIds: string[] = [];
   const groupTiers: Record<string, Tier> = {};
@@ -82,7 +85,10 @@ export function matchGroups(
   const groupBands: Record<string, MatchBand> = {};
   const groupProfileIds: Record<string, string[]> = {};
   for (const group of groups) {
-    const gateResult = gate(gig, group.needs, profile, group.roleArea);
+    // adjacent-role-fit (PANT-4309): a group judged on duties decides its role
+    // tier once here and hands that same decision to the gate's fit check.
+    const roleTier = isDutyFitOn(group.dutyFit) ? groupRoleTier(gig, group, experience) : undefined;
+    const gateResult = gate(gig, group.needs, profile, group.roleArea, roleTier);
     if (gateResult.pass) matchedGroupIds.push(group.id);
     groupScores[group.id] = gateResult.score;
     groupProfileIds[group.id] = gateResult.matchedProfiles;
@@ -90,7 +96,7 @@ export function matchGroups(
     const mode = group.tierScoring ?? { kind: "keyword" as const };
     groupTiers[group.id] =
       mode.kind === "keyword"
-        ? tier(gig, group.roleArea ?? EMPTY_ROLE_AREA_CONFIG).tier
+        ? (roleTier ?? tier(gig, group.roleArea ?? EMPTY_ROLE_AREA_CONFIG)).tier
         : computeTier(gateResult.score, mode, scorePopulations[group.id] ?? []).tier;
 
     groupBands[group.id] = computeMatchBand(gig, group.needs.engagementProfiles, resolveNearBandTolerancePct(group)).band;

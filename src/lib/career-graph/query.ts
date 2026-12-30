@@ -145,12 +145,41 @@ const UNKNOWN_NOTE =
  * link is an owner-confirmed transferable-experience edge, else `unknown`.
  */
 export function assessKnowledge(requirement: string, opts: DbOption = {}): KnowledgeAssessment {
+  return assessKnowledgeIn(requirement, loadKnowledgeSnapshot(opts), opts);
+}
+
+/** The current graph read once, so many requirements can be assessed against it without re-reading it each time. */
+export interface KnowledgeSnapshot {
+  nodes: CareerNode[];
+  edges: ReturnType<typeof listCareerEdges>;
+  evidence: Map<string, CareerEvidence[]>;
+}
+
+export function loadKnowledgeSnapshot(opts: DbOption = {}): KnowledgeSnapshot {
+  return {
+    nodes: listCareerNodes({ current: true }, opts),
+    edges: listCareerEdges({ current: true }, opts),
+    evidence: evidenceByTarget(opts),
+  };
+}
+
+/** The current nodes whose names contain every word of `requirement` (stop words aside), as assessKnowledge() matches them. */
+export function nodesCovering(requirement: string, nodes: CareerNode[]): CareerNode[] {
+  const wanted = queryTokens(requirement);
+  if (!wanted.length) return [];
+  return nodes.filter((node) => {
+    const nameTokens = new Set(tokens(node.name));
+    return wanted.every((word) => nameTokens.has(word));
+  });
+}
+
+/** assessKnowledge() against an already loaded snapshot (adjacent-role-fit, PANT-4309: one read per pass). */
+export function assessKnowledgeIn(requirement: string, snapshot: KnowledgeSnapshot, opts: DbOption = {}): KnowledgeAssessment {
   const wanted = queryTokens(requirement);
   const result: KnowledgeAssessment = { requirement, status: "unknown", direct: [], crossKnowledge: [], ownerAnswers: [], note: UNKNOWN_NOTE };
   if (!wanted.length) return result;
-  const evidence = evidenceByTarget(opts);
-  const edges = listCareerEdges({ current: true }, opts);
-  const matches = listCareerNodes({ current: true }, opts).filter((node) => {
+  const { evidence, edges } = snapshot;
+  const matches = snapshot.nodes.filter((node) => {
     const nameTokens = new Set(tokens(node.name));
     return wanted.every((word) => nameTokens.has(word));
   });

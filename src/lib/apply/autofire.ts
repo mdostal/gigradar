@@ -18,6 +18,7 @@ import { applicationProblems } from "../outbound/application.js";
 // `adapter.submit(...)` through the registry's opaque interface.
 import type { AutoFireDecision, AutoFireRuleConfig, Config, DraftContent, Gig, MatchBand, MissingInfo, MissingInfoKind, MissingInfoSetting, SubmitMode, SubmitRefusal, SubmitRule, Tier } from "../types.js";
 import { isPayUnknown } from "../matching/pay-unknown.js";
+import { isDutyFitOn, isListingUnread } from "../matching/duty-fit.js";
 import { needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
 import { countRecentApplications, getDb, getDraft, getGig, gigsWithRecordedApplication, recordAutoFireDecision, scoreUnscoredGig } from "../store/index.js";
@@ -411,6 +412,18 @@ function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode,
     .filter((m) => (m.kind === "fitScore" || m.kind === "pay") && m.setting === "block")
     .map((m) => refusal("missing-info", m.configKey, m.reason, m.kind));
   const noTier = missing.find((m) => m.kind === "tier");
+  // adjacent-role-fit (PANT-4309): a group that judges on duties keeps a listing it could not read
+  // yet at yellow so it is queued to be read, never refused on its title. That tier is a
+  // placeholder, not a judgement, so it never carries a tier-based submit (even when autoTiers or
+  // an eligible level would admit yellow). Only applies to groups with dutyFit.enabled.
+  if (resolved.mode === "graduated" || resolved.mode === "auto") {
+    const unread = unreadDutyFitGroup(gig, config);
+    if (unread) {
+      problems.push(refusal("fit-tier", `groups.${unread}.dutyFit.minDescriptionChars`,
+        `listing not read yet: group "${unread}" judges on duties and the listing's description is too short to judge; save the full listing text first`));
+      return problems;
+    }
+  }
   if (resolved.mode === "graduated") {
     if (noTier) return [refusal("fit-tier", null, noTier.reason, "tier"), ...problems];
     const level = levelEligibility(gig, config, "graduated");
@@ -447,6 +460,16 @@ function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode,
       `auto fit check failed: ${scope} this gig at tier ${tiers}${band}${levelNote(level, "auto")}`));
   }
   return problems;
+}
+
+/** The first group the gig sits in that judges on duties and could not read the listing yet (PANT-4309). */
+function unreadDutyFitGroup(gig: Gig, config: Config): string | undefined {
+  const inGroups = new Set([...Object.keys(gig.matchedGroupTiers ?? {}), ...(gig.matchedGroupIds ?? [])]);
+  for (const g of config.groups ?? []) {
+    if (!inGroups.has(g.id) || !isDutyFitOn(g.dutyFit)) continue;
+    if (isListingUnread(gig.description, g.dutyFit)) return g.id;
+  }
+  return undefined;
 }
 
 /** The listing can take an application: fresh, and not behind a paywall. Applies on every route. */

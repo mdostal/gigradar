@@ -10,6 +10,9 @@ import { gate } from "../matching/gate.js";
 import { matchGroups } from "../matching/group-match.js";
 import { computeTier } from "../matching/score-tiering.js";
 import { EMPTY_ROLE_AREA_CONFIG, tier } from "../matching/tiering.js";
+import { groupRoleTier, needsExperience } from "../matching/role-tier.js";
+import type { ExperienceLookup } from "../matching/duty-fit.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { listGroupScores, type DbOption } from "../store/gigs.js";
 import type { Config, Gig, GigAssessmentKind, GroupConfig, MatchBand, MatchResult, Tier } from "../types.js";
 
@@ -20,6 +23,12 @@ export interface AssessGigOptions extends DbOption {
   deferPriority?: boolean;
   /** Score populations for "percentile" groups, by group id. Read once with listGroupScores() when absent. */
   scorePopulations?: Record<string, number[]>;
+  /**
+   * The owner's record for groups judged on duties (`dutyFit`). Built from
+   * the career graph when absent and a group needs it; a caller judging many
+   * gigs passes one so the graph is read once per pass.
+   */
+  experience?: ExperienceLookup;
 }
 
 export interface GigAssessment {
@@ -60,17 +69,19 @@ export function scorePopulationsFor(groups: GroupConfig[], opts: DbOption = {}):
 export function assessGig(gig: Gig, config: Config, opts: AssessGigOptions = {}): GigAssessment {
   const groups = opts.groups ?? groupsForSource(config, gig.sourceId);
   const scorePopulations = opts.scorePopulations ?? scorePopulationsFor(groups, opts);
+  const experience = opts.experience ?? (needsExperience(groups) ? experienceLookup(opts) : undefined);
   const primaryGroup = groups[0];
+  const primaryRoleTier = primaryGroup ? groupRoleTier(gig, primaryGroup, experience) : undefined;
   const gateResult: MatchResult = primaryGroup
-    ? gate(gig, primaryGroup.needs, config.profile, primaryGroup.roleArea)
+    ? gate(gig, primaryGroup.needs, config.profile, primaryGroup.roleArea, primaryRoleTier?.duty ? primaryRoleTier : undefined)
     : { gig, pass: false, reasons: ["no group in scope for this source"], score: 0, matchedProfiles: [] };
-  const { matchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = matchGroups(gig, groups, config.profile, scorePopulations);
+  const { matchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = matchGroups(gig, groups, config.profile, scorePopulations, experience);
   // The flat tier follows the primary group's own tier scoring, reusing its
   // score from matchGroups() rather than a third gate() call.
   const primaryTierResult =
     primaryGroup && primaryGroup.tierScoring && primaryGroup.tierScoring.kind !== "keyword"
       ? computeTier(groupScores[primaryGroup.id]!, primaryGroup.tierScoring, scorePopulations[primaryGroup.id] ?? [])
-      : tier(gig, primaryGroup?.roleArea ?? EMPTY_ROLE_AREA_CONFIG);
+      : primaryRoleTier ?? tier(gig, EMPTY_ROLE_AREA_CONFIG);
   const assessment = gig.description?.trim() ? "full" : "title-only";
   return {
     gate: gateResult,

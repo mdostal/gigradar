@@ -1,4 +1,7 @@
 import { recentMailLabels } from "../../lib/forensics/recruiter.js";
+import { isDutyFitOn } from "../../lib/matching/duty-fit.js";
+import { groupRoleTier } from "../../lib/matching/role-tier.js";
+import { experienceLookup } from "../../lib/career-graph/duty-experience.js";
 import { currentIssues } from "../../lib/apply/stuck.js";
 import { listInboxFollowups, listInboxLeads, listInboxOutcomes, listMailOutcomeHistory } from "../../lib/store/inbox-followups.js";
 import { evaluateScamAlertGate, getCounterpartyVerificationForGig } from "../../lib/forensics/counterparty-vet.js";
@@ -283,7 +286,11 @@ export interface GateView extends GateExplanation {
 export function gateViewFor(gig: StoredGig, groupId?: string): GateView | null {
   const snapshot = extractGateConfig(readRawConfig(), groupId);
   if (!snapshot) return null;
-  const explanation = explainGate(gig, snapshot.needs, snapshot.profile, snapshot.roleArea);
+  // adjacent-role-fit (PANT-4309): a group judged on duties explains the same duty decision the stored tier came from.
+  const roleTier = isDutyFitOn(snapshot.dutyFit)
+    ? groupRoleTier(gig, { id: snapshot.groupId, roleArea: snapshot.roleArea, dutyFit: snapshot.dutyFit }, experienceLookup())
+    : undefined;
+  const explanation = explainGate(gig, snapshot.needs, snapshot.profile, snapshot.roleArea, roleTier);
   return { groupId: snapshot.groupId, groupLabel: snapshot.groupLabel, ...explanation };
 }
 

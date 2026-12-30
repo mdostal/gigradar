@@ -1,4 +1,6 @@
 import { hasPortunusCredentials, portunusProblem } from "../config/portunus.js";
+import { needsExperience } from "../matching/role-tier.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { parseHTML } from "linkedom";
 import { fetchSourceListings } from "../sources/browser-snapshot.js";
 import { getResumeOverride, listResumeOverrides } from "../store/resume-overrides.js";
@@ -378,6 +380,8 @@ async function runRadarPinned(
     // matchGroups()/computeTier() pipeline. A group not using percentile
     // mode never gets a DB query.
     const scorePopulations = scorePopulationsFor(scopedGroups, storeOpts);
+    // adjacent-role-fit (PANT-4309): the owner's record, read once per source, for groups judged on duties.
+    const experience = needsExperience(scopedGroups) ? experienceLookup(storeOpts) : undefined;
 
     // A feed card often has no description. What the store knows about those
     // gigs is read once per source, so they are not judged by their title alone.
@@ -420,7 +424,7 @@ async function runRadarPinned(
 
       // The synchronous gate, group match and flat tier (assess.ts); the
       // async AI steps stay here, around it.
-      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations, deferPriority: true });
+      const assessed = assessGig(g, config, { groups: scopedGroups, scorePopulations, experience, deferPriority: true });
       const { gate: gateResult, matchedGroupIds: heuristicMatchedGroupIds, groupTiers, groupScores, groupBands, groupProfileIds } = assessed;
       // ai-match-verification epic: a second, LLM-driven check, spent only
       // on groups the heuristic ALREADY matched and that opted in via

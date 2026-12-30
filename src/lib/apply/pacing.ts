@@ -16,7 +16,10 @@
 import { annualPostedPay } from "../daily/brief.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { computeMatchBand, resolveNearBandTolerancePct } from "../matching/match-band.js";
-import { firstWholeWordMatch, recheckedTier, tier as classifyTier } from "../matching/tiering.js";
+import { firstWholeWordMatch, recheckedTier } from "../matching/tiering.js";
+import { groupRoleTier, needsExperience } from "../matching/role-tier.js";
+import type { ExperienceLookup } from "../matching/duty-fit.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { reviveEvictedApplyItems } from "../store/apply-queue.js";
 import { setMatchBand } from "../store/gigs.js";
 import {
@@ -442,15 +445,16 @@ export function resolveScopedGroups(gig: StoredGig, config: ApplyPolicyConfig): 
 }
 
 /** Works out a stored gig's tier (keyword groups) and bands again from the current config. Writes nothing. */
-export function recheckStoredMatch(gig: StoredGig, config: ApplyPolicyConfig): StoredGig {
+export function recheckStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, experience?: ExperienceLookup): StoredGig {
   const scopedGroups = resolveScopedGroups(gig, config);
   const primaryGroup = scopedGroups[0];
   if (!primaryGroup) return gig;
   const refreshed = { ...gig };
 
   if (!primaryGroup.tierScoring || primaryGroup.tierScoring.kind === "keyword") {
-    refreshed.tier = recheckedTier(gig.description, gig.tier,
-      classifyTier(gig, primaryGroup.roleArea ?? { coreTitles: [], keywords: [], redKeywords: [] }).tier);
+    // adjacent-role-fit (PANT-4309): a group judged on duties re-checks on duties too.
+    const lookup = experience ?? (needsExperience([primaryGroup]) ? experienceLookup() : undefined);
+    refreshed.tier = recheckedTier(gig.description, gig.tier, groupRoleTier(gig, primaryGroup, lookup).tier);
   }
 
   const groupBands: Record<string, MatchBand> = {};
@@ -466,8 +470,8 @@ export function recheckStoredMatch(gig: StoredGig, config: ApplyPolicyConfig): S
 }
 
 /** recheckStoredMatch(), and stores what changed. */
-export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>): StoredGig {
-  const refreshed = recheckStoredMatch(gig, config);
+export function refreshStoredMatch(gig: StoredGig, config: ApplyPolicyConfig, db: NonNullable<DbOption["db"]>, experience?: ExperienceLookup): StoredGig {
+  const refreshed = recheckStoredMatch(gig, config, experience ?? (needsExperience(resolveScopedGroups(gig, config).slice(0, 1)) ? experienceLookup({ db }) : undefined));
   if (refreshed.tier && refreshed.tier !== gig.tier) setTier(gig.key, refreshed.tier, { db });
   // A new object only when the bands changed.
   if (refreshed.matchedGroupBands !== gig.matchedGroupBands) setMatchBand(gig.key, refreshed.matchBand!, refreshed.matchedGroupBands!, { db });

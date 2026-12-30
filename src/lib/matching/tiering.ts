@@ -1,4 +1,5 @@
 import type { Gig, RoleAreaConfig, Tier } from "../types.js";
+import type { DutyFitResult } from "./duty-fit.js";
 
 /**
  * Deterministic, explainable GREEN/YELLOW/RED role-area classifier. Mirrors
@@ -30,6 +31,8 @@ export interface TierResult {
   reasons: string[];
   /** Which configured rule decided the tier, and the configured term that matched -- absent for YELLOW (nothing matched). Structured twin of `reasons[0]` for UI callers (gate.ts's explainGate()). */
   match?: { kind: "coreTitle" | "redKeyword" | "keyword"; term: string };
+  /** Set when the group judges on duties (`GroupConfig.dutyFit`, matching/duty-fit.ts): the full decision behind `tier`. */
+  duty?: DutyFitResult;
 }
 
 /** A RoleAreaConfig with no keywords set at all — every gig tiers YELLOW. Used by the runner when the user hasn't configured one. */
