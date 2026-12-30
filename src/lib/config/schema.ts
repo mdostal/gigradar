@@ -147,6 +147,26 @@ export const RankBucketRuleSchema = z.object({
   keywords: z.array(z.string()).optional(),
 });
 
+const phraseList = z.array(z.string().trim().min(1, "phrases must not be blank")).min(1);
+
+/** Mirrors `DutyFitConfig` in src/lib/types.ts (adjacent-role-fit epic, PANT-4309). */
+export const DutyFitConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    functions: z
+      .array(z.object({ label: z.string().trim().min(1), phrases: phraseList, exclude: z.boolean().optional() }).strict())
+      .optional()
+      .refine((fns) => !fns || new Set(fns.map((f) => f.label.trim().toLowerCase())).size === fns.length, {
+        message: "Function labels must be unique within a group",
+      }),
+    passShare: z.number().min(0).max(1).optional(),
+    holdShare: z.number().min(0).max(1).optional(),
+    minRequirements: z.number().int().min(1).max(50).optional(),
+    minDescriptionChars: z.number().int().min(0).max(20000).optional(),
+  })
+  .strict()
+  .refine((c) => (c.passShare ?? 0.6) >= (c.holdShare ?? 0.3), { message: "passShare must be >= holdShare" });
+
 /**
  * Mirrors `GroupConfig` in src/lib/types.ts (multi-group-architecture
  * epic). `roleArea` stays `.optional()`, same do-nothing-default pattern
@@ -172,6 +192,7 @@ export const GroupConfigSchema = z.object({
       message: "Bucket names must be unique within a group",
     }),
   rankBucketAiOverlay: z.boolean().optional(),
+  dutyFit: DutyFitConfigSchema.optional(),
 });
 
 /**
