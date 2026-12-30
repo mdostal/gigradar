@@ -62,6 +62,7 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
     const text = body === undefined ? undefined : JSON.stringify(body);
     const req = http.request({ socketPath: socket(), method, path: url, headers: { host: "localhost", authorization: `Bearer ${bearer}`, ...(text ? { "content-type": "application/json", "content-length": Buffer.byteLength(text) } : {}) } }, (res) => {
       let answer = "";
+      res.setEncoding("utf8"); // An emoji can be split over two chunks.
       res.on("data", (chunk) => { answer += chunk; });
       res.on("end", () => (res.statusCode === 200 ? resolve(JSON.parse(answer)) : reject(new Error(answer))));
     });
