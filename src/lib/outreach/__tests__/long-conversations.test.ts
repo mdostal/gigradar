@@ -126,7 +126,7 @@ describe("the limits of the history before a draft", () => {
     const config = { sources: [{ id: "gmail-main", kind: "gmail-digest", enabled: true }] } as unknown as Config;
     const reader = (more: boolean): GmailReader => async () => ({ account: "alice@example.com", messages: [mail(0, PRIYA, "Hi")], more });
     const [read] = await readMailboxes(config, ["priya@example.com"], reader(true));
-    expect(buildPersonHistory([read!], []).limits).toEqual(["Only the newest 50 mails with this person in alice@example.com were read. The older ones are not in the history."]);
+    expect(buildPersonHistory([read!], []).limits).toEqual(["Only the newest 50 mails with this person were read in alice@example.com. The older ones are not in the history."]);
     const [all] = await readMailboxes(config, ["priya@example.com"], reader(false));
     expect(buildPersonHistory([all!], []).limits).toEqual([]);
   });

@@ -47,6 +47,8 @@ export interface MessageOpening {
   thread: Conversation | null;
   contactType: ContactType;
   why: string;
+  /** What `why` says about the history. Kept to see whether it changed, never sent. */
+  facts?: string;
 }
 
 export interface Approver {

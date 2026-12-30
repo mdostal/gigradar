@@ -133,6 +133,20 @@ console.log(JSON.stringify({ verified: true, payloadHash: q.payloadHash, person:
     expect(request.thread.messages[0].text).toMatch(/^\[GigRadar: \d+ earlier messages of this conversation are not shown: from "Bob" \(1\)/);
   });
 
+  it("takes names with hidden characters, written out, and sends to the exact address", async () => {
+    const names = ["\u{1F469}\u200d\u{1F4BB} Priya", "Pri\u200bya", "\u202eayirP", "Priya\u3164\u00a0", "\u2764\ufe0f\u0007 Priya", `${"\u200b".repeat(5_000)}Priya`];
+    for (const [n, name] of names.entries()) {
+      const conversation = { id: `18c2f5${n}`, messages: [{ from: `${name} <priya@example.com>`, at: "9:00\u202fPM\u200e", text: "I have a mandate for you.", mine: false }] };
+      const input = draft(50 + n, { to: ["priya@example.com"], conversation, company: name.slice(0, 200), why: `${name.slice(0, 20)} asked for the menu.` });
+      const { id } = await fileDraft(config, input, opts());
+      const request = await person("approve");
+      expect(request.warnings).not.toContain("hidden-characters");
+      expect(request.thread.messages[0].from).toMatch(/\[U\+[0-9A-F]{4,6}\].*<priya@example\.com>$/u);
+      expect(request.why).toMatch(/Last message: .*\[U\+[0-9A-F]{4,6}\]/u);
+      expect(await release(id, conversation)).toMatchObject({ released: true, release: { message: { to: input.to } } });
+    }
+  });
+
   it("ends an approval when the conversation changed or a newer text replaced it", async () => {
     const input = draft(3);
     const { id } = await fileDraft(config, input, opts());

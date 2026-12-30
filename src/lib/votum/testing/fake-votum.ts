@@ -67,6 +67,8 @@ export async function fakeVotum(options: { mode?: "live" | "shadow" } = {}) {
       if (old) return { status: 201, json: resultOf(old) };
       const said: { from: string; at: string; text: string }[] = body.thread?.messages ?? [];
       const tooLong = body.about.why.length > 2_000 || said.length > 1_000 || said.reduce((sum, { from, at, text }) => sum + from.length + at.length + text.length, 0) > 40_000;
+      const { why } = body.about;
+      if (/[^\P{Cc}\n]|[\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(why) || said.some(({ from, at }) => /[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(from + at))) return refuse(400, "invalid-input");
       if (tooLong || said.some(({ from, at, text }) => from.length > 320 || at.length > 40 || !text.trim() || /\p{Cs}/u.test(text))) return refuse(400, "invalid-input");
       const threadId = body.thread?.id ?? null;
       const subject = { ...body.subject, revision: sha256(canonicalJson({ message: body.message, threadId })) };

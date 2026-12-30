@@ -99,7 +99,7 @@ export async function readMailboxes(config: Config, emails: string[], readGmail:
       const { account, messages, more } = await readGmail(source, emails, AbortSignal.timeout(60_000));
       reads.push({
         channel: "email", account, messages: messages.map((message) => mailMessage(account, message)),
-        ...(more ? { limit: `Only the newest ${MAX_MAIL} mails with this person in ${account} were read. The older ones are not in the history.` } : {}),
+        ...(more ? { newest: MAX_MAIL } : {}),
       });
     } catch (error) {
       // The reason only, never the error text: it may quote what Google sent back.

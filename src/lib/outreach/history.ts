@@ -3,6 +3,7 @@
 // that person, so that a reply is never written from one thread alone, and it
 // goes to Cardea with the draft as context. The pure part says who spoke last,
 // which channels could not be read, and whether a reply is wanted at all.
+import { visibleAt, visibleName } from "./visible.js";
 import { hasNewsletterFooter, isAutomatedSender } from "../inbox/automated-sender.js";
 
 export interface HistoryMessage {
@@ -30,7 +31,7 @@ export interface HistoryMessage {
 
 /** One channel as it was read, or why it could not be. */
 export type ChannelRead =
-  | { channel: string; account: string | null; messages: HistoryMessage[]; /** What was left out because of a limit, in plain words. */ limit?: string }
+  | { channel: string; account: string | null; messages: HistoryMessage[]; /** Only this many of the newest messages were read, and there are more. */ newest?: number }
   | { channel: string; account: string | null; error: string };
 
 export interface ChannelKey {
@@ -74,22 +75,18 @@ export function shorten(text: string, max: number): string {
 /** The first characters of a text, without half of an emoji at the end. */
 export const startOf = (text: string, length: number) => text.slice(0, length).replace(/[\ud800-\udbff]$/, "");
 
-const oneLine = (text: string, max: number) => shorten(text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim(), max);
-
 /** From when to when these messages are. They are in order, the oldest first. */
 function when(messages: Pick<HistoryMessage, "at">[]): string {
-  const [first, last] = [messages[0]!, messages.at(-1)!].map(({ at }) => oneLine(at, 40));
+  const [first, last] = [messages[0]!, messages.at(-1)!].map(({ at }) => visibleAt(at));
   return first === last ? first! : `${first} to ${last}`;
 }
 
 /** From whom these messages are and from when to when. */
 export function whoAndWhen(messages: Pick<HistoryMessage, "from" | "at">[]): string {
   const senders = new Map<string, number>();
-  for (const { from } of messages) {
-    const sender = oneLine(from, 100);
-    senders.set(sender, (senders.get(sender) ?? 0) + 1);
-  }
-  const named = [...senders].slice(0, MAX_SENDERS).map(([from, count]) => `"${from}" (${count})`);
+  // Counted by the whole name: two long ones can look the same once they are cut.
+  for (const { from } of messages) senders.set(from, (senders.get(from) ?? 0) + 1);
+  const named = [...senders].slice(0, MAX_SENDERS).map(([from, count]) => `"${visibleName(from, MAX_NAME, true)}" (${count})`);
   if (senders.size > MAX_SENDERS) named.push(`and ${senders.size - MAX_SENDERS} more`);
   return `from ${named.join(", ")}, ${when(messages)}`;
 }
@@ -98,12 +95,21 @@ const MAX_TEXT = 4_000;
 const MAX_MESSAGES = 200;
 /** How much of a message is read. What is kept is cut far shorter anyway, and a huge mail must not stall the split. */
 const MAX_READ = 20_000;
+/** How long a name, and a list of names, can be in the lines below the reason. Votum takes 2,000 characters for all of it. */
+const MAX_NAME = 100;
+const MAX_NAMES = 150;
 /** How many senders of left-out messages are named. */
 const MAX_SENDERS = 5;
 
 const sameKey = (a: ChannelKey, b: ChannelKey) =>
   a.channel === b.channel && (a.account ?? "").toLowerCase() === (b.account ?? "").toLowerCase();
-const label = ({ channel, account }: ChannelKey) => (account ? `${channel} (${account})` : channel);
+const label = ({ channel, account }: ChannelKey) => visibleName(account ? `${channel} (${account})` : channel, MAX_NAME);
+/** The names that fit into `max` characters, and how many more there are. */
+function named(names: string[], max: number): string {
+  let room = max;
+  const fit = names.findIndex((name, index) => (room -= name.length + 2) < 0 && index > 0);
+  return fit < 0 ? names.join(", ") : `${names.slice(0, fit).join(", ")} and ${names.length - fit} more`;
+}
 /** What the message itself says: quoted earlier mail and a signature are cut, so they can't speak for the sender. */
 export function ownWords(text: string): string {
   const start = text.slice(0, MAX_READ);
@@ -187,8 +193,9 @@ export function buildPersonHistory(reads: ChannelRead[], expected: ChannelKey[] 
     gaps.push(`Part of the message from ${from} on ${label({ channel, account })} (${at}) could not be read.`);
   }
   const shortened = messages.filter((message) => message.shortened);
+  const cut = ok.filter((channel) => channel.newest);
   const limits = [
-    ...ok.flatMap(({ limit }) => limit ?? []),
+    ...(cut.length ? [`Only the newest ${cut[0]!.newest} mails with this person were read in ${named(cut.map(({ account }) => visibleName(account ?? "a mailbox", MAX_NAME)), MAX_NAMES)}. The older ones are not in the history.`] : []),
     ...(left.length ? [`${left.length} earlier ${left.length === 1 ? "message is" : "messages are"} not in the history: ${when(left)}.`] : []),
     ...(shortened.length ? [`Only the start of ${shortened.length} long ${shortened.length === 1 ? "message" : "messages"} was read for the history: ${when(shortened)}.`] : []),
   ];
@@ -258,7 +265,7 @@ function mandateCheck(history: PersonHistory): string | undefined {
   const first = spoken.find((message) => !message.recorded);
   if (!first || first.mine) return undefined;
   const said = spoken.find((message) => !message.mine && /\bmandates?\b/i.test(message.text));
-  return said ? `Cold outreach from ${said.from} calls the job a "mandate". Check that the company exists and that the sender works there before replying.` : undefined;
+  return said ? `Cold outreach from ${visibleName(said.from, MAX_NAME)} calls the job a "mandate". Check that the company exists and that the sender works there before replying.` : undefined;
 }
 
 export function assessReply(history: PersonHistory, opts: { ownerAsked?: boolean } = {}): ReplyAssessment {
@@ -323,10 +330,22 @@ export function historyNote(history: PersonHistory, assessment: ReplyAssessment)
   const { lastSpoke } = history;
   const missing = [...history.unread.map(label), ...(history.messages.some((message) => message.partial) ? ["part of a mail"] : [])];
   return [
-    lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : lastSpoke.from}, on ${label(lastSpoke)}, ${lastSpoke.at}.` : "No earlier messages with this person on any channel read.",
-    `Read: ${history.read.map(label).join(", ") || "nothing"}.`,
-    ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${missing.join(", ") || "order unknown"} could not be read.`] : []),
+    lastSpoke ? `Last message: ${lastSpoke.who === "owner" ? "the owner" : visibleName(lastSpoke.from, MAX_NAME)}, on ${label(lastSpoke)}, ${visibleAt(lastSpoke.at)}.` : "No earlier messages with this person on any channel read.",
+    `Read: ${named(history.read.map(label), MAX_NAMES) || "nothing"}.`,
+    ...(assessment.status === "incomplete" ? [`INCOMPLETE, not ready: ${named(missing, MAX_NAMES) || "order unknown"} could not be read.`] : []),
     ...history.limits.map((limit) => `NOT IN FULL: ${limit}`),
     ...assessment.checks.map(({ reason }) => `CHECK: ${reason}`),
   ].join("\n");
+}
+
+/**
+ * What the owner was told about the history, to see whether it changed. Times
+ * like "yesterday" are left out: they change by themselves.
+ */
+export function factsOf(history: PersonHistory, assessment: ReplyAssessment): string {
+  const { lastSpoke, read, unread, limits, orderKnown, messages } = history;
+  return JSON.stringify({
+    last: lastSpoke && { ...lastSpoke, at: time(lastSpoke.at) }, read: read.map(label), unread: unread.map(label), orderKnown, status: assessment.status,
+    parts: messages.filter((message) => message.partial).length, limits: limits.map((limit) => limit.split(": ")[0]), checks: assessment.checks,
+  });
 }

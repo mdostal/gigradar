@@ -12,8 +12,9 @@ import { MAX_WHY, NO_THREAD, sha256, canonicalJson, type ContactType, type Conve
 import { finishOutreach, getOutreach, refreshApproval, releaseApproval, requestApproval, type OutreachRow } from "./approval.js";
 import { approvalOn } from "./marker.js";
 import { gmailConversation, gmailMessages, outgoing, pageMessages, readConversation } from "./conversation.js";
+import { visibleName, visibleText } from "./visible.js";
 import { requireHonestLinks } from "./links.js";
-import { assessReply, historyNote, shorten, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
+import { assessReply, factsOf, historyNote, shorten, type ChannelKey, type HistoryMessage, type ReplyAssessment } from "./history.js";
 import { readPersonHistory, type GmailReader } from "./history-read.js";
 
 export const OUTREACH_CHANNELS = ["gmail", "linkedin"] as const;
@@ -137,11 +138,12 @@ export async function fileDraft(config: Config, input: DraftInput, opts: DraftOp
   if (assessment.verdict !== "reply") throw new NoDraftError(assessment);
   // One request at a time for one conversation, or for one group of people without one.
   const ref = `${channel}:${sha256(canonicalJson([account.toLowerCase(), thread?.id ?? [...to].sort()])).slice(0, 24)}`;
-  const facts = `\n${companies.length ? `Company: ${companies.join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`;
+  const facts = `\n${companies.length ? `Company: ${companies.map((name) => visibleName(name, 100)).join(", ")}.` : "The agent says there is no company behind this contact."}\n${historyNote(history, assessment)}`;
   const row = await requestApproval(config, {
     source: "draft", ref, mode: "on-approval", thread, contactType, message, about,
     // Only the agent's own reason is ever shortened, and it shows. What GigRadar found out stays.
-    why: `${shorten(why, Math.max(MAX_WHY - facts.length, 100))}${facts}`,
+    why: `${shorten(visibleText(why), Math.max(MAX_WHY - facts.length, 100))}${facts}`,
+    facts: factsOf(history, assessment),
   }, { db: opts.db, again: input.again });
   const { lastSpoke, read, unread } = history;
   return { ...view(row), status: assessment.status, history: { lastSpoke, read, unread, reasons: assessment.reasons, checks: assessment.checks } };

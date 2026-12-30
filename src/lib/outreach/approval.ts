@@ -48,6 +48,8 @@ export interface OutreachDraft {
   thread: Conversation | null;
   contactType: ContactType;
   why: string;
+  /** What `why` says about the history. When it changed, an open request is replaced by a new one. */
+  facts?: string;
   about?: MessageAbout;
 }
 
@@ -172,6 +174,12 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
   if (!settings) throw new Error("Outreach approval is off.");
   const db = opts.db ?? getDb();
   const key = draftKey(draft);
+  /** The owner still sees, or approved, a request that says something else about the history. */
+  const outdated = (row: OutreachRow | undefined) => Boolean(row && ["filing", "waiting", "approved"].includes(row.state)
+    && draft.facts !== undefined && row.opening.facts !== undefined && row.opening.facts !== draft.facts);
+  const open = latest(key, { db });
+  // The owner may have answered by now. A refusal is never asked again.
+  if (open && outdated(open)) await refreshApproval(config, open, { db });
   const row = withTransaction(db, () => {
     const last = latest(key, { db });
     const about = allNamed(last?.about, draft.about);
@@ -180,7 +188,7 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
       // Another request came after it, or Votum saw another conversation: things changed and are now back as they were.
       const cameBack = latestFor(draft.source, draft.ref, { db })!.id !== last.id || last.reason === "thread-changed";
       const over = last.state === "ended" || last.state === "failed";
-      if (!(over && (opts.again || cameBack))) {
+      if (!(over && (opts.again || cameBack)) && !outdated(last)) {
         db.prepare("UPDATE outreach_messages SET about = ? WHERE id = ?").run(aboutJson, last.id);
         return { ...last, about };
       }
@@ -191,6 +199,7 @@ export async function requestApproval(config: Pick<Config, "outreachApproval">, 
       // An assessment's ref holds the request's key. Votum shows this id and logs it, so it gets a hash.
       subjectId: `gigradar:${draft.source}:${draft.source === "assessment" ? sha256(draft.ref).slice(0, 24) : draft.ref}`,
       message: draft.message, thread: draft.thread, contactType: draft.contactType, why: draft.why,
+      ...(draft.facts === undefined ? {} : { facts: draft.facts }),
     };
     const now = new Date().toISOString();
     db.prepare(`UPDATE outreach_messages SET state = 'ended', reason = 'superseded', updated_at = ?

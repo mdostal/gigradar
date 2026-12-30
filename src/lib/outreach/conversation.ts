@@ -3,6 +3,7 @@ import { shorten, startOf, whoAndWhen } from "./history.js";
 import { requireSafeOutbound, verifyOutboundDraft } from "../outbound/sanitize.js";
 import { gmailMessageBodies, type GmailMessage } from "../sources/gmail-digest-source.js";
 import { canonicalJson, sha256, type Conversation, type OutgoingMessage } from "../votum/client.js";
+import { visibleAt, visibleFrom } from "./visible.js";
 import { addressesIn, notIn, readHtmlMail, saysTheSame, workForOneMail, type HtmlMail, type MailLink, type Work } from "./links.js";
 
 /** Votum's limits for a whole conversation. The characters count `from`, `at` and `text`. */
@@ -28,7 +29,7 @@ const sizeOf = ({ from, at, text }: Entry) => from.length + at.length + text.len
  * the messages are that don't fit. `note` only has the numbers.
  */
 function newest(all: Entry[]): Pick<Conversation, "messages" | "note"> {
-  const messages = all.map((message) => ({ ...message, text: message.text.trim() ? message.text : "[no text]" }));
+  const messages = all.map((message) => ({ ...message, from: visibleFrom(message.from), at: visibleAt(message.at), text: message.text.trim() ? message.text : "[no text]" }));
   const recent = messages.slice(-MAX_MESSAGES);
   let before = recent.reduce((sum, message) => sum + sizeOf(message), 0);
   if (recent.length === messages.length && before <= MAX_CONVERSATION) return { messages };
@@ -48,7 +49,7 @@ function newest(all: Entry[]): Pick<Conversation, "messages" | "note"> {
     room -= sizeOf(message);
     kept.unshift(message);
   }
-  const left = messages.slice(0, messages.length - kept.length);
+  const left = all.slice(0, all.length - kept.length); // `whoAndWhen` writes out hidden characters itself.
   const one = left.length === 1;
   const missing = `${left.length} earlier ${one ? "message" : "messages"} of this conversation ${one ? "is" : "are"} not shown`;
   if (left.length) kept[0]!.text = `[GigRadar: ${missing}: ${whoAndWhen(left)}. Open the thread to read ${one ? "it" : "them"}.]\n${kept[0]!.text}`;
@@ -64,7 +65,8 @@ function conversation(id: string, state: string, messages: Entry[]): Conversatio
   return { id, state, unanswered: messages.at(-1)!.mine, ...newest(messages) };
 }
 
-export const oneLine = (text: string, max = MAX_FROM) => shorten(text.replace(/[\p{Cc}\u2028\u2029\s]+/gu, " ").trim(), max) || "unknown";
+/** Sender or time on one line, still with its hidden characters. They are written out for the owner only. */
+export const oneLine = (text: string, max = MAX_FROM) => shorten(text.replace(/[\t\n\r ]+/g, " ").replace(/^ | $/g, ""), max) || "unknown";
 
 /** A link of one version of the mail: the formatted one or the AMP one. */
 type VersionLink = MailLink & { version: string };
