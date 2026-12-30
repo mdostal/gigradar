@@ -1,6 +1,6 @@
 import { TITLE_ONLY_ASSESSMENT_REASON, type EngagementProfile, type EngagementType, type Gig, type Needs, type Profile, type MatchResult, type RoleAreaConfig } from "../types.js";
 import { inferEngagementType } from "./engagement-type.js";
-import { tier } from "./tiering.js";
+import { tier, type TierResult } from "./tiering.js";
 
 /**
  * Deterministic, explainable GO/NO-GO gate. Every gig gets a pass/fail plus a
@@ -43,8 +43,8 @@ import { tier } from "./tiering.js";
  *
  * Pure function — no I/O, fully unit-testable.
  */
-export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig): MatchResult {
-  const { pass, reasons, matched, fit } = evaluateGate(gig, needs, profile, roleArea);
+export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig, roleTier?: TierResult): MatchResult {
+  const { pass, reasons, matched, fit } = evaluateGate(gig, needs, profile, roleArea, roleTier);
   return {
     gig,
     pass,
@@ -63,7 +63,7 @@ export function gate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAr
  * structured view can never disagree with the real verdict.
  *
  * `id` is stable per rule kind (`engagement-type`, `profile:<profile id>`,
- * `fresh-stage`, `remote`, `location`, `distance`, `role-fit`, `role-area`); `label` is the
+ * `fresh-stage`, `remote`, `location`, `distance`, `role-fit`, `role-area`, `duty-fit`); `label` is the
  * user-facing rule name, taken from the user's own config where one exists
  * (an engagement profile's own label). Which rules appear at all is driven
  * by the config passed in: one row per configured engagement profile (never
@@ -95,8 +95,8 @@ export interface GateExplanation {
 }
 
 /** Structured, per-rule explanation of gate()'s verdict -- see GateRuleCheck. Pure. */
-export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig): GateExplanation {
-  const { pass, rules } = evaluateGate(gig, needs, profile, roleArea);
+export function explainGate(gig: Gig, needs: Needs, profile: Profile, roleArea?: RoleAreaConfig, roleTier?: TierResult): GateExplanation {
+  const { pass, rules } = evaluateGate(gig, needs, profile, roleArea, roleTier);
   const flag = gig.compAnomaly;
   if (flag) {
     const change = [flag.originalRate, flag.correctedRate].filter(Boolean).map(rate => JSON.stringify(rate)).join(" → ");
@@ -147,6 +147,7 @@ function evaluateGate(
   needs: Needs,
   profile: Profile,
   roleArea?: RoleAreaConfig,
+  roleTier?: TierResult,
 ): { pass: boolean; reasons: string[]; rules: GateRuleCheck[]; matched: ProfileMatch[]; fit: number } {
   const reasons: string[] = [];
   const rules: GateRuleCheck[] = [];
@@ -254,7 +255,11 @@ function evaluateGate(
 
   // ---- fit ----
   const { score: fit, hits } = fitMatch(gig, profile);
-  const roleAreaTier = roleArea ? tier(gig, roleArea) : undefined;
+  // `roleTier` (adjacent-role-fit, PANT-4309): the group's tier as already
+  // decided by matching/role-tier.ts's groupRoleTier(), so a group judged on
+  // duties uses that decision here too. Omitted -> the keyword tier, as before.
+  const roleAreaTier = roleTier ?? (roleArea ? tier(gig, roleArea) : undefined);
+  const duty = roleAreaTier?.duty;
   if (fit > 0) {
     ok(`role/skill fit (${Math.round(fit * 100)}%)`);
     rule(
@@ -267,7 +272,14 @@ function evaluateGate(
       false,
     );
   } else {
-    if (roleAreaTier && roleAreaTier.tier === "green") {
+    if (duty && duty.outcome === "unread") {
+      // A listing nobody has read is never refused on its title (#778): it stays in the group, queued to be read.
+      ok(`role/skill fit not judged yet — listing not read, queued to be read`);
+      rule("role-fit", "Role/skill fit", "info", "no role/skill phrase in the title, and the listing hasn't been read yet — kept and queued to be read", false);
+    } else if (duty && duty.tier === "green") {
+      ok(`role/skill fit backed by the listing's duties matching your record`);
+      rule("role-fit", "Role/skill fit", "pass", "no role/skill phrase in the listing, but its duties match your record", false);
+    } else if (roleAreaTier && roleAreaTier.tier === "green") {
       ok(`role/skill fit backed by this group's own role-area tier (green)`);
       rule("role-fit", "Role/skill fit", "pass", "no role/skill phrase in the listing, but its role-area tier is green", false);
     } else {
@@ -277,7 +289,9 @@ function evaluateGate(
   }
 
   // ---- role-area tier (informational, never part of the verdict) ----
-  if (roleAreaTier && roleArea) {
+  if (duty) {
+    rule("duty-fit", "Duty fit", duty.tier === "green" ? "pass" : duty.tier === "red" ? "fail" : "info", `${duty.reason} (tier only — doesn't block the gate)`, false);
+  } else if (roleAreaTier && roleArea) {
     const m = roleAreaTier.match;
     if (m?.kind === "redKeyword") {
       rule("role-area", "Role area", "fail", `title matches your red keyword "${m.term}" (tier only — doesn't block the gate)`, false);

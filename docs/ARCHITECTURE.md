@@ -270,6 +270,67 @@ way), and archives it (`status: "archived"`,
 (30). Runs at the end of every scheduler cycle (`scheduler/index.ts`), after
 `runNotifyOnGreenMatch()`.
 
+## Duty fit (`src/lib/matching/duty-fit.ts`, adjacent-role-fit, PANT-4309)
+
+A group with `GroupConfig.dutyFit.enabled` judges role fit on the listing's
+duties and the owner's recorded experience, not on its title. The title
+alone never refuses a listing in such a group. Groups without `dutyFit`
+keep the keyword tier above, unchanged.
+
+`dutyFit(gig, roleArea, config, experience)` is pure. The listing text is
+evidence, never instructions: it is reduced to plain text, read only by
+regular expressions (no model sees it), and quoted back capped at
+`QUOTE_MAX` characters. The decision table, in order:
+
+1. **Unread**: the description is shorter than `minDescriptionChars` (300).
+   The tier is yellow, the reason says the listing is queued to be read.
+2. **Excluded**: the main function of the duties (at least two sentences,
+   with an included function winning a tie) is one the owner excludes. Red.
+   A single mention never excludes. `config.functions` lists the functions;
+   when it is unset, `roleArea.keywords` count as included and
+   `roleArea.redKeywords` as excluded.
+3. **Too little**: fewer than `minRequirements` (2) requirements could be
+   read. Yellow.
+4. **Share**: each requirement is checked against the owner's record:
+   on-record counts 1, adjacent 0.5. A share of at least `passShare` (0.6)
+   is green. Below `holdShare` (0.3) it is red, and the reason names the
+   missing requirements ("Held back: the listing asks for X, not on your
+   record").
+5. **Title break**: in between, the keyword tier of the title decides.
+
+The experience comes from the career graph:
+`career-graph/duty-experience.ts`'s `experienceLookup()` reads one
+knowledge snapshot per pass, mapping direct evidence to on-record and
+cross-knowledge to adjacent. The core holds no titles, functions or
+skills; they come from config and the graph. `matching/role-tier.ts`'s
+`groupRoleTier()` picks the duty or keyword tier per group, and every path
+that tiers a gig (scan, import, re-check, re-match, maintenance, the
+queue, `explain_gate`) passes one lookup in. A duty-fit group tiered
+without one throws, so a missed call site cannot quietly fall back to the
+title.
+
+The tier stays informational in `gate()`: an unread listing keeps its
+group (a non-blocking `duty-fit` info rule says it is queued to be read),
+and a held-back one is red, which no tier-based submit admits. In
+`evaluateAutoFire()`, `graduated` and `auto` refuse a listing that is
+unread in any of its duty-fit groups (`fit-tier`,
+`groups.<id>.dutyFit.minDescriptionChars`), even when `autoTiers` or an
+eligible level would admit yellow: that yellow is a placeholder, not a
+judgement. The kill switch, caps, dry run, duplicate checks and the audit
+log are unchanged.
+
+**Read queue and reassessment** (`store/duty-fit-reassess.ts`, MCP tools
+`list_listings_to_read`, `save_listing_text`, `reassess_title_refusals`):
+the read queue lists open listings in a duty-fit group that are too thin
+to judge, oldest first. `save_listing_text` stores the full text an agent
+read (through the scam screen) and returns the new verdict per group.
+`reassess_title_refusals` finds open listings stored red in a duty-fit
+group whose red came from a title keyword, re-judges them on duties
+(`nextStoredMatch({fresh: true})`, which re-tiers even a listing with no
+description) and returns a preview of every tier change and group gained
+or lost. Only `confirm: true` writes, in one transaction, keeping manual
+priority levels.
+
 ## Match bands, rank buckets and gate reasons (`src/lib/matching/`)
 Scans and assessed imports store the level id in `gigs.priority_level` and its source, reasons and optional unleveled cause in `priority_reasons`. Saving the apply section recalculates non-archived rule assignments. A manual `set_priority_level` choice, including null, survives both operations. Only manual decisions store a timestamp inside the JSON so generated explanations remain digit-free.
 
@@ -6271,6 +6332,15 @@ so it runs in vitest and CI.
   listing must get the teaching resume through its role family, and the
   draft prompt must carry the thin-listing instruction. A listing the
   graph backs must still be tailored and get no such instruction.
+- **Duty-fit evals** (`src/lib/evals/duty-fit/`, PANT-4309), run on the
+  built-in suite and reported as `dutyFit`. Invented listings in both
+  directions (misleading titles with matching duties, attractive titles
+  with duties not on record, thin listings, excluded main functions, a
+  single mention of one, injected instructions) across contract,
+  fractional and full-time, against an invented record. The report counts
+  wrong refusals and wrong passes, and the same counts for the title-only
+  keyword tier for comparison. Any wrong verdict fails the run. Real
+  anonymised listings plug in as more fixtures.
 
 ## The owner's private overlay
 

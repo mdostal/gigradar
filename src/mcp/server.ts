@@ -39,6 +39,7 @@ import { registerAccountTools } from "./tools/accounts.js";
 import { registerApplicationTools } from "./tools/applications.js";
 import { registerApplyTools } from "./tools/apply.js";
 import { registerPacingTools } from "./tools/pacing.js";
+import { registerDutyFitTools } from "./tools/duty-fit.js";
 import { registerConfigTools } from "./tools/config.js";
 import { registerStuckTools } from "./tools/stuck.js";
 import { registerGuidedTools } from "./tools/guided.js";
@@ -130,6 +131,7 @@ export function createServer(): McpServer {
   registerApplicationTools(server);
   registerApplyTools(server);
   registerPacingTools(server);
+  registerDutyFitTools(server);
   registerResearchTools(server);
   registerHiringPostTools(server);
   registerT3ApplyTools(server);

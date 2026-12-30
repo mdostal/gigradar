@@ -4,6 +4,8 @@
 import { scorePopulationsFor } from "../apply/assess.js";
 import { detectCompAnomaly, needsPayCheck } from "../matching/comp-detection.js";
 import { assignPriorityLevel } from "../matching/priority-level.js";
+import { needsExperience } from "../matching/role-tier.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import type { Config } from "../types.js";
 import { reviveEvictedApplyItems } from "./apply-queue.js";
@@ -81,8 +83,9 @@ export function ensureMatchingRules(config: Config, opts: DbOption & { now?: str
       };
       let evaluated = 0, keptManual = 0, flagsCleared = 0, flagsRemaining = 0, matchesLost = 0, matchesKept = 0;
       const populations = scorePopulationsFor(config.groups, { db });
+      const experience = needsExperience(config.groups) ? experienceLookup({ db }) : undefined;
       const rematch = (gig: StoredGig) => {
-        const { matchedGroupIds, lost, kept } = rematchGroups(gig, config, { db, populations });
+        const { matchedGroupIds, lost, kept } = rematchGroups(gig, config, { db, populations, experience });
         if (lost) matchesLost++;
         if (kept) matchesKept++;
         return matchedGroupIds;

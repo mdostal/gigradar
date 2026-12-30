@@ -16,6 +16,9 @@ import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { matchGroups, type GroupMatchResult } from "../matching/group-match.js";
 import { assignRankBucket } from "../matching/rank-bucket.js";
 import { recheckedTier } from "../matching/tiering.js";
+import { needsExperience } from "../matching/role-tier.js";
+import type { ExperienceLookup } from "../matching/duty-fit.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { detectCompAnomaly, flagCompAnomaly } from "../matching/comp-detection.js";
 import type { Config, CompAnomaly, Gig, GigAssessmentKind, RankBucketAssignment } from "../types.js";
 import { parseHowToApply } from "../local-openings/how-to-apply.js";
@@ -833,7 +836,7 @@ export interface DbOption {
   db?: DatabaseSync;
 }
 
-type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedGroupScores" | "matchedGroupBands" |
+export type StoredMatch = Pick<Gig, "matchedGroupIds" | "matchedGroupTiers" | "matchedGroupScores" | "matchedGroupBands" |
   "matchedGroupProfileIds" | "tier" | "matchScore" | "matchBand" | "matchedProfileIds">;
 /** What a match rests on: the text that was read, and what the AI check said. */
 type MatchBasis = StoredMatch & Pick<Gig, "description" | "aiFlags" | "assessment">;
@@ -920,6 +923,42 @@ export function addToMatch(gig: MatchBasis, computed: GroupMatchResult, matched:
   };
 }
 
+export interface RematchOptions {
+  db: DatabaseSync;
+  populations: Record<string, number[]>;
+  /** The owner's record for groups judged on duties; built from the career graph when absent and needed. */
+  experience?: ExperienceLookup;
+  /**
+   * Judge from scratch even without a description (reassess_title_refusals,
+   * PANT-4309): the stored tier is replaced rather than only raised, so the
+   * write matches the preview. Only ever used for groups judged on duties,
+   * where an unread listing is yellow by design, never refused on its title.
+   */
+  fresh?: boolean;
+}
+
+/** What rematchGroups() would store for `gig`, without writing it. The preview of reassess_title_refusals uses this. */
+export function nextStoredMatch(
+  gig: StoredGig,
+  { sources, groups, profile }: Config,
+  { db, populations, experience, fresh }: RematchOptions,
+): { next: StoredMatch; matched: string[]; before: string[]; primary: string } {
+  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
+  const scoped = groups.filter(g => !ids || ids.includes(g.id));
+  const lookup = experience ?? (needsExperience(scoped) ? experienceLookup({ db }) : undefined);
+  const result = matchGroups(gig, scoped, profile, populations, lookup);
+  const primary = scoped[0]?.id ?? "";
+  const before = gig.matchedGroupIds ?? [];
+  const matched = result.matchedGroupIds.filter((id) => acceptedByAi(gig, id));
+  const next: StoredMatch = fresh || gig.description?.trim() ? {
+    matchedGroupIds: matched, matchedGroupTiers: result.groupTiers, matchedGroupScores: result.groupScores,
+    matchedGroupBands: result.groupBands, matchedGroupProfileIds: result.groupProfileIds,
+    tier: result.groupTiers[primary], matchScore: result.groupScores[primary], matchBand: result.groupBands[primary],
+    matchedProfileIds: result.groupProfileIds[primary] ?? [],
+  } : addToMatch(gig, result, matched, primary);
+  return { next, matched, before, primary };
+}
+
 /**
  * Matches `gig` against its groups again and stores the result, except rank
  * buckets, which do not depend on the match. A group the AI check turned down
@@ -929,21 +968,10 @@ export function addToMatch(gig: MatchBasis, computed: GroupMatchResult, matched:
  */
 export function rematchGroups(
   gig: StoredGig,
-  { sources, groups, profile }: Config,
-  { db, populations }: { db: DatabaseSync; populations: Record<string, number[]> },
+  config: Config,
+  { db, populations, experience, fresh }: RematchOptions,
 ): { matchedGroupIds: string[] | undefined; lost: boolean; kept: boolean } {
-  const ids = sources.find(s => s.id === gig.sourceId)?.groupIds;
-  const scoped = groups.filter(g => !ids || ids.includes(g.id));
-  const result = matchGroups(gig, scoped, profile, populations);
-  const primary = scoped[0]?.id ?? "";
-  const before = gig.matchedGroupIds ?? [];
-  const matched = result.matchedGroupIds.filter((id) => acceptedByAi(gig, id));
-  const next: StoredMatch = gig.description?.trim() ? {
-    matchedGroupIds: matched, matchedGroupTiers: result.groupTiers, matchedGroupScores: result.groupScores,
-    matchedGroupBands: result.groupBands, matchedGroupProfileIds: result.groupProfileIds,
-    tier: result.groupTiers[primary], matchScore: result.groupScores[primary], matchBand: result.groupBands[primary],
-    matchedProfileIds: result.groupProfileIds[primary] ?? [],
-  } : addToMatch(gig, result, matched, primary);
+  const { next, matched, before, primary } = nextStoredMatch(gig, config, { db, populations, experience, fresh });
   const { matchedGroupIds } = next;
   const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
   db.prepare(`UPDATE gigs SET matched_group_ids=?, matched_group_tiers=?, matched_group_scores=?, matched_group_bands=?,

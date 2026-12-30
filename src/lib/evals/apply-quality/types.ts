@@ -174,6 +174,8 @@ export interface EvalReport {
   crossKnowledge?: import("../cross-knowledge/run.js").CrossKnowledgeEvalReport;
   /** Thin-listing fallback evals (PANT-3062), on built-in runs recorded after they were added. */
   thinListing?: import("../thin-listing/run.js").ThinListingEvalReport;
+  /** Duty-fit evals (PANT-4309): wrong refusals and wrong passes, on built-in runs recorded after they were added. */
+  dutyFit?: import("../duty-fit/run.js").DutyFitEvalReport;
   candidate: string;
   suite: string;
   ranAt: string;

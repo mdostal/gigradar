@@ -748,3 +748,71 @@ describe("evaluateAutoFire — the full decision tree, every stop point independ
     });
   });
 });
+
+describe("adjacent-role-fit (PANT-4309): an unread duty-fit listing never carries a tier-based submit", () => {
+  const SOURCE = "test-duty-fit-unread";
+  const groups = (dutyFit: boolean) => [
+    { id: "g", label: "G", needs: { engagementProfiles: [] }, ...(dutyFit ? { dutyFit: { enabled: true } } : {}) },
+  ] as unknown as Config["groups"];
+  const config = (dutyFit: boolean, mode: "auto" | "graduated" = "auto"): Config => ({
+    profile: {}, sources: [], researchGate: GATE_OFF, groups: groups(dutyFit),
+    submitPolicy: { default: mode, autoTiers: ["green", "yellow"], requireInBand: true },
+  }) as unknown as Config;
+
+  function seed(externalId: string, description?: string): string {
+    recordScan([{ sourceId: SOURCE, gigs: [makeGig({
+      sourceId: SOURCE, externalId, description,
+      matchedGroupTiers: { g: "yellow" }, matchedGroupBands: { g: "in-band" },
+    })] }], { db, now: "2026-01-01T00:00:00.000Z" });
+    return `${SOURCE}:${externalId}`;
+  }
+
+  it("a duty-fit group holds a yellow listing with no description, naming the setting", () => {
+    const key = seed("unread-1");
+    const fit = evaluateSubmitFit(key, config(true), { db, route: "browser" });
+    expect(fit.allowed).toBe(false);
+    const r = fit.refusals.find((x) => x.rule === "fit-tier");
+    expect(r?.reason).toContain("listing not read yet");
+    expect(r?.configKey).toBe("groups.g.dutyFit.minDescriptionChars");
+  });
+
+  it("graduated mode is held the same way", () => {
+    const key = seed("unread-2", "Short blurb.");
+    const fit = evaluateSubmitFit(key, config(true, "graduated"), { db, route: "browser" });
+    expect(fit.refusals.some((x) => x.reason.includes("listing not read yet"))).toBe(true);
+  });
+
+  it("regression (AC5): without dutyFit the same yellow listing passes autoTiers exactly as before", () => {
+    const key = seed("unread-3");
+    const fit = evaluateSubmitFit(key, config(false), { db, route: "browser" });
+    expect(fit.refusals.some((x) => x.rule === "fit-tier")).toBe(false);
+  });
+
+  it("a duty-fit listing with its full text is judged on its stored tier, not held", () => {
+    const key = seed("read-1", "We need someone to run platform engineering. ".repeat(10));
+    const fit = evaluateSubmitFit(key, config(true), { db, route: "browser" });
+    expect(fit.refusals.some((x) => x.reason.includes("listing not read yet"))).toBe(false);
+  });
+});
+
+describe("adjacent-role-fit (PANT-4309) review R2: a duty-fit group the gig never passed does not hold it back", () => {
+  it("a gig green in a keyword group, tiered but unmatched in a duty-fit group, keeps its auto fit", () => {
+    const SOURCE = "test-duty-fit-unmatched";
+    recordScan([{ sourceId: SOURCE, gigs: [makeGig({
+      sourceId: SOURCE, externalId: "1", description: undefined,
+      matchedGroupIds: ["kw"],
+      matchedGroupTiers: { kw: "green", duty: "yellow" }, matchedGroupBands: { kw: "in-band", duty: "in-band" },
+    })] }], { db, now: "2026-01-01T00:00:00.000Z" });
+    const config = {
+      profile: {}, sources: [], researchGate: GATE_OFF,
+      groups: [
+        { id: "kw", label: "KW", needs: { engagementProfiles: [] } },
+        { id: "duty", label: "Duty", needs: { engagementProfiles: [] }, dutyFit: { enabled: true } },
+      ],
+      submitPolicy: { default: "auto", autoTiers: ["green"], requireInBand: true },
+    } as unknown as Config;
+    const fit = evaluateSubmitFit(`${SOURCE}:1`, config, { db, route: "browser" });
+    expect(fit.refusals.some((x) => x.reason.includes("listing not read yet"))).toBe(false);
+    expect(fit.refusals.some((x) => x.rule === "fit-tier")).toBe(false);
+  });
+});

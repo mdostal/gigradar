@@ -434,6 +434,16 @@
   "apply.unknownPay"
  ],
  "7": [
+  "groups[].dutyFit",
+  "groups[].dutyFit.enabled",
+  "groups[].dutyFit.functions",
+  "groups[].dutyFit.functions[].label",
+  "groups[].dutyFit.functions[].phrases",
+  "groups[].dutyFit.functions[].exclude",
+  "groups[].dutyFit.passShare",
+  "groups[].dutyFit.holdShare",
+  "groups[].dutyFit.minRequirements",
+  "groups[].dutyFit.minDescriptionChars",
   "practice",
   "practice.cardeaReceptionist",
   "practice.cardeaToken"

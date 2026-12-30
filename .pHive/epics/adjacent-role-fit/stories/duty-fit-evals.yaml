@@ -1,0 +1,18 @@
+id: duty-fit-evals
+epic: adjacent-role-fit
+title: An evaluation set that reports wrong refusals and wrong passes, run in CI
+status: in_progress
+complexity: medium
+methodology: classic
+depends_on: [duty-fit-tier]
+description: |
+  Anonymised listings in both directions (misleading title with good duties,
+  attractive title with duties off record, title only, an excluded function as
+  a main duty and as one mention, contract / fractional / full-time) run
+  through the duty-fit decision against an invented career graph, inside
+  npm run eval:apply.
+acceptance_criteria:
+  - The run prints wrong refusals and wrong passes and exits non-zero on any.
+  - Fixtures are invented or anonymised. No owner data in the repo.
+  - Live verification against the owner's install is named as missing in the PR.
+verification: Run npm run eval:apply.

@@ -484,6 +484,37 @@ export interface GroupConfig {
    * rank-bucket assignment, byte-identical to before this field existed.
    */
   rankBucketAiOverlay?: boolean;
+  /**
+   * adjacent-role-fit epic (PANT-4309, #778). When enabled, this group's
+   * keyword tier is replaced by a decision on the listing's duties matched
+   * against the owner's career graph: the title only breaks a tie. Omitted
+   * or `enabled: false` leaves every result as before. See
+   * matching/duty-fit.ts.
+   */
+  dutyFit?: DutyFitConfig;
+}
+
+/** One owner-named job function, matched by literal phrases in a listing's description. */
+export interface DutyFunction {
+  label: string;
+  phrases: string[];
+  /** The owner does not take jobs whose main duty is this function. */
+  exclude?: boolean;
+}
+
+/** See `GroupConfig.dutyFit` and matching/duty-fit.ts. Every number has a documented default. */
+export interface DutyFitConfig {
+  enabled: boolean;
+  /** Owner-named functions, to tell what a job mostly is and which main duties exclude it. */
+  functions?: DutyFunction[];
+  /** Share of requirements on record (adjacent counts half) at or above which the tier is green. Default 0.6. */
+  passShare?: number;
+  /** Share below which the listing is held back (red). Default 0.3. */
+  holdShare?: number;
+  /** Fewer requirements than this found in the description is too little to judge. Default 2. */
+  minRequirements?: number;
+  /** A description shorter than this counts as not read yet. Default 300. */
+  minDescriptionChars?: number;
 }
 
 /** See `GroupConfig.matchQuality`'s own doc comment for the full contract. */

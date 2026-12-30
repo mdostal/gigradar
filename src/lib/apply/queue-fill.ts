@@ -5,6 +5,9 @@
 // never a pay figure.
 import { scamCheck } from "../forensics/screen.js";
 import { matchGroups } from "../matching/group-match.js";
+import { needsExperience } from "../matching/role-tier.js";
+import type { ExperienceLookup } from "../matching/duty-fit.js";
+import { experienceLookup } from "../career-graph/duty-experience.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import { effectiveAnnualPostedPay } from "../matching/posted-pay.js";
 import { compareApplyRankKeys, listApplyQueue, reviveEvictedApplyItems } from "../store/apply-queue.js";
@@ -136,10 +139,12 @@ function judge(config: Config, db: Db, now: string, keys?: ReadonlySet<string>):
     .map((row) => row.gigKey));
   const isScam = scamCheck({ db });
   const groupIds = new Set(config.groups.map((group) => group.id));
+  // adjacent-role-fit (PANT-4309): the owner's record, read once for this pass.
+  const experience = needsExperience(config.groups) ? experienceLookup({ db }) : undefined;
 
   return listGigs({ status: "new", unavailable: false }, { db }).filter(({ key }) => !keys || keys.has(key)).map((stored) => {
     // The current criteria decide, not the tier and band of the last scan that saw the gig.
-    const gig = recheckStoredMatch(stored, config);
+    const gig = recheckStoredMatch(stored, config, experience);
     const { slot, levelId } = levelPosition(gig, config);
     const draft = getDraft(gig.key, { db });
     const revive = revivable.has(gig.key);
@@ -156,7 +161,7 @@ function judge(config: Config, db: Db, now: string, keys?: ReadonlySet<string>):
         if (eviction) return eviction === RED_EVICTION ? "red-title" : "check-failed";
       }
       // No list means it was never matched. An empty one, or one of deleted groups, means no group takes it.
-      if (gig.matchedGroupIds && !gig.matchedGroupIds.some((id) => groupIds.has(id)) && !isTakenByHand(gig, config)) return "check-failed";
+      if (gig.matchedGroupIds && !gig.matchedGroupIds.some((id) => groupIds.has(id)) && !isTakenByHand(gig, config, experience)) return "check-failed";
       if (isScam(gig.company, "", gig.key) || !checkNotPaywalled(gig)) return "check-failed";
       return null;
     };
@@ -169,9 +174,11 @@ function judge(config: Config, db: Db, now: string, keys?: ReadonlySet<string>):
 }
 
 /** The owner set the level, and a group in the config would match the gig if it were scanned now. */
-function isTakenByHand(gig: StoredGig, config: Config): boolean {
-  return gig.priorityLevelSource === "manual"
-    && matchGroups(gig, resolveScopedGroups(gig, config), config.profile).matchedGroupIds.some((id) => acceptedByAi(gig, id));
+function isTakenByHand(gig: StoredGig, config: Config, experience?: ExperienceLookup): boolean {
+  if (gig.priorityLevelSource !== "manual") return false;
+  const groups = resolveScopedGroups(gig, config);
+  const lookup = experience ?? (needsExperience(groups) ? experienceLookup() : undefined);
+  return matchGroups(gig, groups, config.profile, {}, lookup).matchedGroupIds.some((id) => acceptedByAi(gig, id));
 }
 
 const isApplied = (gig: StoredGig, db: Db, now: string) =>

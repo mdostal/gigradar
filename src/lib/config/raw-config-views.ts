@@ -4,8 +4,8 @@
 // groups, gate inputs and rank-bucket labels exactly the way the dashboard
 // does. None of these fields can hold an `env:` secret reference.
 import { DEFAULT_HIDE_OUT_OF_BAND_BY_DEFAULT } from "../matching/match-band.js";
-import type { Needs, Profile, RoleAreaConfig } from "../types.js";
-import { NeedsSchema, ProfileSchema, RoleAreaConfigSchema } from "./schema.js";
+import type { DutyFitConfig, Needs, Profile, RoleAreaConfig } from "../types.js";
+import { DutyFitConfigSchema, NeedsSchema, ProfileSchema, RoleAreaConfigSchema } from "./schema.js";
 
 /**
  * gate-reasons-in-dashboard story. Exactly the inputs matching/gate.ts's
@@ -22,6 +22,8 @@ export interface GateConfigSnapshot {
   needs: Needs;
   profile: Profile;
   roleArea?: RoleAreaConfig;
+  /** adjacent-role-fit (PANT-4309): set when the group judges on duties, so the explanation uses the same decision as the stored tier. */
+  dutyFit?: DutyFitConfig;
 }
 
 /**
@@ -42,12 +44,14 @@ export function extractGateConfig(rawConfig: Record<string, unknown>, groupId?: 
   const profile = ProfileSchema.safeParse(rawConfig.profile);
   if (!needs.success || !profile.success) return null;
   const roleArea = g.roleArea === undefined ? undefined : RoleAreaConfigSchema.safeParse(g.roleArea);
+  const dutyFit = g.dutyFit === undefined ? undefined : DutyFitConfigSchema.safeParse(g.dutyFit);
   return {
     groupId: g.id,
     groupLabel: g.label,
     needs: needs.data,
     profile: profile.data,
     ...(roleArea?.success ? { roleArea: roleArea.data } : {}),
+    ...(dutyFit?.success ? { dutyFit: dutyFit.data } : {}),
   };
 }
 

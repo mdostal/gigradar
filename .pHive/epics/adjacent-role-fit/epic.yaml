@@ -1,15 +1,21 @@
 name: adjacent-role-fit
-title: Explain adjacent roles using the work described
+title: Judge fit on the duties and the owner's experience, not on the job title
 methodology: classic
+revision: 2
+revised_for: "PANT-4309 (#778). Supersedes the PANT-3139 (#539) plan: experience decides, the title is only a hint."
 stories:
-  - id: preview-adjacent-fit
-    title: Preview the duties matched by a group's rules
-    complexity: medium
+  - id: duty-fit-tier
+    title: Tier a listing on its duties matched against the owner's record, per group, opt-in
+    complexity: high
     depends_on: []
-  - id: explain-adjacent-fit
-    title: Show current description evidence beside the original gig decision
+  - id: read-queue-and-reassess
+    title: Queue unread listings for reading and re-judge title-only refusals with a preview
     complexity: medium
-    depends_on: [preview-adjacent-fit]
+    depends_on: [duty-fit-tier]
+  - id: duty-fit-evals
+    title: An evaluation set that reports wrong refusals and wrong passes, run in CI
+    complexity: medium
+    depends_on: [duty-fit-tier]
 references:
   - path: .pHive/epics/adjacent-role-fit/docs/design-discussion.md
-    relevant_excerpt: "PANT-3139 (#539) after #514. Description evidence can explain or flag for review only."
+    relevant_excerpt: "Revision 2 (#778): the decision table, what the title may still do, and the safety checks."
