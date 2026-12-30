@@ -27,7 +27,9 @@ async function fixture() {
   const gigKey = "exampleboard:lead";
   recordScan([{ sourceId: "exampleboard", gigs: [makeGig({ sourceId: "exampleboard", externalId: "lead", title: "Lead" })] }]);
   recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-11-20T10:00:00Z" });
-  const add = async () => (await invoke<{ round: { id: number } }>("save_interview_round", { gigKey, type: "technical" })).round.id;
+  // The round carries private context that must never reach the feed.
+  const add = async () => (await invoke<{ round: { id: number } }>("save_interview_round", { gigKey, type: "technical",
+    link: "https://meet.redco.test/zephyr", notes: "RedCo NDA zephyr, pay 250k", people: [{ name: "Lin", email: "lin@redco.test" }] })).round.id;
   const roundId = await add();
   const next = await add();
   const judge = async (externalId: string) => {
@@ -51,22 +53,30 @@ it("previews the stripped batch and pages by queue order across recordings, edit
   expect(html).toContain("Offload all 2 gaps to Suada");
   expect(html).toContain("Offload to Suada");
   expect(html).toContain("third_party_stripped");
+  expect(html).toMatch(/roundType&quot;: &quot;technical&quot;[\s\S]*interviewedAt&quot;: &quot;2026-11-21&quot;[\s\S]*queuedAt&quot;: &quot;set when you offload/);
   const ids = evaluation.improvements.map(i => i.id);
   expect(() => queueLearning(ids, {}, "stale")).toThrow(/Refresh/);
   expect(() => queueLearning([...ids, second.improvements[0]!.id])).toThrow();
   expect((await pull()).items).toEqual([]);
   const groups = evaluation.improvements.map(i => learningPreview(i, evaluation.turns[i.turnIndex]!));
+  const before = new Date().toISOString();
   queueLearning(ids, {}, JSON.stringify(groups));
   queueLearning(ids);
   const a = await pull(undefined, 1);
   const b = await pull(a.next);
   const all = [...a.items, ...b.items];
-  expect(all).toEqual(groups.flat());
+  const queuedAt = (all[0]?.detail as { queuedAt?: string }).queuedAt!;
+  expect(queuedAt >= before && queuedAt <= new Date().toISOString()).toBe(true);
+  expect(all).toEqual(groups.flat().map(item => item.kind === "gap" ? { ...item, detail: { ...item.detail, queuedAt } } : item));
+  for (const item of all.filter(item => item.kind === "gap")) {
+    expect(Object.keys(item.detail).sort()).toEqual(["category", "interviewedAt", "queuedAt", "roundType", "severity"]);
+    expect(item.detail).toMatchObject({ roundType: "technical", interviewedAt: "2026-11-21", queuedAt });
+  }
   expect(all.map(item => item.kind)).toEqual(["gap", "external_result", "demand_signal", "gap", "external_result"]);
   expect(all[0]).toMatchObject({ subject: "Caching", evidence: [{ passage: "I think" }], detail: { severity: "high" } });
   expect(all[1]?.detail).toMatchObject({ score: 2, outOf: 10 });
   expect(all[2]?.detail).toEqual({ interviews: 2 });
-  expect(JSON.stringify(all)).not.toMatch(/Ada|Lin\b|RedCo|NDA|zephyr|@|third party|forgot|confidential|Private/i);
+  expect(JSON.stringify(all)).not.toMatch(/Ada|Lin\b|RedCo|NDA|zephyr|@|third party|forgot|confidential|Private|meet|250k|lead|exampleboard/i);
   for (const item of all) {
     expect(item.sensitivity).toBe("third_party_stripped");
     expect(item.evidence[0]?.ref).toBeTruthy();
