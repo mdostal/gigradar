@@ -113,6 +113,20 @@ describe("dutyFit decision table", () => {
     expect(r.outcome).toBe("pass");
   });
 
+  it("does not exclude on two passing mentions among many other duties (AC4, review R1)", () => {
+    const manager: RoleAreaConfig = { coreTitles: ["Engineering Manager"], keywords: ["platform"], redKeywords: ["sales"] };
+    const listing = gig(
+      "Engineering Manager",
+      "Lead a team of eight engineers. Run weekly one-on-ones and career plans. Own the delivery plan for the quarter." +
+        " Partner with sales on customer escalations. Present roadmaps to sales leadership twice a year." +
+        " Hire and onboard new engineers. Improve the on-call rotation. Experience with Kubernetes and Terraform is required." +
+        " Must have Postgres experience.",
+    );
+    const r = dutyFit(listing, manager, ON, RECORD);
+    expect(r.outcome).not.toBe("excluded");
+    expect(r.tier).not.toBe("red");
+  });
+
   it("uses configured functions instead of the roleArea when given", () => {
     const config: DutyFitConfig = {
       enabled: true,

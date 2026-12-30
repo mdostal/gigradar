@@ -794,3 +794,25 @@ describe("adjacent-role-fit (PANT-4309): an unread duty-fit listing never carrie
     expect(fit.refusals.some((x) => x.reason.includes("listing not read yet"))).toBe(false);
   });
 });
+
+describe("adjacent-role-fit (PANT-4309) review R2: a duty-fit group the gig never passed does not hold it back", () => {
+  it("a gig green in a keyword group, tiered but unmatched in a duty-fit group, keeps its auto fit", () => {
+    const SOURCE = "test-duty-fit-unmatched";
+    recordScan([{ sourceId: SOURCE, gigs: [makeGig({
+      sourceId: SOURCE, externalId: "1", description: undefined,
+      matchedGroupIds: ["kw"],
+      matchedGroupTiers: { kw: "green", duty: "yellow" }, matchedGroupBands: { kw: "in-band", duty: "in-band" },
+    })] }], { db, now: "2026-01-01T00:00:00.000Z" });
+    const config = {
+      profile: {}, sources: [], researchGate: GATE_OFF,
+      groups: [
+        { id: "kw", label: "KW", needs: { engagementProfiles: [] } },
+        { id: "duty", label: "Duty", needs: { engagementProfiles: [] }, dutyFit: { enabled: true } },
+      ],
+      submitPolicy: { default: "auto", autoTiers: ["green"], requireInBand: true },
+    } as unknown as Config;
+    const fit = evaluateSubmitFit(`${SOURCE}:1`, config, { db, route: "browser" });
+    expect(fit.refusals.some((x) => x.reason.includes("listing not read yet"))).toBe(false);
+    expect(fit.refusals.some((x) => x.rule === "fit-tier")).toBe(false);
+  });
+});

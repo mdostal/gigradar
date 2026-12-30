@@ -65,7 +65,7 @@ export interface DutyFitResult {
   /** (on record + half of adjacent) / requirements, when there were enough requirements to judge. */
   share?: number;
   /** The function most of the duties belong to, when one stands out. */
-  mainFunction?: { label: string; exclude: boolean; hits: number };
+  mainFunction?: { label: string; exclude: boolean; hits: number; /** Sentences in the description. */ of: number };
   /** Requirements the listing asks for that are not on record. */
   missing: string[];
 }
@@ -177,11 +177,15 @@ export function effectiveFunctions(config: DutyFitConfig, roleArea: RoleAreaConf
  * that mentions one of a function's phrases counts once for it. The one
  * with the most sentences, at least two, is the main function; a single
  * mention never decides it. An excluded function that only ties an
- * included one is not main.
+ * included one is not main, and neither is one that covers less than
+ * EXCLUDED_MAIN_SHARE of the sentences: a couple of passing mentions in a
+ * long list of duties are not the job (PANT-4309 review R1).
  */
+export const EXCLUDED_MAIN_SHARE = 1 / 3;
+
 export function mainFunction(description: string | undefined, functions: DutyFunction[]): DutyFitResult["mainFunction"] {
   const sentences = plainListingText(description).split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim());
-  let best: { label: string; exclude: boolean; hits: number } | undefined;
+  let best: { label: string; exclude: boolean; hits: number; of: number } | undefined;
   let bestIncludedHits = 0;
   for (const fn of functions) {
     const regexes = fn.phrases.map(phraseRegex).filter((r): r is RegExp => !!r);
@@ -190,10 +194,10 @@ export function mainFunction(description: string | undefined, functions: DutyFun
     if (!fn.exclude) bestIncludedHits = Math.max(bestIncludedHits, hits);
     if (hits < 2) continue;
     if (!best || hits > best.hits || (hits === best.hits && best.exclude && !fn.exclude)) {
-      best = { label: fn.label, exclude: !!fn.exclude, hits };
+      best = { label: fn.label, exclude: !!fn.exclude, hits, of: sentences.length };
     }
   }
-  if (best?.exclude && bestIncludedHits >= best.hits) return undefined;
+  if (best?.exclude && (bestIncludedHits >= best.hits || best.hits < sentences.length * EXCLUDED_MAIN_SHARE)) return undefined;
   return best;
 }
 
@@ -247,7 +251,7 @@ export function dutyFit(
     return {
       outcome: "excluded",
       tier: "red",
-      reason: `Excluded: most of the duties are ${main.label} (${main.hits} sentences), a function you exclude.${listedAs(gig, undefined)}`,
+      reason: `Excluded: the main duties are ${main.label} (${main.hits} of ${main.of} sentences), a function you exclude.${listedAs(gig, undefined)}`,
       requirements: [],
       mainFunction: main,
       missing: [],

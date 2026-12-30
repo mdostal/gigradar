@@ -464,7 +464,9 @@ function tierFitProblems(gig: Gig, config: Config, resolved: ResolvedSubmitMode,
 
 /** The first group the gig sits in that judges on duties and could not read the listing yet (PANT-4309). */
 function unreadDutyFitGroup(gig: Gig, config: Config): string | undefined {
-  const inGroups = new Set([...Object.keys(gig.matchedGroupTiers ?? {}), ...(gig.matchedGroupIds ?? [])]);
+  // Only groups the gig is in: matchedGroupTiers also holds a tier for scoped groups whose gate
+  // failed, and a duty-fit group the gig never passed must not hold back another group's fit (review R2).
+  const inGroups = new Set(gig.matchedGroupIds ?? Object.keys(gig.matchedGroupTiers ?? {}));
   for (const g of config.groups ?? []) {
     if (!inGroups.has(g.id) || !isDutyFitOn(g.dutyFit)) continue;
     if (isListingUnread(gig.description, g.dutyFit)) return g.id;
