@@ -1,0 +1,27 @@
+id: duty-fit-tier
+epic: adjacent-role-fit
+title: Tier a listing on its duties matched against the owner's record, per group, opt-in
+status: in_progress
+complexity: high
+methodology: classic
+depends_on: []
+description: |
+  As an owner I want a listing's tier to come from what the job asks for and
+  what my career graph holds, so a misleading title neither refuses a good job
+  nor passes a poor one. Add an optional GroupConfig.dutyFit setting. When it
+  is on, the group's keyword tier is replaced by the duty-fit decision in every
+  place a tier is worked out (scan, re-score, re-match, stale maintenance, the
+  pacing re-check, the gate's role-fit fallback and explain_gate).
+acceptance_criteria:
+  - A misleading title whose duties are on record tiers green, so the owner's policy can take it with no override.
+  - An attractive (core) title whose requirements are not on record is held back (red), and the reason names the missing requirements.
+  - A listing with no or a short description tiers yellow ("not read yet"), never red on its title, and never green on its title.
+  - A configured excluded function refuses only when it is a main duty (two or more duty sentences and the top function), never on one mention.
+  - The result is in plain words: requirements on record, adjacent and not on record with their source, and "listed as <title>, mostly <function>".
+  - With dutyFit absent or disabled, every tier, gate verdict, group, score, band and submit verdict is identical to today.
+  - The submit engine, kill switch, caps, duplicate checks and audit log are untouched; contract, fractional and full-time listings are judged alike.
+  - The core holds no titles, functions or experience. Functions come from config, experience from the career graph.
+verification: |
+  Table-driven tests for the pure decision with an injected experience lookup;
+  a store-backed test with an isolated career graph; an off/on regression test.
+  Run npm test, npm run typecheck and npm run eval:apply.

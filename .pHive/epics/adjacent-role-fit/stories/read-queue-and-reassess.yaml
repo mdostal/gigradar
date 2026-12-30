@@ -1,0 +1,19 @@
+id: read-queue-and-reassess
+epic: adjacent-role-fit
+title: Queue unread listings for reading and re-judge title-only refusals with a preview
+status: in_progress
+complexity: medium
+methodology: classic
+depends_on: [duty-fit-tier]
+description: |
+  As an owner I want the open listings judged without their text to be read
+  first, and the ones refused on their title to be judged again in one pass,
+  after seeing what would change.
+acceptance_criteria:
+  - list_listings_to_read returns open gigs in a duty-fit group whose description is missing or short.
+  - save_listing_text stores a description an agent read on the page and ranks the gig again (the existing updateGigPosting path).
+  - reassess_title_refusals previews, without writing, every open red gig whose tier would change under duty fit, with from, to and the reason.
+  - With confirm true it applies the changes through the store's re-match path and refreshes priority levels. Applied and closed gigs are never touched.
+verification: |
+  Store tests with an isolated DB: preview writes nothing, apply matches the preview,
+  MCP annotations pinned. Run npm test and npm run typecheck.
