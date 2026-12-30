@@ -11,7 +11,8 @@ export function useTempDb(label: string): { db: () => DatabaseSync } {
   let tmpDir: string;
   let db: DatabaseSync;
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gigradar-${label}-test-`));
+    // Resolved, so it matches the canonical path SQLite reports where the temp dir is a symlink (macOS /tmp).
+    tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), `gigradar-${label}-test-`)));
     db = getDb({ path: path.join(tmpDir, "gigs.db") });
   });
   afterEach(() => {
