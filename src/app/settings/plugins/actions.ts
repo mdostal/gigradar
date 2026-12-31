@@ -9,7 +9,7 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { forgetPortunusAvailability, isPortunusAvailable } from "@/lib/auth/session-backend";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { pluginManifest } from "@/lib/plugins/manifest";
-import { keyProblem, keyVariable, readPartnerKey, savePartnerKey } from "@/lib/plugins/partner-key";
+import { forgetPartnerKey, keyProblem, keyVariable, readPartnerKey, savePartnerKey } from "@/lib/plugins/partner-key";
 import { checkPlugin, pluginEnabled, realProbes } from "@/lib/plugins/manager";
 import { moveSession, sessionPlacements } from "@/lib/plugins/portunus";
 
@@ -41,7 +41,9 @@ function savePluginEntry(raw: Record<string, unknown>, id: string, entry: Plugin
   if (Object.keys(next).length) plugins[id] = next;
   else delete plugins[id];
   const saved = saveConfig({ plugins });
-  return saved.ok ? actionOk(null) : actionErr(new Error(saved.error));
+  if (saved.ok) return actionOk(null);
+  // Before first-run setup there is no config.json, and one without a profile is not valid.
+  return actionErr(new Error(Object.keys(raw).length ? saved.error : "Finish setup first: save your profile on the Config page, then change this."));
 }
 
 export async function setPluginEnabledAction(id: string, enabled: boolean): Promise<ActionResult<null>> {
@@ -118,8 +120,11 @@ export async function connectPluginAction(id: string, key: string): Promise<Acti
     const variable = keyVariable(currentPlugins(raw)[id]?.token, entry.probe.keyEnv);
     const stored = savePartnerKey(variable, value);
     if (!stored.ok) return actionErr(new Error("The key could not be saved. Check that GigRadar can write its settings folder."));
-    const saved = savePluginEntry(raw, id, { ...currentPlugins(raw)[id], token: `env:${variable}` });
-    if (!saved.ok) return saved;
+    // Before first-run setup the key alone is enough: the check then reads the manifest's own variable.
+    if (Object.keys(raw).length > 0) {
+      const saved = savePluginEntry(raw, id, { ...currentPlugins(raw)[id], token: `env:${variable}` });
+      if (!saved.ok) return saved;
+    }
     refresh();
     return actionOk({ connected: state.status === "connected", detail: state.detail });
   } catch (e) {
@@ -136,13 +141,16 @@ export async function forgetPluginKeyAction(id: string): Promise<ActionResult<nu
     const raw = readRawConfig();
     const current = currentPlugins(raw)[id];
     const variable = keyVariable(current?.token, entry.probe.keyEnv);
-    const cleared = savePartnerKey(variable, "");
+    const cleared = forgetPartnerKey(variable);
     if (!cleared.ok) return actionErr(new Error("The key could not be removed. Check that GigRadar can write its settings folder."));
-    const saved = savePluginEntry(raw, id, { ...current, token: undefined });
-    if (!saved.ok) return saved;
+    if (current?.token) {
+      const saved = savePluginEntry(raw, id, { ...current, token: undefined });
+      if (!saved.ok) return saved;
+    }
     refresh();
-    if (readPartnerKey(entry.probe.keyEnv)) {
-      return actionErr(new Error(`The saved key is gone, but ${entry.probe.keyEnv} is also set outside GigRadar. Remove it there too.`));
+    const outside = [variable, entry.probe.keyEnv].find((name) => readPartnerKey(name));
+    if (outside) {
+      return actionErr(new Error(`The saved key is gone, but ${outside} is also set outside GigRadar. Remove it there too.`));
     }
     return actionOk(null);
   } catch (e) {

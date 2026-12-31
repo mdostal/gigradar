@@ -18,6 +18,9 @@ function fakeProbes(cli: Record<string, string>, http: Record<string, { status: 
       const answer = http[url];
       return answer ? { reached: true, ...answer } : { reached: false };
     },
+    running: () => null,
+    present: () => false,
+    readKey: () => undefined,
   };
 }
 

@@ -26,3 +26,14 @@ export function keyProblem(value: string): string | null {
 }
 
 export const savePartnerKey = setEnvVar;
+
+/**
+ * Forgets the saved key. loadConfig() copies .env values into this process,
+ * so that copy goes too; a different value set by the shell is left alone.
+ */
+export function forgetPartnerKey(variable: string): ReturnType<typeof setEnvVar> {
+  const old = readEnvVar(variable);
+  const cleared = setEnvVar(variable, "");
+  if (cleared.ok && old && isDefaultProfileActive() && process.env[variable] === old) delete process.env[variable];
+  return cleared;
+}

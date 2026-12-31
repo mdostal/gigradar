@@ -125,7 +125,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
         name={plugin.name}
         enabled={plugin.enabled}
         url={configuredUrl(raw, plugin.id)}
-        hasAddress={plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
+        hasAddress={plugin.key !== null || plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
       />
     </li>
   );
