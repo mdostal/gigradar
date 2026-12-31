@@ -447,5 +447,18 @@
   "practice",
   "practice.cardeaReceptionist",
   "practice.cardeaToken"
+ ],
+ "8": [
+  "notify.kinds",
+  "notify.kinds.*",
+  "notify.quietHours",
+  "notify.quietHours.enabled",
+  "notify.quietHours.start",
+  "notify.quietHours.end",
+  "notify.callsInQuietHours",
+  "notify.maxPerDay",
+  "notify.summaryTime",
+  "notify.sourceDownAfterHours",
+  "notify.callLeadMinutes"
  ]
 }

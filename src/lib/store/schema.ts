@@ -1558,5 +1558,49 @@ CREATE TABLE IF NOT EXISTS guided_sessions (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+-- PANT-4782: what the person may be told about (src/lib/notify/). Recording
+-- an event interrupts nobody: the delivery tick decides, from the person's
+-- settings, whether it becomes a popup, a line of the daily summary or
+-- nothing. event_key makes one happening tellable once.
+CREATE TABLE IF NOT EXISTS notification_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  subject TEXT NOT NULL,             -- the short name used when several are told together
+  page TEXT NOT NULL,                -- dashboard path the one action opens
+  action TEXT NOT NULL,              -- its label
+  issue_id TEXT,                     -- dropped once this issue is resolved
+  thread_id INTEGER,                 -- dropped once this inbox thread is handled
+  created_at TEXT NOT NULL,
+  expires_at TEXT,                   -- worthless after this (a call has started)
+  outcome TEXT NOT NULL DEFAULT 'pending' CHECK (outcome IN ('pending', 'popup', 'summary', 'off', 'dropped')),
+  reason TEXT,                       -- why an event meant as a popup went to the summary
+  decided_at TEXT,
+  popup_id TEXT,                     -- events told in one popup share it
+  summarized_at TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_notification_events_outcome ON notification_events(outcome, summarized_at);
+CREATE INDEX IF NOT EXISTS idx_notification_events_decided ON notification_events(decided_at);
+
+CREATE TABLE IF NOT EXISTS notification_state (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+) STRICT;
+
+-- One row while a source is failing; the first success deletes it.
+CREATE TABLE IF NOT EXISTS source_outages (
+  source_id TEXT NOT NULL,
+  channel TEXT NOT NULL CHECK (channel IN ('scan', 'tracker', 'mailbox')),
+  failing_since TEXT NOT NULL,
+  last_failed_at TEXT NOT NULL,
+  failures INTEGER NOT NULL,
+  signin_since TEXT,                 -- first of an unbroken run of sign-in failures
+  signin_failures INTEGER NOT NULL DEFAULT 0,
+  told_at TEXT,
+  PRIMARY KEY (source_id, channel)
+) STRICT;
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;

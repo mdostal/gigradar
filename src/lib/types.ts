@@ -839,8 +839,10 @@ export interface Config {
    * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
    * resolves it at send time and POSTs `{title, kind}` for every new error
    * issue, whatever `GIGRADAR_DISABLE_NOTIFICATIONS` says. Omitted => inert.
+   * The other keys say what may interrupt the person (PANT-4782); their
+   * defaults are in `src/lib/notify/policy.ts`.
    */
-  notify?: { webhookUrl?: string };
+  notify?: { webhookUrl?: string } & import("./notify/policy.js").NotificationSettingsInput;
   /**
    * Which app-icon option (favicon + in-app header mark) to render — an id
    * from `APP_ICONS` in src/lib/app-icons.ts. Omitted (or an id that no

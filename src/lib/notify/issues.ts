@@ -6,7 +6,7 @@
 // Cloudflare-verification finding: "we just note it... add a notifications
 // epic... a warning, then the error symbol for different levels of issues").
 import crypto from "node:crypto";
-import { sendDesktopNotification } from "./desktop.js";
+import { recordNotificationEvent, type NotificationEventInput } from "./events.js";
 import { sendIssueWebhook } from "./webhook.js";
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
@@ -21,6 +21,12 @@ export interface RaiseIssueInput {
   title: string;
   message: string;
   context?: Record<string, unknown>;
+  /**
+   * What the person may be told about this issue (PANT-4782). Omitted: its
+   * title, as a line of the daily summary. `false`: nothing beyond the
+   * Issues page.
+   */
+  notify?: false | (Omit<NotificationEventInput, "key" | "issueId"> & { key?: string });
 }
 
 export interface StoredIssue {
@@ -65,17 +71,15 @@ function toStoredIssue(row: IssueRow): StoredIssue {
  * Reports something needing attention. Dedupes on `(source, title)`
  * against currently-OPEN issues only: if an open issue already exists with
  * the same pair, this returns ITS id unchanged -- no new row, no new
- * desktop notification, no bump to `raised_at`. A RESOLVED issue with the
+ * notification event, no bump to `raised_at`. A RESOLVED issue with the
  * same pair does NOT suppress a new raise (see design-discussion.md §4) --
  * that's a fresh occurrence, not a repeat of the still-open one.
  *
- * The desktop notification is best-effort (sendDesktopNotification() never
- * throws) and only fires for a genuinely new (post-dedupe) issue -- same
- * "no per-item spam" discipline runNotifyOnGreenMatch() already
- * established for green-tier matches. An `error` issue also POSTs
- * `{title, kind}` to the optional `notify.webhookUrl` (webhook.ts), even
- * when desktop notifications are disabled; it never throws and is bounded
- * by a 5-second timeout.
+ * Storing an issue interrupts nobody (PANT-4782): it records a notification
+ * event, and deliver.ts decides from the person's settings what becomes of
+ * it. A new `error` issue also POSTs `{title, kind}` to the optional
+ * `notify.webhookUrl` (webhook.ts), even when desktop notifications are
+ * disabled; it never throws and is bounded by a 5-second timeout.
  */
 export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}): Promise<string> {
   const result = persistIssue(input, opts);
@@ -84,7 +88,7 @@ export async function raiseIssue(input: RaiseIssueInput, opts: DbOption & { now?
 }
 
 // Synchronous callers (browser reporting) need the insertion result before
-// returning. Desktop delivery is best effort and runs only for the winner.
+// returning. Webhook delivery is best effort and runs only for the winner.
 export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: string } = {}) {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
@@ -111,15 +115,25 @@ export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: st
   });
 
   if (!result.changes) return { id: existing()!.id, inserted: false };
-  const desktop = sendDesktopNotification({ title: `gigradar: ${input.title}`, body: input.message });
+  recordIssueEvent(input, id, { db, now });
   // PANT-3099: error issues also go to the optional webhook, whatever
   // GIGRADAR_DISABLE_NOTIFICATIONS says. Body is the title and kind only.
-  const webhook = input.severity === "error"
+  const notification = input.severity === "error"
     ? sendIssueWebhook({ title: input.title, kind: typeof input.context?.kind === "string" ? input.context.kind : null }).catch(() => undefined)
     : Promise.resolve();
-  const notification = Promise.all([desktop, webhook]).then(() => undefined);
 
   return { id, inserted: true, notification };
+}
+
+/**
+ * The same need raised again after it was resolved is not news for a week;
+ * a problem may be one summary line a day.
+ */
+function recordIssueEvent(input: RaiseIssueInput, issueId: string, stamp: DbOption & { now: string }): void {
+  if (input.notify === false) return;
+  const event = input.notify ?? { kind: "problem" as const, title: input.title, body: "" };
+  const key = event.key ?? ["issue", input.dedupeKey ?? input.source, input.title, ...(event.kind === "problem" ? [] : [event.body])].join("|");
+  recordNotificationEvent({ repeatAfterDays: event.kind === "problem" ? 1 : 7, ...event, key, issueId }, stamp);
 }
 
 /** Marks an issue resolved. Throws if no issue exists with that id -- same "throw on missing row" convention as setDraftStatus()/setStatus(). */
@@ -163,6 +177,8 @@ export function resolveIssuesForSource(sourceId: string, opts: DbOption & { now?
   let resolvedCount = 0;
   for (const issue of open) {
     if (issue.context?.sourceId !== sourceId) continue;
+    // A scan that works says nothing about the board's status sync.
+    if (issue.context.channel !== undefined && issue.context.channel !== "scan") continue;
     resolveIssue(issue.id, opts);
     resolvedCount++;
   }
