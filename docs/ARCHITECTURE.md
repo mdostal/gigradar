@@ -6145,7 +6145,7 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
 
 Settings → Plugins (`src/app/settings/plugins/`) lists every companion tool
 GigRadar can use: Portunus (sign-in sessions), Mnemosyne, Cardea,
-Rolodex and the funnel slots (DealFrame built in; HubSpot and Lavender
+Rolodex, Sosia (career record) and the funnel slots (DealFrame, hosted, with a key; HubSpot and Lavender
 planned, with no adapter yet). Each card shows the role, an official or
 community badge, the pinned and installed versions, the tested range, a
 live status and the setup steps. This is separate from the Assistants Dock
@@ -6153,7 +6153,7 @@ registry (`registry.ts`), which reports what an assistant can do; the
 manager reports what is installed and at which version.
 
 - **`plugins.manifest.json`** (repo root, validated by `manifest.ts` with
-  zod) holds one entry per slot: how to probe it (`cli`, `http`,
+  zod) holds one entry per slot: how to probe it (`cli`, `http`, `mcp`,
   `builtin`, `planned`), a semver `compatible` range, a `pinned` version
   that must satisfy it, and an install command with `{pinned}` filled in
   by `pinCommand()`. `semver.ts` is a small subset (`>=`, `<`, `^`, `~`,
@@ -6165,6 +6165,43 @@ manager reports what is installed and at which version.
   bounded (CLI 5 s, health URL 2 s, no redirects) and never throw. An
   http plugin is probed at `plugins[id].url`, else its env var, else its
   default address; credentials are stripped before an address is shown.
+  Partners default to a name (`http://cardea.localhost`), never a port:
+  `directUrl()` (`local-app.ts`) turns a name into the running app's address,
+  and a default name nobody holds is not contacted at all.
+- **Partners reached with a key (`mcp`, PANT-4914).** `checkPartner()` calls
+  a partner `connected` only when it accepts the saved key and answers MCP
+  `tools/list` (`mcp-probe.ts`; no tool is called, except one free read-only `testCall`
+  for a server that lists its tools to anyone, as DealFrame does). `needs-key` means it was
+  found but has no key yet, which is not a warning at start. The address is
+  `plugins[id].url`, else the env var, else the partner's entry in the list
+  of running apps (`local-app.ts`, `vendor/local-names`), else the
+  manifest's default. The key is written to the profile's encrypted `.env`
+  (`partner-key.ts`) and `plugins[id].token` holds `env:VAR`; without
+  `token` (before first-run setup there is no config to write) the
+  manifest's `keyEnv` is read. Only the check resolves it: `loadConfig()`
+  leaves it alone, so a missing key never stops a scan. A key goes only to
+  https or to this computer, never past a redirect, and the partner's own
+  error text is dropped. A key the partner refuses is not saved.
+- **One-click connect (`connect.ts`, PANT-4914).** For a partner whose
+  manifest entry has `connect` and whose entry in the running list has a
+  connect path, the page offers Connect. GigRadar follows Vulcan's
+  `docs/connections.md`: it asks (`POST …/asks`), waits for the owner's yes
+  in the partner, collects the key once, and checks with `GET …/check`. The
+  open request lives in memory for 15 minutes. The key, the partner's app id
+  and GigRadar's own id are one encrypted `.env` value (`connect.env`);
+  nothing is added to `config.json`. Afterwards the partner is found by app
+  id, never by name, so another app that takes the name never gets the key.
+  A set address or a pasted key uses the key path instead; a new connection
+  replaces a pasted key and the reverse. The partner requires the asker to
+  be in the running list, so `server/address.mjs` keeps one `appId` per
+  install.
+- **Works well with GigRadar** (`/settings/works-well`, `works-well.ts`,
+  PANT-4914) shows the four partners with one next step each, from the same
+  `checkPlugin()`. `partnerView()` is pure and maps the status to the page's
+  four labels. An http probe's `service` must match what `/health` reports;
+  `usualUrl` is only filled into a field and contacted when the owner presses
+  Connect (`connectAddressAction`, which saves the address only when the
+  partner answers there).
 - **Loud mismatch.** The page shows an alert and the exact install command
   for the pinned version on the card. At start the dashboard
   (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without

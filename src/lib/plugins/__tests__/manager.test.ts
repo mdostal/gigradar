@@ -18,8 +18,56 @@ function fakeProbes(cli: Record<string, string>, http: Record<string, { status: 
       const answer = http[url];
       return answer ? { reached: true, ...answer } : { reached: false };
     },
+    running: () => null,
+    present: () => false,
+    readKey: () => undefined,
   };
 }
+
+const cardeaRuns = (name: string) => (name === "cardea" ? { url: "http://127.0.0.1:41001", version: null } : null);
+
+describe("partners by name, not port (PANT-4914)", () => {
+  const cardea = entry("plugin.cardea");
+
+  it("no default address of a partner is a port", () => {
+    for (const id of ["plugin.cardea", "plugin.kuebiko", "plugin.sosia", "plugin.funnel.dealframe"]) {
+      const { probe } = entry(id);
+      expect("defaultUrl" in probe ? probe.defaultUrl ?? "" : "", id).not.toMatch(/:\d+/);
+    }
+  });
+
+  it("finds a running partner wherever it listens", async () => {
+    const probes = { ...fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { service: "cardea", version: "0.1.0" } } }), running: cardeaRuns };
+    expect(await checkPlugin(cardea, {}, { env: {}, probes })).toMatchObject({ status: "connected", endpoint: "http://127.0.0.1:41001" });
+  });
+
+  it("asks nobody when no running app holds the name, and says what to do", async () => {
+    const probes = fakeProbes({ cardea: "cardea 0.1.0" }, {});
+    const s = await checkPlugin(cardea, {}, { env: {}, probes });
+    expect(s).toMatchObject({ status: "installed", endpoint: null });
+    expect(s.detail).toContain("Address to check");
+    expect(probes.calls).toEqual(["cardea"]);
+    expect((await checkPlugin(cardea, {}, { env: {}, probes: fakeProbes({}, {}) })).status).toBe("not-installed");
+  });
+
+  it("a set address wins; a name in it is looked up, and used as it is when no app holds it", () => {
+    const set = (url: string) => ({ plugins: { "plugin.cardea": { url } } });
+    expect(pluginBaseUrl(cardea, set("http://127.0.0.1:8752"), {}, cardeaRuns)).toBe("http://127.0.0.1:8752");
+    expect(pluginBaseUrl(cardea, set("http://cardea.localhost:47080/"), {}, cardeaRuns)).toBe("http://127.0.0.1:41001");
+    expect(pluginBaseUrl(cardea, set("http://cardea.localhost/base"), {}, cardeaRuns)).toBe("http://127.0.0.1:41001/base");
+    expect(pluginBaseUrl(cardea, set("http://desk.localhost:9000"), {}, cardeaRuns)).toBe("http://desk.localhost:9000");
+    expect(pluginBaseUrl(cardea, {}, { CARDEA_API_URL: "http://cardea.localhost" }, cardeaRuns)).toBe("http://127.0.0.1:41001");
+    expect(pluginBaseUrl(cardea, set("https://cardea.localhost"), {}, cardeaRuns)).toBe("https://cardea.localhost");
+  });
+
+  it("sends no key to a set name that no running app holds", async () => {
+    const mcp = vi.fn();
+    const probes = { ...fakeProbes({}, {}), mcp, readKey: () => "made-up-key" };
+    const s = await checkPlugin(entry("plugin.sosia"), { plugins: { "plugin.sosia": { url: "http://sosia.localhost" } } }, { env: {}, probes });
+    expect(s).toMatchObject({ status: "error", detail: expect.stringContaining("has the name sosia") });
+    expect(mcp).not.toHaveBeenCalled();
+  });
+});
 
 describe("plugin status (PANT-3931)", () => {
   it("cli plugin: connected inside the range", async () => {
@@ -54,18 +102,19 @@ describe("plugin status (PANT-3931)", () => {
   });
 
   it("http plugin: an old version is a mismatch even when the service answers", async () => {
-    const probes = fakeProbes({}, { "http://127.0.0.1:8752/health": { status: 200, body: { status: "ok", version: "0.0.9" } } });
+    const probes = fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { service: "cardea", status: "ok", version: "0.0.9" } } });
+    probes.running = cardeaRuns;
     expect((await checkPlugin(entry("plugin.cardea"), {}, { env: {}, probes })).status).toBe("version-mismatch");
   });
 
   it("http plugin: an HTTP error is an error", async () => {
-    const probes = fakeProbes({}, { "http://127.0.0.1:8752/health": { status: 503, body: "down" } });
+    const probes = fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 503, body: "down" } });
+    probes.running = cardeaRuns;
     expect((await checkPlugin(entry("plugin.cardea"), {}, { env: {}, probes })).status).toBe("error");
   });
 
-  it("builtin is installed and planned is not-installed, with no probe run", async () => {
+  it("planned is not-installed, with no probe run", async () => {
     const probes = fakeProbes({}, {});
-    expect((await checkPlugin(entry("plugin.funnel.dealframe"), {}, { probes })).status).toBe("installed");
     expect((await checkPlugin(entry("plugin.funnel.hubspot"), {}, { probes })).status).toBe("not-installed");
     expect(probes.calls).toEqual([]);
   });

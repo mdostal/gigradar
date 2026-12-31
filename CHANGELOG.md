@@ -6,6 +6,30 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Works well with GigRadar (PANT-4914).** A new page in Settings shows
+  Sosia, DealFrame, Cardea and Kuebiko: what each adds, whether it is
+  connected, and one button for the next step. Cardea and Kuebiko count as
+  connected only when they answer under their own name, so another program on
+  the same port no longer passes.
+- **Connect Sosia with one click (PANT-4914).** Press Connect, say yes in
+  Sosia, and the plugins page shows "Connected". Nothing to copy. Sosia
+  decides what GigRadar may read and can pause or end it; Disconnect ends it
+  on both sides. Other partners get the button once their release takes
+  connections (Cardea and Kuebiko do not yet). GigRadar now keeps one id per
+  install in the list of running apps.
+- **DealFrame connects from Settings → Plugins (PANT-4914).** A sign-up link,
+  setup steps, a key field and a free check that the key works. The outreach CLI
+  uses the same key, finds DealFrame's tools by itself and shows your balance
+  and DealFrame's prices before anything is spent. It uses a company or person
+  already in DealFrame instead of adding it again. `DEALFRAME_TOOLS` is no
+  longer read. Not yet tried with a live account.
+- **Sosia in Settings → Plugins (PANT-4914).** The page now offers Sosia:
+  where to get it, plain setup steps, a field for its key and a check.
+  "Connected" means Sosia accepted the key and listed its tools; the check
+  calls none of them. GigRadar finds a running Sosia by itself. The key is
+  kept in the encrypted `.env`; `config.json` holds a reference in the new
+  `plugins.<id>.token`. `CONFIG_SCHEMA_VERSION` is 9: press Remove key (or
+  remove `token`) before going back to an older build.
 - **Results come back from Cardea (PANT-4785).** Cardea can post messages,
   replies, bookings, calls and judged senders to `/api/cardea/events`. Each
   is matched to its job, person or company and updates the stage, interview
@@ -473,6 +497,13 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **Cardea and Kuebiko are found by name, not by port (PANT-4914).** The
+  defaults are now `http://cardea.localhost` and `http://kuebiko.localhost`,
+  looked up in the list of running apps. An address you set still wins, and
+  can be such a name. **If you relied on the old default port:** Cardea 0.1.0
+  and Kuebiko 0.17.1 are not in that list yet, so save their address once in
+  Settings → Plugins (usually `http://127.0.0.1:8752` and
+  `http://127.0.0.1:8762`). Lessons need this too.
 - **GigRadar opens at `http://gigradar.localhost`, and the system picks the
   port (PANT-4783).** It follows the shared local-names contract, so it no
   longer needs port 3000 or 3917. The direct address

@@ -3,9 +3,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { assessReply, cardeaContext, type PersonHistory, type ReplyAssessment } from "../outreach/history.js";
 import { funnelLedger } from "../store/funnel.js";
 import { company, page, pipelineStage, plan, stakeholderMap,
-  type Batch, type CommsChannel, type Company, type ContactContext, type FunnelRegistry, type Prospect } from "./adapter.js";
+  type Batch, type CommsChannel, type Company, type ContactContext, type Cost, type FunnelRegistry, type Prospect } from "./adapter.js";
 
-type Review = { action: "enrich"; target: Company } | {
+type Review = {
+  /** `cost` is what the run may spend at a CRM that charges. */
+  action: "enrich"; target: Company; cost?: Cost;
+} | {
   action: "dispatch"; agent: string; batch: Batch; stakeholders: ReturnType<typeof stakeholderMap.parse>;
   /** Each contact's history across channels, when it was read, and the contacts left out because of it. */
   contexts?: ContactContext[]; skipped?: Skipped;
@@ -26,7 +29,8 @@ export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: str
     async run(input: Company, agent: string, approve: Approve) {
       const target = company.parse(input);
       if (!agent.trim()) throw new Error("Cardea agent required");
-      if (await approve({ action: "enrich", target: structuredClone(target) }) !== true) return null;
+      const cost = await crm.quote?.();
+      if (await approve({ action: "enrich", target: structuredClone(target), ...(cost ? { cost } : {}) }) !== true) return null;
 
       const batchId = randomUUID();
       const { opportunityId, domain } = target;
@@ -77,9 +81,9 @@ export function outreach(db: DatabaseSync, registry: FunnelRegistry, plugin: str
       let synced = 0;
       for (const event of outcomes) {
         const stage = pipelineStage(event);
-        const opportunity = ledger.record(event, stage);
-        if (opportunity === null) continue;
-        await crm.syncPipelineStage(opportunity, stage, structuredClone(event));
+        const target = ledger.record(event, stage);
+        if (target === null) continue;
+        await crm.syncPipelineStage(target, stage, structuredClone(event));
         ledger.synced(event);
         synced++;
       }

@@ -3,13 +3,18 @@
 // The system picks the dashboard's port, so nothing may assume one. The lookup
 // itself is plain JavaScript in server/address.mjs, because scripts and the
 // packaged app's server use it without a TypeScript runtime.
-import { dashboardAddress, type DashboardAddress } from "../../server/address.mjs";
+import { dashboardAddress, ownEntry, type DashboardAddress } from "../../server/address.mjs";
 
 export type { DashboardAddress };
 
 /** The running dashboard, or null when none of this install is running. */
 export function runningDashboard(): DashboardAddress | null {
   return dashboardAddress(process.env);
+}
+
+/** Who this install is in the list of running apps, or null when it is not on it. */
+export function ownApp(): { id: string; name: string; version: string | null } | null {
+  return ownEntry(process.env);
 }
 
 /**
