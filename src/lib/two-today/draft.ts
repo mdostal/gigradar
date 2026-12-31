@@ -27,7 +27,10 @@ export interface DraftFacts { name: string; company: string; kind: EventKind; he
 export function connectionNote(facts: DraftFacts, variant: Variant, maxLength: number): string {
   if (variant === "no note") return "";
   const headline = quotable(facts.headline);
-  const event = headline.toLowerCase().includes(facts.company.toLowerCase()) ? headline : `${facts.company}: ${headline}`;
+  // A headline often shortens the name ("Contoso" for "Contoso Pay Holdings").
+  const short = facts.company.trim().split(/\s+/)[0] ?? "";
+  const named = short.length > 3 && headline.toLowerCase().startsWith(`${short.toLowerCase()} `);
+  const event = named || headline.toLowerCase().includes(facts.company.toLowerCase()) ? headline : `${facts.company}: ${headline}`;
   const before = `Hi ${firstName(facts.name)}, ${OPENING[facts.kind]}: "`;
   const endings = variant === "offers help" && facts.offer
     ? [`". I could help with ${facts.offer.help.replace(/[\s.]+$/, "")}. Glad to connect.`, `". This is work I know well. Glad to connect.`, `". Glad to connect.`]

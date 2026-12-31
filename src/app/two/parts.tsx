@@ -12,6 +12,8 @@ import { approveAction, approveWelcomeAction, stepAction } from "./actions";
 import { CopyText } from "./copy-text";
 
 export const control = "mt-1 block w-full rounded border border-brand-border bg-brand-bg p-2 text-brand-text";
+/** The box grows with its text: what is approved must be in view. */
+const whole = "min-h-24 [field-sizing:content]";
 export const button = "rounded-md border border-brand-border bg-brand-bg-elevated px-3 py-2 text-sm font-medium text-brand-text hover:border-brand-accent motion-reduce:transition-none";
 export const primary = "rounded-md border border-brand-accent bg-brand-accent px-3 py-2 text-sm font-medium text-theme-accent-ink hover:opacity-90 motion-reduce:transition-none";
 export const card = "rounded-lg border border-brand-border bg-brand-bg-elevated p-4";
@@ -136,16 +138,16 @@ export function FirstCard({ request, ctx }: { request: TwoRequest; ctx: TwoConte
       </dl>
       {request.status === "suggested" ? (
         <>
-          <form action={approveAction} className="mt-4">
+          <form id={`approve-${request.id}`} action={approveAction} className="mt-4">
             <input type="hidden" name="id" value={request.id} />
             <label className="text-sm font-medium">{direct ? "Direct message" : "Note with the connection request"}
               {/* A new draft (the second person, another channel) must replace what the box shows. */}
-              <textarea key={request.note} className={`${control} font-normal`} name="text" rows={direct ? 8 : 4} maxLength={direct ? 1900 : ctx.settings.noteMaxLength} defaultValue={request.note} required={direct} />
+              <textarea key={request.note} className={`${control} ${whole} font-normal`} name="text" rows={direct ? 14 : 4} maxLength={direct ? 1900 : ctx.settings.noteMaxLength} defaultValue={request.note} required={direct} />
             </label>
             <p className="mt-1 text-xs text-brand-text-dim">{direct ? "Goes out as a paid direct message." : `At most ${ctx.settings.noteMaxLength} characters. Empty means a request without a note.`}</p>
-            <button className={`${primary} mt-3`}>Approve this text</button>
           </form>
           <div className="mt-3 flex flex-wrap gap-2">
+            <button form={`approve-${request.id}`} className={primary}>Approve this text</button>
             <Step id={request.id} step="skip">Skip</Step>
             {ctx.settings.paidDirectMessages && <Step id={request.id} step={direct ? "connect" : "direct"}>{direct ? "Connection request instead" : "Direct message instead"}</Step>}
           </div>
@@ -188,7 +190,7 @@ export function NextCard({ request, ctx, tomorrow }: { request: TwoRequest; ctx:
         <form action={approveWelcomeAction} className="mt-4">
           <input type="hidden" name="id" value={request.id} />
           <label className="text-sm font-medium">Message
-            <textarea key={request.welcome} className={`${control} font-normal`} name="text" rows={9} maxLength={1900} defaultValue={request.welcome ?? ""} required />
+            <textarea key={request.welcome} className={`${control} ${whole} font-normal`} name="text" rows={14} maxLength={1900} defaultValue={request.welcome ?? ""} required />
           </label>
           <label className="mt-2 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" name="read" required /> I read the whole conversation again</label>
           <button className={`${primary} mt-3`}>Approve this text</button>
@@ -230,7 +232,7 @@ export function WaitingRow({ request, ctx, tomorrow }: { request: TwoRequest; ct
   return (
     <li>
       <details className={card}>
-        <summary className="cursor-pointer text-sm"><span className="font-medium">{person?.name ?? "Unknown"}</span>{person?.company ? `, ${person.company.name}` : ""}. <span className="text-brand-text-dim">{waitingFor(request, ctx.zone)}</span></summary>
+        <summary className="cursor-pointer py-1 text-sm"><span className="font-medium">{person?.name ?? "Unknown"}</span>{person?.company ? `, ${person.company.name}` : ""}. <span className="text-brand-text-dim">{waitingFor(request, ctx.zone)}</span></summary>
         <Reason request={request} ctx={ctx} />
         <After request={request} tomorrow={tomorrow} />
       </details>

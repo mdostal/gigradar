@@ -110,19 +110,22 @@ function Contacts({ ctx }: { ctx: TwoContext }) {
   });
 }
 
-function Numbers({ title, rows }: { title: string; rows: ResultRow[] }) {
-  if (rows.length === 0) return null;
+function Numbers({ groups }: { groups: { title: string; rows: ResultRow[] }[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-xl text-left text-sm">
-        <caption className="pb-1 text-left font-medium">{title}</caption>
-        <thead><tr className="text-brand-text-dim">{["", "Sent", "Accepted", "Answered", "Said no", "Call", "Work"].map((name) => <th key={name} className="py-1 pr-3 font-normal">{name}</th>)}</tr></thead>
-        <tbody>{rows.map((row) => (
-          <tr key={row.name} className="border-t border-brand-border tabular-nums">
-            <th className="py-1 pr-3 font-normal">{row.name}{row.tooFew && <span className="block text-xs text-brand-text-dim">{row.tooFew}</span>}</th>
-            {[row.sent, row.accepted, row.answered, row.saidNo, row.calls, row.work].map((value, i) => <td key={i} className="pr-3 align-top">{value}</td>)}
-          </tr>
-        ))}</tbody>
+        <thead><tr className="text-brand-text-dim">{["What", "Sent", "Accepted", "Answered", "Said no", "Call", "Work"].map((name) => <th key={name} scope="col" className="py-1 pr-3 font-normal">{name}</th>)}</tr></thead>
+        {groups.filter((group) => group.rows.length > 0).map((group) => (
+          <tbody key={group.title}>
+            <tr><th colSpan={7} scope="rowgroup" className="pt-4 pb-1 font-medium">{group.title}</th></tr>
+            {group.rows.map((row) => (
+              <tr key={row.name} className="border-t border-brand-border tabular-nums">
+                <th scope="row" className="py-1 pr-3 font-normal">{row.name}{row.tooFew && <span className="block text-xs text-brand-text-dim">{row.tooFew}</span>}</th>
+                {[row.sent, row.accepted, row.answered, row.saidNo, row.calls, row.work].map((value, i) => <td key={i} className="py-1 pr-3 align-top">{value}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        ))}
       </table>
     </div>
   );
@@ -212,12 +215,10 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
           <details className={part}>
             <summary className={summary}>What works</summary>
             <div className="space-y-5 px-4 pb-4">
-              {result.total.sent === 0 ? <p className="text-sm">Nothing was sent yet.</p> : <>
-                <Numbers title="All" rows={[result.total]} />
-                <Numbers title="By event" rows={result.byEvent} />
-                <Numbers title="By role" rows={result.byRole} />
-                <Numbers title="By wording" rows={result.byWording} />
-              </>}
+              {result.total.sent === 0 ? <p className="text-sm">Nothing was sent yet.</p> : <Numbers groups={[
+                { title: "Everything", rows: [result.total] }, { title: "By event", rows: result.byEvent },
+                { title: "By role", rows: result.byRole }, { title: "By wording", rows: result.byWording },
+              ]} />}
             </div>
           </details>
           <details id="settings" className={`${part} scroll-mt-28`} open={noOffer}>

@@ -67,7 +67,7 @@ export function scoreEvent(input: { kind: EventKind; occurredOn: string; today: 
     score: strength + recency + fit + warm,
     reasons: [
       `${KIND_WORDS[input.kind]}, ${age === 0 ? "today" : age === 1 ? "yesterday" : `${age} days ago`}.`,
-      `Fits ${input.fit.offer.label}: the source says ${input.fit.words.slice(0, 3).map((word) => `"${word}"`).join(", ")}.${input.fit.offer.proof ? ` Proof: ${input.fit.offer.proof}` : ""}`,
+      `Fits ${input.fit.offer.label}: the source says ${input.fit.words.slice(0, 3).map((word) => `"${word}"`).join(", ")}.${input.fit.offer.proof ? ` Proof: ${input.fit.offer.proof.replace(/[\s.]+$/, "")}.` : ""}`,
       input.person.sharedConnection ? `A warm way in: you both know ${input.person.sharedConnection}.` : input.person.warm ? `A warm way in: ${input.person.warm}.` : "No warm way in known.",
     ],
   };

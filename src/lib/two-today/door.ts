@@ -37,8 +37,8 @@ function howKnown(personId: number, ctx: TwoContext): string {
   const link = getRelationshipContext(personId, ctx);
   if (link.howKnown) return redactContactDetails(link.howKnown);
   if (link.connectionDegree === 1) return "Connected on LinkedIn.";
-  if (link.connectionDegree === 2) return "A connection of somebody the owner knows.";
-  return "Not written down. They may not know the owner.";
+  if (link.connectionDegree === 2) return "A second-degree connection on LinkedIn.";
+  return "No record that they know each other.";
 }
 
 const checkFor = (personId: number, agentId: string, ctx: TwoContext) => contactCheck(personId, { db: openTwoToday(ctx), now: nowOf(ctx), agentId, forAgent: true });
