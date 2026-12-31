@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { renderedProfile } from "@/app/profile-binding";
+import { enterProfile } from "@/lib/store/profile-context";
 import {
   buildLivingList,
   completeLivingListRow,
@@ -10,6 +12,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  enterProfile(await renderedProfile());
   const snapshot = buildLivingList();
   return NextResponse.json(snapshot);
 }
@@ -24,6 +27,7 @@ interface LivingListMutationBody {
 }
 
 export async function POST(request: Request) {
+  enterProfile(await renderedProfile());
   let body: LivingListMutationBody;
   try {
     body = (await request.json()) as LivingListMutationBody;
