@@ -946,7 +946,8 @@ the contract's own code is copied unchanged into `vendor/local-names/`, and
   other foreign Host, and identity headers sent to a local request are
   removed. GigRadar holds one person's data, so it acts only for its owner
   (`server/tailnet.mjs`): `GIGRADAR_TAILNET_OWNER` (environment or the data
-  directory's `.env`), else the login that signed in GigRadar's own tailnet
+  directory's `.env`; read at start, and a value that is not one login lets
+  nobody in), else the login that signed in GigRadar's own tailnet
   device. Anyone else the front door lets in, and everyone when no owner is
   known (a device signed in with a tagged key), gets `403` on pages, API
   routes, `/healthz` and WebSocket upgrades. The server still listens on

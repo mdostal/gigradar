@@ -197,6 +197,21 @@ describe("a tailnet person with the front door's proof", () => {
     expect((await get(app.port, { headers: fromFrontDoor(app, OWNER) })).status).toBe(403);
   });
 
+  it("lets nobody in when the set owner is not one login, even the device's owner", async () => {
+    await frontDoorReports([{ name: "gigradar", owner: OWNER }]);
+    const app = await start({ GIGRADAR_TAILNET_OWNER: `${OWNER},${FRIEND}` });
+    expect((await get(app.port, { headers: fromFrontDoor(app, OWNER) })).status).toBe(403);
+    expect((await get(app.port, { headers: fromFrontDoor(app, FRIEND) })).status).toBe(403);
+  });
+
+  it("treats an empty owner in the environment as not set and reads the .env", async () => {
+    fs.mkdirSync(installDataDir(env), { recursive: true });
+    fs.writeFileSync(path.join(installDataDir(env), ".env"), `GIGRADAR_TAILNET_OWNER=${OWNER}\n`);
+    const app = await start({ GIGRADAR_TAILNET_OWNER: "" });
+    expect((await get(app.port, { headers: fromFrontDoor(app, OWNER) })).status).toBe(200);
+    expect((await get(app.port, { headers: fromFrontDoor(app, FRIEND) })).status).toBe(403);
+  });
+
   it("is refused when the front door does not answer about the owner", async () => {
     const app = await start();
     expect((await get(app.port, { headers: fromFrontDoor(app, OWNER) })).status).toBe(403);

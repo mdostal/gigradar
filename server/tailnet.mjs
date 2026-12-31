@@ -9,7 +9,8 @@
 //
 // That person is, in order:
 //   1. `GIGRADAR_TAILNET_OWNER` (environment, then the data directory's .env),
-//      a Tailscale login, for an owner who wants to say it outright;
+//      a Tailscale login, for an owner who wants to say it outright. It is
+//      read at start. A value that is not one login lets nobody in;
 //   2. the login that signed in GigRadar's own tailnet device, as the front
 //      door reports it. A device signed in with a tagged key has no person,
 //      so then nobody gets in until (1) is set.
@@ -30,16 +31,21 @@ function login(value) {
 }
 
 /**
- * The owner the person set, or null.
+ * The owner the person set: their login, `null` when the setting is there but
+ * is not one login (then nobody gets in), or `undefined` when it is not set.
+ * An empty value counts as not set.
  * @param {Record<string, string | undefined>} env @param {string} dataDir
  */
 export function setOwner(env, dataDir) {
-  if (env.GIGRADAR_TAILNET_OWNER !== undefined) return login(env.GIGRADAR_TAILNET_OWNER);
-  try {
-    return login(parseEnv(fs.readFileSync(path.join(dataDir, ".env"), "utf8")).GIGRADAR_TAILNET_OWNER);
-  } catch {
-    return null;
+  let value = env.GIGRADAR_TAILNET_OWNER;
+  if (!value?.trim()) {
+    try {
+      value = parseEnv(fs.readFileSync(path.join(dataDir, ".env"), "utf8")).GIGRADAR_TAILNET_OWNER;
+    } catch {
+      value = undefined;
+    }
   }
+  return value?.trim() ? login(value) : undefined;
 }
 
 /**
@@ -66,7 +72,7 @@ export function ownerCheck({ env, dataDir, dir, name, now = Date.now }) {
   return async (/** @type {{ login?: unknown } | undefined} */ user) => {
     const who = login(user?.login);
     if (!who) return false;
-    if (fixed) return who === fixed;
+    if (fixed !== undefined) return fixed !== null && who === fixed;
     const app = name();
     if (!app || !dir()) return false;
     const key = `${dir()}\n${app}`;
