@@ -9,7 +9,7 @@ import { wrapUntrustedBoardData } from "../../lib/board-mcp/untrusted.js";
 import { redactContactDetails } from "../../lib/people/index.js";
 import { withTransaction } from "../../lib/store/db.js";
 import { findPersonByHandle, getPerson } from "../../lib/store/people.js";
-import { activeHolds, addHold, EVENT_KINDS, eventsWithoutSource, getEvent, isRealDay, listRequests, listRunnersUp, nowOf, openTwoToday, recordEvents, setOutsideRequests, type TwoRequest } from "../../lib/store/two-today.js";
+import { activeHolds, addHold, EVENT_KINDS, eventsWithoutSource, getEvent, heldBy, isRealDay, listRequests, listRunnersUp, nowOf, openTwoToday, recordEvents, setOutsideRequests, type TwoRequest } from "../../lib/store/two-today.js";
 import { peopleByProfile } from "../../lib/two-today/check.js";
 import { runDay } from "../../lib/two-today/collect.js";
 import { companyChart, recordCompanyMap, shortChart, type Chart, type ChartNode } from "../../lib/two-today/company-map.js";
@@ -219,12 +219,12 @@ export function registerTwoTodayTools(server: McpServer): void {
   server.registerTool("give_contacts", {
     title: "Get people for another agent",
     description:
-      `For an agent of the same owner that writes in its own name: gives people who suit its product, with name, email address, role, company, profile link, how the owner knows them and why they fit. Everybody given is marked as taken at once: no other agent gets them and the owner's own picks pass them by, so ask only for as many as you will write to (default ${GIVE}, at most ${MAX_GIVEN_A_DAY} a day). \`again\` true shows the people you were given before and takes nobody new; an address is left out once nobody may write to them. Leaves out anybody without a saved email address, in an open conversation, waiting for a date, or who said no. Never phone numbers, notes, ratings or messages. Tell hold_contact how it went.`,
+      `For an agent of the same owner that writes in its own name: gives people who suit its product, with name, email address, role, company, profile link, how the owner knows them and why they fit. Everybody given is marked as taken at once: no other agent gets them and the owner's own picks pass them by, so ask only for as many as you will write to (default ${GIVE}, at most ${MAX_GIVEN_A_DAY} a day). \`again\` true shows the people you were given before, all of them unless you give a limit, and takes nobody new; an address is left out once nobody may write to them. Leaves out anybody without a saved email address, in an open conversation, waiting for a date, or who said no. Never phone numbers, notes, ratings or messages. Tell hold_contact how it went.`,
     inputSchema: { agent, limit: z.number().int().min(1).max(MAX_GIVEN_A_DAY).optional(), again: z.boolean().optional() }, annotations: WRITE,
   }, ({ agent: id, limit, again }) => runTool(() => {
     const ctx = twoTodayContext();
     agentOf(id, ctx);
-    if (again) return { contacts: wrapUntrustedBoardData("gigradar", { people: givenContacts(id, ctx, limit ?? MAX_GIVEN_A_DAY) }) };
+    if (again) return { total: heldBy("taken", id, ctx).length, contacts: wrapUntrustedBoardData("gigradar", { people: givenContacts(id, ctx, limit) }) };
     const { people, leftToday } = giveContacts(id, ctx, limit);
     return { leftToday, contacts: wrapUntrustedBoardData("gigradar", { people }) };
   }));

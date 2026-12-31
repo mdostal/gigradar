@@ -62,7 +62,7 @@ export function CompanyChart({ chart }: { chart: Chart }) {
     <section aria-label={`Who is who at ${chart.company}`} className="mt-3">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h4 className="text-sm font-semibold">Who is who at {chart.company}</h4>
-        {chart.mapUrl && <p className="text-sm"><Out href={chart.mapUrl} label={`Open the map of ${chart.company}${dealframe ? " in DealFrame" : ""}`}>{dealframe ? "Open the map in DealFrame" : "Open the map"}</Out></p>}
+        {chart.mapUrl && <p className="text-sm max-sm:leading-[44px] max-sm:[&_a]:inline-block max-sm:[&_a]:min-h-11 max-sm:[&_a]:py-0"><Out href={chart.mapUrl} label={`Open the map of ${chart.company}${dealframe ? " in DealFrame" : ""}`}>{dealframe ? "Open the map in DealFrame" : "Open the map"}</Out></p>}
       </div>
       <p className="mb-2 text-xs text-brand-text-dim">
         {chart.source ? `From ${chart.source}${chart.asOf ? `, ${dayWords(chart.asOf)}` : ""}.` : "No chart of this company yet, so who reports to whom is not known. These are the people GigRadar knows there."}
@@ -71,7 +71,7 @@ export function CompanyChart({ chart }: { chart: Chart }) {
       <People chart={short ?? chart} />
       {short && (
         <details className="mt-2">
-          <summary className="cursor-pointer py-2 text-sm">Show all {chart.total} people</summary>
+          <summary className="cursor-pointer py-2 text-sm max-sm:py-3">Show all {chart.total} people</summary>
           <People chart={chart} />
         </details>
       )}

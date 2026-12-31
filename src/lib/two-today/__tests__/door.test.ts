@@ -112,6 +112,22 @@ describe("the door for other agents", () => {
     expect(giveContacts("dev-tool", ctx).people.map((item) => item.email)).toEqual(["john@acme.example"]);
   });
 
+  it("offers the one with an address when a namesake elsewhere has none", () => {
+    const ctx = context();
+    person(ctx, "Sam Lee", "CTO", "Acme");
+    const sam = upsertPerson({ name: "Sam Lee", role: "CTO", company: { name: "Beta" }, handles: mail("sam@beta.example") }, { ...ctx, skipNameMatch: true });
+    expect(giveContacts("dev-tool", ctx).people).toMatchObject([{ personId: sam.id, email: "sam@beta.example" }]);
+  });
+
+  it("shows an agent everybody it was given, over several days", () => {
+    let ctx = context();
+    for (let i = 0; i < 30; i++) person(ctx, `Person ${i}`, "CTO", `Firm ${i}`, mail(`p${i}@firm.example`));
+    giveContacts("dev-tool", ctx, 25);
+    ctx = { ...ctx, now: "2027-01-05T15:00:00.000Z" };
+    giveContacts("dev-tool", ctx, 5);
+    expect(givenContacts("dev-tool", ctx)).toHaveLength(30);
+  });
+
   it("reporting somebody as taken gives no address and is no way around the limit", () => {
     const ctx = context();
     const florist = person(ctx, "Cas Three", "Florist", "Gamma", mail("cas@gamma.example"));

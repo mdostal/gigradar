@@ -121,10 +121,10 @@ export function nextContacts(agentId: string, ctx: TwoContext, limit = GIVE): Do
   const seen = new Set<number>();
   for (const { person, why } of fitting(agentId, ctx)) {
     if (out.length >= limit) break;
-    if (seen.has(person.id)) continue;
+    if (seen.has(person.id) || !emailOf(person, ctx)) continue;
     const ids = samePerson(person, db);
     ids.forEach((id) => seen.add(id));
-    if (ids.some((id) => passed.has(id)) || !emailOf(person, ctx)) continue;
+    if (ids.some((id) => passed.has(id))) continue;
     const item = contact(person, why, agentId, ctx);
     if (item.state === "free") out.push(item);
   }
