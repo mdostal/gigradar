@@ -4,6 +4,18 @@ All notable changes to this project are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **GigRadar opens at `http://gigradar.localhost`, and the system picks the
+  port (PANT-4783).** It follows the shared local-names contract, so it no
+  longer needs port 3000 or 3917. The direct address
+  (`http://127.0.0.1:<port>`) still works and is printed at start. An existing
+  install moves by itself: its old port redirects for 30 days, and a Google
+  "Web application" client keeps its registered sign-in address. To keep a
+  fixed port set `GIGRADAR_PORT`. Requests with any other Host now get `421`,
+  and listening on the network (`-H 0.0.0.0`) is gone. See "The local
+  address" in `docs/ARCHITECTURE.md`.
+
 ### Added
 
 - **Round type, interview date and queue time on learning gaps

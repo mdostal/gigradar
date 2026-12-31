@@ -19,7 +19,6 @@ its process lifecycle.
    XDG_DATA_HOME=/pantheon/state/xdg-data
    XDG_CONFIG_HOME=/pantheon/state/xdg-config
    GIGRADAR_DB_PATH=/pantheon/state/xdg-data/gigradar/gigs.db
-   GIGRADAR_DASHBOARD_PORT=3917
    GIGRADAR_EXPECT_T3_SWEEP=1
    PLAYWRIGHT_BROWSERS_PATH=/pantheon/state/gigradar/browsers
    PATH=/path/to/node22/bin:/usr/local/bin:/usr/bin:/bin
@@ -43,8 +42,17 @@ its process lifecycle.
    sudo systemctl daemon-reload
    sudo systemctl enable --now "gigradar-dashboard@${account}.service" \
      "gigradar-scheduler@${account}.service" "gigradar-watchdog@${account}.timer"
-   curl -fsS http://127.0.0.1:3917/api/health
    ```
+
+   Then, as the service account:
+
+   ```sh
+   run=/pantheon/state/gigradar/current/deploy/systemd/run.sh
+   curl -fsS "$(bash "$run" address direct)/api/health"
+   bash "$run" address
+   ```
+
+   The last line prints the address to open. See "The dashboard's address".
 
 4. In T3's MCP client configuration, use command `/bin/bash` with arguments
    `/pantheon/state/gigradar/current/deploy/systemd/run.sh` and `mcp`. Launch it
@@ -52,6 +60,26 @@ its process lifecycle.
    `get_status_summary`. The `operations` block reports dashboard readiness,
    sweep completion time and source IDs that failed or were skipped. It also
    reports the last sweep marked as a scheduled T3 run.
+
+## The dashboard's address
+
+The system picks the port, and the dashboard opens at
+`http://gigradar.localhost:47080`, or `http://gigradar.localhost` once port 80
+is allowed (see "The local address" in `ARCHITECTURE.md`).
+
+- **An install that used port 3917** moves at its first start. That port, or
+  `GIGRADAR_DASHBOARD_PORT` if `service.env` sets it, redirects to the new
+  address for 30 days.
+- **To keep a fixed port,** set `GIGRADAR_PORT` in `service.env`. The name
+  works as well.
+- **Open it as the service account's own user.** The front door serves one
+  user, so another account on the host gets no answer through the name.
+- **Sharing the name list with your desktop apps.** Units and desktop apps of
+  one user share `/run/user/<uid>/local-names`. That folder exists only while
+  the user is signed in, unless `loginctl enable-linger <user>` is on. Turn it
+  on, or set the same `LOCAL_NAMES_DIR` for both.
+- **A front door started by the dashboard's unit stops with the unit.** The
+  next app that starts brings one up again; the direct address works meanwhile.
 
 ## Import the LinkedIn queue and applications log
 
@@ -79,7 +107,8 @@ sudo systemctl start "gigradar-import@${account}.service"
 sudo systemctl enable --now "gigradar-import@${account}.timer"
 systemctl list-timers "gigradar-import@${account}.timer"
 journalctl -u "gigradar-import@${account}.service" -n 30
-curl -fsS http://127.0.0.1:3917/api/import-status
+# As the service account:
+curl -fsS "$(bash /pantheon/state/gigradar/current/deploy/systemd/run.sh address direct)/api/import-status"
 ```
 
 The timer runs two minutes after boot and at minute 00 and 30. The service

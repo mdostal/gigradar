@@ -13,12 +13,12 @@ This specification defines the unified Next-Gen GigRadar UI for two co-equal del
 1. **Primary Interactive Workbench — TRUE T3 Code Plugin:**
    - First-class **MCP Apps** (`ui://gigradar/*.html` via `@modelcontextprotocol/ext-apps`) rendered inline in T3 Code threads across desktop, web, and mobile, plus native T3 workspace panel/surface integration (`t3/gigradar-plugin.json`).
    - All browser-driven apply flows use **T3's shared shadow-focus browser** (`preview_open` with `open: false`, `preview_act`, `t3_preview_close`, relayed via `t3_apply_start` / `t3_apply_step`). **Zero external OS window or tab focus-stealing.**
-2. **Web / Janus Shell Surface (`http://127.0.0.1:3917`, `gigradar-dashboard.service`):**
+2. **Web / Janus Shell Surface (`http://gigradar.localhost`, `gigradar-dashboard.service`):**
    - A 720px-first Next.js UI that collapses the current 11 fragmented routes into **5 focused surfaces** + **1 persistent Now/Today Command Strip** + **1 Declarative Plugins & Assistants Dock**.
    - Supports **Janus Shell chrome-free embed mode** (`?embed=janus` / `X-Pantheon-Embed`) without duplicating navigation chrome.
    - Preserves host-only local fallback actions (Capture Login, Gmail OAuth, verification co-pilot, kill switch, offline read-only view).
 
-> **Target Correction from `PANT-2593`:** GigRadar serves on `http://127.0.0.1:3917` (`gigradar-dashboard.service`). Port `8730` serves Fama and must not be referenced as GigRadar's dashboard target.
+> **Target Correction from `PANT-2593`:** GigRadar serves at `http://gigradar.localhost` (`gigradar-dashboard.service`; PANT-4783). Port `8730` serves Fama and must not be referenced as GigRadar's dashboard target.
 
 ---
 
@@ -204,7 +204,7 @@ A single declarative registry (`src/lib/plugins/registry.ts` in `PANT-2597`) pow
 2. **Phase 1:** Ship 720px-first App Shell, Persistent Now/Today Command Strip, and Responsive Assistants Dock (push / overlay / bottom sheet).
 3. **Phase 2:** Ship the 5 consolidated surfaces (`/`, `/pipeline`, `/engagements`, `/profile`, `/settings`) with legacy route redirects, pagination/search, and Grants vs. Track-Only Loans opt-in gate.
 4. **Phase 3:** Wire `/engagements` to `PANT-2594`/`PANT-2595` APIs/MCP tools, add `open_today` & `open_engagements` MCP Apps, update `t3/gigradar-plugin.json`, and add `?embed=janus` chrome-free mode.
-5. **Phase 4 (Ariadne Re-Audit Gate):** Re-run Ariadne against live `http://127.0.0.1:3917` at `1440×900`, `720×900`, and `390×844` and verify:
+5. **Phase 4 (Ariadne Re-Audit Gate):** Re-run Ariadne against live `http://gigradar.localhost` at `1440×900`, `720×900`, and `390×844` and verify:
    - Average complexity score `≤ 23` (down from `28.7`),
    - Heavy screens `≤ 1` (down from `7`),
    - `0` dead ends,
