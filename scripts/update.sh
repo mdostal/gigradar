@@ -49,15 +49,35 @@ git pull --ff-only origin "$BRANCH"
 npm ci
 npm run build
 
-stop_by_port() {
-  local port="$1" pids
-  pids="$(lsof -ti "tcp:${port}" -sTCP:LISTEN 2>/dev/null || true)"
-  if [ -n "$pids" ]; then
-    echo "gigradar: stopping process(es) on port ${port}: ${pids}"
-    kill $pids 2>/dev/null || true
-    sleep 1
-    kill -9 $pids 2>/dev/null || true
-  fi
+HERE="$(pwd -P)"
+
+# True when the process was started from this checkout. Another program, or
+# another gigradar install, is never this script's to stop.
+runs_here() {
+  local cwd
+  cwd="$(readlink "/proc/$1/cwd" 2>/dev/null || lsof -a -p "$1" -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true)"
+  [ "$cwd" = "$HERE" ]
+}
+
+# Stops this checkout's web server: the one it recorded, and one from before
+# the system picked the port, which sits on 3000.
+stop_web_server() {
+  local pid
+  for pid in $(node server/address.mjs pid 2>/dev/null || true) \
+    $(lsof -ti "tcp:3000" -sTCP:LISTEN 2>/dev/null || true); do
+    kill -0 "$pid" 2>/dev/null || continue
+    if ! runs_here "$pid"; then
+      echo "gigradar: leaving process ${pid} alone, it was not started from this folder"
+      continue
+    fi
+    echo "gigradar: stopping the web server (process ${pid})"
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  done
 }
 
 stop_by_pattern() {
@@ -72,7 +92,7 @@ stop_by_pattern() {
 }
 
 echo "gigradar: stopping existing services (if running)..."
-stop_by_port 3000
+stop_web_server
 stop_by_pattern "tsx .*src/scheduler/index\\.ts"
 
 echo "gigradar: starting web server..."
@@ -83,9 +103,18 @@ echo "gigradar: starting scheduler..."
 nohup npm run scheduler > "$SCHED_LOG" 2>&1 &
 disown
 
-sleep 3
-if curl -s -o /dev/null -w "" "http://127.0.0.1:3000/"; then
-  echo "gigradar: update complete — web server responding on http://127.0.0.1:3000/"
+# The system picks the port, so ask the running server where it is.
+ADDRESS=""
+for _ in $(seq 1 30); do
+  sleep 1
+  DIRECT="$(node server/address.mjs direct 2>/dev/null || true)"
+  if [ -n "$DIRECT" ] && curl -s -m 5 -o /dev/null "$DIRECT/"; then
+    ADDRESS="$(node server/address.mjs url 2>/dev/null || true)"
+    break
+  fi
+done
+if [ -n "$ADDRESS" ]; then
+  echo "gigradar: update complete — open ${ADDRESS}"
 else
   echo "gigradar: update finished, but the web server isn't responding yet — check ${WEB_LOG}" >&2
 fi

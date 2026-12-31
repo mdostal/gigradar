@@ -44,9 +44,9 @@ describe("t3.json", () => {
     }
   });
 
-  it("previews the local page on loopback only", () => {
+  it("previews the local page at its own name, with no port", () => {
     const previews = t3.scripts.flatMap((s) => (s.previewUrl ? [s.previewUrl] : []));
-    expect(previews.map((url) => new URL(url).hostname)).toEqual(["127.0.0.1"]);
+    expect(previews).toEqual(["http://gigradar.localhost"]);
   });
 });
 
