@@ -114,9 +114,9 @@
           "path": "",
           "name": "/ all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -164,8 +164,8 @@
           "path": "content",
           "name": "content all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -178,11 +178,11 @@
           "path": "avenues",
           "name": "avenues all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -207,9 +207,9 @@
           "path": "inbox",
           "name": "inbox all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -271,9 +271,9 @@
           "path": "settings",
           "name": "settings all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -286,14 +286,14 @@
           "path": "settings/plugins",
           "name": "settings/plugins all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -306,8 +306,8 @@
           "path": "answers",
           "name": "answers all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -324,22 +324,22 @@
           "path": "in-person",
           "name": "in-person all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -357,13 +357,14 @@
           "path": "profile",
           "name": "profile all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -397,8 +398,8 @@
           "path": "apply",
           "name": "apply all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
@@ -412,7 +413,7 @@
           "path": "gigs/braintrust%3Ae2e-5/interview",
           "name": "gigs/interview all open",
           "click": [
-            "main details:not([open]) > summary:visible >> nth=0",
+            "?main details:not([open]) > summary:visible >> nth=0",
             "body:not(:has(main details:not([open]) > summary:visible)) main h1"
           ],
           "waitFor": "main h1"
