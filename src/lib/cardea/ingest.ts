@@ -70,6 +70,7 @@ function read(event: CardeaEvent): { facts: CardeaFacts; clues: MatchClues } {
   if (isMessage(event)) {
     const mail = mailOf(event, event.account);
     clues.message = mail;
+    if (event.message.calendar) clues.invites = true;
     clues.links = event.message.links?.map((l) => l.url);
     if (mail.subject.trim()) facts.subject = cut(mail.subject.trim(), SUBJECT_MAX);
     const outcome = event.type === "message.sent" ? "other" : classifyMailOutcome(mail);
@@ -120,7 +121,7 @@ function refused(eventId: string, reason: string): CardeaAnswer {
 /** A booking event older than one already applied for that booking: it is kept, and changes nothing. */
 function outdated(event: { type: string; occurredAt: string }, bookingKey: string | undefined, db: DatabaseSync, exceptId?: number): boolean {
   return event.type.startsWith("booking.") && bookingKey !== undefined
-    && listCardeaConversation([bookingKey], { db }).some((e) => e.id !== exceptId && e.status === "applied" && e.type.startsWith("booking.") && e.occurredAt > event.occurredAt);
+    && listCardeaConversation([bookingKey], { db }).some((e) => e.id !== exceptId && e.status === "applied" && e.gigKey !== undefined && e.type.startsWith("booking.") && e.occurredAt > event.occurredAt);
 }
 
 /** Applies every event that waited on the question, oldest first. */

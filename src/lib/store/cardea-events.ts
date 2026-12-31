@@ -159,9 +159,12 @@ export function listCardeaConversation(keys: readonly string[], opts: DbOption =
 }
 
 /** The jobs earlier events with this person (same channel and handle) were about. */
-export function gigKeysForCardeaPerson(personKey: string, opts: DbOption = {}): string[] {
-  return ((opts.db ?? getDb()).prepare("SELECT DISTINCT gig_key FROM cardea_events WHERE person_key = ? AND gig_key IS NOT NULL AND status = 'applied'")
-    .all(personKey) as { gig_key: string }[]).map((row) => row.gig_key);
+/** `except`: leave out events that were matched only in these ways. */
+export function gigKeysForCardeaPerson(personKey: string, opts: DbOption & { except?: readonly string[] } = {}): string[] {
+  const except = opts.except ?? [];
+  return ((opts.db ?? getDb()).prepare(`SELECT DISTINCT gig_key FROM cardea_events WHERE person_key = ? AND gig_key IS NOT NULL AND status = 'applied'
+    ${except.length ? `AND COALESCE(matched_by, '') NOT IN (${except.map(() => "?").join(", ")})` : ""}`)
+    .all(personKey, ...except) as { gig_key: string }[]).map((row) => row.gig_key);
 }
 
 export function listCardeaEvents(filter: { gigKey?: string; questionId?: number; types?: readonly string[] } = {}, opts: DbOption = {}): StoredCardeaEvent[] {

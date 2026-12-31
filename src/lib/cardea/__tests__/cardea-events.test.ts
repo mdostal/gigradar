@@ -268,10 +268,47 @@ describe("late, mixed up and look-alike events", () => {
     expect(stage(LEAD)).toBe("rejected");
   });
 
-  it("a company's automatic mail about nothing here is not taken for the one application there", async () => {
-    const answer = await fake().send(kestrel("k1", { person: { address: "no-reply@northwind.example" }, message: { id: "<n1>", subject: "New sign-in to your account", text: "A new device signed in.", listMail: false } }));
-    expect(answer.match.gigKey).toBeUndefined();
-    expect(listApplicationLedger({ db: temp.db() }).find((a) => a.gigKey === LEAD)?.lastInboundMessageAt ?? null).toBeNull();
+  it("nor by linking to it first and rejecting later, nor with an invite file", async () => {
+    const pat = { person: { name: "Pat", address: "pat@freemail.example" } };
+    const link = "https://northwind.example/jobs/platform-lead";
+    const cardea = fake();
+    expect((await cardea.send(kestrel("k1", pat, `Is this still open? ${link}`))).match).toEqual({ status: "matched", gigKey: LEAD });
+    expect(await cardea.send(kestrel("k2", { ...pat, occurredAt: "2026-07-05T10:00:00Z" }, "Unfortunately we will not be moving forward with your application."))).toMatchObject({ match: { status: "could-be" } });
+    expect(stage(LEAD)).toBe("applied");
+    expect(await cardea.send(kestrel("k4", { ...pat, thread: { id: "th-4" } }, "Unfortunately we will not be moving forward with your application."))).toMatchObject({ match: { status: "could-be" } });
+    expect(stage(LEAD)).toBe("applied");
+    const file = { id: "<k3>", subject: "Time", text: `See ${link}`, listMail: false, calendar: ics("20260710T150000Z") };
+    expect(await cardea.send(kestrel("k3", { ...pat, thread: { id: "th-3" }, message: file }))).toMatchObject({ match: { status: "could-be" } });
+    expect(rounds()).toEqual([]);
+  });
+
+  it("a late invite in the thread of a booking without a calendar id adds no second round", async () => {
+    const cardea = fake();
+    await cardea.send({ ...booking("b1", "booking.moved", "2026-07-05T10:00:00Z", "2026-07-13T15:00:00Z", { calendarUid: undefined }), thread: { id: "th-k" } } as CardeaEventInput);
+    await cardea.send(invited("m1", "2026-07-04T10:00:00Z", "20260710T150000Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-13T15:00:00.000Z" }]);
+  });
+
+  it("a call on a cancelled booking shows it took place", async () => {
+    const cardea = fake();
+    await cardea.send(booking("b1", "booking.cancelled", "2026-07-04T10:00:00Z", "2026-07-08T15:00:00Z"));
+    await cardea.send(booking("b2", "booking.made", "2026-07-05T10:00:00Z", "2026-07-08T15:00:00Z"));
+    await cardea.send(booking("b3", "booking.cancelled", "2026-07-06T10:00:00Z", "2026-07-08T15:00:00Z"));
+    await cardea.send(call("real", "2026-07-08T15:00:00Z", { bookingId: "bk-9" }));
+    expect(rounds()).toMatchObject([{ outcome: null, notes: "Summary real." }]);
+  });
+
+  it("a company's automatic mail about nothing here is not taken for the one application there, even after a confirmation", async () => {
+    const harbor = "exampleboard:harbor";
+    recordScan([{ sourceId: "exampleboard", isFullScan: false, gigs: [{ sourceId: "exampleboard", externalId: "harbor", title: "Tech Lead", company: "Harborlight", url: "https://boards.example/harbor" }] }], { db: temp.db() });
+    recordApplication({ gigKey: harbor, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: "2026-07-01T09:00:00.000Z" }, { db: temp.db(), learnedFrom: "manual" });
+    const from = (id: string, address: string, subject: string, text: string) =>
+      fake().send(kestrel(id, { person: { address }, thread: { id }, message: { id: `<${id}>`, subject, text, listMail: false } }));
+    expect((await from("h1", "no-reply@harborlight.example", "Application received", "Thank you for applying. We have received your application.")).match.gigKey).toBe(harbor);
+    const notice = await from("h2", "no-reply@harborlight.example", "New sign-in to your account", "A new device signed in.");
+    expect(notice.match.gigKey).toBeUndefined();
+    expect(notice.changes).not.toContain("waiting for your reply");
+    expect((await from("h3", "kim@harborlight.example", "Hello", "Do you have time for a chat?")).match.gigKey).toBe(harbor);
   });
 });
 

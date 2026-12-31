@@ -21,6 +21,9 @@ import type { StoredGig } from "../store/types.js";
 const MAX_CANDIDATES = 10;
 /** More links than this and the message is a list of jobs, not a message about one. */
 const MAX_JOB_LINKS = 5;
+const SAME_CONVERSATION = "same conversation";
+const LINK = "link in the message";
+const LINK_NOT_ENOUGH = "the message links to it, but the sender is not known to speak for the company";
 
 export interface MatchClues {
   account: string;
@@ -36,6 +39,8 @@ export interface MatchClues {
   about?: { gigKey?: string; listingUrl?: string; company?: string; title?: string };
   /** The message, or a booking's or call's title in the shape of one. Never stored. */
   message?: InboxMessage;
+  /** The message carries an invite file. */
+  invites?: boolean;
   /** Links that came beside the text. */
   links?: string[];
 }
@@ -115,6 +120,17 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     found.addGigs(hits, "has the listing link Cardea sent");
   }
 
+  const mail = clues.message;
+  const outcome = mail ? classifyMailOutcome(mail) : "other";
+  const bulk = mail ? isBulkMail(mail) : false;
+  const domain = clues.person?.address ? senderDomain(clues.person.address) : undefined;
+  const personGigs = new Set(person?.applications.map((a) => a.gigKey) ?? []);
+  // Anyone can paste a listing's link, so word that would move the application needs a sender who can speak for it.
+  const mayMove = mail !== undefined && !mail.sent && (outcome !== "other" || clues.invites === true);
+  const domains = [...new Set([domain, ...(clues.attendees ?? []).map((a) => (a.email ? senderDomain(a.email) : undefined))])]
+    .filter((d): d is string => d !== undefined && !CONSUMER_EMAIL_DOMAINS.has(d) && !isAtsMailDomain(d));
+  const speaksFor = (gig: StoredGig) => personGigs.has(gig.key) || (domain !== undefined && trustedSender(domain, gig)) || domains.some((d) => trustedSender(d, gig));
+
   // 2. The same thread or booking as before, or an answer someone gave about it.
   const earlier = listCardeaConversation(clues.conversationKeys, { db });
   const answers = listCardeaQuestions({ conversationKeys: clues.conversationKeys }, { db }).filter((q) => q.answer);
@@ -122,7 +138,15 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   for (const q of askedIds.size ? listCardeaQuestions({}, { db }) : []) if (askedIds.has(q.id) && q.answer && !answers.some((a) => a.id === q.id)) answers.push(q);
   const conversationGigs = new Set(earlier.filter((e) => e.status === "applied" && e.gigKey && e.type !== "sender.judged").map((e) => e.gigKey!));
   for (const answer of answers) if (answer.gigKey) conversationGigs.add(answer.gigKey);
-  if (conversationGigs.size === 1 && found.size === 0) return matched([...conversationGigs][0]!, "same conversation");
+  if (conversationGigs.size === 1 && found.size === 0) {
+    const only = byKey.get([...conversationGigs][0]!);
+    // A conversation known only by a link its sender pasted is no stronger than that link.
+    const byLinkAlone = !answers.some((a) => a.gigKey) && earlier.filter((e) => e.status === "applied" && e.gigKey && e.type !== "sender.judged")
+      .every((e) => e.matchedBy === SAME_CONVERSATION || (e.matchedBy === LINK && e.type === "message.received"));
+    if (!only || !mayMove || !byLinkAlone || speaksFor(only)) return matched([...conversationGigs][0]!, SAME_CONVERSATION);
+    found.addGigs([only], LINK_NOT_ENOUGH);
+    return couldBe();
+  }
   if (conversationGigs.size > 1) {
     found.addGigs([...conversationGigs].flatMap((key) => byKey.get(key) ?? []), "this conversation was linked to it before");
     if (!opts.strictOnly) return couldBe();
@@ -135,27 +159,16 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   if (opts.strictOnly) return person ? { status: "matched", ...known, by: "known person" } : { status: "none", final: false };
 
   // 3. What the message itself says.
-  const mail = clues.message;
-  const outcome = mail ? classifyMailOutcome(mail) : "other";
-  const bulk = mail ? isBulkMail(mail) : false;
-  const domain = clues.person?.address ? senderDomain(clues.person.address) : undefined;
-  const domains = [...new Set([domain, ...(clues.attendees ?? []).map((a) => (a.email ? senderDomain(a.email) : undefined))])]
-    .filter((d): d is string => d !== undefined && !CONSUMER_EMAIL_DOMAINS.has(d) && !isAtsMailDomain(d));
   // A newsletter or job alert that says nothing about an application is about no application, whatever it links to.
   if (bulk && outcome === "other") {
     return { status: "none", ...known, final: false, unsure: applications.some((gig) => domains.some((d) => domainNamesCompany(d, gig.company))) };
   }
-  const personGigs = new Set(person?.applications.map((a) => a.gigKey) ?? []);
-
-  const speaksFor = (gig: StoredGig) => personGigs.has(gig.key) || domains.concat(domain ?? []).some((d) => trustedSender(d, gig));
-
   if (mail) {
     const links = [...linksIn(mail), ...(clues.links ?? [])];
     const hits = onListing(links, gigs);
     if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) {
-      // Anyone can paste a listing's link, so word that would move the application needs a sender who can speak for it.
-      if (mail.sent || outcome === "other" || speaksFor(hits[0]!)) return matched(hits[0]!.key, "link in the message");
-      found.addGigs(hits, "the message links to it, but the sender is not known to speak for the company");
+      if (!mayMove || speaksFor(hits[0]!)) return matched(hits[0]!.key, LINK);
+      found.addGigs(hits, LINK_NOT_ENOUGH);
     }
     found.addGigs(hits.slice(0, MAX_CANDIDATES), "the message links to it");
   }
@@ -184,10 +197,18 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     (c.domain && (d === c.domain.toLowerCase() || d.endsWith(`.${c.domain.toLowerCase()}`))) || domainNamesCompany(d, c.name)));
   const companyKeys = new Set(companies.map((c) => canonicalCompanyKey(c.name)));
   const reasons = new Map<string, string>();
-  for (const key of personGigs) if (applied.has(key)) reasons.set(key, `${person!.name} is linked to it`);
-  if (clues.personKey) for (const key of gigKeysForCardeaPerson(clues.personKey, { db })) if (!reasons.has(key) && byKey.has(key)) reasons.set(key, "earlier messages with this person were about it");
   // A company's automatic mail that says nothing about an application (a sign-in notice, a receipt) is about the company only.
   const aboutNoJob = outcome === "other" && isAutomatedSender(mail?.sender) && !clues.attendees;
+  if (!aboutNoJob) for (const key of personGigs) if (applied.has(key)) reasons.set(key, `${person!.name} is linked to it`);
+  if (clues.personKey && !aboutNoJob) {
+    const sure = new Set(gigKeysForCardeaPerson(clues.personKey, { db, except: [LINK, SAME_CONVERSATION] }));
+    for (const key of gigKeysForCardeaPerson(clues.personKey, { db })) {
+      const gig = byKey.get(key);
+      if (!gig || reasons.has(key)) continue;
+      if (!mayMove || sure.has(key) || speaksFor(gig)) reasons.set(key, "earlier messages with this person were about it");
+      else found.addGigs([gig], LINK_NOT_ENOUGH);
+    }
+  }
   for (const gig of aboutNoJob ? [] : applications) {
     if (reasons.has(gig.key)) continue;
     if (companyKeys.has(canonicalCompanyKey(gig.company)) || domains.some((d) => domainNamesCompany(d, gig.company))) reasons.set(gig.key, "the sender writes from this company's address");
