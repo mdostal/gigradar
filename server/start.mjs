@@ -253,6 +253,19 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
   log(`gigradar: open ${shown.url}`);
   if (shown.named) log(`gigradar: direct address ${direct}${resolves ? "" : ` (use it if your browser cannot find ${name}.localhost)`}`);
 
+  // A second chance for an exit that does not go through stop(): both calls
+  // are synchronous. After a kill the entry stays, but its process is gone.
+  const giveBack = () => {
+    if (entry) unregister(entry.name, entry.id, { dir });
+    try {
+      const latest = readState(dataDir);
+      if (latest) writeState(dataDir, { ...latest, runs: liveRuns(latest.runs).filter((run) => run.pid !== process.pid || run.url !== direct) });
+    } catch {
+      // A run whose process is gone is ignored by readers anyway.
+    }
+  };
+  process.once("exit", giveBack);
+
   let stopped = false;
   return {
     server, port, direct, name, dir, signIn,
@@ -263,13 +276,8 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
       stopped = true;
       clearTimeout(release);
       old?.close();
-      if (entry) unregister(entry.name, entry.id, { dir });
-      try {
-        const latest = readState(dataDir);
-        if (latest) writeState(dataDir, { ...latest, runs: liveRuns(latest.runs).filter((run) => run.pid !== process.pid || run.url !== direct) });
-      } catch {
-        // A run whose process is gone is ignored by readers anyway.
-      }
+      process.off("exit", giveBack);
+      giveBack();
       await new Promise((resolve) => {
         const timer = setTimeout(() => { for (const socket of sockets) socket.destroy(); }, graceMs);
         server.close(() => { clearTimeout(timer); resolve(undefined); });
