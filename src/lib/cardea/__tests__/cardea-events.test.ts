@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listPipeline } from "../../apply/interview-rounds.js";
 import { listIssues } from "../../notify/issues.js";
-import { getGig, listApplicationLedger, listInterviewRounds, listStageHistory, recordApplication, recordScan } from "../../store/index.js";
+import { getGig, listApplicationLedger, listInterviewRounds, listStageHistory, recordApplication, recordApplicationEvent, recordScan } from "../../store/index.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { listCardeaEvents, listCardeaQuestions } from "../../store/cardea-events.js";
 import { listInteractions, recordInteraction } from "../../store/people.js";
@@ -189,15 +189,106 @@ describe("what is refused or left alone", () => {
   });
 });
 
+describe("late, mixed up and look-alike events", () => {
+  const ics = (start: string) => ["BEGIN:VCALENDAR", "METHOD:REQUEST", "BEGIN:VEVENT", "UID:uid-9", "SUMMARY:Interview", `DTSTART:${start}`, "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const invited = (id: string, at: string, start: string) => kestrel(id, { occurredAt: at, about: { gigKey: LEAD }, message: { id: `<${id}>`, subject: "Invite", text: "See the invite.", listMail: false, calendar: ics(start) } });
+  const booking = (id: string, type: string, at: string, start: string, more: Record<string, unknown> = {}) => ({
+    contractVersion: "1", eventId: id, type, occurredAt: at, account: "owner@mail.example", channel: "email", about: { gigKey: LEAD },
+    booking: { id: "bk-9", calendarUid: "uid-9", title: "Interview", startsAt: start, timeZone: "UTC", people: [], ...more },
+  } as CardeaEventInput);
+  const call = (id: string, startedAt: string, more: Record<string, unknown> = {}) => ({
+    contractVersion: "1", eventId: id, type: "call.completed", occurredAt: "2026-07-08T18:00:00Z", account: "owner@mail.example", channel: "phone", about: { gigKey: LEAD },
+    call: { id, startedAt, summary: `Summary ${id}.`, purpose: "interview", ...more },
+  } as CardeaEventInput);
+  const rounds = () => listInterviewRounds({ gigKey: LEAD }, { db: temp.db() });
+
+  it("an older invite in a message does not undo a moved or cancelled booking", async () => {
+    const cardea = fake();
+    await cardea.send(booking("b1", "booking.moved", "2026-07-05T10:00:00Z", "2026-07-13T15:00:00Z"));
+    await cardea.send(invited("m1", "2026-07-04T10:00:00Z", "20260710T150000Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-13T15:00:00.000Z" }]);
+    await cardea.send(booking("b2", "booking.cancelled", "2026-07-06T10:00:00Z", "2026-07-13T15:00:00Z"));
+    await cardea.send(invited("m2", "2026-07-05T12:00:00Z", "20260710T150000Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-13T15:00:00.000Z", outcome: "cancelled" }]);
+  });
+
+  it("an older booking does not undo a newer invite, and a newer invite still moves it", async () => {
+    const cardea = fake();
+    await cardea.send(invited("m1", "2026-07-05T10:00:00Z", "20260713T150000Z"));
+    await cardea.send(booking("b1", "booking.made", "2026-07-04T10:00:00Z", "2026-07-10T15:00:00Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-13T15:00:00.000Z" }]);
+    await cardea.send(invited("m2", "2026-07-06T10:00:00Z", "20260714T150000Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-14T15:00:00.000Z" }]);
+  });
+
+  it("a call is not taken for an interview it was not, and starts when it started", async () => {
+    const cardea = fake();
+    await cardea.send(booking("b1", "booking.made", "2026-07-04T10:00:00Z", "2026-07-08T15:00:00Z"));
+    await cardea.send(call("other", "2026-07-08T15:05:00Z", { purpose: "other" }));
+    await cardea.send(call("elsewhere", "2026-07-08T15:05:00Z", { bookingId: "bk-other" }));
+    await cardea.send(call("later", "2026-07-08T17:00:00Z"));
+    expect(rounds().find((r) => r.externalUid === "uid-9")).toMatchObject({ debriefedAt: null, notes: null });
+    expect(rounds().map((r) => r.startsAt).sort()).toEqual(["2026-07-08T15:00:00.000Z", "2026-07-08T15:05:00.000Z", "2026-07-08T17:00:00.000Z"]);
+    await cardea.send(call("real", "2026-07-08T15:02:00Z", { bookingId: "bk-9" }));
+    expect(rounds().find((r) => r.externalUid === "uid-9")).toMatchObject({ notes: "Summary real." });
+  });
+
+  it("a call that names no booking is written up on the interview that began with it", async () => {
+    const cardea = fake();
+    await cardea.send(booking("b1", "booking.made", "2026-07-04T10:00:00Z", "2026-07-08T15:00:00Z"));
+    await cardea.send(call("real", "2026-07-08T15:04:00Z"));
+    expect(rounds()).toMatchObject([{ externalUid: "uid-9", notes: "Summary real." }]);
+  });
+
+  it("a booking is not lost to a newer event that matched nothing", async () => {
+    const cardea = fake();
+    const unknown = { ...booking("b2", "booking.moved", "2026-07-06T10:00:00Z", "2026-07-13T15:00:00Z"), about: undefined } as CardeaEventInput;
+    expect((await cardea.send(unknown)).match.status).toBe("none");
+    await cardea.send(booking("b1", "booking.made", "2026-07-05T10:00:00Z", "2026-07-10T15:00:00Z"));
+    expect(rounds()).toMatchObject([{ startsAt: "2026-07-10T15:00:00.000Z" }]);
+  });
+
+  it("an event that ties two open questions together answers both", async () => {
+    const cardea = fake();
+    await cardea.send(kestrel("k1"));
+    const sam = { person: { name: "Sam Okoro", address: "sam@kestrelanalytics.example" }, about: undefined };
+    await cardea.send({ ...booking("b1", "booking.made", "2026-07-05T10:00:00Z", "2026-07-10T15:00:00Z"), ...sam } as CardeaEventInput);
+    expect(open()).toHaveLength(2);
+    await cardea.send({ ...booking("b2", "booking.moved", "2026-07-06T10:00:00Z", "2026-07-13T15:00:00Z"), ...sam, thread: { id: "th-k" }, about: { gigKey: SRE } } as CardeaEventInput);
+    expect(open()).toEqual([]);
+    expect(listIssues({ open: true }, { db: temp.db() })).toEqual([]);
+    expect(listInterviewRounds({ gigKey: SRE }, { db: temp.db() })).toMatchObject([{ startsAt: "2026-07-13T15:00:00.000Z" }]);
+  });
+
+  it("a stranger with the listing's link cannot close the application", async () => {
+    const no = "Unfortunately we will not be moving forward with your application. https://northwind.example/jobs/platform-lead";
+    expect(await fake().send(kestrel("k1", { person: { name: "Pat", address: "pat@freemail.example" } }, no))).toMatchObject({ match: { status: "could-be" } });
+    expect(stage(LEAD)).toBe("applied");
+    await fake().send(kestrel("k2", { person: { name: "Dana", address: "dana@northwind.example" }, thread: { id: "th-2" } }, no));
+    expect(stage(LEAD)).toBe("rejected");
+  });
+
+  it("a company's automatic mail about nothing here is not taken for the one application there", async () => {
+    const answer = await fake().send(kestrel("k1", { person: { address: "no-reply@northwind.example" }, message: { id: "<n1>", subject: "New sign-in to your account", text: "A new device signed in.", listMail: false } }));
+    expect(answer.match.gigKey).toBeUndefined();
+    expect(listApplicationLedger({ db: temp.db() }).find((a) => a.gigKey === LEAD)?.lastInboundMessageAt ?? null).toBeNull();
+  });
+});
+
 describe("what Cardea is told before it answers", () => {
   it("gives stage, history, next step and pay rules by reference, and none of the owner's private side", async () => {
-    const cardea = fake({ mustNotSay: ["The move planned for spring."], needs: { minimumRate: 777, engagementProfiles: [{ id: "contract", label: "Contract" }, { id: "full", label: "At least 777" }] } });
+    const cardea = fake({ mustNotSay: ["The move planned for spring."], needs: { minimumRate: 777, engagementProfiles: [{ id: "contract", label: "Contract" }, { id: "full-777", label: "At least 777" }] } });
+    for (const kind of ["inbound-message", "outbound-message", "interview", "application-viewed"] as const) {
+      recordInteraction({ gigKey: LEAD, kind, summary: `PRIVATE NOTE on ${kind}`, occurredAt: "2026-07-02T11:00:00Z", source: "manual" }, { db: temp.db() });
+    }
+    recordApplicationEvent(LEAD, "label: PRIVATE NOTE", { source: "manual", at: "2026-07-02T12:00:00Z" }, { db: temp.db(), preserveEventText: true });
     recordInteraction({ gigKey: LEAD, kind: "note", summary: "PRIVATE NOTE", occurredAt: "2026-07-02T10:00:00Z", source: "manual" }, { db: temp.db() });
     await cardea.send(sampleEvents()[0]!);
     const before = everything();
     const answer = await cardea.ask({ channel: "email", account: "owner@mail.example", threadId: "th-1" });
-    expect(answer).toMatchObject({ threadIsTheirs: "yes", application: { gigKey: LEAD, stage: "interview", payRules: [{ id: "contract", label: "Contract" }, { id: "full" }], postedPay: "90 to 110 per hour" } });
+    expect(answer).toMatchObject({ threadIsTheirs: "yes", application: { gigKey: LEAD, stage: "interview", payRules: [{ id: "contract", label: "Contract" }, { id: "pay-rule-2" }], postedPay: "90 to 110 per hour" } });
     expect(answer.application!.history.at(-1)).toMatchObject({ what: expect.any(String) });
+    expect(answer.application!.history.map((h) => h.what)).toEqual(expect.arrayContaining(["Message from them", "Interview"]));
     expect(answer.mustNotSay).toContain("The move planned for spring.");
     const text = JSON.stringify(answer);
     for (const secret of ["777", "PRIVATE NOTE", "Kestrel"]) expect(text).not.toContain(secret);

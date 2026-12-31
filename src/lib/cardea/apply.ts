@@ -38,7 +38,7 @@ export interface CardeaFacts {
     threadUid: string;
   };
   booking?: { id: string; calendarUid?: string; invite: ParsedInvite };
-  call?: { bookingId?: string; calendarUid?: string; endedAt?: string; summary: string; purpose: "interview" | "screen" | "other"; roundType: ParsedInvite["type"]; nextStep?: { text: string; by?: "operator" | "them"; dueAt?: string } };
+  call?: { bookingId?: string; calendarUid?: string; startedAt: string; endedAt?: string; summary: string; purpose: "interview" | "screen" | "other"; roundType: ParsedInvite["type"]; nextStep?: { text: string; by?: "operator" | "them"; dueAt?: string } };
   judgement?: { verdict: "vendor" | "spam" | "scam"; reason?: string; domain?: string };
 }
 
@@ -49,7 +49,8 @@ const INTERACTION_OUTCOME: Partial<Record<MailOutcomeClassification, Interaction
 };
 const BEFORE_INTERVIEW: readonly ApplicationStage[] = ["applied", "viewed", "assessment", "screen", "proposed", "ghosted"];
 const BEFORE_ASSESSMENT: readonly ApplicationStage[] = ["applied", "viewed", "ghosted"];
-const HOUR = 3_600_000;
+/** A call that names no booking was the booked interview only when it started this close to it. */
+const SAME_START = 30 * 60_000;
 
 interface Context { event: StoredCardeaEvent; facts: CardeaFacts; evidence: string; db: DatabaseSync; now: string }
 
@@ -127,7 +128,7 @@ function applyMessage(ctx: Context, gigKey: string, application: Application, me
     else if (!message.bulk && outcome === "interview" && BEFORE_INTERVIEW.includes(stage)) move("interview");
     else if (!message.bulk && outcome === "assessment" && BEFORE_ASSESSMENT.includes(stage)) move("assessment");
   }
-  if (message.invite && !message.bulk) {
+  if (message.invite && !message.bulk && !hasNewerWord(event, gigKey, [message.invite.uid ?? message.threadUid], db)) {
     const saved = ingestInvite(gigKey, message.invite, {
       source: message.invite.startsAt || message.invite.cancelled ? "calendar" : "mail", evidence, at, stageSource: "cardea",
       threadUid: message.threadUid, followStage: message.outcome !== "interview",
@@ -153,13 +154,31 @@ function bookingUids(event: StoredCardeaEvent, bookingId: string | undefined, ca
   return [...new Set(uids)];
 }
 
+const threadUidOf = (event: StoredCardeaEvent): string | undefined => {
+  const prefix = `t:${event.channel}:${event.account}:`;
+  return event.otherKey?.startsWith(prefix) ? `mail-thread:${event.otherKey.slice(prefix.length)}` : undefined;
+};
+
+/** A later booking event or invite for the same meeting was already applied, so this one, arriving late, must not undo it. */
+function hasNewerWord(event: StoredCardeaEvent, gigKey: string, uids: readonly string[], db: DatabaseSync): boolean {
+  return listCardeaEvents({ gigKey }, { db }).some((e) => {
+    if (e.id === event.id || e.status !== "applied" || e.occurredAt <= event.occurredAt) return false;
+    const { booking, message } = factsOf(e);
+    const theirs = booking ? [...bookingUids(e, booking.id, booking.calendarUid, db), threadUidOf(e)]
+      : message?.invite && !message.bulk && !message.timeUncertain ? [message.invite.uid] : [];
+    return theirs.some((uid) => uid && uids.includes(uid));
+  });
+}
+
 function applyBooking({ event, evidence, db, now }: Context, gigKey: string, booking: NonNullable<CardeaFacts["booking"]>): string[] {
   const uids = bookingUids(event, booking.id, booking.calendarUid, db);
+  if (hasNewerWord(event, gigKey, uids, db)) return [];
   const uid = uids.find((u) => findInterviewRoundByUid(gigKey, u, { db })) ?? uids[0]!;
   const cancelled = event.type === "booking.cancelled";
-  const threadId = event.otherKey?.startsWith("t:") ? event.otherKey.slice(`t:${event.channel}:${event.account}:`.length) : undefined;
+  const threadUid = threadUidOf(event);
+  const threadId = threadUid?.slice("mail-thread:".length);
   const saved = ingestInvite(gigKey, { ...booking.invite, uid, cancelled }, {
-    source: "calendar", evidence, at: event.occurredAt, stageSource: "cardea", ...(threadId ? { threadUid: `mail-thread:${threadId}` } : {}),
+    source: "calendar", evidence, at: event.occurredAt, stageSource: "cardea", ...(threadUid ? { threadUid } : {}),
   }, { db, now });
   if (!cancelled && booking.invite.startsAt) {
     reconcileCalendarInviteSync({
@@ -176,8 +195,9 @@ function applyCall({ event, evidence, db, now }: Context, gigKey: string, call: 
   const rounds = listInterviewRounds({ gigKey }, { db }).filter((r) => r.outcome !== "cancelled");
   const uids = bookingUids(event, call.bookingId, call.calendarUid, db);
   let round: StoredInterviewRound | undefined = rounds.find((r) => r.externalUid && uids.includes(r.externalUid));
-  if (!round) {
-    const near = rounds.filter((r) => r.startsAt && Math.abs(Date.parse(r.startsAt) - Date.parse(event.occurredAt)) <= 3 * HOUR);
+  // A call that names its booking, or was about something else, is never taken for another interview nearby.
+  if (!round && uids.length === 0 && call.purpose !== "other") {
+    const near = rounds.filter((r) => r.startsAt && Math.abs(Date.parse(r.startsAt) - Date.parse(call.startedAt)) <= SAME_START);
     if (near.length === 1) round = near[0];
   }
   const meta = { source: "calendar" as const, stageSource: "cardea" as const, at: event.occurredAt };
@@ -185,7 +205,7 @@ function applyCall({ event, evidence, db, now }: Context, gigKey: string, call: 
   if (!round) {
     if (call.purpose === "other") return [];
     const type = call.purpose === "screen" ? "recruiter" : call.roundType;
-    ({ round, created } = addRound(gigKey, { type, startsAt: event.occurredAt, endsAt: call.endedAt ?? null, timeZone: "UTC", externalUid: uids[0] ?? `cardea-call:${event.eventId}`, evidence }, meta, { db, now }));
+    ({ round, created } = addRound(gigKey, { type, startsAt: call.startedAt, endsAt: call.endedAt ?? null, timeZone: "UTC", externalUid: uids[0] ?? `cardea-call:${event.eventId}`, evidence }, meta, { db, now }));
   }
   // The owner's own write-up stands; the call's summary is in the history either way.
   if (round.debriefedAt) return [];

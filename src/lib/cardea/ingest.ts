@@ -89,8 +89,8 @@ function read(event: CardeaEvent): { facts: CardeaFacts; clues: MatchClues } {
     clues.attendees = invite!.people;
     clues.message = titleAsMail(event, event.booking.title, person?.address);
   } else if ("call" in event) {
-    const { bookingId: booked, calendarUid, endedAt, summary, purpose, nextStep } = event.call;
-    facts.call = { ...(booked ? { bookingId: booked } : {}), ...(calendarUid ? { calendarUid } : {}), ...(endedAt ? { endedAt } : {}), summary: cut(summary, SUMMARY_MAX), purpose, roundType: guessRoundType(summary), ...(nextStep ? { nextStep } : {}) };
+    const { bookingId: booked, calendarUid, startedAt, endedAt, summary, purpose, nextStep } = event.call;
+    facts.call = { ...(booked ? { bookingId: booked } : {}), ...(calendarUid ? { calendarUid } : {}), startedAt, ...(endedAt ? { endedAt } : {}), summary: cut(summary, SUMMARY_MAX), purpose, roundType: guessRoundType(summary), ...(nextStep ? { nextStep } : {}) };
   } else {
     const domain = person?.address ? senderDomain(person.address) : undefined;
     facts.judgement = { ...event.judgement, ...(domain && !CONSUMER_EMAIL_DOMAINS.has(domain) && !isAtsMailDomain(domain) ? { domain } : {}) };
@@ -117,10 +117,10 @@ function refused(eventId: string, reason: string): CardeaAnswer {
   return { contractVersion: CARDEA_CONTRACT_VERSION, eventId, receipt: "refused", reason, match: { status: "none" }, threadIsTheirs: "not-sure", changes: [] };
 }
 
-/** A booking event older than one already on file for that booking: it is kept, and changes nothing. */
+/** A booking event older than one already applied for that booking: it is kept, and changes nothing. */
 function outdated(event: { type: string; occurredAt: string }, bookingKey: string | undefined, db: DatabaseSync, exceptId?: number): boolean {
   return event.type.startsWith("booking.") && bookingKey !== undefined
-    && listCardeaConversation([bookingKey], { db }).some((e) => e.id !== exceptId && e.type.startsWith("booking.") && e.occurredAt > event.occurredAt);
+    && listCardeaConversation([bookingKey], { db }).some((e) => e.id !== exceptId && e.status === "applied" && e.type.startsWith("booking.") && e.occurredAt > event.occurredAt);
 }
 
 /** Applies every event that waited on the question, oldest first. */
@@ -164,7 +164,7 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
   }
 
   let asked: CardeaQuestion | undefined;
-  let answered: number | undefined;
+  const answered: number[] = [];
   let changes: string[] = [];
   let taken = true;
   const stored = withTransaction(db, (): StoredCardeaEvent => {
@@ -181,16 +181,20 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
     const conversationKey = first ?? clues.personKey ?? `e:${event.eventId}`;
     const keys = clues.conversationKeys.length ? clues.conversationKeys : clues.personKey ? [clues.personKey] : [];
     const waitingOn = new Set(listCardeaConversation(keys, { db }).filter((e) => e.status === "waiting").map((e) => e.questionId));
-    let question = judged || (match.status === "none" && match.final) ? undefined
-      : listCardeaQuestions({ open: true }, { db }).find((q) => keys.includes(q.conversationKey) || waitingOn.has(q.id));
+    // More than one when this event ties together conversations that were asked about apart.
+    const questions = judged || (match.status === "none" && match.final) ? []
+      : listCardeaQuestions({ open: true }, { db }).filter((q) => keys.includes(q.conversationKey) || waitingOn.has(q.id));
+    let question: CardeaQuestion | undefined = questions[0];
     if (match.status === "none" && match.unsure) facts.unsure = true;
 
     if (question && match.status === "matched" && gigKey) {
       // This event names the job the earlier ones could not.
       const target = { gigKey, personId, companyId };
-      closeCardeaQuestion(question.id, target, now, { db });
-      changes.push(...settleWaiting(question, target, `later event: ${match.by}`, opts));
-      answered = question.id;
+      for (const q of questions) {
+        closeCardeaQuestion(q.id, target, now, { db });
+        changes.push(...settleWaiting(q, target, `later event: ${match.by}`, opts));
+        answered.push(q.id);
+      }
       question = undefined;
     } else if (!question && match.status === "could-be") {
       question = asked = insertCardeaQuestion({
@@ -222,7 +226,7 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
       message: `${asked.subject}. It could be one of ${asked.candidates.length}. Answer on the Issues page.`, context: { kind: "cardea-question", questionId: asked.id },
     }, opts);
   }
-  if (answered !== undefined) closeIssue(answered, opts);
+  for (const id of answered) closeIssue(id, opts);
   if (taken && factsOf(stored).judgement?.verdict === "scam") {
     persistIssue({
       dedupeKey: `cardea-scam:${stored.eventId}`, severity: "warning", source: "cardea", title: "Cardea judged a sender as a scam",

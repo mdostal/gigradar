@@ -8,6 +8,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { canonicalCompanyKey, sameCompanyRole } from "../apply/dedupe.js";
 import { jobIdentities } from "../apply/job-url.js";
 import { CONSUMER_EMAIL_DOMAINS } from "../forensics/counterparty-vet.js";
+import { isAutomatedSender } from "../inbox/automated-sender.js";
 import type { InboxMessage } from "../inbox/classify.js";
 import { classifyMailOutcome, domainNamesCompany, isAtsMailDomain, isBulkMail, linksIn, namedRoles, senderDomain, trustedSender } from "../inbox/outcomes.js";
 import { gigKeysForCardeaPerson, listCardeaConversation, listCardeaQuestions, type CardeaCandidate, type CardeaTarget } from "../store/cardea-events.js";
@@ -146,10 +147,16 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   }
   const personGigs = new Set(person?.applications.map((a) => a.gigKey) ?? []);
 
+  const speaksFor = (gig: StoredGig) => personGigs.has(gig.key) || domains.concat(domain ?? []).some((d) => trustedSender(d, gig));
+
   if (mail) {
     const links = [...linksIn(mail), ...(clues.links ?? [])];
     const hits = onListing(links, gigs);
-    if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) return matched(hits[0]!.key, "link in the message");
+    if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) {
+      // Anyone can paste a listing's link, so word that would move the application needs a sender who can speak for it.
+      if (mail.sent || outcome === "other" || speaksFor(hits[0]!)) return matched(hits[0]!.key, "link in the message");
+      found.addGigs(hits, "the message links to it, but the sender is not known to speak for the company");
+    }
     found.addGigs(hits.slice(0, MAX_CANDIDATES), "the message links to it");
   }
   if (clues.threadId) {
@@ -167,7 +174,7 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   const fitsRoles = (gig: StoredGig) => roles.every((role) => sameCompanyRole(role, { company: gig.company, role: gig.title }));
   if (roles.length > 0) {
     const hits = applications.filter(fitsRoles);
-    const backed = hits.filter((gig) => personGigs.has(gig.key) || domains.concat(domain ?? []).some((d) => trustedSender(d, gig)));
+    const backed = hits.filter(speaksFor);
     if (backed.length === 1 && hits.length === 1) return matched(hits[0]!.key, "company and title in the message");
     found.addGigs(hits, backed.length ? "the message names it" : "the message names it, but the sender is not known to speak for the company");
   }
@@ -179,7 +186,9 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   const reasons = new Map<string, string>();
   for (const key of personGigs) if (applied.has(key)) reasons.set(key, `${person!.name} is linked to it`);
   if (clues.personKey) for (const key of gigKeysForCardeaPerson(clues.personKey, { db })) if (!reasons.has(key) && byKey.has(key)) reasons.set(key, "earlier messages with this person were about it");
-  for (const gig of applications) {
+  // A company's automatic mail that says nothing about an application (a sign-in notice, a receipt) is about the company only.
+  const aboutNoJob = outcome === "other" && isAutomatedSender(mail?.sender) && !clues.attendees;
+  for (const gig of aboutNoJob ? [] : applications) {
     if (reasons.has(gig.key)) continue;
     if (companyKeys.has(canonicalCompanyKey(gig.company)) || domains.some((d) => domainNamesCompany(d, gig.company))) reasons.set(gig.key, "the sender writes from this company's address");
     else if (company && canonicalCompanyKey(company) === canonicalCompanyKey(gig.company)) reasons.set(gig.key, "Cardea says it is about this company");

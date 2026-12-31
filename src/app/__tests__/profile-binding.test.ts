@@ -181,12 +181,13 @@ describe("every dashboard server action is bound", () => {
     "api/plugin-status/gigradar/route.ts": "reports on the install, not a profile",
     "api/oauth/[provider]/callback/route.ts": "runs for the profile stored with the sign-in it completes",
   };
-  it("binds each dashboard API route, and pins Pantheon's to the owner", () => {
+  it("binds each dashboard API route, and pins Pantheon's and Cardea's to the owner", () => {
     const routes = sourceFiles(path.join(appDir, "api")).filter((f) => path.basename(f) === "route.ts");
     const wrong = routes.flatMap((file) => {
       const rel = path.relative(appDir, file);
       const text = fs.readFileSync(file, "utf8");
       if (rel in ROUTES_NOT_BOUND) return [];
+      if (rel.startsWith("api/cardea/")) return /return handleCardea(Event|Context)\(request\);/.test(text) ? [] : [rel];
       if (rel.startsWith("api/pantheon/")) return text.includes("handlePantheonRequest(") ? [] : [rel];
       const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
       const handlers = sf.statements.filter(

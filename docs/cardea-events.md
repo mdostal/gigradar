@@ -85,15 +85,20 @@ GigRadar reads the text to decide what it is about, then drops it. It keeps the 
 **Uncertain matches.** GigRadar asks the owner once per conversation, on its Issues page or through an agent (`questionId`).
 Later events in that conversation wait on the same question. The answer applies to all of them in order; "none of these" is
 remembered. An event that names the job (`about.gigKey`) settles the question too. What a sender says about their own employer
-never decides alone.
+never decides alone. Nor does a listing's link when the message would move the application (a rejection, an invitation) and the
+sender is not known to speak for the company. A company's automatic mail that says nothing about an application matches the
+company, not a job.
 
 **What events change.** Stage, interview rounds, contact history, whose turn it is, and the next step agreed on a call. Stages
 never move back, and an old event never undoes a newer one. A booking event that arrives after a newer one for the same
-booking changes nothing. A scam verdict raises an issue and an unverified report; it blocks nothing by itself.
+booking changes nothing, and so does an older invite in a message. A call is written up on the interview its `bookingId` or `calendarUid`
+names; with neither, on one that began within 30 minutes of it. A call with `purpose: "other"` that names no booking only goes
+into the history. A scam verdict raises an issue and an unverified report; it blocks nothing by itself.
 
 ## Context before answering
 
 Name one of: `gigKey`; the `eventId` of an event sent before; `threadId` with its `account` and `channel`; or a `person`.
+With a `person`, add `account` and `channel` too: without them, earlier conversations with that person are not found.
 
 ```json
 { "contractVersion": "1", "channel": "email", "account": "owner@mail.example", "threadId": "th-1" }
@@ -101,10 +106,12 @@ Name one of: `gigKey`; the `eventId` of an event sent before; `threadId` with it
 
 The answer has `match`, `threadIsTheirs`, `mustNotSay` and, when matched to a job, `application`:
 
-- `gigKey`, `title`, `company`, `listingUrl`, `stage`, `submittedAt`, `rounds`, `history` (up to 30 entries, with source links)
+- `gigKey`, `title`, `company`, `listingUrl`, `stage`, `submittedAt`, `rounds`, `history` (up to 30 entries, with source links;
+  an entry that did not come from Cardea gives only its kind and date, because its words may be the owner's own)
 - `nextStep.action`: `reply` (they wrote last), `wait` (our side wrote last), `prepare` (something is booked), `none`
 - `agreedNext`: the next step from the last call
-- `payRules`: the owner's pay rules as `id` and `label`, never a figure. `postedPay` is what the listing says in public.
+- `payRules`: the owner's pay rules as `id` and `label`, never a figure. An `id` with a digit in it
+  is sent as `pay-rule-<n>`, its place in the list. `postedPay` is what the listing says in public.
 - `mustNotSay`: standing rules plus the owner's own list. They hold when no job was found, too.
 
 The owner's private notes, pay figures and other applications are never in it. Asking changes nothing and raises no question.

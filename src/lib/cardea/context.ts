@@ -11,7 +11,7 @@ import { listApplicationLedger, listStageHistory } from "../store/applications.j
 import { getDb } from "../store/db.js";
 import { getGig, resolveGigKey } from "../store/gigs.js";
 import { listInterviewRounds } from "../store/interview-rounds.js";
-import { listInteractions } from "../store/people.js";
+import { listInteractions, type InteractionKind } from "../store/people.js";
 import type { Rate } from "../types.js";
 import { agreedNextByGig } from "./agreed.js";
 import { CARDEA_CONTRACT_VERSION, type CardeaApplicationContext, type CardeaContextAnswer, type CardeaContextRequest, type CardeaPayRule } from "./contract.js";
@@ -21,8 +21,14 @@ import { factsOf } from "./apply.js";
 
 const HISTORY_MAX = 30;
 
+/** What an entry that did not come from Cardea is told as. Its own words may be the owner's, so they stay here. */
+const OWN_ENTRY: Partial<Record<InteractionKind, string>> = {
+  "inbound-message": "Message from them", "outbound-message": "Message to them", interview: "Interview", "application-viewed": "They viewed the application",
+};
+
 export interface CardeaSettings {
-  payRules: CardeaPayRule[];
+  /** `profileId` is the config's own id; only `id` and `label` are sent. */
+  payRules: (CardeaPayRule & { profileId: string })[];
   /** The owner's own list, added to the rules below. */
   mustNotSay: string[];
 }
@@ -38,13 +44,14 @@ export const ALWAYS_UNSAID: readonly string[] = [
 
 const record = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {});
 
-/** From the raw config. A pay profile's label is left out when it has a digit in it: it may be the figure itself. */
+/** From the raw config. A digit in a pay profile's id or label may be the figure itself, so such an id is sent as its place in the list and such a label not at all. */
 export function cardeaSettingsFrom(raw: Record<string, unknown>): CardeaSettings {
   const profiles = record(raw.needs).engagementProfiles;
   const said = record(raw.cardea).mustNotSay;
   return {
-    payRules: (Array.isArray(profiles) ? profiles : []).map(record).filter((p) => typeof p.id === "string")
-      .map((p) => ({ id: p.id as string, ...(typeof p.label === "string" && !/\d/.test(p.label) ? { label: p.label } : {}) })),
+    payRules: (Array.isArray(profiles) ? profiles : []).map(record)
+      .flatMap((p, i) => (typeof p.id === "string" ? [{ ...p, profileId: p.id, id: /\d/.test(p.id) ? `pay-rule-${i + 1}` : p.id }] : []))
+      .map((p: { profileId: string; id: string; label?: unknown }) => ({ profileId: p.profileId, id: p.id, ...(typeof p.label === "string" && !/\d/.test(p.label) ? { label: p.label } : {}) })),
     mustNotSay: Array.isArray(said) ? said.filter((s): s is string => typeof s === "string") : [],
   };
 }
@@ -65,18 +72,19 @@ export function applicationContext(gigKey: string, settings: CardeaSettings, opt
   const rounds = listInterviewRounds({ gigKey }, { db });
   const contacts = listInteractions({ gigKeys: [gigKey] }, { db })
     // Notes and facts are the owner's own, except the ones an event from Cardea left.
-    .filter((i) => ["inbound-message", "outbound-message", "interview", "application-viewed"].includes(i.kind) || (i.source === "cardea" && (i.kind === "call-note" || i.kind === "note")));
+    .filter((i) => OWN_ENTRY[i.kind] !== undefined || (i.source === "cardea" && (i.kind === "call-note" || i.kind === "note")));
   const links = new Map(listCardeaEvents({ gigKey }, { db }).map((e) => [`cardea:${e.eventId}`, e.sourceUrl]));
   const history = [
-    ...listStageHistory({ gigKey }, { db }).map((h) => ({ at: h.at, what: h.kind === "event" && h.event ? h.event : `Stage: ${h.toStage}` })),
+    // Other events in it can be a label or remark of the owner's own.
+    ...listStageHistory({ gigKey }, { db }).filter((h) => h.kind === "stage").map((h) => ({ at: h.at, what: `Stage: ${h.toStage}` })),
     ...contacts.map((i) => {
       const source = i.externalRef ? links.get(i.externalRef) : undefined;
-      return { at: i.occurredAt, what: i.summary, ...(source ? { source } : {}) };
+      return { at: i.occurredAt, what: i.source === "cardea" ? i.summary : OWN_ENTRY[i.kind]!, ...(source ? { source } : {}) };
     }),
   ].sort((a, b) => a.at.localeCompare(b.at)).slice(-HISTORY_MAX);
   const agreed = agreedNextByGig({ db, gigKey }).get(gigKey);
   const matched = new Set(gig.matchedProfileIds ?? []);
-  const applying = settings.payRules.filter((rule) => matched.has(rule.id));
+  const applying = settings.payRules.filter((rule) => matched.has(rule.profileId));
   return {
     gigKey, title: gig.title, company: gig.company ?? null, listingUrl: gig.url,
     stage: application?.stage ?? null, submittedAt: application?.dateKnown ? application.submittedAt : null,
@@ -84,7 +92,7 @@ export function applicationContext(gigKey: string, settings: CardeaSettings, opt
     history,
     nextStep: nextStep(application, contacts, rounds, now),
     agreedNext: agreed ? { text: agreed.text, at: agreed.at, dueAt: agreed.dueAt } : null,
-    payRules: applying.length ? applying : settings.payRules,
+    payRules: (applying.length ? applying : settings.payRules).map(({ id, label }) => ({ id, ...(label ? { label } : {}) })),
     postedPay: posted(gig.compAnomaly?.originalRate ?? gig.rate),
     mustNotSay: [...ALWAYS_UNSAID, ...settings.mustNotSay],
   };
