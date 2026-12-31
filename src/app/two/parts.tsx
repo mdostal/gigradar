@@ -11,11 +11,13 @@ import type { TwoContext } from "@/lib/two-today/room";
 import { approveAction, approveWelcomeAction, stepAction } from "./actions";
 import { CopyText } from "./copy-text";
 
-export const control = "mt-1 block w-full rounded border border-brand-border bg-brand-bg p-2 text-brand-text";
+export const control = "mt-1 block w-full rounded border border-brand-border bg-brand-bg p-2 text-brand-text max-sm:min-h-11 max-sm:text-base";
+export const check = "size-6 shrink-0 accent-brand-accent";
+export const link = "inline-flex min-h-6 items-center underline";
 /** The box grows with its text: what is approved must be in view. */
-const whole = "min-h-24 [field-sizing:content]";
-export const button = "rounded-md border border-brand-border bg-brand-bg-elevated px-3 py-2 text-sm font-medium text-brand-text hover:border-brand-accent motion-reduce:transition-none";
-export const primary = "rounded-md border border-brand-accent bg-brand-accent px-3 py-2 text-sm font-medium text-theme-accent-ink hover:opacity-90 motion-reduce:transition-none";
+const whole = "min-h-24! [field-sizing:content]";
+export const button = "rounded-md border border-brand-border bg-brand-bg-elevated px-3 py-2 text-sm font-medium max-sm:min-h-11 text-brand-text hover:border-brand-accent motion-reduce:transition-none";
+export const primary = "rounded-md border border-brand-accent bg-brand-accent px-3 py-2 text-sm font-medium max-sm:min-h-11 text-theme-accent-ink hover:opacity-90 motion-reduce:transition-none";
 export const card = "rounded-lg border border-brand-border bg-brand-bg-elevated p-4";
 export const heading = "font-theme-heading text-xl font-semibold text-brand-text";
 const messageBox = "mt-1 whitespace-pre-wrap break-words rounded border border-brand-border bg-brand-bg p-3 text-sm";
@@ -35,7 +37,7 @@ function profileLink(person: StoredPerson | null | undefined): string | null {
   }
 }
 
-const Out = ({ href, children }: { href: string; children: ReactNode }) => <a className="underline" href={href} target="_blank" rel="noreferrer">{children}</a>;
+const Out = ({ href, label, children }: { href: string; label: string; children: ReactNode }) => <a className={link} aria-label={label} href={href} target="_blank" rel="noreferrer">{children}</a>;
 
 /** Which request the page showed, and in what state. A change is refused when it is no longer that one. */
 const Shown = ({ request }: { request: TwoRequest }) => (
@@ -72,13 +74,13 @@ function Later({ request, tomorrow }: { request: TwoRequest; tomorrow: string })
 }
 
 function Name({ person, id }: { person: StoredPerson | null | undefined; id: string }) {
-  const link = profileLink(person);
+  const profile = profileLink(person);
   return (
     <>
       <h3 id={id} className="font-theme-heading text-lg font-semibold">{person?.name ?? "This person is no longer saved"}</h3>
       <p className="text-sm text-brand-text-dim">
         {[person?.role, person?.company?.name].filter(Boolean).join(" at ") || "Role not known"}
-        {link && <> · <Out href={link}>LinkedIn profile</Out></>}
+        {profile && <> · <Out href={profile} label={`LinkedIn profile of ${person?.name}`}>LinkedIn profile</Out></>}
       </p>
     </>
   );
@@ -92,7 +94,7 @@ function Reason({ request, ctx }: { request: TwoRequest; ctx: TwoContext }) {
         <p className="text-sm font-medium">{event.headline}</p>
         <blockquote className="mt-1 border-l-2 border-brand-accent pl-3 text-sm">“{event.quote}”</blockquote>
         <p className="mt-1 text-xs text-brand-text-dim">
-          {KIND_WORDS[event.kind]} · {event.occurredOn ? dayWords(event.occurredOn) : "no date"} · {event.sourceUrl ? <Out href={event.sourceUrl}>{event.sourceName}</Out> : "no source"}
+          {KIND_WORDS[event.kind]} · {event.occurredOn ? dayWords(event.occurredOn) : "no date"} · {event.sourceUrl ? <Out href={event.sourceUrl} label={`${event.sourceName}: ${event.headline}`}>{event.sourceName}</Out> : "no source"}
         </p>
       </div>
     );
@@ -202,7 +204,7 @@ export function NextCard({ request, ctx, tomorrow }: { request: TwoRequest; ctx:
           <label className="text-sm font-medium">Message
             <textarea key={request.welcome} className={`${control} ${whole} font-normal`} name="text" rows={14} maxLength={1900} defaultValue={request.welcome ?? ""} required />
           </label>
-          <label className="mt-2 flex items-start gap-2 text-sm"><input className="mt-1" type="checkbox" name="read" required /> I read the whole conversation again</label>
+          <label className="mt-2 flex items-center gap-2 text-sm"><input className={check} type="checkbox" name="read" required /> I read the whole conversation again</label>
           <button className={`${primary} mt-3`}>Approve this text</button>
         </form>
       )}

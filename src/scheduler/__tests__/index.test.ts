@@ -134,7 +134,7 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
 
 it("looks after two for today on its own job, without a scan schedule, and stops it", async () => {
   const now = Date.parse("2026-12-04T08:00:00Z");
-  const runTwoTodayFn = vi.fn(async () => ({ welcomes: [1], replied: [], day: null }));
+  const runTwoTodayFn = vi.fn(async () => ({ welcomes: [1], replied: [], failed: [], day: null }));
   const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, runTwoTodayFn });
   const job = handle.getTwoTodayJob()!;
   await job.trigger();

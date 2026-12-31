@@ -15,7 +15,7 @@ import { results, type ResultRow } from "@/lib/two-today/results";
 import { weeklyRoom, type TwoContext } from "@/lib/two-today/room";
 import { addDays } from "@/lib/two-today/working-days";
 import { addForApplicationAction, agentPickAction, otherSenderAction, pickAction, sayNoAction } from "./actions";
-import { button, card, control, dayWords, FirstCard, heading, NextCard, primary, WaitingRow } from "./parts";
+import { button, card, check, control, dayWords, FirstCard, heading, link, NextCard, primary, WaitingRow } from "./parts";
 import { SettingsForm } from "./settings";
 
 export const dynamic = "force-dynamic";
@@ -66,7 +66,7 @@ function ForApplication({ ctx }: { ctx: TwoContext }) {
                 {people.map((person) => <option key={person.id} value={person.id}>{[person.name, person.role, person.company?.name].filter(Boolean).join(", ")}</option>)}</select></label>
               <label>Application<select className={control} name="gigKey" required defaultValue=""><option value="" disabled>Choose an application</option>
                 {applications.map((item) => <option key={item.gigKey} value={item.gigKey}>{item.label}</option>)}</select></label>
-              <label className="flex items-start gap-2 sm:col-span-2"><input className="mt-1" type="checkbox" name="held" /> Use the requests held back, not the share for applications</label>
+              <label className="flex items-center gap-2 sm:col-span-2"><input className={check} type="checkbox" name="held" /> Use the requests held back, not the share for applications</label>
               <div><button className={button}>Add this person</button></div>
             </form>}
       </div>
@@ -170,7 +170,7 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
           {todays.length > 0
             ? <div className="grid items-start gap-4 lg:grid-cols-2">{todays.map((request) => <FirstCard key={request.id} request={request} ctx={ctx} />)}</div>
             : <p className={`${card} text-sm`}>{noOffer
-                ? <>First say what you can help with, under <a className="underline" href="#settings">Settings</a>. Without that, nobody is picked.</>
+                ? <>First say what you can help with, under <a className={link} href="#settings">Settings</a>. Without that, nobody is picked.</>
                 : "Nobody is picked today. When no event is strong enough, this stays empty."}</p>}
           {runnersUp.length > 0 && (
             <details className={`${part} mt-4`}>
@@ -178,7 +178,7 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
               <ul className="divide-y divide-brand-border px-4 pb-2 text-sm">{runnersUp.map((item) => {
                 const event = getEvent(item.eventId, ctx);
                 return event && <li key={item.eventId} className="py-2">
-                  <p><span className="font-medium">{event.company}</span>: {event.sourceUrl ? <a className="underline" href={event.sourceUrl} target="_blank" rel="noreferrer">{event.headline}</a> : event.headline} <span className="text-brand-text-dim">({event.occurredOn ? dayWords(event.occurredOn) : "no date"}{item.score === null ? "" : `, score ${item.score}`})</span></p>
+                  <p><span className="font-medium">{event.company}</span>: {event.sourceUrl ? <a className="inline-block py-1 underline" href={event.sourceUrl} target="_blank" rel="noreferrer">{event.headline}</a> : event.headline} <span className="text-brand-text-dim">({event.occurredOn ? dayWords(event.occurredOn) : "no date"}{item.score === null ? "" : `, score ${item.score}`})</span></p>
                   <p className="text-brand-text-dim">{item.whyNot}</p>
                 </li>;
               })}</ul>
@@ -226,7 +226,7 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
             <div className="px-4 pb-4"><SettingsForm settings={ctx.settings} /></div>
           </details>
         </section>
-        <p className="text-sm text-brand-text-dim">People come from what you saved in GigRadar and from DealFrame when it is set up. See also <Link className="underline" href="/in-person">In person</Link>.</p>
+        <p className="text-sm text-brand-text-dim">People come from what you saved in GigRadar and from DealFrame when it is set up. See also <Link className={link} href="/in-person">In person</Link>.</p>
       </main>
     </>
   );
