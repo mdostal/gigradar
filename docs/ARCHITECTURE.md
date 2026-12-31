@@ -1054,7 +1054,7 @@ Every gig and draft has an "Open in T3" link (`open-in-t3-link.tsx`,
 `src/lib/t3/prompt-link.ts`). The page reads config with
 `readRawConfig()` only. Server actions revalidate `/`.
 
-Still served alongside it: `/pipeline`, `/gigs/[key]/interview`, `/apply`,
+Still served alongside it: `/two`, `/pipeline`, `/gigs/[key]/interview`, `/apply`,
 `/applied`, `/content`, `/evals`, `/profile`, `/profile-assist`.
 
 The sections below that describe the dashboard, the giglist, Today, the
@@ -3272,7 +3272,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 9 adds `twoForToday` (PANT-4817). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -5361,6 +5361,44 @@ person.
   networking follow-up (`hiring-post:<id>:message`) is open.
 
 See [hiring-posts.md](hiring-posts.md).
+
+## Two for today (`src/lib/two-today/`, `src/lib/store/two-today.ts`, `src/app/two/`, PANT-4817)
+
+At most two people a day, each with a dated event, a person and a draft. It
+has its own tables (`two_*`), made on first use; people, messages and
+relations stay in the people store.
+
+- `collect.ts` gathers events from hiring posts, open gigs and each
+  `SignalProvider` (`provider.ts`; DealFrame is the first). A source that
+  fails is named, and the others go on. An event without a link and a date
+  is kept but never picked.
+- `check.ts` is the one answer to "may we write to them?" for the page, the
+  MCP tools and other agents. It reads applications, relations, holds, open
+  requests and every message store, by profile link, address and every known
+  name. A new place where messages are kept belongs in `messagesWith()`.
+- `flow.ts` holds every step. A step from the page carries the person,
+  channel and version it showed (`TwoContext.seen`) and is refused when they
+  no longer match. Sent text must equal approved text. The welcome is made by
+  `followUps()` from a stored due time, so a restart neither loses nor
+  repeats it.
+- `company-map.ts` keeps the chart of a company (`two_maps`,
+  `two_map_people`) and builds what the card draws. Each claim is `stated`,
+  `guessed` or absent; a role alone only ever gives `guessed`. A chart made
+  by hand refuses unclear input and is never replaced by a provider; a
+  provider's unclear lines are dropped. `keep-person.ts` is the one way a
+  found person enters the people store.
+- `door.ts` serves other agents, which write in their own name. It gives a
+  person with the email address and marks them taken in one transaction,
+  after a fresh check; every other text goes through
+  `redactContactDetails()`. `two_holds.given` marks what the door handed out:
+  only those count against the day's limit and only they show an address. The
+  check may take a bare name for the same person; `emailOf()` never does.
+- Nothing here sends, and no MCP tool approves a text.
+  What a source says is returned as marked outside data.
+- `two_requests` is the shape one outreach list can take over later:
+  purpose, channel, person, approved text and status in one row.
+
+See [two-for-today.md](two-for-today.md).
 
 ## In person events (`src/lib/store/in-person.ts`, `src/lib/in-person/`, `src/app/in-person/`, #727)
 
