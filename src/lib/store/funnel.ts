@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { Batch, Company, Outcome } from "../funnel/adapter.js";
 
+/** The company the owner last approved for this opportunity. */
+export function approvedTarget(db: DatabaseSync, plugin: string, opportunityId: string): Company | null {
+  const row = db.prepare("SELECT target FROM funnel_batches WHERE plugin=? AND opportunity=? ORDER BY rowid DESC LIMIT 1").get(plugin, opportunityId);
+  return row ? JSON.parse(String(row.target)) as Company : null;
+}
+
 export function funnelLedger(db: DatabaseSync, plugin: string) {
   return {
     approveTarget(id: string, target: Company) {
