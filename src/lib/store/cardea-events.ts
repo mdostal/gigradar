@@ -158,8 +158,7 @@ export function listCardeaConversation(keys: readonly string[], opts: DbOption =
     ORDER BY occurred_at, id`).all(...keys, ...keys) as Row[]).map(toEvent);
 }
 
-/** The jobs earlier events with this person (same channel and handle) were about. */
-/** `except`: leave out events that were matched only in these ways. */
+/** The jobs earlier events with this person (same channel and handle) were about. `except` leaves out events matched only in these ways. */
 export function gigKeysForCardeaPerson(personKey: string, opts: DbOption & { except?: readonly string[] } = {}): string[] {
   const except = opts.except ?? [];
   return ((opts.db ?? getDb()).prepare(`SELECT DISTINCT gig_key FROM cardea_events WHERE person_key = ? AND gig_key IS NOT NULL AND status = 'applied'

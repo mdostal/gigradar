@@ -86,14 +86,14 @@ GigRadar reads the text to decide what it is about, then drops it. It keeps the 
 Later events in that conversation wait on the same question. The answer applies to all of them in order; "none of these" is
 remembered. An event that names the job (`about.gigKey`) settles the question too. What a sender says about their own employer
 never decides alone. Nor does a listing's link when the message would move the application (a rejection, an invitation) and the
-sender is not known to speak for the company. A company's automatic mail that says nothing about an application matches the
+sender is not known to speak for the company; the same goes for later messages in a conversation known only by such a link. A company's automatic mail that says nothing about an application matches the
 company, not a job.
 
 **What events change.** Stage, interview rounds, contact history, whose turn it is, and the next step agreed on a call. Stages
 never move back, and an old event never undoes a newer one. A booking event that arrives after a newer one for the same
 booking changes nothing, and so does an older invite in a message. A call is written up on the interview its `bookingId` or `calendarUid`
 names; with neither, on one that began within 30 minutes of it. A call with `purpose: "other"` that names no booking only goes
-into the history. A scam verdict raises an issue and an unverified report; it blocks nothing by itself.
+into the history. A call held on a cancelled booking puts that interview back on. A scam verdict raises an issue and an unverified report; it blocks nothing by itself.
 
 ## Context before answering
 
