@@ -49,8 +49,10 @@ import { createRequire } from "node:module";
 const nodeRequire = createRequire(import.meta.url);
 const preload = nodeRequire.resolve("./tests/sqlite.cjs");
 nodeRequire(preload);
-// Include Node subprocesses such as the MCP server.
-process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --experimental-sqlite --require "${preload}"`.trim();
+// Include Node subprocesses such as the MCP server. Preloading node:sqlite
+// otherwise writes an ExperimentalWarning to every child's stderr before
+// the fixture can run (the concurrent writers assert clean stderr).
+process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --experimental-sqlite --disable-warning=ExperimentalWarning --require "${preload}"`.trim();
 
 // Everything below goes into one folder, which is removed when the test file
 // ends, also when a test fails. Registered here, so it runs after the file's
