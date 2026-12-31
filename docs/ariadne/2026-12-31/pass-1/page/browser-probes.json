@@ -1,0 +1,2149 @@
+{
+  "kind": "supplementary-browser-probes",
+  "notAnAriadneScore": true,
+  "source": "heimdall PR #196; adapted",
+  "rows": [
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [
+        {
+          "name": "sweep",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(244, 247, 245)",
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Safety"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Quickstart"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Docs"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "GitHub"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "BFull-Time & Major Boards"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "CLocal, Walk-In & Career Fairs / Meetups"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "C"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "03Assisted apply"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "04Pipeline & outcomes"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "04"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "05Interview prep"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "05"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(244, 247, 245)",
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Safety"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Quickstart"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Docs"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "GitHub"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "BFull-Time & Major Boards"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "CLocal, Walk-In & Career Fairs / Meetups"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "C"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "03Assisted apply"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "04Pipeline & outcomes"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "04"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "05Interview prep"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "05"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [
+        {
+          "name": "sweep",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(10, 19, 16)",
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Safety"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Quickstart"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Docs"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "GitHub"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "BFull-Time & Major Boards"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "CLocal, Walk-In & Career Fairs / Meetups"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "C"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "03Assisted apply"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "04Pipeline & outcomes"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "04"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "05Interview prep"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "05"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(10, 19, 16)",
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Safety"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Quickstart"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "Docs"
+        },
+        {
+          "tag": "A",
+          "cls": "",
+          "text": "GitHub"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "BFull-Time & Major Boards"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "CLocal, Walk-In & Career Fairs / Meetups"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "C"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "03Assisted apply"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "04Pipeline & outcomes"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "04"
+        },
+        {
+          "tag": "BUTTON",
+          "cls": "tab",
+          "text": "05Interview prep"
+        },
+        {
+          "tag": "SPAN",
+          "cls": "ix",
+          "text": "05"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [
+        {
+          "name": "sweep",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(244, 247, 245)",
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "architecture and threat model",
+          "width": 194,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(244, 247, 245)",
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "architecture and threat model",
+          "width": 194,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [
+        {
+          "name": "sweep",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "blip",
+          "state": "running",
+          "duration": 4000,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        },
+        {
+          "name": "flow",
+          "state": "running",
+          "duration": 1600,
+          "iterations": null
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150,
+              "iterations": 1
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 300,
+              "iterations": 1
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600,
+              "iterations": null
+            }
+          ]
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(10, 19, 16)",
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "architecture and threat model",
+          "width": 194,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43904/",
+      "before": [],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "background": "rgb(10, 19, 16)",
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Radar for fractional & contract work."
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "architecture and threat model",
+          "width": 194,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Download the macOS app",
+          "width": 167,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Read the full changelog",
+          "width": 168,
+          "height": 20
+        },
+        {
+          "tag": "A",
+          "text": "Mathew Dostal",
+          "width": 94,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Changelog",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Docs",
+          "width": 31,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Architecture",
+          "width": 78,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Releases",
+          "width": 57,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Issues",
+          "width": 42,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "MIT license",
+          "width": 73,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "More tools",
+          "width": 66,
+          "height": 22
+        },
+        {
+          "tag": "A",
+          "text": "Firefly Events",
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    }
+  ]
+}

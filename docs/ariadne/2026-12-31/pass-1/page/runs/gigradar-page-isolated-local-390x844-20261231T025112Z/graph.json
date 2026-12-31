@@ -1,0 +1,2972 @@
+{
+  "snapshot": {
+    "id": "gigradar-page-isolated-local-390x844-20261231T025112Z",
+    "schemaVersion": 2,
+    "target": "gigradar-page",
+    "startUrl": "http://127.0.0.1:43904/",
+    "appVersion": null,
+    "role": "isolated-local",
+    "usedStorageState": false,
+    "viewport": {
+      "name": "390x844",
+      "width": 390,
+      "height": 844,
+      "class": "custom"
+    },
+    "crawlSet": "gigradar-page-isolated-local-set-20261231T025112Z",
+    "mode": "bounded",
+    "theme": "default",
+    "configHash": "ecdc3b7476131f99cb61145487ed9c536b263396bbecba3c68580e3cb3a424b3",
+    "measureConfigHash": null,
+    "exemplar": null,
+    "robots": {
+      "fetched": true,
+      "status": 404,
+      "optOut": false,
+      "optOutReason": null,
+      "crawlDelaySec": null,
+      "disallowedHits": 0
+    },
+    "startedAt": "2026-12-31T02:51:12.644Z",
+    "finishedAt": "2026-12-31T02:51:15.611Z",
+    "status": "complete",
+    "stopReason": null,
+    "ariadneVersion": "0.3.1",
+    "budget": {
+      "maxStates": 1,
+      "maxDepth": 0,
+      "timeLimitSec": 60,
+      "perRouteCap": 8,
+      "maxActionsPerState": 60,
+      "maxSelectOptions": 3,
+      "replayChainLimit": 10,
+      "hardMaxStates": 5000
+    },
+    "stats": {
+      "actionsPerformed": 0,
+      "actionsFailed": 0,
+      "replays": 0,
+      "unreachableStates": 0,
+      "blockedRequests": 0,
+      "nearDuplicateMerges": 0,
+      "budgetSkips": 0,
+      "elapsedSec": 3,
+      "screenshotSec": 0.138982,
+      "auditSec": 0.11844,
+      "styleSec": 0.0051,
+      "checkpointSec": 0.002076
+    }
+  },
+  "states": [
+    {
+      "id": "99052b45b6949405",
+      "url": "http://127.0.0.1:43904/",
+      "route": "/",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "headings": [
+        "Radar for fractional & contract work.",
+        "One engine, three kinds of search.",
+        "One radar, every step of the search.",
+        "A small pipeline you can read end to end.",
+        "You stay in control of what gets sent.",
+        "Running in about a minute.",
+        "Shipped since the last release.",
+        "Free and open. Fork it, extend it."
+      ],
+      "dialogs": [],
+      "selectedTabs": [
+        "Fractional & Consulting",
+        "01 Discovery",
+        "From source"
+      ],
+      "depth": 0,
+      "entryUrl": "http://127.0.0.1:43904/",
+      "parent": null,
+      "via": null,
+      "textLength": 6549,
+      "wordCount": 1072,
+      "sectionCount": 22,
+      "pageHeight": 10166,
+      "controls": [
+        {
+          "key": "link|Skip to content|0",
+          "role": "link",
+          "name": "Skip to content",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Skip to content",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > a"
+          },
+          "box": {
+            "x": 12,
+            "y": -48,
+            "width": 140,
+            "height": 46
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#main",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": null,
+          "navLandmark": null
+        },
+        {
+          "key": "link|gigradar home|0",
+          "role": "link",
+          "name": "gigradar home",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "gigradar home",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > a"
+          },
+          "box": {
+            "x": 20,
+            "y": 16,
+            "width": 114,
+            "height": 28
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#main",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 0,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Use cases|0",
+          "role": "link",
+          "name": "Use cases",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Use cases",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 20,
+            "y": 58,
+            "width": 94,
+            "height": 40
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#use-cases",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Features|0",
+          "role": "link",
+          "name": "Features",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Features",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 120,
+            "y": 58,
+            "width": 86,
+            "height": 40
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#features",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|How it works|0",
+          "role": "link",
+          "name": "How it works",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "How it works",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(3)"
+          },
+          "box": {
+            "x": 212,
+            "y": 58,
+            "width": 113,
+            "height": 40
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#how-it-works",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Safety|0",
+          "role": "link",
+          "name": "Safety",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Safety",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(4)"
+          },
+          "box": {
+            "x": 331,
+            "y": 58,
+            "width": 71,
+            "height": 40
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#safety",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Quickstart|0",
+          "role": "link",
+          "name": "Quickstart",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Quickstart",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(5)"
+          },
+          "box": {
+            "x": 408,
+            "y": 58,
+            "width": 97,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#quickstart",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Docs|0",
+          "role": "link",
+          "name": "Docs",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Docs",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(6)"
+          },
+          "box": {
+            "x": 511,
+            "y": 58,
+            "width": 61,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/docs/",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|GitHub|0",
+          "role": "link",
+          "name": "GitHub",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "GitHub",
+            "nth": 0,
+            "testId": null,
+            "css": "#top > div > nav > a:nth-of-type(7)"
+          },
+          "box": {
+            "x": 578,
+            "y": 58,
+            "width": 75,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "button|Switch between light and dark theme|0",
+          "role": "button",
+          "name": "Switch between light and dark theme",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Switch between light and dark theme",
+            "nth": 0,
+            "testId": null,
+            "css": "#theme"
+          },
+          "box": {
+            "x": 330,
+            "y": 10,
+            "width": 40,
+            "height": 40
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 0,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Set it up in 60 seconds|0",
+          "role": "link",
+          "name": "Set it up in 60 seconds",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Set it up in 60 seconds",
+            "nth": 0,
+            "testId": null,
+            "css": "#main > section:nth-of-type(1) > div > div > div > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 20,
+            "y": 572,
+            "width": 350,
+            "height": 48
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/#quickstart",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 3,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Star on GitHub|0",
+          "role": "link",
+          "name": "Star on GitHub",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Star on GitHub",
+            "nth": 0,
+            "testId": null,
+            "css": "#main > section:nth-of-type(1) > div > div > div > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 20,
+            "y": 632,
+            "width": 350,
+            "height": 48
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 3,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|Fractional & Consulting|0",
+          "role": "tab",
+          "name": "Fractional & Consulting",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "Fractional & Consulting",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-uc-fractional"
+          },
+          "box": {
+            "x": 0,
+            "y": 1964,
+            "width": 222,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|Full-Time & Major Boards|0",
+          "role": "tab",
+          "name": "Full-Time & Major Boards",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "Full-Time & Major Boards",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-uc-fulltime"
+          },
+          "box": {
+            "x": 226,
+            "y": 1964,
+            "width": 235,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|Local, Walk-In & Career Fairs / Meetups|0",
+          "role": "tab",
+          "name": "Local, Walk-In & Career Fairs / Meetups",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "Local, Walk-In & Career Fairs / Meetups",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-uc-local"
+          },
+          "box": {
+            "x": 465,
+            "y": 1964,
+            "width": 333,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|Fractional & Consulting|0",
+          "role": "tabpanel",
+          "name": "Fractional & Consulting",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "Fractional & Consulting",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-uc-fractional"
+          },
+          "box": {
+            "x": 20,
+            "y": 2046,
+            "width": 350,
+            "height": 772
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|Full-Time & Major Boards|0",
+          "role": "tabpanel",
+          "name": "Full-Time & Major Boards",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "Full-Time & Major Boards",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-uc-fulltime"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|Local, Walk-In & Career Fairs / Meetups|0",
+          "role": "tabpanel",
+          "name": "Local, Walk-In & Career Fairs / Meetups",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "Local, Walk-In & Career Fairs / Meetups",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-uc-local"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 4,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|01 Discovery|0",
+          "role": "tab",
+          "name": "01 Discovery",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "01 Discovery",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-discover"
+          },
+          "box": {
+            "x": 0,
+            "y": 3191,
+            "width": 129,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|02 Explainable gate|0",
+          "role": "tab",
+          "name": "02 Explainable gate",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "02 Explainable gate",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-gate"
+          },
+          "box": {
+            "x": 133,
+            "y": 3191,
+            "width": 176,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|03 Assisted apply|0",
+          "role": "tab",
+          "name": "03 Assisted apply",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "03 Assisted apply",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-apply"
+          },
+          "box": {
+            "x": 313,
+            "y": 3191,
+            "width": 162,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "destructive",
+          "riskReason": "button name matches action pattern /apply/",
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|04 Pipeline & outcomes|0",
+          "role": "tab",
+          "name": "04 Pipeline & outcomes",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "04 Pipeline & outcomes",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-track"
+          },
+          "box": {
+            "x": 479,
+            "y": 3191,
+            "width": 203,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|05 Interview prep|0",
+          "role": "tab",
+          "name": "05 Interview prep",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "05 Interview prep",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-interview"
+          },
+          "box": {
+            "x": 686,
+            "y": 3191,
+            "width": 164,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|06 Career graph|0",
+          "role": "tab",
+          "name": "06 Career graph",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "06 Career graph",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-profile"
+          },
+          "box": {
+            "x": 854,
+            "y": 3191,
+            "width": 151,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|07 Scam alerts|0",
+          "role": "tab",
+          "name": "07 Scam alerts",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "07 Scam alerts",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-scam"
+          },
+          "box": {
+            "x": 1009,
+            "y": 3191,
+            "width": 143,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|08 MCP & integrations|0",
+          "role": "tab",
+          "name": "08 MCP & integrations",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "08 MCP & integrations",
+            "nth": 0,
+            "testId": null,
+            "css": "#t-mcp"
+          },
+          "box": {
+            "x": 1156,
+            "y": 3191,
+            "width": 193,
+            "height": 48
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|01 Discovery|0",
+          "role": "tabpanel",
+          "name": "01 Discovery",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "01 Discovery",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-discover"
+          },
+          "box": {
+            "x": 20,
+            "y": 3273,
+            "width": 350,
+            "height": 770
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|02 Explainable gate|0",
+          "role": "tabpanel",
+          "name": "02 Explainable gate",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "02 Explainable gate",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-gate"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|03 Assisted apply|0",
+          "role": "tabpanel",
+          "name": "03 Assisted apply",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "03 Assisted apply",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-apply"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "destructive",
+          "riskReason": "button name matches action pattern /apply/",
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|04 Pipeline & outcomes|0",
+          "role": "tabpanel",
+          "name": "04 Pipeline & outcomes",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "04 Pipeline & outcomes",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-track"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|05 Interview prep|0",
+          "role": "tabpanel",
+          "name": "05 Interview prep",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "05 Interview prep",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-interview"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|06 Career graph|0",
+          "role": "tabpanel",
+          "name": "06 Career graph",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "06 Career graph",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-profile"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|07 Scam alerts|0",
+          "role": "tabpanel",
+          "name": "07 Scam alerts",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "07 Scam alerts",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-scam"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|08 MCP & integrations|0",
+          "role": "tabpanel",
+          "name": "08 MCP & integrations",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "08 MCP & integrations",
+            "nth": 0,
+            "testId": null,
+            "css": "#p-mcp"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 5,
+          "navLandmark": null
+        },
+        {
+          "key": "link|architecture and threat model|0",
+          "role": "link",
+          "name": "architecture and threat model",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "architecture and threat model",
+            "nth": 0,
+            "testId": null,
+            "css": "#safety > div > p > a"
+          },
+          "box": {
+            "x": 20,
+            "y": 7194,
+            "width": 323,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/docs/design/architecture/",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 7,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Download the macOS app|0",
+          "role": "link",
+          "name": "Download the macOS app",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Download the macOS app",
+            "nth": 0,
+            "testId": null,
+            "css": "#quickstart > div > div:nth-of-type(1) > p:nth-of-type(3) > a"
+          },
+          "box": {
+            "x": 104,
+            "y": 7788,
+            "width": 167,
+            "height": 18
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/releases/latest",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|From source|0",
+          "role": "tab",
+          "name": "From source",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "From source",
+            "nth": 0,
+            "testId": null,
+            "css": "#ct-src"
+          },
+          "box": {
+            "x": 27,
+            "y": 7950,
+            "width": 167,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|Claude Code|0",
+          "role": "tab",
+          "name": "Claude Code",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "Claude Code",
+            "nth": 0,
+            "testId": null,
+            "css": "#ct-cc"
+          },
+          "box": {
+            "x": 196,
+            "y": 7950,
+            "width": 167,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|Claude Desktop|0",
+          "role": "tab",
+          "name": "Claude Desktop",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "Claude Desktop",
+            "nth": 0,
+            "testId": null,
+            "css": "#ct-cd"
+          },
+          "box": {
+            "x": 27,
+            "y": 7992,
+            "width": 167,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tab|T3 Code|0",
+          "role": "tab",
+          "name": "T3 Code",
+          "tag": "button",
+          "selector": {
+            "role": "tab",
+            "name": "T3 Code",
+            "nth": 0,
+            "testId": null,
+            "css": "#ct-t3"
+          },
+          "box": {
+            "x": 196,
+            "y": 7992,
+            "width": 167,
+            "height": 40
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|From source|0",
+          "role": "tabpanel",
+          "name": "From source",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "From source",
+            "nth": 0,
+            "testId": null,
+            "css": "#cp-src"
+          },
+          "box": {
+            "x": 21,
+            "y": 8049,
+            "width": 348,
+            "height": 213
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|Claude Code|0",
+          "role": "tabpanel",
+          "name": "Claude Code",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "Claude Code",
+            "nth": 0,
+            "testId": null,
+            "css": "#cp-cc"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|Claude Desktop|0",
+          "role": "tabpanel",
+          "name": "Claude Desktop",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "Claude Desktop",
+            "nth": 0,
+            "testId": null,
+            "css": "#cp-cd"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "tabpanel|T3 Code|0",
+          "role": "tabpanel",
+          "name": "T3 Code",
+          "tag": "div",
+          "selector": {
+            "role": "tabpanel",
+            "name": "T3 Code",
+            "nth": 0,
+            "testId": null,
+            "css": "#cp-t3"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Read the full changelog|0",
+          "role": "link",
+          "name": "Read the full changelog",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Read the full changelog",
+            "nth": 0,
+            "testId": null,
+            "css": "#whats-new > div > p > a"
+          },
+          "box": {
+            "x": 20,
+            "y": 9005,
+            "width": 168,
+            "height": 20
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Source github.com/mdostal/gigradar|0",
+          "role": "link",
+          "name": "Source github.com/mdostal/gigradar",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Source github.com/mdostal/gigradar",
+            "nth": 0,
+            "testId": null,
+            "css": "#support > div > div:nth-of-type(2) > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 20,
+            "y": 9401,
+            "width": 350,
+            "height": 90
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 10,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Hire me Fractional CTO and consulting|0",
+          "role": "link",
+          "name": "Hire me Fractional CTO and consulting",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Hire me Fractional CTO and consulting",
+            "nth": 0,
+            "testId": null,
+            "css": "#support > div > div:nth-of-type(2) > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 20,
+            "y": 9503,
+            "width": 350,
+            "height": 90
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://mdostal.com/contact",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://mdostal.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 10,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Buy me a coffee If it saved you time|0",
+          "role": "link",
+          "name": "Buy me a coffee If it saved you time",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Buy me a coffee If it saved you time",
+            "nth": 0,
+            "testId": null,
+            "css": "#support > div > div:nth-of-type(2) > a:nth-of-type(3)"
+          },
+          "box": {
+            "x": 20,
+            "y": 9605,
+            "width": 350,
+            "height": 90
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://www.buymeacoffee.com/mdostal",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://www.buymeacoffee.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 10,
+          "navLandmark": null
+        },
+        {
+          "key": "link|More tools tools.mdostal.com|0",
+          "role": "link",
+          "name": "More tools tools.mdostal.com",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "More tools tools.mdostal.com",
+            "nth": 0,
+            "testId": null,
+            "css": "#support > div > div:nth-of-type(2) > a:nth-of-type(4)"
+          },
+          "box": {
+            "x": 20,
+            "y": 9707,
+            "width": 350,
+            "height": 90
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://tools.mdostal.com/",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://tools.mdostal.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 10,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Off the terminal life.mdostal.com|0",
+          "role": "link",
+          "name": "Off the terminal life.mdostal.com",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Off the terminal life.mdostal.com",
+            "nth": 0,
+            "testId": null,
+            "css": "#support > div > div:nth-of-type(2) > a:nth-of-type(5)"
+          },
+          "box": {
+            "x": 20,
+            "y": 9809,
+            "width": 350,
+            "height": 90
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://life.mdostal.com/",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://life.mdostal.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 10,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Mathew Dostal|0",
+          "role": "link",
+          "name": "Mathew Dostal",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Mathew Dostal",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > span > a"
+          },
+          "box": {
+            "x": 225,
+            "y": 10014,
+            "width": 94,
+            "height": 18
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://mdostal.com/",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://mdostal.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 11,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Changelog|0",
+          "role": "link",
+          "name": "Changelog",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Changelog",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 20,
+            "y": 10046,
+            "width": 66,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|Docs|1",
+          "role": "link",
+          "name": "Docs",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Docs",
+            "nth": 1,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 104,
+            "y": 10046,
+            "width": 31,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/docs/",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|Architecture|0",
+          "role": "link",
+          "name": "Architecture",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Architecture",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(3)"
+          },
+          "box": {
+            "x": 153,
+            "y": 10046,
+            "width": 78,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43904/docs/design/architecture/",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|Releases|0",
+          "role": "link",
+          "name": "Releases",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Releases",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(4)"
+          },
+          "box": {
+            "x": 249,
+            "y": 10046,
+            "width": 57,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/releases",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|Issues|0",
+          "role": "link",
+          "name": "Issues",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Issues",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(5)"
+          },
+          "box": {
+            "x": 324,
+            "y": 10046,
+            "width": 42,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/issues",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|MIT license|0",
+          "role": "link",
+          "name": "MIT license",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "MIT license",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(6)"
+          },
+          "box": {
+            "x": 20,
+            "y": 10087,
+            "width": 73,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/blob/main/LICENSE",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|More tools|0",
+          "role": "link",
+          "name": "More tools",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "More tools",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(7)"
+          },
+          "box": {
+            "x": 111,
+            "y": 10087,
+            "width": 66,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://tools.mdostal.com/",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://tools.mdostal.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        },
+        {
+          "key": "link|Firefly Events|0",
+          "role": "link",
+          "name": "Firefly Events",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Firefly Events",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > footer > div > nav > a:nth-of-type(8)"
+          },
+          "box": {
+            "x": 195,
+            "y": 10087,
+            "width": 85,
+            "height": 22
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://ff.events/",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://ff.events)",
+          "required": null,
+          "groupId": null,
+          "landmark": 12,
+          "navLandmark": 12
+        }
+      ],
+      "discoveredAt": "2026-12-31T02:51:14.247Z",
+      "explored": true,
+      "actionsCapped": 0,
+      "depthCapped": true,
+      "screenshot": {
+        "path": "screens/99052b45b6949405.webp",
+        "kind": "full-page",
+        "format": "webp",
+        "width": 390,
+        "height": 10166,
+        "scrollX": 0,
+        "scrollY": 0
+      },
+      "landmarks": [
+        {
+          "role": "banner",
+          "name": null,
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 109
+          }
+        },
+        {
+          "role": "navigation",
+          "name": "Sections",
+          "box": {
+            "x": 0,
+            "y": 58,
+            "width": 390,
+            "height": 42
+          }
+        },
+        {
+          "role": "main",
+          "name": null,
+          "box": {
+            "x": 0,
+            "y": 109,
+            "width": 390,
+            "height": 9862
+          }
+        },
+        {
+          "role": "region",
+          "name": "Radar for fractional & contract work.",
+          "box": {
+            "x": 0,
+            "y": 109,
+            "width": 390,
+            "height": 1469
+          }
+        },
+        {
+          "role": "region",
+          "name": "One engine, three kinds of search.",
+          "box": {
+            "x": 0,
+            "y": 1578,
+            "width": 390,
+            "height": 1312
+          }
+        },
+        {
+          "role": "region",
+          "name": "One radar, every step of the search.",
+          "box": {
+            "x": 0,
+            "y": 2890,
+            "width": 390,
+            "height": 1226
+          }
+        },
+        {
+          "role": "region",
+          "name": "A small pipeline you can read end to end.",
+          "box": {
+            "x": 0,
+            "y": 4115,
+            "width": 390,
+            "height": 1583
+          }
+        },
+        {
+          "role": "region",
+          "name": "You stay in control of what gets sent.",
+          "box": {
+            "x": 0,
+            "y": 5699,
+            "width": 390,
+            "height": 1598
+          }
+        },
+        {
+          "role": "region",
+          "name": "Running in about a minute.",
+          "box": {
+            "x": 0,
+            "y": 7296,
+            "width": 390,
+            "height": 1025
+          }
+        },
+        {
+          "role": "region",
+          "name": "Shipped since the last release.",
+          "box": {
+            "x": 0,
+            "y": 8321,
+            "width": 390,
+            "height": 780
+          }
+        },
+        {
+          "role": "region",
+          "name": "Free and open. Fork it, extend it.",
+          "box": {
+            "x": 0,
+            "y": 9101,
+            "width": 390,
+            "height": 870
+          }
+        },
+        {
+          "role": "contentinfo",
+          "name": null,
+          "box": {
+            "x": 0,
+            "y": 9971,
+            "width": 390,
+            "height": 194
+          }
+        },
+        {
+          "role": "navigation",
+          "name": "Footer",
+          "box": {
+            "x": 20,
+            "y": 10046,
+            "width": 350,
+            "height": 63
+          }
+        }
+      ],
+      "stepMarkers": {
+        "ariaCurrentStep": false,
+        "text": null,
+        "current": null,
+        "total": null,
+        "progressbar": false,
+        "stepList": false
+      },
+      "styles": {
+        "sampled": 450,
+        "fontSizes": {
+          "16px": 9,
+          "19px": 2,
+          "14px": 34,
+          "12px": 26,
+          "40px": 2,
+          "15px": 55,
+          "26px": 56,
+          "13px": 20,
+          "11px": 19,
+          "28px": 7,
+          "18px": 19,
+          "13.125px": 1,
+          "12.25px": 1,
+          "12.5px": 3
+        },
+        "fontFamilies": {
+          "\"Plex Sans\", ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif": 109,
+          "Oxanium, ui-sans-serif, system-ui, sans-serif": 84,
+          "\"Plex Mono\", ui-monospace, \"SF Mono\", Menlo, Consolas, monospace": 61
+        },
+        "textColors": {
+          "rgb(255, 255, 255)": 3,
+          "rgb(14, 28, 23)": 119,
+          "rgb(60, 82, 71)": 89,
+          "rgb(18, 102, 140)": 21,
+          "rgb(21, 128, 61)": 6,
+          "rgb(138, 97, 0)": 2,
+          "rgb(185, 28, 28)": 1,
+          "rgb(77, 100, 88)": 13
+        },
+        "spacing": {
+          "10px": 34,
+          "14px": 76,
+          "20px": 33,
+          "8px": 16,
+          "12px": 75,
+          "-20px": 6,
+          "2px": 11,
+          "6px": 24,
+          "183.719px": 1,
+          "1px": 2,
+          "40px": 13,
+          "88px": 1,
+          "32px": 2,
+          "18px": 49,
+          "-2.08px": 10,
+          "2.08px": 10,
+          "4px": 27,
+          "85.5938px": 1,
+          "-5px": 16,
+          "7px": 26,
+          "5px": 16,
+          "16px": 20,
+          "9px": 10,
+          "72px": 14,
+          "28px": 5,
+          "22px": 32,
+          "24px": 9,
+          "282.453px": 1,
+          "56px": 1
+        }
+      },
+      "contrastSamples": [
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 500,
+          "box": {
+            "x": 408,
+            "y": 58,
+            "width": 97,
+            "height": 40
+          },
+          "controlKey": "link|Quickstart|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 500,
+          "box": {
+            "x": 511,
+            "y": 58,
+            "width": 61,
+            "height": 40
+          },
+          "controlKey": "link|Docs|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 500,
+          "box": {
+            "x": 578,
+            "y": 58,
+            "width": 75,
+            "height": 40
+          },
+          "controlKey": "link|GitHub|0"
+        },
+        {
+          "fg": "rgb(18, 102, 140)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 600,
+          "box": {
+            "x": 20,
+            "y": 149,
+            "width": 350,
+            "height": 12
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 40,
+          "fontWeight": 750,
+          "box": {
+            "x": 20,
+            "y": 175,
+            "width": 350,
+            "height": 132
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 19,
+          "fontWeight": 400,
+          "box": {
+            "x": 20,
+            "y": 327,
+            "width": 350,
+            "height": 213
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(255, 255, 255)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 600,
+          "box": {
+            "x": 20,
+            "y": 572,
+            "width": 350,
+            "height": 48
+          },
+          "controlKey": "link|Set it up in 60 seconds|0"
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 600,
+          "box": {
+            "x": 20,
+            "y": 632,
+            "width": 350,
+            "height": 48
+          },
+          "controlKey": "link|Star on GitHub|0"
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 20,
+            "y": 694,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 20,
+            "y": 720,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 35,
+            "y": 694,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 35,
+            "y": 720,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 400,
+          "box": {
+            "x": 20,
+            "y": 748,
+            "width": 166,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 204,
+            "y": 694,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 204,
+            "y": 720,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 219,
+            "y": 694,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 219,
+            "y": 720,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 234,
+            "y": 720,
+            "width": 15,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 400,
+          "box": {
+            "x": 204,
+            "y": 748,
+            "width": 166,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 20,
+            "y": 787,
+            "width": 166,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 400,
+          "box": {
+            "x": 20,
+            "y": 815,
+            "width": 166,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 26,
+          "fontWeight": 700,
+          "box": {
+            "x": 204,
+            "y": 787,
+            "width": 166,
+            "height": 26
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 400,
+          "box": {
+            "x": 204,
+            "y": 815,
+            "width": 166,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 59,
+            "y": 894,
+            "width": 115,
+            "height": 12
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 268,
+            "y": 894,
+            "width": 79,
+            "height": 12
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(21, 128, 61)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 52,
+            "y": 1117,
+            "width": 43,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 600,
+          "box": {
+            "x": 105,
+            "y": 1119,
+            "width": 233,
+            "height": 18
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 400,
+          "box": {
+            "x": 105,
+            "y": 1142,
+            "width": 233,
+            "height": 35
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(138, 97, 0)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 52,
+            "y": 1215,
+            "width": 64,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 600,
+          "box": {
+            "x": 126,
+            "y": 1207,
+            "width": 212,
+            "height": 36
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 400,
+          "box": {
+            "x": 126,
+            "y": 1247,
+            "width": 212,
+            "height": 35
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(185, 28, 28)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 52,
+            "y": 1312,
+            "width": 43,
+            "height": 21
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 600,
+          "box": {
+            "x": 105,
+            "y": 1314,
+            "width": 233,
+            "height": 18
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 400,
+          "box": {
+            "x": 105,
+            "y": 1337,
+            "width": 233,
+            "height": 17
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(255, 255, 255)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 43,
+            "y": 1393,
+            "width": 56,
+            "height": 28
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 105,
+            "y": 1393,
+            "width": 56,
+            "height": 28
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 167,
+            "y": 1393,
+            "width": 63,
+            "height": 28
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 236,
+            "y": 1393,
+            "width": 70,
+            "height": 28
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 12,
+          "fontWeight": 500,
+          "box": {
+            "x": 43,
+            "y": 1427,
+            "width": 99,
+            "height": 28
+          },
+          "controlKey": null
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 226,
+            "y": 1964,
+            "width": 235,
+            "height": 48
+          },
+          "controlKey": "tab|Full-Time & Major Boards|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 465,
+            "y": 1964,
+            "width": 333,
+            "height": 48
+          },
+          "controlKey": "tab|Local, Walk-In & Career Fairs / Meetups|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 480,
+            "y": 1983,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|Local, Walk-In & Career Fairs / Meetups|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 313,
+            "y": 3191,
+            "width": 162,
+            "height": 48
+          },
+          "controlKey": "tab|03 Assisted apply|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 479,
+            "y": 3191,
+            "width": 203,
+            "height": 48
+          },
+          "controlKey": "tab|04 Pipeline & outcomes|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 494,
+            "y": 3209,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|04 Pipeline & outcomes|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 686,
+            "y": 3191,
+            "width": 164,
+            "height": 48
+          },
+          "controlKey": "tab|05 Interview prep|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 701,
+            "y": 3209,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|05 Interview prep|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 854,
+            "y": 3191,
+            "width": 151,
+            "height": 48
+          },
+          "controlKey": "tab|06 Career graph|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 869,
+            "y": 3209,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|06 Career graph|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 1009,
+            "y": 3191,
+            "width": 143,
+            "height": 48
+          },
+          "controlKey": "tab|07 Scam alerts|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 1024,
+            "y": 3209,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|07 Scam alerts|0"
+        },
+        {
+          "fg": "rgb(60, 82, 71)",
+          "bg": "",
+          "fontSizePx": 15,
+          "fontWeight": 500,
+          "box": {
+            "x": 1156,
+            "y": 3191,
+            "width": 193,
+            "height": 48
+          },
+          "controlKey": "tab|08 MCP & integrations|0"
+        },
+        {
+          "fg": "rgb(77, 100, 88)",
+          "bg": "",
+          "fontSizePx": 11,
+          "fontWeight": 600,
+          "box": {
+            "x": 1171,
+            "y": 3209,
+            "width": 20,
+            "height": 11
+          },
+          "controlKey": "tab|08 MCP & integrations|0"
+        }
+      ],
+      "audits": {
+        "engines": {
+          "axe": {
+            "engine": "axe",
+            "version": "4.14.1",
+            "sec": 0.11844,
+            "violations": [],
+            "rawPath": null,
+            "error": null
+          },
+          "ibm": null
+        },
+        "contrast": {
+          "wcag2Failures": 0,
+          "apcaFailures": 0,
+          "failing": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|GitHub|0",
+        "value": "https://github.com/mdostal/gigradar"
+      },
+      "label": "click link \"GitHub\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Star on GitHub|0",
+        "value": "https://github.com/mdostal/gigradar"
+      },
+      "label": "click link \"Star on GitHub\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "tab|03 Assisted apply|0",
+        "value": null
+      },
+      "label": "click tab \"03 Assisted apply\"",
+      "activated": false,
+      "risk": "destructive",
+      "targetUrl": null,
+      "note": "button name matches action pattern /apply/"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Download the macOS app|0",
+        "value": "https://github.com/mdostal/gigradar/releases/latest"
+      },
+      "label": "click link \"Download the macOS app\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/releases/latest",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Read the full changelog|0",
+        "value": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md"
+      },
+      "label": "click link \"Read the full changelog\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Source github.com/mdostal/gigradar|0",
+        "value": "https://github.com/mdostal/gigradar"
+      },
+      "label": "click link \"Source github.com/mdostal/gigradar\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Hire me Fractional CTO and consulting|0",
+        "value": "https://mdostal.com/contact"
+      },
+      "label": "click link \"Hire me Fractional CTO and consulting\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://mdostal.com/contact",
+      "note": "link leaves the app (https://mdostal.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Buy me a coffee If it saved you time|0",
+        "value": "https://www.buymeacoffee.com/mdostal"
+      },
+      "label": "click link \"Buy me a coffee If it saved you time\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://www.buymeacoffee.com/mdostal",
+      "note": "link leaves the app (https://www.buymeacoffee.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|More tools tools.mdostal.com|0",
+        "value": "https://tools.mdostal.com/"
+      },
+      "label": "click link \"More tools tools.mdostal.com\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://tools.mdostal.com/",
+      "note": "link leaves the app (https://tools.mdostal.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Off the terminal life.mdostal.com|0",
+        "value": "https://life.mdostal.com/"
+      },
+      "label": "click link \"Off the terminal life.mdostal.com\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://life.mdostal.com/",
+      "note": "link leaves the app (https://life.mdostal.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Mathew Dostal|0",
+        "value": "https://mdostal.com/"
+      },
+      "label": "click link \"Mathew Dostal\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://mdostal.com/",
+      "note": "link leaves the app (https://mdostal.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Changelog|0",
+        "value": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md"
+      },
+      "label": "click link \"Changelog\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/blob/main/CHANGELOG.md",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Releases|0",
+        "value": "https://github.com/mdostal/gigradar/releases"
+      },
+      "label": "click link \"Releases\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/releases",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Issues|0",
+        "value": "https://github.com/mdostal/gigradar/issues"
+      },
+      "label": "click link \"Issues\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/issues",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|MIT license|0",
+        "value": "https://github.com/mdostal/gigradar/blob/main/LICENSE"
+      },
+      "label": "click link \"MIT license\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/blob/main/LICENSE",
+      "note": "link leaves the app (https://github.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|More tools|0",
+        "value": "https://tools.mdostal.com/"
+      },
+      "label": "click link \"More tools\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://tools.mdostal.com/",
+      "note": "link leaves the app (https://tools.mdostal.com)"
+    },
+    {
+      "from": "99052b45b6949405",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|Firefly Events|0",
+        "value": "https://ff.events/"
+      },
+      "label": "click link \"Firefly Events\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://ff.events/",
+      "note": "link leaves the app (https://ff.events)"
+    }
+  ]
+}

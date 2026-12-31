@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "kind": "ariadne-quality-findings",
+  "rules_version": "1.1.0",
+  "run": "gigradar-app-isolated-local-1280x900-20261231T031202Z",
+  "target": "gigradar-app",
+  "member": {
+    "name": "1280x900",
+    "width": 1280,
+    "height": 900
+  },
+  "signed_in": false,
+  "facts": "stored+live",
+  "findings": [
+    {
+      "id": "q-4bcd9052f56a",
+      "state": "f65e8fcc27409495",
+      "path": "/",
+      "check": "contrast-review",
+      "class": "judge-confirms",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 93,
+          "y": 108,
+          "width": 14,
+          "height": 20
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "axe could not settle the contrast of 1 text element (text over an image, a gradient or another element)"
+    },
+    {
+      "id": "q-a5fb6ce61fd3",
+      "state": "f65e8fcc27409495",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 93,
+          "y": 108,
+          "width": 1094,
+          "height": 20
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "button|Gig Radar processes are out of step 1 issue · how to fix|0"
+      ],
+      "evidence": "button \"Gig Radar processes are out of step 1 issue · how to fix\" 1094x20 px, under 24 px"
+    }
+  ],
+  "undecided": {
+    "dead-end": {
+      "coverage": 1
+    }
+  },
+  "excluded": []
+}

@@ -1,0 +1,747 @@
+{
+  "contrastVersion": 2,
+  "snapshotId": "gigradar-app-isolated-local-1280x900-20261231T030117Z",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "rules": [
+    "color-contrast"
+  ],
+  "startedAt": "2026-12-31T03:01:22.164Z",
+  "finishedAt": "2026-12-31T03:01:26.270Z",
+  "skipped": {
+    "no-entry-url": 0,
+    "off-origin": 0,
+    "excluded-route": 0,
+    "robots": 0,
+    "blocked": 0
+  },
+  "blockedRequests": 6,
+  "states": {
+    "6d5f9b0a7a7d1f7d": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T03:01:22.165Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1280,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f2f6f4",
+              "share": 0.9608,
+              "chroma": 0.005
+            },
+            {
+              "hex": "#cdd9d3",
+              "share": 0.015,
+              "chroma": 0.015
+            },
+            {
+              "hex": "#697d74",
+              "share": 0.0082,
+              "chroma": 0.027
+            },
+            {
+              "hex": "#94a39c",
+              "share": 0.0062,
+              "chroma": 0.02
+            }
+          ],
+          "actions": [
+            {
+              "name": "Today",
+              "tag": "a",
+              "box": {
+                "x": 80,
+                "y": 6,
+                "width": 58,
+                "height": 36
+              },
+              "fill": "#d0e1e5",
+              "fillShare": 0.85,
+              "surround": "#f0f4f2",
+              "ratio": 1.21,
+              "apca": 9.9
+            },
+            {
+              "name": "Inbox",
+              "tag": "a",
+              "box": {
+                "x": 142,
+                "y": 6,
+                "width": 57,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.86,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Pipeline",
+              "tag": "a",
+              "box": {
+                "x": 203,
+                "y": 6,
+                "width": 72,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.85,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Engagements",
+              "tag": "a",
+              "box": {
+                "x": 280,
+                "y": 6,
+                "width": 107,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.81,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "In person",
+              "tag": "a",
+              "box": {
+                "x": 391,
+                "y": 6,
+                "width": 82,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.85,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Other Avenues",
+              "tag": "a",
+              "box": {
+                "x": 476,
+                "y": 6,
+                "width": 114,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.84,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Profile",
+              "tag": "a",
+              "box": {
+                "x": 594,
+                "y": 6,
+                "width": 62,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.84,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 660,
+                "y": 6,
+                "width": 73,
+                "height": 36
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.82,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Keyboard shortcuts",
+              "tag": "button",
+              "box": {
+                "x": 1109,
+                "y": 11,
+                "width": 91,
+                "height": 26
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.79,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Cardea Dossier",
+              "tag": "button",
+              "box": {
+                "x": 171,
+                "y": 54,
+                "width": 99,
+                "height": 28
+              },
+              "fill": "#e8efeb",
+              "fillShare": 0.83,
+              "surround": "#ffffff",
+              "ratio": 1.17,
+              "apca": 8
+            },
+            {
+              "name": "Retainers clear",
+              "tag": "a",
+              "box": {
+                "x": 278,
+                "y": 54,
+                "width": 101,
+                "height": 28
+              },
+              "fill": "#ecfdf5",
+              "fillShare": 0.8,
+              "surround": "#ffffff",
+              "ratio": 1.05,
+              "apca": 0
+            },
+            {
+              "name": "Apply queue: 0/3 today · graduated",
+              "tag": "a",
+              "box": {
+                "x": 387,
+                "y": 54,
+                "width": 138,
+                "height": 28
+              },
+              "fill": "#e8efeb",
+              "fillShare": 0.81,
+              "surround": "#ffffff",
+              "ratio": 1.17,
+              "apca": 8
+            },
+            {
+              "name": "Assistants (1)",
+              "tag": "button",
+              "box": {
+                "x": 1089,
+                "y": 54,
+                "width": 111,
+                "height": 28
+              },
+              "fill": "#e8efeb",
+              "fillShare": 0.8,
+              "surround": "#ffffff",
+              "ratio": 1.17,
+              "apca": 8
+            },
+            {
+              "name": "setup guide",
+              "tag": "a",
+              "box": {
+                "x": 260,
+                "y": 174,
+                "width": 73,
+                "height": 18
+              },
+              "fill": "#f0f4f2",
+              "fillShare": 0.53,
+              "surround": "#f0f4f2",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "NEEDS YOU 0 All clear",
+              "tag": "a",
+              "box": {
+                "x": 88,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.96,
+              "surround": "#f0f4f2",
+              "ratio": 1.11,
+              "apca": 0
+            },
+            {
+              "name": "READY TO SEND 0 approved drafts",
+              "tag": "a",
+              "box": {
+                "x": 367,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.95,
+              "surround": "#f0f4f2",
+              "ratio": 1.11,
+              "apca": 0
+            },
+            {
+              "name": "OPEN GIGS 0 0 green in view",
+              "tag": "a",
+              "box": {
+                "x": 646,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.96,
+              "surround": "#f0f4f2",
+              "ratio": 1.11,
+              "apca": 0
+            },
+            {
+              "name": "SETTINGS Sources, logins, LLM key, Gmail",
+              "tag": "a",
+              "box": {
+                "x": 925,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.95,
+              "surround": "#f0f4f2",
+              "ratio": 1.11,
+              "apca": 0
+            },
+            {
+              "name": "Open Settings",
+              "tag": "a",
+              "box": {
+                "x": 1076,
+                "y": 675,
+                "width": 116,
+                "height": 34
+              },
+              "fill": "#e8efeb",
+              "fillShare": 0.82,
+              "surround": "#f0f4f2",
+              "ratio": 1.05,
+              "apca": 0
+            },
+            {
+              "name": "Automation and kill switch graduated · cap 3 · kill switch off",
+              "tag": "summary",
+              "box": {
+                "x": 89,
+                "y": 722,
+                "width": 1102,
+                "height": 56
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.96,
+              "surround": "#f0f4f2",
+              "ratio": 1.11,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 21
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 0,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T03:01:24.219Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1280,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#0a1310",
+              "share": 0.9465,
+              "chroma": 0.015
+            },
+            {
+              "hex": "#17251f",
+              "share": 0.0154,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#24352c",
+              "share": 0.0098,
+              "chroma": 0.028
+            },
+            {
+              "hex": "#84988c",
+              "share": 0.0086,
+              "chroma": 0.029
+            },
+            {
+              "hex": "#35443c",
+              "share": 0.0064,
+              "chroma": 0.024
+            },
+            {
+              "hex": "#5b6c62",
+              "share": 0.0063,
+              "chroma": 0.026
+            }
+          ],
+          "actions": [
+            {
+              "name": "Today",
+              "tag": "a",
+              "box": {
+                "x": 80,
+                "y": 6,
+                "width": 58,
+                "height": 36
+              },
+              "fill": "#14292c",
+              "fillShare": 0.86,
+              "surround": "#0a1310",
+              "ratio": 1.24,
+              "apca": 0
+            },
+            {
+              "name": "Inbox",
+              "tag": "a",
+              "box": {
+                "x": 142,
+                "y": 6,
+                "width": 57,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.87,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Pipeline",
+              "tag": "a",
+              "box": {
+                "x": 203,
+                "y": 6,
+                "width": 72,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.85,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Engagements",
+              "tag": "a",
+              "box": {
+                "x": 280,
+                "y": 6,
+                "width": 107,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.82,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "In person",
+              "tag": "a",
+              "box": {
+                "x": 391,
+                "y": 6,
+                "width": 82,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.86,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Other Avenues",
+              "tag": "a",
+              "box": {
+                "x": 476,
+                "y": 6,
+                "width": 114,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.84,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Profile",
+              "tag": "a",
+              "box": {
+                "x": 594,
+                "y": 6,
+                "width": 62,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.85,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 660,
+                "y": 6,
+                "width": 73,
+                "height": 36
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.84,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Keyboard shortcuts",
+              "tag": "button",
+              "box": {
+                "x": 1109,
+                "y": 11,
+                "width": 91,
+                "height": 26
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.82,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Cardea Dossier",
+              "tag": "button",
+              "box": {
+                "x": 171,
+                "y": 54,
+                "width": 99,
+                "height": 28
+              },
+              "fill": "#17251f",
+              "fillShare": 0.8,
+              "surround": "#121e19",
+              "ratio": 1.08,
+              "apca": 0
+            },
+            {
+              "name": "Retainers clear",
+              "tag": "a",
+              "box": {
+                "x": 278,
+                "y": 54,
+                "width": 101,
+                "height": 28
+              },
+              "fill": "#064e3b",
+              "fillShare": 0.79,
+              "surround": "#121e19",
+              "ratio": 1.76,
+              "apca": -8.7
+            },
+            {
+              "name": "Apply queue: 0/3 today · graduated",
+              "tag": "a",
+              "box": {
+                "x": 387,
+                "y": 54,
+                "width": 138,
+                "height": 28
+              },
+              "fill": "#17251f",
+              "fillShare": 0.79,
+              "surround": "#121e19",
+              "ratio": 1.08,
+              "apca": 0
+            },
+            {
+              "name": "Assistants (1)",
+              "tag": "button",
+              "box": {
+                "x": 1089,
+                "y": 54,
+                "width": 111,
+                "height": 28
+              },
+              "fill": "#17251f",
+              "fillShare": 0.79,
+              "surround": "#121e19",
+              "ratio": 1.08,
+              "apca": 0
+            },
+            {
+              "name": "setup guide",
+              "tag": "a",
+              "box": {
+                "x": 260,
+                "y": 174,
+                "width": 73,
+                "height": 18
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.57,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "NEEDS YOU 0 All clear",
+              "tag": "a",
+              "box": {
+                "x": 88,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#121e19",
+              "fillShare": 0.96,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            },
+            {
+              "name": "READY TO SEND 0 approved drafts",
+              "tag": "a",
+              "box": {
+                "x": 367,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#121e19",
+              "fillShare": 0.94,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            },
+            {
+              "name": "OPEN GIGS 0 0 green in view",
+              "tag": "a",
+              "box": {
+                "x": 646,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#121e19",
+              "fillShare": 0.95,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            },
+            {
+              "name": "SETTINGS Sources, logins, LLM key, Gmail",
+              "tag": "a",
+              "box": {
+                "x": 925,
+                "y": 229,
+                "width": 267,
+                "height": 80
+              },
+              "fill": "#121e19",
+              "fillShare": 0.94,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            },
+            {
+              "name": "Settings",
+              "tag": "a",
+              "box": {
+                "x": 690,
+                "y": 690,
+                "width": 51,
+                "height": 18
+              },
+              "fill": "#0a1310",
+              "fillShare": 0.52,
+              "surround": "#0a1310",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Open Settings",
+              "tag": "a",
+              "box": {
+                "x": 1076,
+                "y": 675,
+                "width": 116,
+                "height": 34
+              },
+              "fill": "#17251f",
+              "fillShare": 0.82,
+              "surround": "#0a1310",
+              "ratio": 1.19,
+              "apca": 0
+            },
+            {
+              "name": "Automation and kill switch graduated · cap 3 · kill switch off",
+              "tag": "summary",
+              "box": {
+                "x": 89,
+                "y": 722,
+                "width": 1102,
+                "height": 56
+              },
+              "fill": "#121e19",
+              "fillShare": 0.95,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 21
+        },
+        "uiLawsError": null
+      }
+    }
+  },
+  "coverage": {
+    "states": 1,
+    "themes": {
+      "light": {
+        "audited": 1,
+        "failures": 0
+      },
+      "dark": {
+        "audited": 1,
+        "failures": 0
+      }
+    }
+  }
+}

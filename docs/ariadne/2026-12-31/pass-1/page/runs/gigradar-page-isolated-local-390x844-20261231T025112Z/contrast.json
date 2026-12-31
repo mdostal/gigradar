@@ -1,0 +1,412 @@
+{
+  "contrastVersion": 2,
+  "snapshotId": "gigradar-page-isolated-local-390x844-20261231T025112Z",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "rules": [
+    "color-contrast"
+  ],
+  "startedAt": "2026-12-31T02:51:24.501Z",
+  "finishedAt": "2026-12-31T02:51:27.869Z",
+  "skipped": {
+    "no-entry-url": 0,
+    "off-origin": 0,
+    "excluded-route": 0,
+    "robots": 0,
+    "blocked": 0
+  },
+  "blockedRequests": 0,
+  "states": {
+    "99052b45b6949405": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 60,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T02:51:24.501Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "colours": [
+            {
+              "hex": "#f5f7f6",
+              "share": 0.848,
+              "chroma": 0.002
+            },
+            {
+              "hex": "#12668c",
+              "share": 0.0504,
+              "chroma": 0.096
+            },
+            {
+              "hex": "#0e1c17",
+              "share": 0.0255,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#dae5e7",
+              "share": 0.0197,
+              "chroma": 0.012
+            },
+            {
+              "hex": "#c4cbc7",
+              "share": 0.0129,
+              "chroma": 0.009
+            },
+            {
+              "hex": "#3c5247",
+              "share": 0.0127,
+              "chroma": 0.033
+            },
+            {
+              "hex": "#7c8b84",
+              "share": 0.0103,
+              "chroma": 0.02
+            },
+            {
+              "hex": "#64746c",
+              "share": 0.0069,
+              "chroma": 0.023
+            },
+            {
+              "hex": "#adb6b2",
+              "share": 0.0067,
+              "chroma": 0.011
+            }
+          ],
+          "actions": [
+            {
+              "name": "gigradar home",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 16,
+                "width": 114,
+                "height": 28
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.63,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Use cases",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 58,
+                "width": 94,
+                "height": 40
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.86,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Features",
+              "tag": "a",
+              "box": {
+                "x": 120,
+                "y": 58,
+                "width": 86,
+                "height": 40
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.86,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How it works",
+              "tag": "a",
+              "box": {
+                "x": 212,
+                "y": 58,
+                "width": 113,
+                "height": 40
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.85,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Safety",
+              "tag": "a",
+              "box": {
+                "x": 331,
+                "y": 58,
+                "width": 71,
+                "height": 40
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.86,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Switch between light and dark theme",
+              "tag": "button",
+              "box": {
+                "x": 330,
+                "y": 10,
+                "width": 40,
+                "height": 40
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.91,
+              "surround": "#f4f7f5",
+              "ratio": 1.08,
+              "apca": 0
+            },
+            {
+              "name": "Set it up in 60 seconds",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 572,
+                "width": 350,
+                "height": 48
+              },
+              "fill": "#12668c",
+              "fillShare": 0.94,
+              "surround": "#edf2f2",
+              "ratio": 5.62,
+              "apca": 72.8
+            },
+            {
+              "name": "Star on GitHub",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 632,
+                "width": 350,
+                "height": 48
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.95,
+              "surround": "#f4f7f5",
+              "ratio": 1.08,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 8
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 60,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T02:51:26.184Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 390,
+            "height": 844
+          },
+          "colours": [
+            {
+              "hex": "#0a1310",
+              "share": 0.8445,
+              "chroma": 0.015
+            },
+            {
+              "hex": "#5bb6e6",
+              "share": 0.0502,
+              "chroma": 0.111
+            },
+            {
+              "hex": "#e6ece7",
+              "share": 0.0261,
+              "chroma": 0.009
+            },
+            {
+              "hex": "#172726",
+              "share": 0.0221,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#a9bdb0",
+              "share": 0.0123,
+              "chroma": 0.029
+            },
+            {
+              "hex": "#1d3b45",
+              "share": 0.0105,
+              "chroma": 0.04
+            },
+            {
+              "hex": "#47534d",
+              "share": 0.0098,
+              "chroma": 0.018
+            },
+            {
+              "hex": "#75847b",
+              "share": 0.0095,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#95a79c",
+              "share": 0.0082,
+              "chroma": 0.026
+            }
+          ],
+          "actions": [
+            {
+              "name": "gigradar home",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 16,
+                "width": 114,
+                "height": 28
+              },
+              "fill": "#091410",
+              "fillShare": 0.64,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Use cases",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 58,
+                "width": 94,
+                "height": 40
+              },
+              "fill": "#091410",
+              "fillShare": 0.86,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Features",
+              "tag": "a",
+              "box": {
+                "x": 120,
+                "y": 58,
+                "width": 86,
+                "height": 40
+              },
+              "fill": "#091410",
+              "fillShare": 0.87,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How it works",
+              "tag": "a",
+              "box": {
+                "x": 212,
+                "y": 58,
+                "width": 113,
+                "height": 40
+              },
+              "fill": "#091410",
+              "fillShare": 0.86,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Safety",
+              "tag": "a",
+              "box": {
+                "x": 331,
+                "y": 58,
+                "width": 71,
+                "height": 40
+              },
+              "fill": "#091410",
+              "fillShare": 0.86,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Switch between light and dark theme",
+              "tag": "button",
+              "box": {
+                "x": 330,
+                "y": 10,
+                "width": 40,
+                "height": 40
+              },
+              "fill": "#121e19",
+              "fillShare": 0.89,
+              "surround": "#091410",
+              "ratio": 1.09,
+              "apca": 0
+            },
+            {
+              "name": "Set it up in 60 seconds",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 572,
+                "width": 350,
+                "height": 48
+              },
+              "fill": "#5bb6e6",
+              "fillShare": 0.94,
+              "surround": "#0b1614",
+              "ratio": 8.15,
+              "apca": -57
+            },
+            {
+              "name": "Star on GitHub",
+              "tag": "a",
+              "box": {
+                "x": 20,
+                "y": 632,
+                "width": 350,
+                "height": 48
+              },
+              "fill": "#121e19",
+              "fillShare": 0.94,
+              "surround": "#0a1411",
+              "ratio": 1.09,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 8
+        },
+        "uiLawsError": null
+      }
+    }
+  },
+  "coverage": {
+    "states": 1,
+    "themes": {
+      "light": {
+        "audited": 1,
+        "failures": 0
+      },
+      "dark": {
+        "audited": 1,
+        "failures": 0
+      }
+    }
+  }
+}

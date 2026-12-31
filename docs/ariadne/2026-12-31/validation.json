@@ -1,0 +1,145 @@
+{
+  "passes": {
+    "1": [
+      {
+        "surface": "app",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": [
+          {
+            "width": 1280,
+            "theme": "dark",
+            "motion": "no-preference",
+            "errors": [
+              "Invalid or unexpected token"
+            ]
+          }
+        ]
+      },
+      {
+        "surface": "page",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": []
+      }
+    ],
+    "2": [
+      {
+        "surface": "app",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": []
+      },
+      {
+        "surface": "page",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": []
+      }
+    ],
+    "3": [
+      {
+        "surface": "app",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": [
+          {
+            "width": 1280,
+            "theme": "dark",
+            "motion": "no-preference",
+            "errors": [
+              "Invalid or unexpected token"
+            ]
+          }
+        ]
+      },
+      {
+        "surface": "page",
+        "rows": 8,
+        "httpFailures": [],
+        "overflowPixels": 0,
+        "pageErrors": []
+      }
+    ]
+  },
+  "interactions": {
+    "app": {
+      "rows": 8,
+      "pageErrors": [],
+      "overflowPixels": 0,
+      "reducedMotionRunningSamples": 28,
+      "maxReducedDurationMs": 0.01
+    },
+    "page": {
+      "rows": 8,
+      "pageErrors": [],
+      "overflowPixels": 0,
+      "reducedMotionRunningSamples": 85,
+      "maxReducedDurationMs": 0.01
+    }
+  },
+  "logoAssetsChanged": false,
+  "finalContrast": [
+    {
+      "run": "gigradar-page-isolated-local-1280x900-20261231T030940Z",
+      "theme": "light",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 45
+    },
+    {
+      "run": "gigradar-page-isolated-local-1280x900-20261231T030940Z",
+      "theme": "dark",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 45
+    },
+    {
+      "run": "gigradar-page-isolated-local-390x844-20261231T030937Z",
+      "theme": "light",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 60
+    },
+    {
+      "run": "gigradar-page-isolated-local-390x844-20261231T030937Z",
+      "theme": "dark",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 60
+    },
+    {
+      "run": "gigradar-app-isolated-local-1280x900-20261231T031340Z",
+      "theme": "light",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 1
+    },
+    {
+      "run": "gigradar-app-isolated-local-1280x900-20261231T031340Z",
+      "theme": "dark",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 1
+    },
+    {
+      "run": "gigradar-app-isolated-local-390x844-20261231T031333Z",
+      "theme": "light",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 4
+    },
+    {
+      "run": "gigradar-app-isolated-local-390x844-20261231T031333Z",
+      "theme": "dark",
+      "status": "ok",
+      "failures": 0,
+      "needsReview": 4
+    }
+  ]
+}

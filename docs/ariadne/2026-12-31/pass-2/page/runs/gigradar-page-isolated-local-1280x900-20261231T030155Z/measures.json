@@ -1,0 +1,268 @@
+{
+  "measuresVersion": 1,
+  "snapshotId": "gigradar-page-isolated-local-1280x900-20261231T030155Z",
+  "target": "gigradar-page",
+  "role": "isolated-local",
+  "viewport": "1280x900",
+  "contrastThemes": [
+    "light",
+    "dark"
+  ],
+  "config": {
+    "weights": {
+      "controls": 3,
+      "controlsAboveFold": 1,
+      "words": 2,
+      "sections": 1,
+      "fields": 2,
+      "requiredFields": 1,
+      "depth": 1,
+      "modals": 1,
+      "linksOut": 0.5,
+      "contrastFailures": 2
+    },
+    "scales": {
+      "controls": 60,
+      "controlsAboveFold": 25,
+      "words": 600,
+      "sections": 8,
+      "fields": 6,
+      "requiredFields": 4,
+      "depth": 3,
+      "modals": 2,
+      "linksOut": 10,
+      "contrastFailures": 5
+    },
+    "thresholds": {
+      "screen": {
+        "score": 55,
+        "controls": 100,
+        "controlsAboveFold": 40,
+        "words": 1500,
+        "fields": 12,
+        "contrastFailures": 10
+      },
+      "flow": {
+        "steps": 10,
+        "clicks": 10,
+        "typingFields": 8,
+        "screens": 6,
+        "resultMs": 3000
+      }
+    },
+    "flows": [],
+    "laws": {
+      "primaryActionsTarget": 1,
+      "primaryMinRatio": 3,
+      "accentMinChroma": 0.06,
+      "accentMaxShare": 0.15,
+      "progressMinSteps": 3
+    }
+  },
+  "screens": [
+    {
+      "stateId": "99052b45b6949405",
+      "route": "/",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "dialogs": [],
+      "controls": 47,
+      "controlsAboveFold": 12,
+      "controlsHidden": 12,
+      "words": 1074,
+      "wordsEstimated": false,
+      "sections": 22,
+      "fields": 0,
+      "requiredFields": 0,
+      "optionalFields": 0,
+      "depth": 0,
+      "modals": 0,
+      "modalsOpen": 0,
+      "modalsReachable": 0,
+      "linksOut": 16,
+      "contrast": {
+        "light": 0,
+        "dark": 0
+      },
+      "contrastFailures": 0,
+      "score": 27.4,
+      "terms": [
+        {
+          "measure": "controls",
+          "value": 47,
+          "weight": 3,
+          "scale": 60,
+          "normalized": 0.4392523364485981,
+          "points": 9.087979374798582
+        },
+        {
+          "measure": "words",
+          "value": 1074,
+          "weight": 2,
+          "scale": 600,
+          "normalized": 0.6415770609318996,
+          "points": 8.849338771474477
+        },
+        {
+          "measure": "sections",
+          "value": 22,
+          "weight": 1,
+          "scale": 8,
+          "normalized": 0.7333333333333333,
+          "points": 5.057471264367816
+        },
+        {
+          "measure": "controlsAboveFold",
+          "value": 12,
+          "weight": 1,
+          "scale": 25,
+          "normalized": 0.32432432432432434,
+          "points": 2.2367194780987885
+        },
+        {
+          "measure": "linksOut",
+          "value": 16,
+          "weight": 0.5,
+          "scale": 10,
+          "normalized": 0.6153846153846154,
+          "points": 2.1220159151193636
+        },
+        {
+          "measure": "fields",
+          "value": 0,
+          "weight": 2,
+          "scale": 6,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "requiredFields",
+          "value": 0,
+          "weight": 1,
+          "scale": 4,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "depth",
+          "value": 0,
+          "weight": 1,
+          "scale": 3,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "modals",
+          "value": 0,
+          "weight": 1,
+          "scale": 2,
+          "normalized": 0,
+          "points": 0
+        },
+        {
+          "measure": "contrastFailures",
+          "value": 0,
+          "weight": 2,
+          "scale": 5,
+          "normalized": 0,
+          "points": 0
+        }
+      ],
+      "heavy": false,
+      "heavyReasons": [],
+      "deadEnd": false,
+      "edgesNotRecorded": null,
+      "uiLaws": {
+        "primaryActions": {
+          "light": {
+            "count": 1,
+            "actions": [
+              {
+                "name": "Set it up in 60 seconds",
+                "fill": "#12668c",
+                "surround": "#ecf2f2",
+                "ratio": 5.61,
+                "apca": 72.7
+              }
+            ],
+            "standout": {
+              "ratio": 5.61,
+              "nextRatio": 1.08
+            }
+          },
+          "dark": {
+            "count": 1,
+            "actions": [
+              {
+                "name": "Set it up in 60 seconds",
+                "fill": "#5bb6e6",
+                "surround": "#0b1715",
+                "ratio": 8.09,
+                "apca": -56.9
+              }
+            ],
+            "standout": {
+              "ratio": 8.09,
+              "nextRatio": 1.1
+            }
+          }
+        },
+        "colourShare": {
+          "light": {
+            "top": [
+              {
+                "hex": "#f5f8f6",
+                "share": 0.9309,
+                "chroma": 0.004
+              },
+              {
+                "hex": "#0e1c17",
+                "share": 0.0204,
+                "chroma": 0.022
+              },
+              {
+                "hex": "#cedad5",
+                "share": 0.0161,
+                "chroma": 0.015
+              }
+            ],
+            "dominant": 0.9309,
+            "secondary": 0.0204,
+            "accent": 0.0109,
+            "accentColours": [
+              "#12668c"
+            ]
+          },
+          "dark": {
+            "top": [
+              {
+                "hex": "#0a1410",
+                "share": 0.9253,
+                "chroma": 0.017
+              },
+              {
+                "hex": "#e6ece7",
+                "share": 0.0207,
+                "chroma": 0.009
+              },
+              {
+                "hex": "#162624",
+                "share": 0.017,
+                "chroma": 0.022
+              }
+            ],
+            "dominant": 0.9253,
+            "secondary": 0.0207,
+            "accent": 0.0109,
+            "accentColours": [
+              "#5bb6e6"
+            ]
+          }
+        },
+        "flags": []
+      }
+    }
+  ],
+  "flows": [],
+  "deadEnds": [],
+  "edgesNotRecorded": []
+}
