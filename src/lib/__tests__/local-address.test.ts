@@ -58,9 +58,8 @@ it("puts only an address that outlives a restart in calendar entries and emails"
   await runDashboard();
   expect(lastingBaseUrl("https://gigs.example/")).toBe("https://gigs.example");
   const dir = installDataDir();
-  const state = readState(dir)!;
   fs.rmSync(path.join(root, "names"), { recursive: true });
-  expect(dashboardBaseUrl()).toBe(state.runs![0].url);
+  expect(dashboardBaseUrl()).toBe(readState(dir)?.runs?.[0]?.url);
   expect(lastingBaseUrl()).toBeUndefined();
 });
 
