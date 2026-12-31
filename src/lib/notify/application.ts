@@ -20,34 +20,45 @@ export function applicationNameFor(gigKey: string, opts: DbOption = {}): string 
 
 type Notice = Exclude<RaiseIssueInput["notify"], false | undefined>;
 
+type StopOptions = DbOption & {
+  /** The caller is the attempt that stops, so that attempt still counts as running. */
+  stoppingNow?: boolean;
+  /** When this stretch of being stuck began, for a stop an agent reported. */
+  stuckSince?: string;
+};
+
 /**
  * Whether an application stopped anew since the person was last told about
- * it: it was tried again, or an agent met a blocker that says something else
- * or came after the person had acted. Resolving the issue alone changes
- * nothing about the application, so it is no new stop.
+ * it: it was retried and needs them again, it got going and then got stuck, or
+ * an agent met a blocker that says something else or came after the person had
+ * acted. Resolving the issue alone changes nothing about the application, so
+ * it is no new stop. Neither is a run the submit policy or a missing draft refused.
  */
-function stoppedAgain(key: string, gigKey: string, body: string, opts: DbOption & { stoppingNow?: boolean }): boolean {
+function stoppedAgain(key: string, gigKey: string, body: string, opts: StopOptions): boolean {
   const db = opts.db ?? getDb();
   const told = db.prepare("SELECT created_at, body FROM notification_events WHERE event_key = ?").get(key) as { created_at: string; body: string } | undefined;
   if (!told) return false;
-  // An agent's own report also writes an attempt; the reports below cover it. Only a report reopens work as 'system'.
+  if (opts.stuckSince && Date.parse(opts.stuckSince) > Date.parse(told.created_at)) return true;
+  // An agent's own report also writes an attempt; the second half covers it.
   return db.prepare(`
     SELECT 1 WHERE EXISTS (
       SELECT 1 FROM apply_attempts WHERE gig_key = :gig AND julianday(started_at) > julianday(:told)
         AND lane IS NOT 'browser-agent'
-        AND (:stopping = 1 OR (finished_at IS NOT NULL AND status IN ('needs-answer', 'needs-human', 'blocked')))
-    ) OR EXISTS (
-      SELECT 1 FROM stuck_work WHERE gig_key = :gig AND state = 'reopened' AND actor = 'system' AND julianday(updated_at) > julianday(:told)
+        AND (:stopping = 1 OR (finished_at IS NOT NULL AND status IN ('needs-answer', 'needs-human')))
     ) OR EXISTS (
       SELECT 1 FROM apply_browser_reports r WHERE r.gig_key = :gig AND r.status IN ('blocked', 'needs-answer') AND julianday(r.observed_at) > julianday(:told)
-        AND (:differs = 1 OR EXISTS (SELECT 1 FROM needs_answer a JOIN needs_answer_gigs g ON g.needs_answer_id = a.id
-          WHERE g.gig_key = :gig AND julianday(a.answered_at) BETWEEN julianday(:told) AND julianday(r.observed_at)))
+        AND (:differs = 1 OR EXISTS (
+          SELECT 1 FROM needs_answer a JOIN needs_answer_gigs g ON g.needs_answer_id = a.id
+          WHERE g.gig_key = :gig AND julianday(a.answered_at) BETWEEN julianday(:told) AND julianday(r.observed_at)
+        ) OR EXISTS (
+          SELECT 1 FROM stuck_work w, json_each(w.history_json) h
+          WHERE w.gig_key = :gig AND h.value ->> 'state' = 'owner-cleared'
+            AND julianday(h.value ->> 'at') BETWEEN julianday(:told) AND julianday(r.observed_at)))
     )`).get({ gig: gigKey, told: told.created_at, stopping: opts.stoppingNow ? 1 : 0, differs: told.body === plainText(body) ? 0 : 1 }) !== undefined;
 }
 
-/** `stoppingNow`: the caller is the attempt that stops, so that attempt still counts as running. */
 export function needsAnswerNotice(
-  gigKey: string, name: string, body: string, opts: DbOption & { stoppingNow?: boolean } = {},
+  gigKey: string, name: string, body: string, opts: StopOptions = {},
 ): Notice {
   const key = `application:${gigKey}`;
   return { ...applicationNotice(key, name, body), again: stoppedAgain(key, gigKey, body, opts) };

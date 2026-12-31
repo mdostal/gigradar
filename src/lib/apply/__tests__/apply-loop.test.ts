@@ -17,6 +17,9 @@ import { setResumeOverride } from "../../store/resume-overrides.js";
 import { recordScan } from "../../store/gigs.js";
 import { listApplicantAnswers, raiseNeedsAnswer, recordApplication, getApplyItem, startApplyAttempt, listApplyQueue, listApplications, listApplyAttempts, listConsents, listNeedsAnswer } from "../../store/index.js";
 import { listIssues } from "../../notify/issues.js";
+import { listNotificationEvents } from "../../notify/events.js";
+import { reportBrowserApply } from "../browser-report.js";
+import { sweepStuck } from "../stuck.js";
 import type { Config, Gig } from "../../types.js";
 import { rememberAnswer } from "../answer-memory.js";
 import { listConfirmedDraftAnswers, saveCorrectedDraftAnswer } from "../../content/answer-sources.js";
@@ -1464,6 +1467,21 @@ describe("daily scheduled apply", () => {
     expect(actuator.performed.some((action) => action.type === "click" && action.selector === SUBMIT)).toBe(false);
     expect(listApplications({ db })).toEqual([]);
     expect(listIssues({}, { db })[0]?.context).toMatchObject({ stopped: "kill-switch", deferred: 1 });
+  });
+
+  it("a daily run the policy refuses never repeats the popup of an earlier stop (PANT-4782)", async () => {
+    const key = seedGig("4000001");
+    const { item } = enqueueGigForApply(key, { db, now: NOW });
+    const stopped = "2026-03-02T08:00:00.000Z";
+    reportBrowserApply({ reportId: "r1", gigKey: key, platform: item.platform, observedAt: stopped, status: "blocked", reason: "captcha" } as Parameters<typeof reportBrowserApply>[0], { now: stopped });
+    const cfg = config({ default: "manual" });
+    const { opts } = loop(cfg);
+    const told = () => listNotificationEvents({ db }).filter((e) => e.kind === "needs-answer").map((e) => e.createdAt);
+    expect(told()).toEqual([stopped]);
+    await runDailyApply({ ...opts, timezone: "UTC", config: () => cfg, now: () => "2026-03-02T09:00:00.000Z" });
+    sweepStuck("2026-03-02T09:05:00.000Z", { db });
+    expect(told()).toEqual([stopped]);
+    expect(listApplyAttempts({}, { db }).filter((a) => a.status === "blocked").length).toBeGreaterThan(0);
   });
 
   it("honors queue order and the rolling cap across local dates, with one run per local day", async () => {

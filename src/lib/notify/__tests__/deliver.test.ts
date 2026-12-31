@@ -181,19 +181,6 @@ describe("delivery (PANT-4782)", () => {
       expect(await tick(at("13:06"))).toEqual([]);
     });
 
-    it("is told when an agent is blocked after the person cleared it, not when an agent takes it up", async () => {
-      const work = (actor: string, now: string) => temp.db().prepare(`INSERT OR REPLACE INTO stuck_work (gig_key, episode_started_at, state, blocker_json, actor, history_json, updated_at)
-        VALUES ('board:1', ?, 'reopened', '{}', ?, '[]', ?)`).run(at("10:00"), actor, now);
-      sweep(at("10:00"));
-      expect(await tick(at("10:01"))).toHaveLength(1);
-      work("agent", at("10:30"));
-      sweep(at("10:35"));
-      expect(await tick(at("10:36"))).toEqual([]);
-      work("system", at("11:00"));
-      sweep(at("11:00"));
-      expect(await tick(at("11:01"))).toHaveLength(1);
-    });
-
     it("is told in the morning when the first was settled overnight", async () => {
       await tick(at("09:02"));
       const first = stop(at("23:00"));

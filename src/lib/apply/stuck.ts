@@ -172,7 +172,9 @@ const OWNER_STEPS: Partial<Record<StuckItem["reason"], string>> = {
 
 function withNotice(item: StuckItem, db: DbOption["db"]): RaiseIssueInput {
   const step = OWNER_STEPS[item.reason];
-  return { ...issueFor(item), ...(step ? { notify: needsAnswerNotice(item.gigKey, applicationNameFor(item.gigKey, { db }), step, { db }) } : {}) };
+  return { ...issueFor(item), ...(step ? { notify: needsAnswerNotice(item.gigKey, applicationNameFor(item.gigKey, { db }), step, {
+    db, ...(item.source === "report" ? { stuckSince: item.episodeStartedAt } : {}),
+  }) } : {}) };
 }
 
 function issueFor(item: StuckItem) {
