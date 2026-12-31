@@ -1,9 +1,12 @@
+import { runningDashboard } from "../local-address.js";
+
+/** Asks the running dashboard itself, at its direct address, so a stopped front door never reads as "down". */
 export async function probeDashboard(): Promise<"up" | "down"> {
-  const port = process.env.GIGRADAR_DASHBOARD_PORT ?? "3000";
-  if (!/^\d{1,5}$/.test(port)) return "down";
+  const dashboard = runningDashboard();
+  if (!dashboard) return "down";
 
   try {
-    const response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+    const response = await fetch(new URL("/api/health", dashboard.direct), {
       cache: "no-store",
       redirect: "error",
       signal: AbortSignal.timeout(2000),

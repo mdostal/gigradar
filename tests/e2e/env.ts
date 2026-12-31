@@ -9,3 +9,4 @@ import path from "node:path";
 
 export const E2E_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-e2e-data-"));
 export const E2E_DB_PATH = path.join(E2E_DATA_DIR, "gigradar", "gigs.db");
+export const E2E_NAMES_DIR = path.join(E2E_DATA_DIR, "names");

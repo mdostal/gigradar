@@ -104,6 +104,27 @@ function inboxThreads(db: DatabaseSync, ids: number[], handles: string[], fullNa
   });
 }
 
+interface CardeaMessage { type: string; occurred_at: string; subject: string | null }
+
+/**
+ * Messages Cardea saw with this person that did not reach their history: one
+ * it could not match to a job or a person is kept only as an event. Its text
+ * is never kept.
+ */
+function cardeaMessages(db: DatabaseSync, ids: number[], handles: string[], fullName: string): CardeaMessage[] {
+  if (!hasTable(db, "cardea_events")) return [];
+  return all<CardeaMessage & { person_id: number | null; person_key: string | null; status: string; who: string | null }>(db, `
+    SELECT type, occurred_at, person_id, person_key, status, json_extract(facts_json, '$.who') AS who, json_extract(facts_json, '$.subject') AS subject
+    FROM cardea_events WHERE type IN ('message.received', 'message.sent')`).filter((row) => {
+    const known = row.person_id !== null && ids.includes(row.person_id);
+    if (known) return row.status !== "applied";
+    const key = simple(row.person_key ?? "");
+    const profile = /linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/.exec(key);
+    return (row.who !== null && simple(row.who) === fullName) || handles.some((handle) => key.endsWith(`:${handle.toLowerCase()}`))
+      || (profile !== null && handles.includes(`linkedin.com/in/${profile[1]}`));
+  });
+}
+
 /** When this person first wrote after `since`, in any place GigRadar knows about. Null when they did not. */
 export function wroteSince(personId: number, since: string, opts: DbOption = {}): string | null {
   const db = openTwoToday(opts);
@@ -118,15 +139,22 @@ export function wroteSince(personId: number, since: string, opts: DbOption = {})
   }
   times.push(...all<{ counterpart: string; at: string }>(db, "SELECT counterpart, last_message_at AS at FROM board_message_threads WHERE direction = 'inbound'")
     .filter((row) => simple(row.counterpart) === fullName).map((row) => row.at));
+  times.push(...cardeaMessages(db, ids, handles, fullName).filter((row) => row.type === "message.received").map((row) => row.occurred_at));
   return times.filter((at) => Date.parse(at) > Date.parse(since)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 }
+
+const NO_TEXT = "(No text was kept. Open the message itself.)";
 
 /** Messages in the inbox with this person, for reading the whole conversation again. */
 export function inboxMessages(person: StoredPerson, db: DatabaseSync): Array<{ at: string; from: "them" | "you"; text: string }> {
   const people = samePerson(person, db).map((id) => getPerson(id, { db })!);
-  return inboxThreads(db, people.map((p) => p.id), handlesOf(people), simple(person.name)).flatMap((thread) =>
+  const [ids, handles, fullName] = [people.map((p) => p.id), handlesOf(people), simple(person.name)] as const;
+  const inbox = inboxThreads(db, ids, handles, fullName).flatMap((thread) =>
     all<{ sent_at: string; direction: string; excerpt: string | null }>(db, "SELECT sent_at, direction, excerpt FROM unified_inbox_messages WHERE thread_id = ?", thread.id)
-      .map((row) => ({ at: row.sent_at, from: row.direction === "inbound" ? "them" as const : "you" as const, text: row.excerpt ?? "(No text was kept. Open the message itself.)" })));
+      .map((row) => ({ at: row.sent_at, from: row.direction === "inbound" ? "them" as const : "you" as const, text: row.excerpt ?? NO_TEXT })));
+  const seen = cardeaMessages(db, ids, handles, fullName)
+    .map((row) => ({ at: row.occurred_at, from: row.type === "message.received" ? "them" as const : "you" as const, text: `${row.subject ? `${row.subject}. ` : ""}${NO_TEXT}` }));
+  return [...inbox, ...seen];
 }
 
 export function contactCheck(personId: number, opts: CheckOptions = {}): ContactCheck {
@@ -186,6 +214,7 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
     if (["inbound-message", "outbound-message", "board-thread", "interview", "call-note"].includes(item.kind)) talk(item.occurredAt);
   }
   for (const thread of inboxThreads(db, ids, handles, fullName)) talk(thread.last_message_at, thread.triage === "done");
+  for (const message of cardeaMessages(db, ids, handles, fullName)) talk(message.occurred_at);
   for (const thread of all<{ counterpart: string; last_message_at: string }>(db, "SELECT counterpart, last_message_at FROM board_message_threads")) {
     if (simple(thread.counterpart) === fullName) talk(thread.last_message_at);
   }

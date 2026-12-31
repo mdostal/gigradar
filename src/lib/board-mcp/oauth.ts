@@ -13,6 +13,7 @@ import {
   exchangeCodeForTokens,
   getValidAccessToken,
   loadTokenSet,
+  openSignInAddress,
   storeTokenSet,
   type OAuthProvider,
 } from "../auth/oauth2.js";
@@ -47,13 +48,14 @@ function requirePlatformMcpProvider(platformId: string): { platform: PlatformDes
  * Starts the one-time OAuth2+PKCE authorization flow for a board's MCP server.
  * Returns the authorization URL and CSRF state; never logs or returns secrets.
  */
-export function startBoardMcpOAuth(
+export async function startBoardMcpOAuth(
   platformId: string,
   sourceId: string,
   clientId?: string,
-): { url: string; state: string; platformId: string; sourceId: string } {
+): Promise<{ url: string; state: string; platformId: string; sourceId: string }> {
   const { provider } = requirePlatformMcpProvider(platformId);
   const resolvedClientId = clientId ?? resolveOAuthClientCredentials(sourceId, provider).clientId;
+  await openSignInAddress();
   const { url, state } = buildAuthorizationUrl(provider, sourceId, resolvedClientId);
   return { url, state, platformId, sourceId };
 }

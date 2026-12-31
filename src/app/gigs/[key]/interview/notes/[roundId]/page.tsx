@@ -34,7 +34,7 @@ async function requestOrigin(): Promise<string | null> {
   if (process.env.GIGRADAR_PUBLIC_URL) return process.env.GIGRADAR_PUBLIC_URL;
   try {
     const hdrs = await headers();
-    const host = hdrs.get("x-forwarded-host") ?? hdrs.get("host");
+    const host = hdrs.get("host");
     if (!host) return null;
     const proto = hdrs.get("x-forwarded-proto") ?? "http";
     return `${proto}://${host}`;

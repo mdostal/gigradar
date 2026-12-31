@@ -68,6 +68,12 @@ cp -r .next/static/. "$RES_DIR/.next/static/"
 if [ -d public ]; then
   cp -r public "$RES_DIR/public"
 fi
+# The packaged app starts the same server as every other mode
+# (server/start.mjs: its own port and local name), not Next's server.js.
+cp -r server "$RES_DIR/server"
+rm -rf "$RES_DIR/server/__tests__"
+mkdir -p "$RES_DIR/vendor"
+cp -r vendor/local-names "$RES_DIR/vendor/local-names"
 
 # runner-registry-and-sidecar-lifecycle epic: the orphan-self-detection
 # preload (see that file's own header comment) -- staged here, NOT part

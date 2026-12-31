@@ -110,7 +110,6 @@ export default async function SettingsPage() {
                 redirectUri: redirectUriFor(GMAIL_PROVIDER),
                 sendRedirectUri: redirectUriFor(GMAIL_SEND_PROVIDER),
                 schedulingPolicy: data.initial.schedulingPolicy,
-                port: process.env.PORT ?? "3000",
                 gmailClientSaved: !!readEnvVar(GMAIL_CLIENT_ID_VAR) && !!readEnvVar(GMAIL_CLIENT_SECRET_VAR),
                 filing: receiptFilingOverview(data.initial.sources),
                 grants: await gmailGrantOverview(data.initial.sources),

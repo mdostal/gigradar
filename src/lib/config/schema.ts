@@ -27,7 +27,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 8;
+export const CONFIG_SCHEMA_VERSION = 9;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -815,6 +815,15 @@ export const ConfigObjectSchema = z.object({
       cardeaToken: z
         .string()
         .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_TOKEN", never the token'),
+    })
+    .optional(),
+  // Events from Cardea (PANT-4785): see types.ts's Config.cardea.
+  cardea: z
+    .strictObject({
+      inboundToken: z
+        .string()
+        .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_INBOUND_TOKEN", never the token'),
+      mustNotSay: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
     })
     .optional(),
   // Accounts registry (PANT-1941): see types.ts's Config.accounts.

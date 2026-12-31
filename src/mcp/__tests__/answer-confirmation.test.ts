@@ -13,7 +13,7 @@ const ANSWER = { topic: "Notice Period", question: "What is your notice period?"
 it("returns the exact saved answer and the dashboard link without confirming it", async () => {
   expect(parseJsonResult(await callTool("remember_answer", ANSWER))).toMatchObject({ savedBy: "agent" });
 
-  const request = parseJsonResult(await callTool("get_answer_confirmation", { topic: "notice-period", baseUrl: "http://127.0.0.1:3000/" }));
+  const request = parseJsonResult(await callTool("get_answer_confirmation", { topic: "notice-period", baseUrl: "http://gigradar.localhost/" }));
 
   expect(request).toEqual({
     topic: "notice-period",
@@ -24,7 +24,7 @@ it("returns the exact saved answer and the dashboard link without confirming it"
     savedBy: "agent",
     confirmed: false,
     confirmPath: "/answers?topic=notice-period#answer-notice-period",
-    confirmUrl: "http://127.0.0.1:3000/answers?topic=notice-period#answer-notice-period",
+    confirmUrl: "http://gigradar.localhost/answers?topic=notice-period#answer-notice-period",
   });
   expect(recallAnswers()[0]?.savedBy).toBe("agent");
   expect(listConfirmedDraftAnswers()).toEqual([]);

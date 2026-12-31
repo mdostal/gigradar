@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../../store/db.js";
 import { recordInteraction } from "../../store/people.js";
+import { FakeCardea, sampleEvents } from "../../cardea/__tests__/fake-cardea.js";
 import { recordPlatformInboxSweep } from "../../store/unified-inbox.js";
 import { addHold, getRequest, setOutsideRequests } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
@@ -220,5 +221,24 @@ describe("the inbox", () => {
     followUps(due);
     expect(getRequest(id, due)!.status).toBe("replied");
     expect(() => approveWelcome(id, { text: "Welcome", conversationRead: true }, due)).toThrow();
+  });
+
+  it("sees a reply that Cardea could not match to anything", async () => {
+    const { ctx, personId, id } = sent();
+    recordAccepted(id, {}, at(ctx, "2026-01-09T15:00:00.000Z"));
+    const sample = sampleEvents().find((item) => item.type === "message.received")! as unknown as { message: object };
+    const cardea = new FakeCardea({}, { db: ctx.db });
+    const answer = await cardea.send({ ...sample, eventId: "evt-reply", occurredAt: "2026-01-10T15:00:00.000Z", channel: "linkedin", account: "owner", thread: undefined, about: undefined,
+      person: { profileUrl: "https://www.linkedin.com/in/ana-one/" }, message: { id: "m-reply", text: "Thanks, tell me more.", listMail: false } } as never);
+    expect(answer.receipt).toBe("taken");
+    const due = at(ctx, "2026-01-13T15:00:00.000Z");
+    expect(conversation(personId, due).at(-1)).toMatchObject({ from: "them" });
+    followUps(due);
+    expect(getRequest(id, due)!.status).toBe("replied");
+    const other = person(ctx, "Bo Two", "CTO", "Beta");
+    expect(contactCheck(other, ctx).state).toBe("free");
+    await cardea.send({ ...sample, eventId: "evt-other", occurredAt: "2026-01-07T15:00:00.000Z", channel: "linkedin", account: "owner", thread: undefined, about: undefined,
+      person: { name: "Bo Two", profileUrl: "https://linkedin.com/in/bo-two" }, message: { id: "m-other", text: "Hello there.", listMail: false } } as never);
+    expect(contactCheck(other, ctx).state).not.toBe("free");
   });
 });

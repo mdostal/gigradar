@@ -31,20 +31,29 @@ import { portunusAccountFor, readSecretViaPortunus, writeSecretViaPortunus, type
 const MODULE_PREFIX = "gigradar oauth2";
 
 /**
- * Derived from this server process's own `PORT` env var, not a hardcoded
- * literal — electron/main.ts and src-tauri/src/lib.rs both set `PORT` on
- * the spawned server child to whatever port they actually bound to (see
- * their own `resolvePort()`/`resolve_server_port()`), preferring the
- * documented default (3000, see docs/gmail-oauth-setup.md) but falling
- * back to an OS-assigned free port when 3000 is already held by something
- * else on the machine. `next start`/`next dev` (browser mode, no PORT set)
- * default to 3000 themselves, so the `?? "3000"` fallback below matches
- * that same behavior. A fallback session's actual port won't match a
- * previously-registered Google OAuth redirect URI — see resolvePort()'s
- * own doc comment for the GIGRADAR_PORT escape hatch.
+ * The port in the redirect URI, held by `server/start.mjs` on `globalThis`
+ * because Next bundles this module separately from the server that owns it.
+ * `port` is normally the port the server listens on, which the system picks
+ * on every start. An install that signed in from a fixed port before
+ * PANT-4783 keeps that port here, since its Google client may accept only
+ * that one; `open()` makes it answer for as long as a sign-in may take.
  */
-function redirectBaseUrl(): string {
-  return `http://127.0.0.1:${process.env.PORT ?? "3000"}`;
+interface SignInAddress {
+  port: number;
+  open(): Promise<void>;
+}
+
+function signInAddress(): SignInAddress | undefined {
+  return (globalThis as unknown as { __gigradarSignIn?: SignInAddress }).__gigradarSignIn;
+}
+
+/**
+ * Makes the redirect URI's address answer. Await this before
+ * `buildAuthorizationUrl()`: when another program holds the old port, it
+ * switches `redirectUriFor()` to the port the server listens on.
+ */
+export async function openSignInAddress(): Promise<void> {
+  await signInAddress()?.open();
 }
 
 /** How long a pending authorization (state -> code_verifier) is held before being treated as abandoned — generous, since it's bounded only by how long the user takes on Google's own consent screen. */
@@ -86,6 +95,8 @@ interface PendingAuthorization {
   providerId: string;
   /** The search profile (#660) that started the sign-in; the callback stores the token there. */
   profileId: string;
+  /** Sent again with the code: the provider refuses a different one, and the port may change in between. */
+  redirectUri: string;
   createdAt: number;
 }
 
@@ -98,9 +109,15 @@ function base64url(input: Buffer): string {
   return input.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** The redirect URI this running server registers with the provider: it carries the port the server listens on. */
+/**
+ * The redirect URI this running server sends the provider. Always the direct
+ * loopback address, never the local name: Google accepts `127.0.0.1` for a
+ * native app and refuses `*.localhost`.
+ */
 export function redirectUriFor(provider: OAuthProvider): string {
-  return `${redirectBaseUrl()}/api/oauth/${provider.id}/callback`;
+  const port = signInAddress()?.port ?? process.env.PORT;
+  if (!port) throw new Error(`${MODULE_PREFIX}: this process is not the dashboard, so no sign-in can return to it.`);
+  return `http://127.0.0.1:${port}/api/oauth/${provider.id}/callback`;
 }
 
 /**
@@ -121,11 +138,15 @@ export function buildAuthorizationUrl(
   const codeChallenge = base64url(crypto.createHash("sha256").update(codeVerifier).digest());
   const state = base64url(crypto.randomBytes(24));
 
-  pendingAuthorizations.set(state, { codeVerifier, sourceId, providerId: provider.id, profileId: activeProfileId(), createdAt: Date.now() });
+  const redirectUri = redirectUriFor(provider);
+
+  pendingAuthorizations.set(state, {
+    codeVerifier, sourceId, providerId: provider.id, profileId: activeProfileId(), redirectUri, createdAt: Date.now(),
+  });
 
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: redirectUriFor(provider),
+    redirect_uri: redirectUri,
     response_type: "code",
     scope: provider.scope,
     state,
@@ -176,7 +197,7 @@ export async function exchangeCodeForTokens(
   const body = new URLSearchParams({
     grant_type: "authorization_code",
     code,
-    redirect_uri: redirectUriFor(provider),
+    redirect_uri: pending.redirectUri,
     client_id: clientId,
     client_secret: clientSecret,
     code_verifier: pending.codeVerifier,

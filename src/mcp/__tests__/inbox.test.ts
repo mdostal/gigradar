@@ -71,7 +71,7 @@ it("keeps a reviewable draft without sending or changing triage and limits desti
   expect(threadDestination(inboxThread(2))).toBe(deepLink);
   await call("draft_inbox_reply", { id: 2, body: "Bearer hidden-secret" }, true);
   const draft = await call("draft_inbox_reply", { id: 2, body: "Sounds good!" });
-  expect(draft).toMatchObject({ status: "awaiting-owner", body: "Sounds good!", reviewUrl: expect.stringMatching(/inbox-replies\/2$/) });
+  expect(draft).toMatchObject({ status: "awaiting-owner", body: "Sounds good!", reviewPath: expect.stringMatching(/inbox-replies\/2$/), reviewUrl: null });
   expect(await call("get_inbox_thread", { id: 2 })).toMatchObject({ draft, status: "needs-action" });
   expect(inboxThread(2).messages).toHaveLength(1);
 });

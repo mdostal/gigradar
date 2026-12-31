@@ -31,6 +31,8 @@ import {
   exchangeCodeForTokens,
   getValidAccessToken,
   loadTokenSet,
+  openSignInAddress,
+  redirectUriFor,
   storeTokenSet,
   type OAuthProvider,
   type OAuthTokenSet,
@@ -55,6 +57,7 @@ beforeEach(() => {
   tmpKeyDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-oauth2-test-key-"));
   process.env.XDG_DATA_HOME = tmpDataDir;
   process.env.XDG_CONFIG_HOME = tmpKeyDir;
+  vi.stubEnv("PORT", "41234");
   originalFetch = global.fetch;
   writeSecretViaPortunusMock.mockReset();
   readSecretViaPortunusMock.mockReset();
@@ -66,6 +69,8 @@ afterEach(() => {
   fs.rmSync(tmpKeyDir, { recursive: true, force: true });
   delete process.env.XDG_DATA_HOME;
   delete process.env.XDG_CONFIG_HOME;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -86,7 +91,7 @@ describe("buildAuthorizationUrl / exchangeCodeForTokens: happy path", () => {
     expect(url).toContain("https://accounts.google.com/o/oauth2/v2/auth?");
     expect(url).toContain("code_challenge_method=S256");
     expect(url).toContain(`state=${state}`);
-    expect(url).toContain("redirect_uri=http%3A%2F%2F127.0.0.1%3A3000%2Fapi%2Foauth%2Fgmail%2Fcallback");
+    expect(url).toContain("redirect_uri=http%3A%2F%2F127.0.0.1%3A41234%2Fapi%2Foauth%2Fgmail%2Fcallback");
 
     const fetchMock = mockTokenEndpoint({ access_token: "at-1", refresh_token: "rt-1", expires_in: 3600, scope: FAKE_PROVIDER.scope });
 
@@ -103,6 +108,36 @@ describe("buildAuthorizationUrl / exchangeCodeForTokens: happy path", () => {
     expect(body).toContain("code=auth-code-xyz");
     // The real code_verifier (not the challenge) must be sent at exchange time.
     expect(body).toMatch(/code_verifier=[\w-]+/);
+  });
+});
+
+describe("the redirect URI follows the server's address (PANT-4783)", () => {
+  it("uses the port server/start.mjs holds for sign-in, not PORT", () => {
+    vi.stubGlobal("__gigradarSignIn", { port: 3000, open: async () => undefined });
+    expect(redirectUriFor(FAKE_PROVIDER)).toBe("http://127.0.0.1:3000/api/oauth/gmail/callback");
+  });
+
+  it("opens the sign-in address first, and follows it to another port when the old one is taken", async () => {
+    const signIn = { port: 3000, open: async () => { signIn.port = 41234; } };
+    vi.stubGlobal("__gigradarSignIn", signIn);
+    await openSignInAddress();
+    expect(redirectUriFor(FAKE_PROVIDER)).toBe("http://127.0.0.1:41234/api/oauth/gmail/callback");
+  });
+
+  it("sends the same redirect URI with the code as in the link, even if the port changed in between", async () => {
+    const signIn = { port: 3000, open: async () => undefined };
+    vi.stubGlobal("__gigradarSignIn", signIn);
+    const { state } = buildAuthorizationUrl(FAKE_PROVIDER, "gmail-primary", "client-id-123");
+    signIn.port = 41234;
+    const fetchMock = mockTokenEndpoint({ access_token: "at-1", refresh_token: "rt-1", expires_in: 3600, scope: FAKE_PROVIDER.scope });
+    await exchangeCodeForTokens(FAKE_PROVIDER, "auth-code-xyz", state, () => ({ clientId: "client-id-123", clientSecret: "client-secret-456" }));
+    const [, options] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new URLSearchParams(String(options.body)).get("redirect_uri")).toBe("http://127.0.0.1:3000/api/oauth/gmail/callback");
+  });
+
+  it("refuses in a process that is not the dashboard instead of guessing a port", () => {
+    vi.stubEnv("PORT", undefined);
+    expect(() => redirectUriFor(FAKE_PROVIDER)).toThrow(/not the dashboard/);
   });
 });
 

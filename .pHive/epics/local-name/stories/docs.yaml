@@ -1,0 +1,9 @@
+id: docs
+epic: local-name
+title: Docs use the name
+status: complete
+depends_on: [server, move-over, callers]
+acceptance_criteria:
+  - README, ARCHITECTURE, T3, MCP, Gmail and Linux supervision docs give the name and say how to set a fixed port.
+verification:
+  - grep for 3000 and 3917 in docs leaves only move-over text and history.

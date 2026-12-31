@@ -425,7 +425,7 @@ data.
 ### How to configure gigradar
 
 The easiest path: `npm run dev` (or `npm run build && npm run start`), then
-visit `http://127.0.0.1:3000/config` in a browser — a guided form for the
+open `/config` at the address it prints (`http://gigradar.localhost`) — a guided form for the
 full `Config` shape (profile, needs, sources, optional role-area keywords,
 optional cron schedule). No config.json yet? The form renders blank —
 that's the intended first-run setup flow, not an error. See "The config
@@ -866,9 +866,9 @@ than assume this one generalizes.
 
 **`macos-adhoc-codesign` fix (2026-08-17, shipped in v0.24.1):** through v0.24.0, `bundle.macOS` had no `signingIdentity` configured at all, so tauri-bundler never ran `codesign` over the finished `.app` — the ONLY signature present was the bare per-binary linker-adhoc signature Xcode/Rust's linker auto-applies to every arm64 Mach-O (a hard requirement on Apple Silicon), which carries no bundle-level `_CodeSignature/CodeResources` seal at all. `codesign --verify --deep --strict` failed outright on that ("code has no resources but signature indicates they must be present"), and macOS surfaced this as **"gigradar.app is damaged and can't be opened"** — Gatekeeper correctly detecting a genuinely malformed signature, not merely an absent one, and NOT offering the usual bypass. Setting `bundle.macOS.signingIdentity: "-"` makes tauri-bundler run a real `codesign --deep` ad-hoc pass over the whole bundle after all resources are staged, producing a proper resource seal (live-verified against the actual v0.24.1 `.dmg`: `codesign --verify --deep --strict` now returns "valid on disk, satisfies its Designated Requirement" with `Sealed Resources version=2 rules=13 files=3065`, vs. `Sealed Resources=none` before). This does **not** add a real Developer ID signature — `spctl -a` still (correctly) rejects it, same as any non-notarized app — so the `xattr -cr` step above is still required; the fix only downgrades the failure mode from an unrecoverable "damaged, move to Trash" dialog to the standard, bypassable "unidentified developer" one.
 
-**`dynamic-server-port` fix (2026-08-17):** both `src-tauri/src/lib.rs` and `electron/main.ts` hardcoded `127.0.0.1:3000` for the spawned/bundled server with no override, so any other local service already holding port 3000 (a common collision — plenty of dev tooling defaults to it) made gigradar fail to start outright, no workaround short of freeing the port. Both now call a `resolve_server_port()`/`resolvePort()` helper (`src-tauri/src/lib.rs`, `electron/server-ready.ts`) that PREFERS port 3000 (or a `GIGRADAR_PORT` env override) — so a stable, once-registered Gmail OAuth redirect URI (see below) keeps working across launches — but falls back to an OS-assigned free port (bind to port 0, read back what the OS assigned, drop the listener; small accepted TOCTOU race between releasing that probe socket and the real server binding it, same class of risk this codebase already accepts elsewhere, e.g. `session-capture.ts`'s sanity-check-before-write) rather than refusing to start. A fallback logs/dialogs a warning, since it breaks Gmail OAuth for that session (see `docs/gmail-oauth-setup.md`'s `GIGRADAR_PORT` escape hatch). `src/lib/auth/oauth2.ts`'s `REDIRECT_BASE_URL` was also de-hardcoded — it now reads the running server's own `process.env.PORT` (set by whichever of the above spawned it) rather than a bare `"http://127.0.0.1:3000"` literal, so the OAuth redirect URI always matches whatever port the server actually bound to.
+**`dynamic-server-port` fix (2026-08-17; superseded by PANT-4783, see "The local address"):** both `src-tauri/src/lib.rs` and `electron/main.ts` hardcoded `127.0.0.1:3000` for the spawned/bundled server with no override, so any other local service already holding port 3000 (a common collision — plenty of dev tooling defaults to it) made gigradar fail to start outright, no workaround short of freeing the port. Both now call a `resolve_server_port()`/`resolvePort()` helper (`src-tauri/src/lib.rs`, `electron/server-ready.ts`) that PREFERS port 3000 (or a `GIGRADAR_PORT` env override) — so a stable, once-registered Gmail OAuth redirect URI (see below) keeps working across launches — but falls back to an OS-assigned free port (bind to port 0, read back what the OS assigned, drop the listener; small accepted TOCTOU race between releasing that probe socket and the real server binding it, same class of risk this codebase already accepts elsewhere, e.g. `session-capture.ts`'s sanity-check-before-write) rather than refusing to start. A fallback logs/dialogs a warning, since it breaks Gmail OAuth for that session (see `docs/gmail-oauth-setup.md`'s `GIGRADAR_PORT` escape hatch). `src/lib/auth/oauth2.ts`'s `REDIRECT_BASE_URL` was also de-hardcoded — it now reads the running server's own `process.env.PORT` (set by whichever of the above spawned it) rather than a bare `"http://127.0.0.1:3000"` literal, so the OAuth redirect URI always matches whatever port the server actually bound to.
 
-**`port-free-check-connect-not-bind` fix (2026-08-17, shipped in v0.25.1):** the `dynamic-server-port` fix above still shipped a real bug — both `is_port_free()` (`src-tauri/src/lib.rs`) and `isPortFree()` (`electron/server-ready.ts`) checked whether a port was free by attempting to **bind** it. Live-verified this gives a false positive on macOS against a real, already-listening third-party process: `TcpListener::bind()` sets `SO_REUSEADDR` on Unix by Rust's own std default, and `net.Server.listen()` behaves the same way by Node's own default — both succeeded binding a port a real, unrelated, already-running local service was actively listening on. Concretely, this meant the packaged app could believe its preferred port was free, hand it to its own sidecar, and build its window pointed at that port — which was still actually answering as the OTHER service, so the gigradar window loaded that service's page instead of gigradar's own. Root-caused by directly binding against a real conflicting listener on a real machine and observing the false `Ok` result, not guessed at. Fixed by switching both checks to a **connect** attempt instead: a live listener always accepts a connection, a genuinely free port always refuses one (`ECONNREFUSED`) — verified correct against the same real conflicting listener before shipping. Rust unit tests added (`src-tauri/src/lib.rs`'s `#[cfg(test)] mod tests`) reproducing the exact regression with a real `TcpListener`, so it can't silently regress again.
+**`port-free-check-connect-not-bind` fix (2026-08-17, shipped in v0.25.1; superseded by PANT-4783):** the `dynamic-server-port` fix above still shipped a real bug — both `is_port_free()` (`src-tauri/src/lib.rs`) and `isPortFree()` (`electron/server-ready.ts`) checked whether a port was free by attempting to **bind** it. Live-verified this gives a false positive on macOS against a real, already-listening third-party process: `TcpListener::bind()` sets `SO_REUSEADDR` on Unix by Rust's own std default, and `net.Server.listen()` behaves the same way by Node's own default — both succeeded binding a port a real, unrelated, already-running local service was actively listening on. Concretely, this meant the packaged app could believe its preferred port was free, hand it to its own sidecar, and build its window pointed at that port — which was still actually answering as the OTHER service, so the gigradar window loaded that service's page instead of gigradar's own. Root-caused by directly binding against a real conflicting listener on a real machine and observing the false `Ok` result, not guessed at. Fixed by switching both checks to a **connect** attempt instead: a live listener always accepts a connection, a genuinely free port always refuses one (`ECONNREFUSED`) — verified correct against the same real conflicting listener before shipping. Rust unit tests added (`src-tauri/src/lib.rs`'s `#[cfg(test)] mod tests`) reproducing the exact regression with a real `TcpListener`, so it can't silently regress again.
 
 **`macos-jit-entitlements` fix (2026-08-17, shipped in v0.25.1):** a SEPARATE, more severe bug discovered while live-verifying the fix above against the actual CI-built, ad-hoc-signed `.dmg` (not a local unsigned build, which had been masking this): the bundled Node sidecar crashed immediately on launch with `SIGTRAP`/`EXC_BREAKPOINT` inside V8's own initialization (`pthread_jit_write_protect_np`, inside `v8::internal::ThreadIsolation::Initialize` — confirmed via the real macOS crash report at `~/Library/Logs/DiagnosticReports/node-*.ips`, not guessed). Root cause: the `macos-adhoc-codesign` fix above (which started running `codesign` over the whole bundle) means every binary in the bundle is now a signed, hardened-runtime-eligible process — and on this platform, a signed process without the right entitlements is blocked from toggling W^X memory permissions, which is exactly what V8's JIT needs to do at startup. Fixed by adding `src-tauri/entitlements.plist` (`com.apple.security.cs.allow-jit`, `com.apple.security.cs.allow-unsigned-executable-memory`, `com.apple.security.cs.disable-library-validation` — the last also needed for the bundled `node:sqlite`/Playwright native addons to `dlopen` under the same hardened-runtime restriction) and wiring it via `bundle.macOS.entitlements` in `tauri.conf.json`. Live-verified against a real locally-built, fully-signed `.app` (`codesign --verify --deep --strict` passing, entitlements confirmed present via `codesign -d --entitlements -`): the sidecar now starts and serves real content on its resolved port, where before it crashed before ever listening on anything.
 
@@ -899,13 +899,54 @@ Component on `/` calls `listGigs()` from `src/lib/store`, and both `next
 dev` and `next build && next start` serve it without a `node:sqlite`/flag
 error (only Node's expected one-time `ExperimentalWarning`).
 
-**Localhost-only by default.** Both scripts explicitly bind to `127.0.0.1`
-(`next dev -H 127.0.0.1` / `next start -H 127.0.0.1`) instead of Next's own
-default of `0.0.0.0`. This is deliberate, not an oversight: this epic adds
-no auth layer, and a `0.0.0.0` bind would let anyone on the same LAN read
-pipeline data and edit config. If you specifically want LAN access, override
-the host flag yourself (e.g. `next dev -H 0.0.0.0`) — that's an explicit,
-opt-in choice, not this project's default.
+**This computer only.** The server listens on `127.0.0.1` and refuses any
+Host that is not one of its own names. This is deliberate: there is no auth
+layer, so anyone who could reach the page could read pipeline data and edit
+config. There is no option to listen on the network. To use GigRadar from
+another device, go through T3's remote access or an SSH tunnel. A tunnel must
+use the same port on both ends (`ssh -L 4000:127.0.0.1:4000`), because the
+Host check refuses another one; `GIGRADAR_PORT` keeps that port fixed.
+
+### The local address
+
+`npm run dev`, `npm run start`, systemd, Electron and the packaged app all
+start `server/start.mjs` (PANT-4783). It follows the local-names contract
+([mdostal/vulcan `docs/local-names.md`](https://github.com/mdostal/vulcan/blob/dev/docs/local-names.md));
+the contract's own code is copied unchanged into `vendor/local-names/`, and
+`server/__tests__/vendor.test.ts` fails when a copy differs from its checksum.
+
+- **Port.** The system picks one at every start. An owner who needs a fixed
+  one sets `GIGRADAR_PORT` (environment or the data directory's `.env`),
+  passes `--port <n>`, or sets `PORT`. If that port is taken, GigRadar says so
+  and starts on a free one.
+- **Name.** The first install is `gigradar`, a second one running beside it
+  `gigradar-2`, and so on. The name is saved in `local-address.json` in the
+  data directory and asked for again at the next start.
+- **Front door.** One small proxy per user, shared by every app that follows
+  the contract, sends `http://gigradar.localhost` to the current port. If none
+  runs, GigRadar starts it; it outlives GigRadar because other apps use it.
+  `GIGRADAR_FRONT_DOOR=off` skips it. On macOS and Windows it takes port 80
+  when that is free. On Linux port 80 needs a one-time yes from an
+  administrator (Vulcan's `scripts/install-front-door --enable-port-80`);
+  until then the address is `http://gigradar.localhost:47080`.
+- **Without the front door** GigRadar works at its direct address,
+  `http://127.0.0.1:<port>`. Desktop windows always use the direct address.
+- **Host check.** Every request and every WebSocket upgrade must name
+  `<name>.localhost`, or `127.0.0.1`, `localhost` or `[::1]` with the right
+  port. Anything else gets `421` before Next.js sees it, which stops a web page
+  from reaching GigRadar through a DNS name it controls.
+- **Finding the address.** `node server/address.mjs` prints it
+  (`direct` and `pid` print the direct address and the process). In code,
+  `src/lib/local-address.ts` gives the same to MCP tools, notices and health
+  checks. Never build a link from a port number.
+
+**An install from before this** moves by itself at its first start: it has data
+but no `local-address.json`. Its old port (3000, or `GIGRADAR_DASHBOARD_PORT`)
+redirects to the same page at the new address for 30 days, so bookmarks keep
+working. The redirect is temporary (`307`), so browsers do not remember it.
+`GIGRADAR_OLD_ADDRESS=off` ends it sooner. If another program has the old port,
+GigRadar leaves it alone and says so. Google sign-in keeps the address it was
+registered with: see `docs/gmail-oauth-setup.md`, step 3.
 
 **Webpack/`.js`-extension interop note:** `src/lib/store` (and the rest of
 `src/lib`) uses NodeNext-style explicit `.js` extensions on relative imports
@@ -936,25 +977,19 @@ explicitly out of scope for this epic.
 **How it works (`electron/main.ts`):** the Electron main process never runs
 server code itself. It spawns the same `npm run start` script as a genuine
 child process (`NODE_OPTIONS=--experimental-sqlite` in its env, same as the
-`start` script always carries, plus `PORT` — see below), polls the resolved
-server URL on a bounded retry loop until it responds, and only then opens a
-`BrowserWindow` pointed at it — never loads before the server is actually
-ready. This sidesteps ever needing to know whether Electron's own bundled
+`start` script always carries), waits up to 30 seconds for the
+`GIGRADAR_READY {...}` line the server prints once it can answer, and only then
+opens a `BrowserWindow` on the direct address in that line. This sidesteps ever needing to know whether Electron's own bundled
 Node honors `--experimental-sqlite` the same way a plain `node` invocation
 does: Electron's own runtime never touches `node:sqlite` at all, only the
 spawned child (the system's own Node) does. `electron/server-ready.ts` holds
-the polling AND port-resolution logic as a small, Electron-free module,
-unit-tested in isolation against a real `node:http`/`node:net` server
-standing in for the spawned child (`electron/__tests__/server-ready.test.ts`)
-— no real Electron process needed for that test.
+the waiting and parsing as a small, Electron-free module, unit-tested in
+isolation (`electron/__tests__/server-ready.test.ts`). The packaged app reads
+the same line in `src-tauri/src/server_address.rs`.
 
-Port selection prefers 3000 (or a `GIGRADAR_PORT` override) but falls back to
-an OS-assigned free port when that's already bound by something else (e.g. a
-concurrent `npm run dev`, or an unrelated local service) — see the
-`dynamic-server-port` fix entry above. If something is STILL listening on
-the freshly-resolved port right after resolution (a rare race — see that
-entry), a clear native dialog is shown ("port already in use...") instead of
-hanging indefinitely or failing silently. On window close/app quit
+The desktop shells choose no port: the server does ("The local address"). If
+the server exits early or is not ready in time, a native dialog says so instead
+of a window that never loads. On window close/app quit
 (`window-all-closed` AND `before-quit`, not just the happy path), the
 spawned process is killed via its process group (`detached: true` + a
 negative-pid `SIGTERM`) — killing just the top-level `npm` process is not
@@ -973,9 +1008,8 @@ this for free and would need explicit environment-passing if ever built.
 Live-verified end to end on the owner's real machine: the real Electron
 window opens and renders the real dashboard with real data (the same
 `node:sqlite`-backed store `npm run start` serves), quitting the app
-leaves no orphaned `next-server` process behind, and launching with port
-3000 already occupied by an unrelated real service (not gigradar) falls
-back to a free port and starts successfully instead of failing outright.
+leaves no orphaned `next-server` process behind. That run predates
+PANT-4783, which changed how the window learns its address.
 
 ## The local fallback page (`src/app/page.tsx`, PANT-1559)
 
@@ -3221,7 +3255,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 9 adds `twoForToday` (PANT-4817). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -6200,13 +6234,42 @@ the rest of this doc:
   any per-run secrets `GIGRADAR_PANTHEON_SECRETS` maps. Fail closed: no
   resolvable token means every request is refused. Same never-log,
   never-return discipline as "Secrets" above.
-- The `127.0.0.1` binding of `dev`/`start` is unchanged; how Pantheon
-  reaches the port is its compose service's concern, not this repo's.
+- `dev`/`start` listen on `127.0.0.1` only and refuse any Host other than
+  this install's own names ("The local address"). A caller therefore runs in
+  the same network namespace and uses `http://127.0.0.1:<port>`; set
+  `GIGRADAR_PORT` when it needs that port to stay the same.
 - Browser-session sources can select the Pantheon vault with
   `settings.sessionBackend: "pantheon"`. The facade delivers the session
   to the browser without a host Portunus CLI. See the
   [browser session setup](./pantheon-adapter.md#browser-sessions).
 
+
+## Events from Cardea (`src/lib/cardea/`, PANT-4785)
+
+Jobs and the career record stay here; mail, messages, calendars and calls
+belong to Cardea. The two join over `/api/cardea/events` and
+`/api/cardea/context`, never a shared database. The contract, with samples,
+is [`docs/cardea-events.md`](./cardea-events.md); `contract.ts` is its code
+half. The points that bind the code:
+
+- **One way through.** `http.ts` (token, size, status codes) calls
+  `ingest.ts`, which matches (`match.ts`) and applies (`apply.ts`) an event
+  in one transaction. `cardea_events` is the ledger: an event id or a
+  message id (per channel and account) already in it changes nothing.
+- **Strong clues decide, weak ones ask.** A job Cardea names, a listing
+  link, the same conversation or an earlier answer decide. Otherwise a match
+  needs exactly one fitting job. What a sender claims about themselves only
+  makes a candidate. A question is kept in `cardea_questions`, once per
+  conversation; its events wait and are applied in order on the answer.
+- **Text is evidence, and is dropped.** Only derived facts are stored. A
+  sign-in code is refused before anything is written.
+- **Changes go through the existing writers** (`setApplicationStage`,
+  `ingestInvite`, `recordInteraction`), with source `cardea` and the source
+  link as evidence. An older event never undoes a newer change.
+- **Context leaves out what is private:** pay figures (rules go by id and
+  label), the owner's notes and facts, other applications.
+- **It never sends.** Nothing in `src/lib/cardea/` makes a network call or
+  reaches outreach or submit code; a test pins this.
 
 ## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
 
