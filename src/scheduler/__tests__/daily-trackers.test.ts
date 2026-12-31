@@ -190,6 +190,22 @@ describe("runDailyTrackerSync", () => {
     expect(listNotificationEvents()).toEqual([]);
   });
 
+  it("the same rows that match no gig are told once, not after every sync", async () => {
+    const only = { ...config, sources: config.sources.slice(0, 1) };
+    const pair = (company: string) => ["1", "2"].map((n) => seedGig({ sourceId: "daily-a", externalId: `${company}-${n}`, title: "Staff Engineer", company }));
+    pair("Juniper Freight"); pair("Harbor Mills");
+    const row = (company: string) => ({ company, title: "Staff Engineer", stageLabel: "Open" });
+    const sync = async (day: number) => {
+      await runDailyTrackerSync({ config: only, timezone: "UTC", now: `2026-12-0${day}T15:00:00.000Z` });
+      return listNotificationEvents().map((e) => e.title);
+    };
+    behaviour["daily-a"] = async () => [row("Juniper Freight")];
+    expect(await sync(4)).toEqual(["Application statuses: 1 to match"]);
+    expect(await sync(5)).toHaveLength(1);
+    behaviour["daily-a"] = async () => [row("Harbor Mills")];
+    expect(await sync(6)).toHaveLength(2);
+  });
+
   it("does nothing on a second call the same local day, and runs again the next day", async () => {
     await runDailyTrackerSync({ config, timezone: "America/Chicago", now: "2026-12-04T15:00:00.000Z" });
     // 03:00Z on the 5th is still the 4th in Chicago.

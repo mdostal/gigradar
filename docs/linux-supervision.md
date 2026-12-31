@@ -137,7 +137,8 @@ when the dashboard is unavailable or a sweep is missing or older than
 `GIGRADAR_SWEEP_MAX_AGE_HOURS` (26 hours by default), and resolves its issue
 after recovery. Read alerts through MCP `list_issues` or the unit journal
 (`journalctl -u "gigradar-watchdog@${account}.service"`). Desktop notifications
-use the existing best-effort notifier and require a working desktop session.
+require a working desktop session. These alerts are lines in the daily summary,
+which the scheduler sends; while it is down, the dashboard or the watchdog does.
 
 After a host reboot, verify the enabled dashboard, scheduler and timer are
 active and repeat the health and MCP calls. Use the current boot's unit journal

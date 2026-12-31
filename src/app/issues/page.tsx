@@ -26,7 +26,7 @@ export default async function IssuesPage({ searchParams }: { searchParams?: Prom
         <h1 className="font-theme-heading text-2xl">Issues</h1>
         {source && !focused && (
           <p role="status" className="rounded-xl border border-theme-ok-border bg-theme-ok-bg p-3 text-sm text-theme-ok-fg">
-            ✓ It is working again. There is nothing to do.
+            ✓ No open problem with this one. There is nothing to do.
           </p>
         )}
         {focused && <FocusedOutage issue={focused} fix={fixes[focused.id]!} />}

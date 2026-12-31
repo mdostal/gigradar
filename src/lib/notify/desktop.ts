@@ -122,8 +122,11 @@ export function desktopNotificationsDisabled(env: Record<string, string | undefi
  * warning and resolves. Callers (the scheduler) must be free to call this
  * without any try/catch of their own; a notification is a nicety, never
  * something that should be able to break a scan cycle.
+ * `waitForClick: false` is for a short-lived process: a Linux button lives
+ * only as long as the process that listens for it, so the text names the
+ * action instead.
  */
-export async function sendDesktopNotification(n: DesktopNotification): Promise<void> {
+export async function sendDesktopNotification(n: DesktopNotification, opts: { waitForClick?: boolean } = {}): Promise<void> {
   if (desktopNotificationsDisabled()) return;
   const title = sanitizeField(n.title);
   const body = sanitizeField(n.body);
@@ -133,7 +136,9 @@ export async function sendDesktopNotification(n: DesktopNotification): Promise<v
       if (!action) await runOsascriptNotification(title, body);
       else if (!await runTerminalNotifier(title, withAction(body, action), action)) await runOsascriptNotification(title, withAction(body, action));
     } else if (process.platform === "linux") {
-      await (action ? runNotifySendWithAction(title, body, action) : runNotifySend(title, body));
+      if (!action) await runNotifySend(title, body);
+      else if (opts.waitForClick === false) await runNotifySend(title, withAction(body, action));
+      else await runNotifySendWithAction(title, body, action);
     } else {
       console.warn(`gigradar notify: desktop notifications aren't supported on platform "${process.platform}" — skipping.`);
     }

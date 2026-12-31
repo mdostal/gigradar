@@ -62,8 +62,7 @@ import { annualPostedPay } from "../lib/daily/brief.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
 import { applicationName } from "../lib/notify/application.js";
-import { readDeliveryConfig } from "../lib/notify/config.js";
-import { deliverNotifications } from "../lib/notify/deliver.js";
+import { tickNotifications } from "../lib/notify/tick.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
 import { recordNotificationEvent } from "../lib/notify/events.js";
 import { recordSessionWorking, recordSourceFailure, recordSourceSuccess } from "../lib/notify/outages.js";
@@ -1053,9 +1052,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         "* * * * *",
         { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: notifications failed:", error instanceof Error ? error.message : error) },
         async () => {
-          if (stopped) return;
-          const { config: delivery, timeZone } = readDeliveryConfig();
-          await deliverNotifications(delivery, { now: new Date(nowFn()), timeZone, send: notifyFn });
+          if (!stopped) await tickNotifications({ now: new Date(nowFn()), send: notifyFn });
         },
       );
       schedulingJob ??= new Cron(

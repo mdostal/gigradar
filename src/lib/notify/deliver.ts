@@ -28,12 +28,16 @@ export interface DeliveryConfig {
 export interface DeliveryOptions extends DbOption {
   now?: Date;
   timeZone: string;
+  /** Whose search this is, when it is not the owner's own. Starts each title. */
+  forPerson?: string;
   send?: (notification: DesktopNotification) => Promise<void>;
 }
 
 const HOUR = 3_600_000;
-/** A reply older than this when it is first seen is history, not news. */
-const REPLY_FRESH_MS = 48 * HOUR;
+/** A reply older than this when it is first seen is history, not news. Long enough for a mailbox that was down for days. */
+const REPLY_FRESH_MS = 7 * 24 * HOUR;
+/** Jobs due at the summary time (follow-ups at 09:00) record first, so their line is in today's summary. */
+const SUMMARY_GRACE_MS = 2 * 60_000;
 const REPLY_BASELINE = "replies-since";
 const SUMMARY_DAY = "summary-day";
 const SUMMARY_LINES = 4;
@@ -70,12 +74,11 @@ function noticeReplies(db: Db, now: Date): void {
     WHERE t.category IN ('direct-message', 'interview-scheduling') AND t.triage = 'needs-action'
       AND t.notification_of IS NULL AND julianday(t.last_inbound_at) >= julianday(?)
   `).all(floor) as unknown as { id: number; category: string; gig_key: string | null; sender: string; subject: string | null; last_inbound_at: string; role: string | null; company: string | null }[];
-  // An invite is told as an interview; its mail is not a second popup.
-  const interview = db.prepare("SELECT 1 FROM notification_events WHERE kind = 'interview' AND page = ? AND created_at >= ?");
-  const toldAsInterview = (gigKey: string) =>
-    interview.get(`/gigs/${encodeURIComponent(gigKey)}/interview`, new Date(now.getTime() - REPLY_FRESH_MS).toISOString()) !== undefined;
+  // An invite is told as an interview; its mail is not a second popup. A message that came after it is news.
+  const interview = db.prepare("SELECT 1 FROM notification_events WHERE kind = 'interview' AND page = ? AND julianday(created_at) >= julianday(?)");
+  const toldAsInterview = (gigKey: string, received: string) => interview.get(`/gigs/${encodeURIComponent(gigKey)}/interview`, received) !== undefined;
   for (const row of rows) {
-    if (isAutomatedSender(row.sender) || (row.category === "interview-scheduling" && row.gig_key && toldAsInterview(row.gig_key))) continue;
+    if (isAutomatedSender(row.sender) || (row.category === "interview-scheduling" && row.gig_key && toldAsInterview(row.gig_key, row.last_inbound_at))) continue;
     const name = plainText(senderDisplayName(row.sender) ?? row.sender).slice(0, 60) || "someone";
     const about = plainText(row.role ? `${row.role}${row.company ? ` at ${row.company}` : ""}` : row.subject ?? "").slice(0, 90);
     recordNotificationEvent({
@@ -162,8 +165,11 @@ function decide(db: Db, settings: NotificationSettings, now: Date, timeZone: str
     sent++;
   }
 
-  if (!quiet && time >= effectiveSummaryTime(settings) && state(db, SUMMARY_DAY) !== day) {
-    setState(db, SUMMARY_DAY, day);
+  const summaryAt = new Date(nowMs - SUMMARY_GRACE_MS);
+  const summaryDay = localDay(summaryAt, timeZone);
+  const summaryClock = localTime(summaryAt, timeZone);
+  if (!quiet && summaryClock >= effectiveSummaryTime(settings) && state(db, SUMMARY_DAY) !== summaryDay) {
+    setState(db, SUMMARY_DAY, summaryDay);
     const waiting = db.prepare("SELECT * FROM notification_events WHERE outcome = 'summary' AND summarized_at IS NULL ORDER BY id").all() as unknown as EventRow[];
     const kept: EventRow[] = [];
     for (const event of waiting) {
@@ -202,12 +208,13 @@ export async function deliverNotifications(config: DeliveryConfig, opts: Deliver
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date();
   const settings = notificationSettings(config);
-  const messages = withTransaction(db, () => {
+  const decided = withTransaction(db, () => {
     noticeReplies(db, now);
     noticeCalls(db, now, settings.callLeadMinutes);
     reportLastingOutages(settings, activeSource(config), { db, now: now.toISOString() });
     return decide(db, settings, now, opts.timeZone);
   });
+  const messages = opts.forPerson ? decided.map((m) => ({ ...m, title: `${opts.forPerson}: ${m.title}` })) : decided;
   for (const message of messages) await (opts.send ?? sendDesktopNotification)(message);
   return messages;
 }

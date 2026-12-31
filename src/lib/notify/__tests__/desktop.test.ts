@@ -185,6 +185,13 @@ describe("sendDesktopNotification: the one action (PANT-4782)", () => {
     expect(calls()[1]).toEqual(["notify-send", n.title, "Sign in again. In gigradar: Sign in."]);
   });
 
+  it("Linux, from a process that ends at once: a plain popup, nothing left waiting for a click", async () => {
+    setPlatform("linux");
+    answer({});
+    await sendDesktopNotification(n, { waitForClick: false });
+    expect(calls()).toEqual([["notify-send", n.title, "Sign in again. In gigradar: Sign in."]]);
+  });
+
   it("macOS: a click opens the page with terminal-notifier; without it the text names the action", async () => {
     setPlatform("darwin");
     answer({});

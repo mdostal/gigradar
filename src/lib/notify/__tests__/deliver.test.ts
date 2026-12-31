@@ -45,20 +45,20 @@ describe("delivery (PANT-4782)", () => {
     event("shown", "problem", at("10:00")); event("later", "reply", at("10:00")); event("never", "interview", at("10:00"));
     const config: DeliveryConfig = { notify: { kinds: { problem: "on", reply: "summary", interview: "off" } } };
     expect((await tick(at("10:01"), config)).map((n) => n.title)).toEqual(["shown"]);
-    expect((await tick(at("09:00", 2), config)).map((n) => n.body)).toEqual(["later"]);
+    expect((await tick(at("09:02", 2), config)).map((n) => n.body)).toEqual(["later"]);
     expect(outcomes()).toEqual({ shown: "popup", later: "summary", never: "off" });
   });
 
   it("quiet hours, in the person's own time zone, hold everything but a call", async () => {
     event("reply at night", "reply", at("04:00")); event("call at night", "call-soon", at("04:00"));
     expect((await tick(at("04:00"), {}, "America/Chicago")).map((n) => n.title)).toEqual(["call at night"]); // 22:00
-    expect((await tick(at("15:00"), {}, "America/Chicago")).map((n) => n.body)).toEqual(["reply at night"]); // 09:00
+    expect((await tick(at("15:02"), {}, "America/Chicago")).map((n) => n.body)).toEqual(["reply at night"]); // 09:02
     event("second call", "call-soon", at("04:30", 2));
     expect(await tick(at("04:30", 2), { notify: { callsInQuietHours: false } }, "America/Chicago")).toEqual([]);
   });
 
   it("past the daily maximum popups wait for the summary, the most urgent kinds first; the count starts again the next day", async () => {
-    await tick(at("09:00"));
+    await tick(at("09:02"));
     const config: DeliveryConfig = { notify: { maxPerDay: 1 } };
     event("board", "signed-out", at("10:00")); event("interview", "interview", at("10:00"));
     expect((await tick(at("10:00"), config)).map((n) => n.title)).toEqual(["interview"]);
@@ -70,24 +70,24 @@ describe("delivery (PANT-4782)", () => {
   });
 
   it("the summary is one a day, only when it holds something, and counts repeats in one line", async () => {
-    expect(await tick(at("09:00"))).toEqual([]);
+    expect(await tick(at("09:02"))).toEqual([]);
     for (const n of [1, 2, 3]) event(`same${n}`, "problem", at("10:00"), "Auto-draft failed");
     event("follow", "follow-up", at("10:00"), "2 follow-ups");
     expect(await tick(at("12:00"))).toEqual([]);
     expect(await tick(at("08:59", 2))).toEqual([]);
-    expect(await tick(at("09:00", 2))).toEqual([{
+    expect(await tick(at("09:02", 2))).toEqual([{
       title: "Your daily summary", body: "2 follow-ups · Auto-draft failed (3 times)",
       action: { label: "Read it", url: "http://127.0.0.1:3000/settings/notifications#recent" },
     }]);
-    expect(await tick(at("09:01", 2))).toEqual([]);
-    expect(await tick(at("09:00", 3))).toEqual([]);
+    expect(await tick(at("09:03", 2))).toEqual([]);
+    expect(await tick(at("09:02", 3))).toEqual([]);
   });
 
   it("does not tell what was settled before it could be told", async () => {
     const { id } = persistIssue({ severity: "warning", source: "x", title: "Broken", message: "m", notify: { kind: "problem", title: "Broken", body: "" } }, { db: temp.db(), now: at("10:00") });
     await tick(at("10:01"));
     resolveIssue(id, { db: temp.db(), now: at("11:00") });
-    expect(await tick(at("09:00", 2))).toEqual([]);
+    expect(await tick(at("09:02", 2))).toEqual([]);
   });
 
   it("a reply from a person pops up once; history, automated mail and handled threads do not", async () => {
@@ -104,6 +104,57 @@ describe("delivery (PANT-4782)", () => {
     expect(await tick(at("10:07"))).toEqual([]);
     temp.db().prepare("UPDATE unified_inbox_threads SET last_inbound_at = ? WHERE id = ?").run(at("12:00"), id);
     expect(await tick(at("12:01"))).toHaveLength(1);
+  });
+
+  it("a line recorded by a job that runs at the summary time is in the same day's summary", async () => {
+    await tick(at("09:02"));
+    expect(await tick(at("09:00", 2))).toEqual([]);
+    event("follow", "follow-up", at("09:00", 2), "2 follow-ups");
+    expect(await tick(at("09:02", 2))).toMatchObject([{ body: "2 follow-ups" }]);
+  });
+
+  describe("the next stop on the same application", () => {
+    const stop = (now: string, question: string) => persistIssue({
+      severity: "error", source: "apply", title: "Stopped", message: question, dedupeKey: question,
+      notify: needsAnswerNotice("board:1", "Platform Lead", "It asks something only you can answer."),
+    }, { db: temp.db(), now }).id;
+
+    it("is told the same day once the first is settled, and not before", async () => {
+      const first = stop(at("10:00"), "notice period");
+      expect(await tick(at("10:01"))).toHaveLength(1);
+      stop(at("10:30"), "salary");
+      expect(await tick(at("10:31"))).toEqual([]);
+      resolveIssue(first, { db: temp.db(), now: at("11:00") });
+      stop(at("11:30"), "start date");
+      expect(await tick(at("11:31"))).toHaveLength(1);
+      expect(await tick(at("11:32"))).toEqual([]);
+    });
+
+    it("is told in the morning when the first was settled overnight", async () => {
+      await tick(at("09:02"));
+      const first = stop(at("23:00"), "notice period");
+      await tick(at("23:01"));
+      resolveIssue(first, { db: temp.db(), now: at("23:30") });
+      await tick(at("23:31"));
+      stop(at("23:40"), "salary");
+      expect(await tick(at("08:30", 2))).toMatchObject([{ title: "Your application needs you: Platform Lead" }]);
+    });
+  });
+
+  it("a mail that brought an invite is told once, and the person's next message still pops up", async () => {
+    await tick(at("09:30"));
+    const id = thread("Dana Reyes <dana@northwind.example>", at("10:00"), { category: "interview-scheduling" });
+    temp.db().prepare("UPDATE unified_inbox_threads SET gig_key = 'b:1' WHERE id = ?").run(id);
+    recordNotificationEvent({ key: "invite", kind: "interview", title: "Interview", body: "", page: "/gigs/b%3A1/interview" }, { db: temp.db(), now: at("10:01") });
+    expect((await tick(at("10:02"))).map((n) => n.title)).toEqual(["Interview"]);
+    temp.db().prepare("UPDATE unified_inbox_threads SET last_inbound_at = ? WHERE id = ?").run(at("13:00"), id);
+    expect((await tick(at("13:01"))).map((n) => n.title)).toEqual(["Dana Reyes wrote to you"]);
+  });
+
+  it("a reply first seen days late, after the mailbox was down, is still told", async () => {
+    await tick(at("09:30"));
+    thread("Dana Reyes <dana@northwind.example>", at("10:00"));
+    expect(await tick(at("12:00", 6))).toMatchObject([{ title: "Dana Reyes wrote to you" }]);
   });
 
   it("a call pops up once, shortly before it starts, and opens its notes", async () => {

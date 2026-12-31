@@ -6397,10 +6397,16 @@ Writing something down and interrupting the person are separate.
   Issues page and record a row in `notification_events`; `notify: false`
   records none. They never send a popup. `recordNotificationEvent()` records
   something that is not an issue. An event's `key` names one happening, so the
-  same key is told once (or again after `repeatAfterDays`).
+  same key is told once: again after `repeatAfterDays`, when its issue was
+  settled before it could be told, or, with `againAfterResolved`, once its
+  issue is settled (a second question on the same application).
 - **Delivery.** `deliverNotifications()` (`deliver.ts`) is the only caller of
-  `sendDesktopNotification()`. The scheduler runs it every minute. It also
-  finds replies from people (unified inbox) and calls about to start
+  `sendDesktopNotification()`. `tickNotifications()` (`tick.ts`) runs it for
+  every active search profile and puts the profile's name before the title of
+  any but the owner's. The scheduler ticks every minute. The dashboard process
+  (`src/instrumentation.ts`) and the watchdog are backups: they deliver only
+  when no scheduler has ticked for 5 minutes, and never with desktop
+  notifications disabled. Delivery also finds replies from people (unified inbox) and calls about to start
   (interview rounds). An event is claimed before it is sent, so a crash loses
   a popup rather than repeating it. Events whose issue was resolved, whose
   thread was handled or whose time passed are dropped.
@@ -6414,7 +6420,8 @@ Writing something down and interrupting the person are separate.
 - **Limits.** Quiet hours (22:00-08:00 in the owner's time zone; calls may
   pass) and `notify.maxPerDay` (6; calls are exempt) move an event to the
   daily summary. The summary goes out once a day at `notify.summaryTime`
-  (09:00), and only when it holds something.
+  (09:00), and only when it holds something. It leaves 2 minutes later, so
+  jobs due at that same minute are in it.
 - **Outages** (`outages.ts`, table `source_outages`). A failed scan, status
   sync or mailbox read is counted, not reported. It is told once, after it has
   failed for `notify.sourceDownAfterHours` (24). A sign-in page is told as

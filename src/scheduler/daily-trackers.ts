@@ -203,7 +203,9 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
     if (broken.has(tracker.id)) recordSourceFailure({ sourceId: tracker.id, channel: "tracker", needsSignIn: summary.needsSignIn.includes(tracker.id) }, { db: options.db, now });
     else recordSourceSuccess(tracker.id, "tracker", { db: options.db, now });
   }
-  const changes = summary.moved + summary.new + summary.unmatched;
+  const changed = summary.moved + summary.new > 0;
+  // Rows that can't be matched come back in every sync: the same ones are told once.
+  const toMatch = `${summary.unmatched}:${(summary.ambiguous ?? []).map((row) => `${row.trackerId}=${row.candidateGigKeys.join(",")}`).sort().join("|")}`;
   await raiseIssue({
     // A log of the run. A tracker that keeps failing raises its own error through its outage (PANT-4782).
     severity: "warning",
@@ -211,8 +213,8 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
     title: "Application status sync summary",
     message: parts.join(" "),
     context: { ...summary },
-    notify: changes > 0 && {
-      kind: "activity", key: `tracker-sync:${day}`, page: "/pipeline", action: "Open applications", body: "",
+    notify: (changed || summary.unmatched > 0) && {
+      kind: "activity", key: changed ? `tracker-sync:${day}` : `tracker-unmatched:${toMatch}`, page: "/pipeline", action: "Open applications", body: "",
       title: `Application statuses: ${[summary.moved && `${summary.moved} moved`, summary.new && `${summary.new} new`, summary.unmatched && `${summary.unmatched} to match`].filter(Boolean).join(", ")}`,
     },
   }, { db: options.db, now });
