@@ -65,6 +65,18 @@ describe("GET /api/oauth/[provider]/callback", () => {
     expect(exchangeCodeForTokensMock).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["gigradar.localhost", "http://gigradar.localhost/settings"],
+    ["gigradar.localhost:47080", "http://gigradar.localhost:47080/settings"],
+    ["evil.example", "http://localhost:3000/settings"],
+    ["localhost.evil.example", "http://localhost:3000/settings"],
+  ])("returns the owner to the address they are on, and never to a foreign Host: %s", async (host, expected) => {
+    const request = new NextRequest("http://127.0.0.1:3000/api/oauth/gmail/callback", { headers: { host } });
+    const res = await GET(request, { params: Promise.resolve({ provider: "gmail" }) });
+    const location = new URL(res.headers.get("location")!);
+    expect(location.origin + location.pathname).toBe(expected);
+  });
+
   it("redirects to Settings with a short error code when code/state are missing", async () => {
     const res = await GET(makeRequest("/api/oauth/gmail/callback"), { params: Promise.resolve({ provider: "gmail" }) });
 

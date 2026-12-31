@@ -12,11 +12,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const buildAuthorizationUrlMock = vi.fn();
+const openSignInAddressMock = vi.fn();
 const deleteTokenSetMock = vi.fn();
 const loadTokenSetMock = vi.fn();
 const storeTokenSetMock = vi.fn();
 vi.mock("@/lib/auth/oauth2", () => ({
   buildAuthorizationUrl: (...args: unknown[]) => buildAuthorizationUrlMock(...args),
+  openSignInAddress: () => openSignInAddressMock(),
   deleteTokenSet: (...args: unknown[]) => deleteTokenSetMock(...args),
   loadTokenSet: (...args: unknown[]) => loadTokenSetMock(...args),
   storeTokenSet: (...args: unknown[]) => storeTokenSetMock(...args),
@@ -49,6 +51,7 @@ beforeEach(() => {
   process.env.XDG_DATA_HOME = tmpDir;
   process.env.XDG_CONFIG_HOME = keyTmpDir;
   vi.mocked(revalidatePath).mockClear();
+  openSignInAddressMock.mockReset();
   buildAuthorizationUrlMock.mockReset();
   deleteTokenSetMock.mockReset();
   loadTokenSetMock.mockReset();
@@ -82,6 +85,8 @@ describe("startGmailOAuthAction", () => {
     expect(result).toEqual({ ok: true, data: { authorizationUrl: "https://accounts.google.com/o/oauth2/v2/auth?client_id=client-id-123" } });
     expect(resolveOAuthClientCredentialsMock).toHaveBeenCalledWith("gmail-primary", expect.objectContaining({ id: "gmail" }));
     expect(buildAuthorizationUrlMock).toHaveBeenCalledWith(expect.objectContaining({ id: "gmail" }), "gmail-primary", "client-id-123");
+    // The address Google sends the owner back to has to answer before the link exists.
+    expect(openSignInAddressMock.mock.invocationCallOrder[0]!).toBeLessThan(buildAuthorizationUrlMock.mock.invocationCallOrder[0]!);
   });
 
   // #295/#490: read, drafts and calendar by default; gmail.modify only for a mailbox that files receipts for real; never gmail.send.

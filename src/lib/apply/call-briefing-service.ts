@@ -2,6 +2,7 @@ import { readRawConfig } from "../config/save.js";
 import { ConfigSchema } from "../config/schema.js";
 import { listConfirmedDraftAnswers } from "../content/answer-sources.js";
 import { isMailboxSource } from "../inbox/mailboxes.js";
+import { dashboardBaseUrl } from "../local-address.js";
 import { getGig, getInterviewPrep, getInterviewRound } from "../store/index.js";
 import { listContent } from "../store/content.js";
 import type { DbOption } from "../store/gigs.js";
@@ -71,7 +72,7 @@ export function loadRoundCallBriefing(
     gigUrl: gig.url,
     people: round.people,
     notes,
-    baseUrl: opts.baseUrl ?? process.env.GIGRADAR_PUBLIC_URL ?? null,
+    baseUrl: dashboardBaseUrl(opts.baseUrl ?? process.env.GIGRADAR_PUBLIC_URL) ?? null,
   };
 
   return {

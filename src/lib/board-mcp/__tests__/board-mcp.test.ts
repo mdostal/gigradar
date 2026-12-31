@@ -234,12 +234,14 @@ describe("board-mcp (PANT-2531 / #413)", () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-board-mcp-"));
     origXdgDataHome = process.env.XDG_DATA_HOME;
     process.env.XDG_DATA_HOME = tmpDir;
+    vi.stubEnv("PORT", "41234"); // the port the dashboard would be listening on
     setBoardMcpClientFactoryForTests(null);
   });
 
   afterEach(() => {
     setBoardMcpClientFactoryForTests(null);
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     closeDb();
     if (origXdgDataHome === undefined) delete process.env.XDG_DATA_HOME;
     else process.env.XDG_DATA_HOME = origXdgDataHome;
@@ -278,7 +280,7 @@ describe("board-mcp (PANT-2531 / #413)", () => {
 
     expect(await isBoardMcpConnected("gofractional", "gofractional", "local")).toBe(false);
 
-    const { url, state } = startBoardMcpOAuth("gofractional", "gofractional", "test-client-id");
+    const { url, state } = await startBoardMcpOAuth("gofractional", "gofractional", "test-client-id");
     expect(url).toContain("https://www.gofractional.com/oauth/authorize");
     expect(url).toContain("code_challenge_method=S256");
 
