@@ -16,7 +16,7 @@ import {
   addForApplication, approveRequest, approveWelcome, recordAccepted, recordAnswered, recordLater, recordNo, recordReplied, recordResult, recordSent,
   setChannel, skipRequest, useSecondPerson as moveToSecondPerson, withdrawApproval,
 } from "@/lib/two-today/flow";
-import { weeklyRoom } from "@/lib/two-today/room";
+import { weeklyRoom, type TwoContext } from "@/lib/two-today/room";
 import { renderedProfile } from "@/app/profile-binding";
 import { readAgents, readOffers } from "./settings-form";
 
@@ -30,6 +30,8 @@ const whole = (form: FormData, key: string, name: string): number => {
   return Number(value);
 };
 const idOf = (form: FormData) => whole(form, "id", "Person");
+/** With who and what the page showed, so a button on an old page never acts on somebody else. */
+const shownOn = (form: FormData) => twoTodayContext(undefined, { personId: whole(form, "personId", "Person"), channel: text(form, "channel"), updatedAt: text(form, "updatedAt") });
 
 /** Runs a write, then returns to the page with a message: the error's text, what the write returned, or `done`. */
 async function run(write: () => unknown, done: string): Promise<never> {
@@ -59,28 +61,28 @@ export async function pickAction(): Promise<void> {
 
 export async function approveAction(form: FormData): Promise<void> {
   enterProfile(await renderedProfile());
-  await run(() => { approveRequest(idOf(form), text(form, "text"), twoTodayContext()); }, "Approved. Nothing was sent: send it yourself, then press “I sent it”.");
+  await run(() => { approveRequest(idOf(form), text(form, "text"), shownOn(form)); }, "Approved. Nothing was sent: send it yourself, then press “I sent it”.");
 }
 
 export async function approveWelcomeAction(form: FormData): Promise<void> {
   enterProfile(await renderedProfile());
-  await run(() => { approveWelcome(idOf(form), { text: text(form, "text"), conversationRead: form.get("read") === "on" }, twoTodayContext()); }, "Approved. Nothing was sent: send it yourself, then press “I sent it”.");
+  await run(() => { approveWelcome(idOf(form), { text: text(form, "text"), conversationRead: form.get("read") === "on" }, shownOn(form)); }, "Approved. Nothing was sent: send it yourself, then press “I sent it”.");
 }
 
-const STEPS: Record<string, { done: string; write: (id: number, form: FormData) => unknown }> = {
-  withdraw: { done: "Approval taken back. You can change the text.", write: (id) => withdrawApproval(id, twoTodayContext()) },
-  skip: { done: "Skipped. This event is not offered again.", write: (id) => skipRequest(id, twoTodayContext()) },
-  second: { done: "Changed to the second person, with a new draft.", write: (id) => moveToSecondPerson(id, twoTodayContext()) },
-  direct: { done: "Changed to a direct message.", write: (id) => setChannel(id, "direct-message", twoTodayContext()) },
-  connect: { done: "Changed to a connection request.", write: (id) => setChannel(id, "connection", twoTodayContext()) },
-  sent: { done: "Noted as sent.", write: (id, form) => recordSent(id, { text: text(form, "text") }, twoTodayContext()) },
-  accepted: { done: "Noted. The welcome draft comes when its day is there.", write: (id) => recordAccepted(id, {}, twoTodayContext()) },
-  replied: { done: "Noted. Answer what they wrote; no welcome follows.", write: (id) => recordReplied(id, {}, twoTodayContext()) },
-  answered: { done: "Noted: you answered.", write: (id) => recordAnswered(id, {}, twoTodayContext()) },
-  later: { done: "Noted. Nobody writes to them until then.", write: (id, form) => recordLater(id, { until: text(form, "until") }, twoTodayContext()) },
-  no: { done: "Noted. Nobody writes to them again.", write: (id) => recordNo(id, twoTodayContext()) },
-  call: { done: "Noted: you had a call.", write: (id) => recordResult(id, "call", {}, twoTodayContext()) },
-  work: { done: "Noted: it led to work.", write: (id) => recordResult(id, "work", {}, twoTodayContext()) },
+const STEPS: Record<string, { done: string; write: (id: number, ctx: TwoContext, form: FormData) => unknown }> = {
+  withdraw: { done: "Approval taken back. You can change the text.", write: (id, ctx) => withdrawApproval(id, ctx) },
+  skip: { done: "Skipped. This event is not offered again.", write: (id, ctx) => skipRequest(id, ctx) },
+  second: { done: "Changed to the second person, with a new draft.", write: (id, ctx) => moveToSecondPerson(id, ctx) },
+  direct: { done: "Changed to a direct message.", write: (id, ctx) => setChannel(id, "direct-message", ctx) },
+  connect: { done: "Changed to a connection request.", write: (id, ctx) => setChannel(id, "connection", ctx) },
+  sent: { done: "Noted as sent.", write: (id, ctx, form) => recordSent(id, { text: text(form, "text") }, ctx) },
+  accepted: { done: "Noted. The welcome draft comes when its day is there.", write: (id, ctx) => recordAccepted(id, {}, ctx) },
+  replied: { done: "Noted. Answer what they wrote; no welcome follows.", write: (id, ctx) => recordReplied(id, {}, ctx) },
+  answered: { done: "Noted: you answered.", write: (id, ctx) => recordAnswered(id, {}, ctx) },
+  later: { done: "Noted. Nobody writes to them until then.", write: (id, ctx, form) => recordLater(id, { until: text(form, "until") }, ctx) },
+  no: { done: "Noted. Nobody writes to them again.", write: (id, ctx) => recordNo(id, ctx) },
+  call: { done: "Noted: you had a call.", write: (id, ctx) => recordResult(id, "call", {}, ctx) },
+  work: { done: "Noted: it led to work.", write: (id, ctx) => recordResult(id, "work", {}, ctx) },
 };
 
 /** One step for one person; the button's name says which. */
@@ -91,7 +93,7 @@ export async function stepAction(form: FormData): Promise<void> {
   await run(() => {
     if (!step) throw new Error("That step does not exist.");
     // The result is a request record, not a message to show.
-    void step.write(idOf(form), form);
+    void step.write(idOf(form), shownOn(form), form);
   }, step?.done ?? "");
 }
 

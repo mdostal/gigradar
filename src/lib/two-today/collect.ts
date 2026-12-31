@@ -6,7 +6,7 @@ import { HiringPostsSchema } from "../config/hiring-posts.js";
 import { companyMemoryKey, getCompany, getPerson, linkedinProfileHandle, listPeople, upsertPerson } from "../store/people.js";
 import { listGigs } from "../store/gigs.js";
 import { listHiringPosts } from "../store/hiring-posts.js";
-import { claimPickDay, eventPeople, isRealDay, listEventsOf, nowOf, openTwoToday, pickedDay, recordEvents, type EventInput, type EventPerson } from "../store/two-today.js";
+import { addPersonName, claimPickDay, eventPeople, isRealDay, listEventsOf, nowOf, openTwoToday, pickedDay, recordEvents, type EventInput, type EventPerson } from "../store/two-today.js";
 import { peopleByProfile } from "./check.js";
 import { followUps, pickToday, type PickResult } from "./flow.js";
 import type { SignalProvider } from "./provider.js";
@@ -22,18 +22,29 @@ const PICK_FROM_HOUR = 7;
 
 export interface PersonInput { name: string; role?: string | null; profileUrl?: string | null; why?: string; author?: boolean; sharedConnection?: string | null }
 
-/** Keeps a person a source names, and returns their id. Null when the record can't be matched safely. */
+/**
+ * Keeps a person a source names, and returns their id. A source fills what is
+ * empty and never replaces what is saved; another name it uses is kept beside
+ * the saved one, so the check still finds an earlier conversation. Null when
+ * the record can't be matched safely.
+ */
 export function keepPerson(person: PersonInput, company: string, ctx: TwoContext): number | null {
   const linkedin = person.profileUrl && /linkedin\.com\/(?:in|pub)\//i.test(person.profileUrl) ? person.profileUrl : null;
   const db = openTwoToday(ctx);
   const known = linkedin ? peopleByProfile(linkedin, db)[0] : undefined;
-  // The link as it is stored, so the record is found again and can learn a role.
-  const stored = known === undefined ? undefined : getPerson(known, { db })?.handles.find((h) => h.channel === "linkedin" && linkedinProfileHandle(h.handle) === linkedinProfileHandle(linkedin!));
+  const now = nowOf(ctx);
   try {
-    return upsertPerson({
-      name: person.name, ...(person.role ? { role: person.role } : {}), company: { name: company },
-      ...(linkedin ? { handles: [{ channel: "linkedin", handle: stored?.handle ?? linkedinProfileHandle(linkedin) }] } : {}),
-    }, { db, now: nowOf(ctx) }).id;
+    if (known !== undefined) {
+      const saved = getPerson(known, { db })!;
+      upsertPerson({ id: known, ...(person.role && !saved.role ? { role: person.role } : {}), ...(saved.company ? {} : { company: { name: company } }) }, { db, now });
+      if (person.name.trim() && person.name.trim() !== saved.name) addPersonName(known, person.name, { db });
+      return known;
+    }
+    const saved = upsertPerson({
+      name: person.name, company: { name: company }, ...(linkedin ? { handles: [{ channel: "linkedin", handle: linkedinProfileHandle(linkedin) }] } : {}),
+    }, { db, now });
+    if (person.role && !saved.role) upsertPerson({ id: saved.id, role: person.role }, { db, now });
+    return saved.id;
   } catch {
     return known ?? null;
   }
@@ -99,6 +110,7 @@ export async function collectFrom(provider: SignalProvider, ctx: TwoContext): Pr
 
   const today = localDay(opts.now, ctx.zone);
   const asked = new Set<string>();
+  let failed: unknown;
   for (const event of listEventsOf(stored.filter((row) => row.usable).map((row) => row.id), opts)) {
     if (asked.size >= COMPANIES_PER_RUN) break;
     const key = companyMemoryKey(event.company);
@@ -106,12 +118,20 @@ export async function collectFrom(provider: SignalProvider, ctx: TwoContext): Pr
     const known = getCompany({ name: event.company }, opts);
     if (eventPeople(event.id, opts).length > 0 || (known && listPeople({ companyId: known.id }, opts).some((person) => person.role))) continue;
     asked.add(key);
-    const people = (await provider.people(event.company)).slice(0, PEOPLE_PER_COMPANY);
+    let people: Awaited<ReturnType<SignalProvider["people"]>>;
+    try {
+      people = (await provider.people(event.company)).slice(0, PEOPLE_PER_COMPANY);
+    } catch (error) {
+      failed ??= error;
+      continue;
+    }
     recordEvents([{
       company: event.company, kind: event.kind, headline: event.headline, quote: event.quote, sourceUrl: event.sourceUrl, sourceName: event.sourceName, provider: provider.id,
       people: people.flatMap((person) => eventPerson({ ...person, why: person.reportsTo ? `reports to ${person.reportsTo}` : "" }, event.company, ctx)),
     }], opts);
   }
+  // One company that fails does not keep the others from theirs, and is still named.
+  if (failed !== undefined) throw failed;
   return stored.filter((row) => row.created).length;
 }
 

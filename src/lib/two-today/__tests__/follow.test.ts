@@ -8,7 +8,7 @@ import { FakeCardea, sampleEvents } from "../../cardea/__tests__/fake-cardea.js"
 import { recordPlatformInboxSweep } from "../../store/unified-inbox.js";
 import { addHold, getRequest, setOutsideRequests } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
-import { approveRequest, approveWelcome, followUps, pickToday, readyToSend, recordAccepted, conversation, recordLater, recordNo, recordReplied, recordResult, recordSent, withdrawApproval } from "../flow.js";
+import { approveRequest, approveWelcome, followUps, pickToday, readyToSend, recordAccepted, conversation, recordLater, recordNo, recordReplied, recordResult, recordSent, waitsForAnswer, withdrawApproval } from "../flow.js";
 import { results } from "../results.js";
 import { requireRoom, weeklyRoom } from "../room.js";
 import { addWorkingDays, welcomeDueAt } from "../working-days.js";
@@ -113,9 +113,9 @@ describe("after their yes", () => {
     recordAccepted(id, {}, ctx);
     recordInteraction({ personId, kind: "inbound-message", occurredAt: "2026-01-09T12:00:00.000Z", summary: "Thanks!", source: "linkedin", externalRef: "x" }, ctx);
     const monday = at(ctx, "2026-01-12T15:00:00.000Z");
-    expect(followUps(monday)).toEqual({ replied: [id], welcomes: [] });
+    expect(followUps(monday)).toEqual({ replied: [id], welcomes: [], failed: [] });
     expect(getRequest(id, ctx)).toMatchObject({ status: "replied", welcomeDueAt: null, welcome: null });
-    expect(followUps(at(ctx, "2026-02-12T15:00:00.000Z"))).toEqual({ replied: [], welcomes: [] });
+    expect(followUps(at(ctx, "2026-02-12T15:00:00.000Z"))).toEqual({ replied: [], welcomes: [], failed: [] });
   });
 
   it("a reply between the draft and the approval stops the welcome, and between approval and sending too", () => {
@@ -221,6 +221,18 @@ describe("the inbox", () => {
     followUps(due);
     expect(getRequest(id, due)!.status).toBe("replied");
     expect(() => approveWelcome(id, { text: "Welcome", conversationRead: true }, due)).toThrow();
+  });
+
+  it("shows a reply read from a job board, and keeps the person on the page until it is answered", () => {
+    const { ctx, personId, id } = sent();
+    recordAccepted(id, {}, at(ctx, "2026-01-09T15:00:00.000Z"));
+    ctx.db.prepare(`INSERT INTO board_message_threads (tracker_id, thread_id, counterpart, url, last_message_at, direction, excerpt, observed_at)
+      VALUES ('board', '1', 'Ana One', 'https://board.example/1', '2026-01-10T15:00:00.000Z', 'inbound', 'Tell me more.', '2026-01-10T15:00:00.000Z')`).run();
+    const due = at(ctx, "2026-01-13T15:00:00.000Z");
+    followUps(due);
+    expect(conversation(personId, due).at(-1)).toMatchObject({ from: "them", text: "Tell me more." });
+    expect(getRequest(id, due)!.status).toBe("replied");
+    expect(waitsForAnswer(getRequest(id, due)!, due)).toBe(true);
   });
 
   it("sees a reply that Cardea could not match to anything", async () => {

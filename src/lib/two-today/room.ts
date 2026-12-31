@@ -6,7 +6,10 @@ import type { DbOption } from "../store/gigs.js";
 import { nowOf, openTwoToday, outsideRequests, PURPOSES, type Purpose } from "../store/two-today.js";
 import { addDays, localDay, weekOf } from "./working-days.js";
 
-export interface TwoContext extends DbOption { settings: TwoSettings; zone: string; now?: string }
+/** What the page showed when its button was pressed. */
+export interface Seen { personId: number; channel: string; updatedAt: string }
+/** With `seen`, a change is refused when the request is no longer the one that was on the page. */
+export interface TwoContext extends DbOption { settings: TwoSettings; zone: string; now?: string; seen?: Seen }
 
 export interface Room {
   /** Monday of the week, YYYY-MM-DD. */

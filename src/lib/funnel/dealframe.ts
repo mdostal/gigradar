@@ -49,7 +49,7 @@ const accountSignal = z.object({
 const contactSignal = z.object({ id, signals: z.array(z.unknown()), contact: z.object({ id, name: z.string(), title: text, account_id: id.nullish() }).nullish() });
 
 export type DealFrameContact = z.infer<typeof contact>;
-const METERED = /\bmetered\b|\b(?:costs?|spends?) actions?\b/i;
+const METERED = /\bmetered\b|\b(?:costs?|spends?|uses?)\s+(?!(?:no|0|zero)\b)(?:[\w.-]+\s+){0,3}?actions?\b/i;
 
 /** The host of a website, without "www." */
 export function hostOf(value: string | null | undefined): string | null {

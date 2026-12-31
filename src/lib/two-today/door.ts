@@ -41,7 +41,9 @@ function howKnown(personId: number, ctx: TwoContext): string {
   return "No record that they know each other.";
 }
 
-const checkFor = (personId: number, agentId: string, ctx: TwoContext) => contactCheck(personId, { db: openTwoToday(ctx), now: nowOf(ctx), agentId, forAgent: true });
+/** Any of these can carry an address or a phone number that somebody typed into it. */
+const clean = redactContactDetails;
+const checkFor = (personId: number, agentId: string, ctx: TwoContext) => contactCheck(personId, { db: openTwoToday(ctx), now: nowOf(ctx), zone: ctx.zone, agentId, forAgent: true });
 
 /** People who suit this agent's product: first those the owner picked, then candidates who may be written to. */
 export function doorContacts(agentId: string, ctx: TwoContext, limit = 25): DoorContact[] {
@@ -56,7 +58,7 @@ export function doorContacts(agentId: string, ctx: TwoContext, limit = 25): Door
     const event = person.company && events.find((item) => item.company === person.company!.name && agent.words!.some((word) => mentions(`${item.headline}\n${item.quote}`, word)));
     return [{
       person, rank: (picks.has(person.id) ? 1000 : 0) + (event ? 100 : 0) - role,
-      why: [role >= 0 ? `Their role is ${person.role}, and ${agent.label} is for ${agent.roles[role]}.` : "The owner picked them.", ...(event ? [`Their company, ${event.occurredOn}: "${redactContactDetails(event.headline)}" (${event.sourceUrl}).`] : [])].join(" "),
+      why: [role >= 0 ? `Their role is ${clean(person.role!)}, and ${agent.label} is for ${agent.roles[role]}.` : "The owner picked them.", ...(event ? [`Their company, ${event.occurredOn}: "${clean(event.headline)}" (${event.sourceUrl}).`] : [])].join(" "),
     }];
   }).sort((a, b) => b.rank - a.rank || a.person.id - b.person.id);
 
@@ -72,7 +74,7 @@ export function doorContacts(agentId: string, ctx: TwoContext, limit = 25): Door
     const own = activeHolds(ids, ctx).filter((hold) => hold.holder === agentId);
     if (!picked && (state !== "free" || own.some((hold) => hold.kind === "taken"))) continue;
     out.push({
-      personId: person.id, name: person.name, role: person.role, company: person.company?.name ?? null,
+      personId: person.id, name: clean(person.name), role: person.role && clean(person.role), company: person.company ? clean(person.company.name) : null,
       profileLink: handle(person, "linkedin") ? `https://${handle(person, "linkedin")!.replace(/^https?:\/\//, "")}` : null,
       howTheOwnerKnowsThem: howKnown(person.id, ctx), whyTheyFit: why, picked, state,
       ...(picked && state === "free" ? { email: handle(person, "email") } : {}),
@@ -97,7 +99,7 @@ export function pickForAgent(agentId: string, personId: number, picked: boolean,
 /** Free, hold or taken: the same answer for every sender. No reason comes out, only a date when there is one. */
 export function askDoor(personId: number, agentId: string | null, ctx: TwoContext): { state: ContactCheck["state"]; until: string | null } {
   if (agentId) agentOf(agentId, ctx);
-  const check = contactCheck(personId, { db: openTwoToday(ctx), now: nowOf(ctx), forAgent: agentId !== null, ...(agentId ? { agentId } : {}) });
+  const check = contactCheck(personId, { db: openTwoToday(ctx), now: nowOf(ctx), zone: ctx.zone, forAgent: agentId !== null, ...(agentId ? { agentId } : {}) });
   return { state: check.state, until: check.state === "hold" ? check.reasons.map((reason) => reason.until ?? "").sort().at(-1) || null : null };
 }
 

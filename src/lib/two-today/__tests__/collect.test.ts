@@ -50,6 +50,17 @@ describe("collecting", () => {
     expect(day).toMatchObject({ problems: ["Fake did not answer."], collected: 2, picked: [{ status: "suggested" }] });
   });
 
+  it("keeps the other companies when one people lookup fails, and still names the problem", async () => {
+    const ctx = context();
+    const source = provider({
+      signals: async () => ["Acme", "Beta"].map((company, i) => ({ ref: `${i}`, company, kind: "funding" as const, headline: `${company} raised money for payments`, quote: `${company} raised money for payments`, sourceUrl: `https://news.example/${i}`, occurredOn: "2026-01-06" })),
+      people: async (company) => { if (company === "Acme") throw new Error("Two companies are called Acme."); return [{ name: "Ben Two", role: "CTO", profileUrl: "https://www.linkedin.com/in/ben-two", reportsTo: null }]; },
+    });
+    const day = await runDay(ctx, [(work) => work(source)]);
+    expect(day.problems).toEqual(["Two companies are called Acme."]);
+    expect(day.picked).toHaveLength(1);
+  });
+
   it("uses a hiring post with its writer", async () => {
     const ctx = context();
     recordHiringPosts([post as never], { db: ctx.db, now: ctx.now, settings: HiringPostsSchema.parse({ roles: [{ id: "cto", label: "CTO" }] }) });

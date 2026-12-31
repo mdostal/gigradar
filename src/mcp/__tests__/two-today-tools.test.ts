@@ -56,6 +56,21 @@ describe("two for today over MCP", () => {
   });
 });
 
+describe("what an agent may not do over MCP", () => {
+  it("shorten a wait the owner was told about", async () => {
+    const id = upsertPerson({ name: "Cy Moss", role: "CTO", company: { name: "Mossworks" } }).id;
+    const ahead = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+    await call("hold_contact", { personId: id, what: "wait", until: ahead(60) });
+    expect(expectToolError(await callTool("hold_contact", { personId: id, what: "wait", until: ahead(5) }))).toContain("wait longer");
+    await call("hold_contact", { personId: id, what: "wait", until: ahead(90) });
+  });
+
+  it("see an address or a number that a source put into a role or a name", async () => {
+    await call("record_events", { events: [{ ...EVENT, date: today(), people: [{ ...EVENT.people[0], name: "Ada Quill ada@quillfern.example", role: "CTO +1 555 010 9999" }] }] });
+    expect(JSON.stringify(await call("pick_two_today"))).not.toMatch(/ada@|555 010/);
+  });
+});
+
 describe("the door over MCP", () => {
   const add = () => upsertPerson({ name: "Ben Fern", role: "CTO", company: { name: "Fernco" }, handles: [{ channel: "email", handle: "ben@fernco.example" }, { channel: "linkedin", handle: "https://www.linkedin.com/in/ben-fern" }] }).id;
 

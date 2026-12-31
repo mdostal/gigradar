@@ -48,6 +48,11 @@ const SETTINGS = {
   agentCount: 2, "agent0.id": "", "agent0.label": "Dev Tool", "agent0.product": "A tool", "agent0.roles": "CTO", "agent0.words": "", "agent1.label": "",
 };
 const only = () => listRequests({})[0]!;
+/** What the page posts with every button. */
+const shown = (id: number) => {
+  const { personId, channel, updatedAt } = listRequests({}).find((request) => request.id === id)!;
+  return { id, personId, channel, updatedAt };
+};
 
 async function picked() {
   await saveSettingsAction(form(SETTINGS));
@@ -101,41 +106,56 @@ describe("from the note to the welcome", () => {
   it("only the approved text counts as sent, also with the line breaks a browser sends", async () => {
     await picked();
     const { id } = only();
-    await stepAction(form({ id, step: "sent", text: only().note }));
+    await stepAction(form({ ...shown(id), step: "sent", text: only().note }));
     expect(message()).toMatch(/Nothing is approved/);
-    await approveAction(form({ id, text: "Hi Ada,\r\nnice launch. " }));
+    await approveAction(form({ ...shown(id), text: "Hi Ada,\r\nnice launch. " }));
     expect(only()).toMatchObject({ status: "approved", approvedText: "Hi Ada,\nnice launch." });
-    await stepAction(form({ id, step: "sent", text: "Hi Ada, something else" }));
+    await stepAction(form({ ...shown(id), step: "sent", text: "Hi Ada, something else" }));
     expect(message()).toMatch(/not the approved text/);
     expect(only().status).toBe("approved");
-    await stepAction(form({ id, step: "sent", text: "Hi Ada,\r\nnice launch." }));
+    await stepAction(form({ ...shown(id), step: "sent", text: "Hi Ada,\r\nnice launch." }));
     expect(only().status).toBe("sent");
   });
 
   it("the welcome needs the conversation read; an answered reply leaves the list", async () => {
     await picked();
     const { id } = only();
-    await approveAction(form({ id, text: "Hi Ada" }));
-    await stepAction(form({ id, step: "sent", text: "Hi Ada" }));
-    await stepAction(form({ id, step: "accepted" }));
+    await approveAction(form({ ...shown(id), text: "Hi Ada" }));
+    await stepAction(form({ ...shown(id), step: "sent", text: "Hi Ada" }));
+    await stepAction(form({ ...shown(id), step: "accepted" }));
     getDb().prepare("UPDATE two_requests SET status = 'welcome-ready', welcome = 'Thanks', welcome_due_at = NULL WHERE id = ?").run(id);
-    await approveWelcomeAction(form({ id, text: "Thanks" }));
+    await approveWelcomeAction(form({ ...shown(id), text: "Thanks" }));
     expect(message()).toMatch(/Read the whole conversation/);
-    await approveWelcomeAction(form({ id, text: "Thanks", read: "on" }));
+    await approveWelcomeAction(form({ ...shown(id), text: "Thanks", read: "on" }));
     expect(only().status).toBe("welcome-approved");
-    await stepAction(form({ id, step: "answered" }));
+    await stepAction(form({ ...shown(id), step: "answered" }));
     expect(message()).toMatch(/did not write/);
     vi.setSystemTime(new Date("2026-01-08T16:00:00Z"));
-    await stepAction(form({ id, step: "replied" }));
+    await stepAction(form({ ...shown(id), step: "replied" }));
     expect(waitsForAnswer(only(), twoTodayContext())).toBe(true);
     vi.setSystemTime(new Date("2026-01-08T17:00:00Z"));
-    await stepAction(form({ id, step: "answered" }));
+    await stepAction(form({ ...shown(id), step: "answered" }));
     expect(waitsForAnswer(only(), twoTodayContext())).toBe(false);
+  });
+
+  it("an old page never approves for somebody else, also when the number is used again", async () => {
+    await picked();
+    const page = shown(only().id);
+    const other = upsertPerson({ name: "Bo Example", role: "CTO", company: { name: "Southwind" }, handles: [{ channel: "linkedin", handle: "https://www.linkedin.com/in/bo-example" }] }).id;
+    getDb().prepare("UPDATE two_requests SET person_id = ? WHERE id = ?").run(other, page.id);
+    await approveAction(form({ ...page, text: "Hi Ada" }));
+    expect(only()).toMatchObject({ status: "suggested", personId: other });
+    await approveAction(form({ id: page.id, text: "Hi Ada" }));
+    expect(only().status).toBe("suggested");
+    getDb().prepare("DELETE FROM two_requests").run();
+    recordEvents([{ company: "Southwind", kind: "launch", headline: "Southwind launches a new checkout", quote: "A new checkout for payments.", sourceUrl: "https://news.example/2", sourceName: "Example News", occurredOn: "2026-01-07", provider: "fixture" }]);
+    pickToday(twoTodayContext());
+    expect(only().id).toBeGreaterThan(page.id);
   });
 
   it("refuses a step it does not know", async () => {
     await picked();
-    await stepAction(form({ id: only().id, step: "constructor" }));
+    await stepAction(form({ ...shown(only().id), step: "constructor" }));
     expect(message()).toBe("That step does not exist.");
   });
 });

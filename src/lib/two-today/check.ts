@@ -6,7 +6,7 @@ import { knownScam } from "../forensics/screen.js";
 import { companyMemoryKey, getPerson, getRelationshipContext, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { DbOption } from "../store/gigs.js";
 import { activeHolds, agentPicks, openTwoToday, nowOf } from "../store/two-today.js";
-import { addDays } from "./working-days.js";
+import { addDays, localDay } from "./working-days.js";
 
 /** A conversation with a message in this many days is open. */
 export const OPEN_CONVERSATION_DAYS = 60;
@@ -30,6 +30,8 @@ export interface ContactCheck {
 }
 export interface CheckOptions extends DbOption {
   now?: string;
+  /** For the dates in the reasons. */
+  zone?: string;
   /** A request does not stop itself. */
   requestId?: number;
   /** An agent's own reservation and the owner's pick for it do not stop it. */
@@ -58,6 +60,10 @@ export function peopleByProfile(link: string, db: DatabaseSync): number[] {
 const handlesOf = (people: StoredPerson[]): string[] =>
   [...new Set(people.flatMap((person) => person.handles.flatMap((h) => (h.channel === "linkedin" ? [h.handle, linkedinProfileHandle(h.handle)] : [h.handle]))))];
 
+/** Every name these people are known by, in one form. */
+const namesOf = (people: StoredPerson[], db: DatabaseSync): Set<string> => new Set(people.flatMap((person) =>
+  [person.name, ...all<{ name: string }>(db, "SELECT name FROM two_person_names WHERE person_id = ?", person.id).map((row) => row.name)].map(simple)));
+
 /**
  * Every record that may be this person: the ones with the same LinkedIn
  * profile, and the ones with the same name unless both carry a profile and
@@ -67,20 +73,22 @@ const handlesOf = (people: StoredPerson[]): string[] =>
 export function samePerson(person: StoredPerson, db: DatabaseSync): number[] {
   const profiles = (id: number) => all<{ handle: string }>(db, "SELECT handle FROM person_handles WHERE person_id = ? AND channel = 'linkedin'", id).map((row) => linkedinProfileHandle(row.handle));
   const own = profiles(person.id);
-  const named = all<{ id: number }>(db, "SELECT id FROM people WHERE name_key = (SELECT name_key FROM people WHERE id = ?)", person.id).map((row) => row.id)
-    .filter((id) => own.length === 0 || id === person.id || profiles(id).length === 0);
-  return [...new Set([person.id, ...named, ...own.flatMap((profile) => peopleByProfile(profile, db))])];
+  const linked = [...new Set([person.id, ...own.flatMap((profile) => peopleByProfile(profile, db))])];
+  const known = namesOf(linked.map((id) => getPerson(id, { db })!), db);
+  const named = all<{ id: number; name: string }>(db, "SELECT id, name FROM people UNION SELECT person_id, name FROM two_person_names")
+    .filter((row) => known.has(simple(row.name)) && (own.length === 0 || profiles(row.id).length === 0)).map((row) => row.id);
+  return [...new Set([...linked, ...named])];
 }
 
 /** Does stored JSON name this person: a handle as a whole value, or the full name? */
-function names(json: string, handles: string[], fullName: string): boolean {
+function names(json: string, handles: string[], fullNames: Set<string>): boolean {
   let found = false;
   const visit = (value: unknown): void => {
     if (found) return;
     if (typeof value === "string") {
       const text = simple(value);
       const profile = /linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/i.exec(text);
-      found = text === fullName || handles.includes(text) || (profile !== null && handles.includes(`linkedin.com/in/${profile[1]}`));
+      found = fullNames.has(text) || handles.includes(text) || (profile !== null && handles.includes(`linkedin.com/in/${profile[1]}`));
     } else if (Array.isArray(value)) value.forEach(visit);
     else if (value && typeof value === "object") Object.values(value).forEach(visit);
   };
@@ -94,13 +102,13 @@ function names(json: string, handles: string[], fullName: string): boolean {
 
 interface InboxThread { id: number; sender: string; person_id: string | null; triage: string; last_message_at: string }
 
-function inboxThreads(db: DatabaseSync, ids: number[], handles: string[], fullName: string): InboxThread[] {
+function inboxThreads(db: DatabaseSync, ids: number[], handles: string[], fullNames: Set<string>): InboxThread[] {
   if (!hasTable(db, "unified_inbox_threads")) return [];
   return all<InboxThread>(db, "SELECT id, sender, person_id, triage, last_message_at FROM unified_inbox_threads").filter((thread) => {
     const sender = simple(thread.sender);
     const address = /<([^<>\s]+@[^<>\s]+)>/.exec(sender)?.[1];
-    return (thread.person_id !== null && ids.includes(Number(thread.person_id))) || sender === fullName || handles.includes(sender)
-      || (address !== undefined && (handles.includes(address) || simple(sender.replace(/<[^>]*>/, "").replace(/"/g, "")) === fullName));
+    return (thread.person_id !== null && ids.includes(Number(thread.person_id))) || fullNames.has(sender) || handles.includes(sender)
+      || (address !== undefined && (handles.includes(address) || fullNames.has(simple(sender.replace(/<[^>]*>/, "").replace(/"/g, "")))));
   });
 }
 
@@ -111,7 +119,7 @@ interface CardeaMessage { type: string; occurred_at: string; subject: string | n
  * it could not match to a job or a person is kept only as an event. Its text
  * is never kept.
  */
-function cardeaMessages(db: DatabaseSync, ids: number[], handles: string[], fullName: string): CardeaMessage[] {
+function cardeaMessages(db: DatabaseSync, ids: number[], handles: string[], fullNames: Set<string>): CardeaMessage[] {
   if (!hasTable(db, "cardea_events")) return [];
   return all<CardeaMessage & { person_id: number | null; person_key: string | null; status: string; who: string | null }>(db, `
     SELECT type, occurred_at, person_id, person_key, status, json_extract(facts_json, '$.who') AS who, json_extract(facts_json, '$.subject') AS subject
@@ -120,42 +128,59 @@ function cardeaMessages(db: DatabaseSync, ids: number[], handles: string[], full
     if (known) return row.status !== "applied";
     const key = simple(row.person_key ?? "");
     const profile = /linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/.exec(key);
-    return (row.who !== null && simple(row.who) === fullName) || handles.some((handle) => key.endsWith(`:${handle.toLowerCase()}`))
+    return (row.who !== null && fullNames.has(simple(row.who))) || handles.some((handle) => key.endsWith(`:${handle.toLowerCase()}`))
       || (profile !== null && handles.includes(`linkedin.com/in/${profile[1]}`));
   });
 }
 
-/** When this person first wrote after `since`, in any place GigRadar knows about. Null when they did not. */
-export function wroteSince(personId: number, since: string, opts: DbOption = {}): string | null {
+const NO_TEXT = "(No text was kept. Open the message itself.)";
+const TALK = ["inbound-message", "outbound-message", "board-thread", "interview", "call-note"] as const;
+
+export interface Message {
+  at: string;
+  from: "them" | "you";
+  text: string;
+  /** Names the record of a step taken here. */
+  ref: string | null;
+  /** The owner marked this conversation as done. */
+  done: boolean;
+}
+
+/**
+ * Every message with these people, in any place GigRadar knows about. The
+ * check before a first message, the look for a reply and the conversation on
+ * the screen all read this one list, so none of them can miss what another sees.
+ */
+function messagesWith(people: StoredPerson[], db: DatabaseSync): Message[] {
+  const [ids, handles, fullNames] = [people.map((p) => p.id), handlesOf(people), namesOf(people, db)] as const;
+  const from = (inbound: boolean) => (inbound ? "them" as const : "you" as const);
+  const noted = listInteractions({ personIds: ids, kinds: [...TALK] }, { db });
+  const refs = new Set(noted.map((item) => item.externalRef));
+  return [
+    ...noted.map((item) => ({ at: item.occurredAt, from: from(item.kind === "inbound-message" || item.kind === "board-thread"), text: item.summary, ref: item.externalRef, done: false })),
+    ...inboxThreads(db, ids, handles, fullNames).flatMap((thread) =>
+      all<{ sent_at: string; direction: string; excerpt: string | null }>(db, "SELECT sent_at, direction, excerpt FROM unified_inbox_messages WHERE thread_id = ?", thread.id)
+        .map((row) => ({ at: row.sent_at, from: from(row.direction === "inbound"), text: row.excerpt ?? NO_TEXT, ref: null, done: thread.triage === "done" }))),
+    // A board's messages also reach the history of a person it could match; those are in `noted` already.
+    ...all<{ tracker_id: string; thread_id: string; counterpart: string; last_message_at: string; direction: string; excerpt: string | null }>(
+      db, "SELECT tracker_id, thread_id, counterpart, last_message_at, direction, excerpt FROM board_message_threads")
+      .filter((row) => fullNames.has(simple(row.counterpart)) && !refs.has(JSON.stringify(["board-thread", row.tracker_id, row.thread_id, row.last_message_at, row.direction])))
+      .map((row) => ({ at: row.last_message_at, from: from(row.direction === "inbound"), text: row.excerpt ?? NO_TEXT, ref: null, done: false })),
+    ...cardeaMessages(db, ids, handles, fullNames)
+      .map((row) => ({ at: row.occurred_at, from: from(row.type === "message.received"), text: `${row.subject ? `${row.subject}. ` : ""}${NO_TEXT}`, ref: null, done: false })),
+  ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
+
+/** The whole conversation with this person, oldest first. */
+export function messages(personId: number, opts: DbOption = {}): Message[] {
   const db = openTwoToday(opts);
   const person = getPerson(personId, { db });
-  if (!person) return null;
-  const ids = samePerson(person, db);
-  const handles = handlesOf(ids.map((id) => getPerson(id, { db })!));
-  const fullName = simple(person.name);
-  const times = listInteractions({ personIds: ids, kinds: ["inbound-message"] }, { db }).map((item) => item.occurredAt);
-  for (const thread of inboxThreads(db, ids, handles, fullName)) {
-    times.push(...all<{ sent_at: string }>(db, "SELECT sent_at FROM unified_inbox_messages WHERE thread_id = ? AND direction = 'inbound'", thread.id).map((row) => row.sent_at));
-  }
-  times.push(...all<{ counterpart: string; at: string }>(db, "SELECT counterpart, last_message_at AS at FROM board_message_threads WHERE direction = 'inbound'")
-    .filter((row) => simple(row.counterpart) === fullName).map((row) => row.at));
-  times.push(...cardeaMessages(db, ids, handles, fullName).filter((row) => row.type === "message.received").map((row) => row.occurred_at));
-  return times.filter((at) => Date.parse(at) > Date.parse(since)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+  return person ? messagesWith(samePerson(person, db).map((id) => getPerson(id, { db })!), db) : [];
 }
 
-const NO_TEXT = "(No text was kept. Open the message itself.)";
-
-/** Messages in the inbox with this person, for reading the whole conversation again. */
-export function inboxMessages(person: StoredPerson, db: DatabaseSync): Array<{ at: string; from: "them" | "you"; text: string }> {
-  const people = samePerson(person, db).map((id) => getPerson(id, { db })!);
-  const [ids, handles, fullName] = [people.map((p) => p.id), handlesOf(people), simple(person.name)] as const;
-  const inbox = inboxThreads(db, ids, handles, fullName).flatMap((thread) =>
-    all<{ sent_at: string; direction: string; excerpt: string | null }>(db, "SELECT sent_at, direction, excerpt FROM unified_inbox_messages WHERE thread_id = ?", thread.id)
-      .map((row) => ({ at: row.sent_at, from: row.direction === "inbound" ? "them" as const : "you" as const, text: row.excerpt ?? NO_TEXT })));
-  const seen = cardeaMessages(db, ids, handles, fullName)
-    .map((row) => ({ at: row.occurred_at, from: row.type === "message.received" ? "them" as const : "you" as const, text: `${row.subject ? `${row.subject}. ` : ""}${NO_TEXT}` }));
-  return [...inbox, ...seen];
-}
+/** When this person first wrote after `since`, in any place GigRadar knows about. Null when they did not. */
+export const wroteSince = (personId: number, since: string, opts: DbOption = {}): string | null =>
+  messages(personId, opts).find((message) => message.from === "them" && Date.parse(message.at) > Date.parse(since))?.at ?? null;
 
 export function contactCheck(personId: number, opts: CheckOptions = {}): ContactCheck {
   const db = openTwoToday(opts);
@@ -167,32 +192,35 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
   const people = ids.map((id) => getPerson(id, { db })!);
   const marks = ids.map(() => "?").join(", ");
   const handles = handlesOf(people);
-  const fullName = simple(person.name);
-  const companies = [...new Set(people.flatMap((p) => (p.company ? [p.company.name] : [])))];
+  const fullNames = namesOf(people, db);
+  // Somebody can have moved: the company an event names them for counts as well as the one that is saved.
+  const eventCompanies = all<{ company: string }>(db, `SELECT DISTINCT e.company FROM two_events e JOIN two_event_people p ON p.event_id = e.id WHERE p.person_id IN (${marks})`, ...ids);
+  const companies = [...new Set([...people.flatMap((p) => (p.company ? [p.company.name] : [])), ...eventCompanies.map((row) => row.company)])];
   const companyKeys = new Set(companies.map(companyMemoryKey));
   const reasons: CheckReason[] = [];
   const add = (code: ReasonCode, text: string, stops: CheckReason["stops"], until?: string) => {
     if (!reasons.some((r) => r.code === code && r.stops === stops)) reasons.push({ code, text, stops, ...(until ? { until } : {}) });
   };
 
+  const dayWords = (until: string) => localDay(until, opts.zone ?? "UTC");
   for (const hold of activeHolds(ids, { db, now })) {
     if (hold.kind === "no") add("said-no", "They said no.", "everyone");
-    else if (hold.kind === "wait") add("wait", `They asked to wait until ${hold.until?.slice(0, 10) ?? "they write"}.`, "everyone", hold.until ?? undefined);
+    else if (hold.kind === "wait") add("wait", `They asked to wait until ${hold.until ? dayWords(hold.until) : "they write"}.`, "everyone", hold.until ?? undefined);
     else if (hold.kind === "taken") { if (hold.holder !== opts.agentId) add("taken", `${hold.holder} already writes to them.`, "everyone"); }
-    else if (hold.holder !== opts.agentId) add("reserved", `${hold.holder} asked to keep them until ${hold.until?.slice(0, 10)}.`, "everyone", hold.until ?? undefined);
+    else if (hold.holder !== opts.agentId) add("reserved", `${hold.holder} asked to keep them until ${hold.until ? dayWords(hold.until) : "later"}.`, "everyone", hold.until ?? undefined);
   }
   for (const pick of agentPicks(ids, { db })) {
     if (pick.agentId !== opts.agentId) add("other-agent", `You picked them for ${pick.agentId}.`, "everyone");
   }
 
-  const requests = all<{ id: number; status: string; person_id: number; company_id: number | null }>(db,
-    "SELECT r.id, r.status, r.person_id, p.company_id FROM two_requests r JOIN people p ON p.id = r.person_id WHERE r.status <> 'skipped'").filter((r) => r.id !== opts.requestId);
-  const companyIds = people.flatMap((p) => (p.company ? [p.company.id] : []));
+  const requests = all<{ id: number; status: string; person_id: number; company: string | null; event_company: string | null }>(db, `
+    SELECT r.id, r.status, r.person_id, c.name AS company, e.company AS event_company FROM two_requests r JOIN people p ON p.id = r.person_id
+    LEFT JOIN companies c ON c.id = p.company_id LEFT JOIN two_events e ON e.id = r.event_id WHERE r.status <> 'skipped'`).filter((r) => r.id !== opts.requestId);
   for (const request of requests) {
     if (ids.includes(request.person_id)) {
       if (request.status === "declined") add("said-no", "They said no.", "everyone");
       else add("in-progress", "They already have a request from here.", "everyone");
-    } else if (request.company_id !== null && companyIds.includes(request.company_id) && request.status !== "declined") {
+    } else if ([request.company, request.event_company].some((name) => name !== null && companyKeys.has(companyMemoryKey(name))) && request.status !== "declined") {
       add("in-progress", "Somebody else at their company already has a request from here.", "first-message");
     }
   }
@@ -210,18 +238,13 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
 
   // Conversations, wherever they were written.
   const talk = (at: string | null, done = false) => add("conversation", "You already wrote with them.", !done && at !== null && at >= openSince ? "everyone" : "first-message");
-  for (const item of listInteractions({ personIds: ids }, { db })) {
-    if (["inbound-message", "outbound-message", "board-thread", "interview", "call-note"].includes(item.kind)) talk(item.occurredAt);
-  }
-  for (const thread of inboxThreads(db, ids, handles, fullName)) talk(thread.last_message_at, thread.triage === "done");
-  for (const message of cardeaMessages(db, ids, handles, fullName)) talk(message.occurred_at);
-  for (const thread of all<{ counterpart: string; last_message_at: string }>(db, "SELECT counterpart, last_message_at FROM board_message_threads")) {
-    if (simple(thread.counterpart) === fullName) talk(thread.last_message_at);
-  }
+  for (const message of messagesWith(people, db)) talk(message.at, message.done);
+  // A thread can be known before any of its messages is.
+  for (const thread of inboxThreads(db, ids, handles, fullNames)) talk(thread.last_message_at, thread.triage === "done");
 
   if (hasTable(db, "engagements")) {
     for (const client of all<{ client_name: string; status: string; rolodex_ids: string }>(db, "SELECT client_name, status, rolodex_ids FROM engagements")) {
-      if (companyKeys.has(companyMemoryKey(client.client_name)) || simple(client.client_name) === fullName || names(client.rolodex_ids, ids.map(String), fullName)) {
+      if (companyKeys.has(companyMemoryKey(client.client_name)) || fullNames.has(simple(client.client_name)) || names(client.rolodex_ids, ids.map(String), fullNames)) {
         add("client", client.status === "ended" ? "They were a client." : "They are a client.", client.status === "ended" ? "first-message" : "everyone");
       }
     }
@@ -246,14 +269,14 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
       const to = (JSON.parse(message.opening) as { message?: { to?: unknown; cc?: unknown } }).message;
       recipients = JSON.stringify([to?.to, to?.cc]);
     } catch { /* an unreadable row names nobody */ }
-    if (names(recipients, handles, fullName)) add("handed-off", "A message to them is filed or was sent.", message.updated_at >= openSince ? "everyone" : "first-message");
+    if (names(recipients, handles, fullNames)) add("handed-off", "A message to them is filed or was sent.", message.updated_at >= openSince ? "everyone" : "first-message");
   }
   for (const { json } of all<{ json: string }>(db, `SELECT dispatch AS json FROM funnel_batches WHERE dispatch IS NOT NULL
     UNION ALL SELECT payload FROM cardea_handoff_events`)) {
-    if (names(json, handles, fullName)) add("handed-off", "They are on a list that another sender has.", "everyone");
+    if (names(json, handles, fullNames)) add("handed-off", "They are on a list that another sender has.", "everyone");
   }
 
-  if (companies.some((company) => knownScam({ db }, company, person.name)) || knownScam({ db }, undefined, person.name) || handles.some((handle) => knownScam({ db }, undefined, handle))) {
+  if ([...companies, undefined].some((company) => people.some((p) => knownScam({ db }, company, p.name))) || handles.some((handle) => knownScam({ db }, undefined, handle))) {
     add("scam", "You marked them or their company as a scam.", "everyone");
   }
   if (ids.some((id) => getRelationshipContext(id, { db }).connectionDegree === 1)) add("connected", "You are already connected.", "first-message");

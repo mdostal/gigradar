@@ -28,6 +28,14 @@ describe("the door for other agents", () => {
     expect(JSON.stringify(list)).not.toMatch(/@|555|SECRET|PRIVATE|close/);
   });
 
+  it("takes contact details out of every text, also out of a role or a company", () => {
+    const ctx = context();
+    person(ctx, "Eve Five eve@acme.example", "CTO, eve@acme.example +1 555 010 9999", "Acme +1 555 010 9999");
+    const list = doorContacts("dev-tool", ctx);
+    expect(list).toHaveLength(1);
+    expect(JSON.stringify(list)).not.toMatch(/@|555/);
+  });
+
   it("gives the email address of picked people only, to that agent only", () => {
     const { ctx, ana, ben } = people();
     pickForAgent("dev-tool", ana, true, ctx);

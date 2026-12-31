@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { recordInteraction, setRelationshipContext } from "../../store/people.js";
+import { getPerson, recordInteraction, setRelationshipContext, upsertPerson } from "../../store/people.js";
 import { addHold, EVENT_KINDS, getEvent, listRequests, listRunnersUp } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
 import { keepPerson } from "../collect.js";
 import { connectionNote, VARIANTS } from "../draft.js";
-import { addForApplication, approveRequest, pickToday, recordNo, setChannel, skipRequest, useSecondPerson } from "../flow.js";
+import { addForApplication, approveRequest, pickToday, recordNo, setChannel, skipRequest, useSecondPerson, withdrawApproval } from "../flow.js";
 import { bestOffer, mentions } from "../rank.js";
 import { context, DAY, event, person, SETTINGS } from "./fixture.js";
 
@@ -199,5 +199,68 @@ describe("words", () => {
       expect(note.length).toBeLessThanOrEqual(maxLength);
       expect(note).not.toContain("ana@acme");
     }
+  });
+});
+
+describe("the shared check knows them by everything we know", () => {
+  it("another name for the same person still finds the earlier conversation", () => {
+    const ctx = context();
+    const old = person(ctx, "Robert Seven", "CTO", "Acme");
+    recordInteraction({ personId: old, kind: "outbound-message", occurredAt: "2026-01-02T10:00:00.000Z", summary: "Hi", source: "test", externalRef: "1" }, ctx);
+    keepPerson({ name: "Bob Seven", role: "Chief Technology Officer", profileUrl: "https://www.linkedin.com/in/robert-seven" }, "Other Co", ctx);
+    expect(getPerson(old, ctx)).toMatchObject({ name: "Robert Seven", role: "CTO", company: { name: "Acme" } });
+    const again = upsertPerson({ name: "Bob Seven", company: { name: "Acme" } }, ctx).id;
+    expect(again).not.toBe(old);
+    expect(contactCheck(again, ctx).state).not.toBe("free");
+  });
+
+  it("a renamed person is still found under the name an earlier message carries", () => {
+    const ctx = context();
+    const id = person(ctx, "Robert Seven", "CTO", "Acme");
+    keepPerson({ name: "Bob Seven", role: null, profileUrl: "https://www.linkedin.com/in/robert-seven" }, "Acme", ctx);
+    expect(contactCheck(id, ctx).state).toBe("free");
+    ctx.db.prepare(`INSERT INTO board_message_threads (tracker_id, thread_id, counterpart, url, last_message_at, direction, excerpt, observed_at)
+      VALUES ('board', '1', 'Bob Seven', 'https://board.example/1', '2026-01-05T10:00:00.000Z', 'inbound', 'Hello', '2026-01-05T10:00:00.000Z')`).run();
+    expect(contactCheck(id, ctx).state).not.toBe("free");
+  });
+
+  it("a company we already write to about its event is not free under another of its people", () => {
+    const ctx = context();
+    const first = person(ctx, "Ana One", "CTO", "Acme");
+    event(ctx, "Acme");
+    const request = pickToday(ctx).picked[0]!;
+    approveRequest(request.id, request.note, ctx);
+    const outside = person(ctx, "Cy Eight", "CTO", "Holding Group");
+    expect(contactCheck(outside, ctx).state).toBe("free");
+    event(ctx, "Acme", { kind: "funding", headline: "Acme raised money", sourceUrl: "https://news.example/3", people: [{ personId: outside, why: "", sharedConnection: null }] });
+    expect(first).not.toBe(outside);
+    expect(contactCheck(outside, ctx).state).not.toBe("free");
+  });
+});
+
+describe("two a day, also after a day off", () => {
+  it("an approved one from yesterday takes a place, and a new draft gets a real wording again", () => {
+    const ctx = context();
+    for (const [name, company] of [["Ana One", "Acme"], ["Ben Two", "Beta"], ["Cas Three", "Gamma"], ["Dee Four", "Delta"]] as const) { person(ctx, name, "CTO", company); event(ctx, company); }
+    const [one, two] = pickToday(ctx).picked;
+    for (const request of [one!, two!]) approveRequest(request.id, request.note, ctx);
+    const next = pickToday({ ...ctx, now: "2026-01-09T15:00:00.000Z" });
+    expect(next.picked).toHaveLength(0);
+    expect(next.note).toContain("earlier day");
+    withdrawApproval(one!.id, ctx);
+    approveRequest(one!.id, "", ctx);
+    withdrawApproval(one!.id, ctx);
+    const paid = { ...ctx, settings: { ...ctx.settings, paidDirectMessages: true } };
+    setChannel(one!.id, "direct-message", paid);
+    expect(VARIANTS as readonly string[]).toContain(setChannel(one!.id, "connection", paid).variant);
+  });
+});
+
+describe("the same news twice", () => {
+  it("is one event, but a second piece of news behind the same link is not", () => {
+    const ctx = context();
+    const id = event(ctx, "Acme");
+    expect(event(ctx, "Acme")).toBe(id);
+    expect(event(ctx, "Acme", { headline: "Acme launches search", quote: "Acme launches search.", occurredOn: "2026-01-05" })).not.toBe(id);
   });
 });

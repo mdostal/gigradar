@@ -1,14 +1,14 @@
 // The loop (PANT-4817): pick two, approve the exact text, record what was
 // sent, wait for their yes, and draft one welcome. Nothing here sends: a
 // person or another sender does, and only ever the approved text.
-import { recordInteraction, getPerson, getRelationshipContext, listPeople, setRelationshipContext, getCompany, listInteractions } from "../store/people.js";
+import { recordInteraction, getPerson, getRelationshipContext, listPeople, setRelationshipContext, getCompany } from "../store/people.js";
 import { withTransaction } from "../store/db.js";
 import { getGig } from "../store/gigs.js";
 import {
   activeHolds, addHold, datedEvents, eventPeople, getEvent, getRequest, insertRequest, isRealDay, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
   type RequestStatus, type RunnerUp, type TwoEvent, type TwoRequest,
 } from "../store/two-today.js";
-import { contactCheck, inboxMessages, requireFree, samePerson, wroteSince } from "./check.js";
+import { contactCheck, messages, requireFree, samePerson, wroteSince, type Message } from "./check.js";
 import { connectionNote, directMessage, laterText, VARIANTS, welcomeText, type DraftFacts, type Variant } from "./draft.js";
 import { bestOffer, choosePeople, scoreEvent, type Candidate, type ChosenPerson, type Offer } from "./rank.js";
 import { requireRoom, weeklyRoom, type TwoContext } from "./room.js";
@@ -24,6 +24,19 @@ function mustGet(id: number, ctx: TwoContext): TwoRequest {
   if (!request) throw new Error(`No request with id ${id}`);
   return request;
 }
+
+/** One change to a request, all or nothing, and only to the request that was on the page: the text approved there belongs to that person. */
+function change(id: number, ctx: TwoContext, write: (request: TwoRequest) => TwoRequest): TwoRequest {
+  return withTransaction(openTwoToday(ctx), () => {
+    const request = getRequest(id, ctx);
+    if (ctx.seen && (!request || request.personId !== ctx.seen.personId || request.channel !== ctx.seen.channel || request.updatedAt !== ctx.seen.updatedAt)) throw new Error(ALREADY);
+    return write(mustGet(id, ctx));
+  });
+}
+
+/** How this request's text is drafted. The owner's own words or an empty note do not carry over to a new draft. */
+const draftVariant = (request: TwoRequest): Variant =>
+  (VARIANTS as readonly string[]).includes(request.variant) ? request.variant as Variant : VARIANTS[(request.eventId ?? 0) % VARIANTS.length]!;
 
 function move(id: number, from: readonly RequestStatus[], set: Parameters<typeof moveRequest>[2], ctx: TwoContext): TwoRequest {
   if (!moveRequest(id, from, set, ctx)) throw new Error(ALREADY);
@@ -79,6 +92,8 @@ export function pickToday(ctx: TwoContext): PickResult {
     // Yesterday's suggestions nobody approved go back into the pile; the best reason today wins again.
     db.prepare("DELETE FROM two_requests WHERE purpose = 'daily' AND status = 'suggested' AND day < ?").run(day);
     const already = listRequests({ day }, ctx).filter((request) => request.purpose === "daily" && request.status !== "skipped");
+    // A text approved earlier and still to go takes one of today's places: two people a day, also after a day off.
+    const unsent = listRequests({ statuses: ["approved"] }, ctx).filter((request) => request.purpose === "daily" && request.day < day).length;
     const used = new Set((db.prepare("SELECT event_id FROM two_requests WHERE event_id IS NOT NULL").all() as Array<{ event_id: number }>).map((row) => row.event_id));
     const runnersUp: RunnerUp[] = [];
     const good: Array<{ event: TwoEvent; offer: Offer; person: ChosenPerson; second: ChosenPerson | undefined; score: number; reasons: string[] }> = [];
@@ -101,10 +116,10 @@ export function pickToday(ctx: TwoContext): PickResult {
 
     const waiting = listRequests({ statuses: ["suggested"] }, ctx).filter((request) => request.purpose === "daily").length;
     const room = Math.max(0, weeklyRoom(ctx).shares.daily.left - waiting);
-    const places = Math.max(0, settings.perDay - already.length);
+    const places = Math.max(0, settings.perDay - already.length - unsent);
     const picked: TwoRequest[] = [];
     for (const { event, offer, person, second, score, reasons } of good) {
-      const full = picked.length >= places ? "Good, but today's two are stronger." : picked.length >= room ? "Good, but this week's room for the daily two is used." : null;
+      const full = picked.length >= places ? (unsent > 0 ? "Good, but an approved request from an earlier day goes first." : "Good, but today's two are stronger.") : picked.length >= room ? "Good, but this week's room for the daily two is used." : null;
       // The first pick can take the person or the company of the next one.
       const check = full ? null : contactCheck(person.personId, ctx);
       if (full || check?.state !== "free") {
@@ -124,6 +139,7 @@ export function pickToday(ctx: TwoContext): PickResult {
       : settings.offers.length === 0 ? "Say what you can help with first, in the settings below. Without it nobody is picked."
       : events.length === 0 ? "No event with a link and a date in the last days. Nobody is picked without one."
       : room < places && good.length > picked.length ? "This week's room for the daily two is used."
+      : unsent > 0 && picked.length >= places ? "An approved request from an earlier day is still to be sent, so it takes a place today."
       : count === 1 ? "Only one was good enough today." : "Nobody was good enough today.";
     return { day, picked, considered: events.length, note };
   });
@@ -150,17 +166,17 @@ export function addForApplication(input: { personId: number; gigKey: string; pur
 
 /** Moves a suggestion to the second person, with a fresh draft. */
 export function useSecondPerson(id: number, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     if (request.secondPersonId === null) throw new Error("There is no second person for this one.");
     requireFree(request.secondPersonId, { ...ctx, requestId: id });
     const facts = factsOf({ ...request, personId: request.secondPersonId }, ctx);
     const people = request.eventId === null ? [] : eventPeople(request.eventId, ctx);
     const role = getPerson(request.secondPersonId, ctx)?.role ?? null;
+    const variant = facts ? draftVariant(request) : request.variant;
     return move(id, ["suggested"], {
       personId: request.secondPersonId, personWhy: request.secondWhy ?? "", secondPersonId: request.personId, secondWhy: request.personWhy,
-      sharedConnection: people.find((person) => person.personId === request.secondPersonId)?.sharedConnection ?? null, roleGroup: role,
-      note: facts ? (request.channel === "direct-message" ? directMessage(facts, ctx.settings.group) : connectionNote(facts, request.variant as Variant, ctx.settings.noteMaxLength)) : request.note,
+      sharedConnection: people.find((person) => person.personId === request.secondPersonId)?.sharedConnection ?? null, roleGroup: role, variant,
+      note: facts ? (request.channel === "direct-message" ? directMessage(facts, ctx.settings.group) : connectionNote(facts, variant as Variant, ctx.settings.noteMaxLength)) : request.note,
     }, ctx);
   });
 }
@@ -168,11 +184,13 @@ export function useSecondPerson(id: number, ctx: TwoContext): TwoRequest {
 /** Paid LinkedIn (off by default): write directly instead of asking to connect. Same person, event, checks and approval. */
 export function setChannel(id: number, channel: TwoRequest["channel"], ctx: TwoContext): TwoRequest {
   if (channel === "direct-message" && !ctx.settings.paidDirectMessages) throw new Error("Direct messages to people you are not connected to are switched off.");
-  const request = mustGet(id, ctx);
-  const facts = factsOf(request, ctx);
-  if (!facts) throw new Error("Only a request that came from an event can change its form.");
-  const note = channel === "direct-message" ? directMessage(facts, ctx.settings.group) : connectionNote(facts, request.variant as Variant, ctx.settings.noteMaxLength);
-  return move(id, ["suggested"], { channel, note }, ctx);
+  return change(id, ctx, (request) => {
+    const facts = factsOf(request, ctx);
+    if (!facts) throw new Error("Only a request that came from an event can change its form.");
+    const variant = draftVariant(request);
+    const note = channel === "direct-message" ? directMessage(facts, ctx.settings.group) : connectionNote(facts, variant, ctx.settings.noteMaxLength);
+    return move(id, ["suggested"], { channel, note, variant }, ctx);
+  });
 }
 
 function cleanText(text: string, maxLength: number): string {
@@ -184,8 +202,7 @@ function cleanText(text: string, maxLength: number): string {
 
 /** The owner approves this exact text. Only the dashboard calls it: no tool of an agent can. */
 export function approveRequest(id: number, text: string, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     const direct = request.channel === "direct-message";
     if (direct && !ctx.settings.paidDirectMessages) throw new Error("Direct messages to people you are not connected to are switched off.");
     const approved = cleanText(text, direct ? MESSAGE_LENGTH : ctx.settings.noteMaxLength);
@@ -198,13 +215,12 @@ export function approveRequest(id: number, text: string, ctx: TwoContext): TwoRe
 }
 
 export function withdrawApproval(id: number, ctx: TwoContext): TwoRequest {
-  const request = mustGet(id, ctx);
-  return request.status === "welcome-approved"
+  return change(id, ctx, (request) => request.status === "welcome-approved"
     ? move(id, ["welcome-approved"], { status: "welcome-ready", welcomeApprovedText: null, welcomeApprovedAt: null }, ctx)
-    : move(id, ["approved"], { status: "suggested", approvedText: null, approvedAt: null }, ctx);
+    : move(id, ["approved"], { status: "suggested", approvedText: null, approvedAt: null }, ctx));
 }
 
-export const skipRequest = (id: number, ctx: TwoContext) => move(id, ["suggested", "approved"], { status: "skipped", approvedText: null, approvedAt: null }, ctx);
+export const skipRequest = (id: number, ctx: TwoContext) => change(id, ctx, () => move(id, ["suggested", "approved"], { status: "skipped", approvedText: null, approvedAt: null }, ctx));
 
 /** What stops a message to somebody we already write to: they said no or not now, or another sender took over. */
 function stopped(request: TwoRequest, ctx: TwoContext): string | null {
@@ -243,8 +259,7 @@ const interaction = (request: TwoRequest, step: string, kind: "outbound-message"
 
 /** Records that the approved text went out. Another text is refused: it was never approved. */
 export function recordSent(id: number, input: { text: string; at?: string }, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     const welcome = request.status === "welcome-approved";
     if (!welcome && request.status !== "approved") throw new Error("Nothing is approved for this person, so nothing can have been sent.");
     const approved = welcome ? request.welcomeApprovedText : request.approvedText;
@@ -257,8 +272,7 @@ export function recordSent(id: number, input: { text: string; at?: string }, ctx
 
 /** They said yes: the timer starts. When they wrote as well, that is answered instead and there is no timer. */
 export function recordAccepted(id: number, input: { at?: string }, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     if (request.acceptedAt) return request;
     if (request.channel !== "connection") throw new Error("A direct message is answered, not accepted.");
     if (!request.sentAt) throw new Error("This request was not sent yet.");
@@ -283,8 +297,7 @@ function noticeReply(request: TwoRequest, ctx: TwoContext): boolean {
 }
 
 export function recordReplied(id: number, input: { at?: string }, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     if (!request.sentAt) throw new Error("Nothing was sent to them yet.");
     const at = pastTime(input.at, ctx, request.sentAt);
     interaction(request, `reply:${at}`, "inbound-message", "They wrote back.", at, ctx);
@@ -294,8 +307,7 @@ export function recordReplied(id: number, input: { at?: string }, ctx: TwoContex
 
 /** "Later" means their date, then silence until it, for every sender. */
 export function recordLater(id: number, input: { until: string }, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     if (!request.sentAt) throw new Error("Nothing was sent to them yet.");
     if (!isRealDay(input.until) || input.until <= today(ctx)) throw new Error("Give a day that is still to come.");
     const until = morningOf(addWorkingDays(input.until, 0, ctx.settings.holidays), ctx.zone);
@@ -307,46 +319,40 @@ export function recordLater(id: number, input: { until: string }, ctx: TwoContex
 }
 
 export function recordNo(id: number, ctx: TwoContext): TwoRequest {
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     addHold({ personId: request.personId, kind: "no", holder: "owner" }, ctx);
     return move(id, ["suggested", "approved", ...LISTENING, "replied"], { status: "declined", approvedText: request.sentAt ? request.approvedText : null, welcomeDueAt: null, welcomeApprovedText: request.welcomedAt ? request.welcomeApprovedText : null }, ctx);
   });
 }
 
 export function recordResult(id: number, result: "call" | "work", input: { at?: string }, ctx: TwoContext): TwoRequest {
-  const request = mustGet(id, ctx);
-  if (!request.sentAt) throw new Error("Nothing was sent to them yet.");
-  const at = pastTime(input.at, ctx, request.sentAt);
-  return move(id, [request.status], result === "call" ? { callAt: request.callAt ?? at } : { workAt: request.workAt ?? at }, ctx);
+  return change(id, ctx, (request) => {
+    if (!request.sentAt) throw new Error("Nothing was sent to them yet.");
+    const at = pastTime(input.at, ctx, request.sentAt);
+    return move(id, [request.status], result === "call" ? { callAt: request.callAt ?? at } : { workAt: request.workAt ?? at }, ctx);
+  });
 }
 
 /** The owner answered what they wrote, outside GigRadar. Kept as a message, so their card leaves the list of people to answer. */
 export function recordAnswered(id: number, input: { at?: string }, ctx: TwoContext): TwoRequest {
-  const request = mustGet(id, ctx);
-  if (request.status !== "replied") throw new Error("They did not write, so there is nothing to answer.");
-  const at = pastTime(input.at, ctx, request.repliedAt);
-  interaction(request, `answer:${at}`, "outbound-message", "You answered them.", at, ctx);
-  return request;
+  return change(id, ctx, (request) => {
+    if (request.status !== "replied") throw new Error("They did not write, so there is nothing to answer.");
+    const at = pastTime(input.at, ctx, request.repliedAt);
+    interaction(request, `answer:${at}`, "outbound-message", "You answered them.", at, ctx);
+    return request;
+  });
 }
 
 /** Whether the last word is theirs. */
 export const waitsForAnswer = (request: TwoRequest, ctx: TwoContext): boolean => request.status === "replied" && conversation(request.personId, ctx).at(-1)?.from !== "you";
 
 /** What was written with this person, oldest first, to read before the welcome. */
-export function conversation(personId: number, ctx: TwoContext): Array<{ at: string; from: "them" | "you"; text: string }> {
-  const person = getPerson(personId, ctx);
-  if (!person) return [];
-  const db = openTwoToday(ctx);
-  const ids = samePerson(person, db);
+export function conversation(personId: number, ctx: TwoContext): Message[] {
   // The record of a message says that it went out; the approved text says what it said.
-  const own = new Map(listRequests({}, ctx).filter((request) => ids.includes(request.personId)).flatMap((request) => [
+  const own = new Map(listRequests({}, ctx).flatMap((request) => [
     [`two-for-today:${request.id}:request`, request.approvedText], [`two-for-today:${request.id}:welcome:${request.welcomedAt}`, request.welcomeApprovedText],
   ] as Array<[string, string | null]>));
-  const noted = listInteractions({ personIds: ids }, ctx)
-    .filter((item) => ["inbound-message", "outbound-message", "board-thread", "call-note", "interview"].includes(item.kind))
-    .map((item) => ({ at: item.occurredAt, from: item.kind === "inbound-message" ? "them" as const : "you" as const, text: (item.externalRef && own.get(item.externalRef)) || item.summary }));
-  return [...noted, ...inboxMessages(person, db)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return messages(personId, ctx).map((message) => ({ ...message, text: (message.ref && own.get(message.ref)) || message.text }));
 }
 
 /**
@@ -356,8 +362,7 @@ export function conversation(personId: number, ctx: TwoContext): Array<{ at: str
 export function approveWelcome(id: number, input: { text: string; conversationRead: boolean }, ctx: TwoContext): TwoRequest {
   // A reply that is noticed here must stay noticed, so this is not undone by the error below.
   if (noticeReply(mustGet(id, ctx), ctx)) throw new Error("They wrote in the meantime. Answer that instead.");
-  return withTransaction(openTwoToday(ctx), () => {
-    const request = mustGet(id, ctx);
+  return change(id, ctx, (request) => {
     if (!input.conversationRead) throw new Error("Read the whole conversation again first, then tick the box.");
     const why = stopped(request, ctx);
     if (why) throw new Error(why);
@@ -372,22 +377,27 @@ export function approveWelcome(id: number, input: { text: string; conversationRe
  * come. Each step is one guarded change in the database, so a restart or two
  * copies of the app never draft it twice.
  */
-export function followUps(ctx: TwoContext): { replied: number[]; welcomes: number[] } {
+export function followUps(ctx: TwoContext): { replied: number[]; welcomes: number[]; failed: number[] } {
   const db = openTwoToday(ctx);
   const now = nowOf(ctx);
-  const out = { replied: [] as number[], welcomes: [] as number[] };
+  const out = { replied: [] as number[], welcomes: [] as number[], failed: [] as number[] };
   for (const request of listRequests({ statuses: LISTENING }, ctx)) {
-    withTransaction(db, () => {
-      if (noticeReply(request, ctx)) { out.replied.push(request.id); return; }
-      const due = request.status === "accepted" ? request.welcomeDueAt : request.status === "later" ? request.laterUntil : null;
-      // Off for a few days? Then the draft waits for the next working day too.
-      if (!due || Date.parse(due) > Date.parse(now) || !isWorkingDay(today(ctx), ctx.settings.holidays) || stopped(request, ctx)) return;
-      const facts = factsOf(request, ctx);
-      const person = getPerson(request.personId, ctx);
-      const welcome = facts ? (request.status === "later" ? laterText(facts) : welcomeText(facts, ctx.settings.group))
-        : [`Hi ${person?.name.split(/\s+/)[0] ?? ""},`, request.status === "later" ? "You asked me to come back to you around now, so here I am." : "Thanks for connecting.", ctx.settings.group].filter(Boolean).join("\n\n");
-      if (moveRequest(request.id, [request.status], { status: "welcome-ready", welcome, welcomeDueAt: null }, ctx)) out.welcomes.push(request.id);
-    });
+    // One request that fails must not keep the others from theirs; it is tried again in five minutes.
+    try {
+      withTransaction(db, () => {
+        if (noticeReply(request, ctx)) { out.replied.push(request.id); return; }
+        const due = request.status === "accepted" ? request.welcomeDueAt : request.status === "later" ? request.laterUntil : null;
+        // Off for a few days? Then the draft waits for the next working day too.
+        if (!due || Date.parse(due) > Date.parse(now) || !isWorkingDay(today(ctx), ctx.settings.holidays) || stopped(request, ctx)) return;
+        const facts = factsOf(request, ctx);
+        const person = getPerson(request.personId, ctx);
+        const welcome = facts ? (request.status === "later" ? laterText(facts) : welcomeText(facts, ctx.settings.group))
+          : [`Hi ${person?.name.split(/\s+/)[0] ?? ""},`, request.status === "later" ? "You asked me to come back to you around now, so here I am." : "Thanks for connecting.", ctx.settings.group].filter(Boolean).join("\n\n");
+        if (moveRequest(request.id, [request.status], { status: "welcome-ready", welcome, welcomeDueAt: null }, ctx)) out.welcomes.push(request.id);
+      });
+    } catch {
+      out.failed.push(request.id);
+    }
   }
   return out;
 }

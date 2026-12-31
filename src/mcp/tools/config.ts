@@ -130,13 +130,13 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
   }
   const { groups, ...sections } = parsed.data;
   if (sections.twoForToday) {
-    // Who else may ask for contacts, the paid switch and the DealFrame key and
+    // Who else may ask for contacts, the week's limit, the paid switch and the DealFrame key and
     // spend limit are the owner's, set on the Two for today page. An agent may
     // send them back as they are, or leave them out: then they stay.
     const stored = TwoForTodaySchema.safeParse(readRawConfig().twoForToday ?? {}).data ?? {};
     const edits = sections.twoForToday;
     const kept: Partial<TwoForToday> = {};
-    for (const key of ["agents", "paidDirectMessages", "dealframe"] as const) {
+    for (const key of ["agents", "weekly", "paidDirectMessages", "dealframe"] as const) {
       if (edits[key] !== undefined && !isDeepStrictEqual(edits[key], stored[key])) throw new Error(`${tool}: twoForToday.${key} is set by the owner on the Two for today page`);
       if (stored[key] !== undefined) Object.assign(kept, { [key]: stored[key] });
     }

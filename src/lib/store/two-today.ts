@@ -35,7 +35,8 @@ const TABLES = `
     PRIMARY KEY (event_id, person_id)
   );
   CREATE TABLE IF NOT EXISTS two_requests (
-    id INTEGER PRIMARY KEY, day TEXT NOT NULL, purpose TEXT NOT NULL, channel TEXT NOT NULL DEFAULT 'connection',
+    id INTEGER PRIMARY KEY AUTOINCREMENT, -- never used again: an open page may still name a deleted suggestion
+    day TEXT NOT NULL, purpose TEXT NOT NULL, channel TEXT NOT NULL DEFAULT 'connection',
     event_id INTEGER REFERENCES two_events(id) ON DELETE SET NULL, gig_key TEXT,
     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, person_why TEXT NOT NULL,
     second_person_id INTEGER REFERENCES people(id) ON DELETE SET NULL, second_why TEXT, shared_connection TEXT,
@@ -63,6 +64,10 @@ const TABLES = `
   );
   CREATE TABLE IF NOT EXISTS two_outside_requests (
     week TEXT NOT NULL, sender TEXT NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY (week, sender)
+  );
+  -- Other names a source gave for somebody we know by their profile. The check looks for all of them.
+  CREATE TABLE IF NOT EXISTS two_person_names (
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (person_id, name)
   );
   CREATE TABLE IF NOT EXISTS two_provider_actions (
     id INTEGER PRIMARY KEY, day TEXT NOT NULL, provider TEXT NOT NULL, tool TEXT NOT NULL, actions INTEGER NOT NULL, at TEXT NOT NULL
@@ -114,7 +119,7 @@ export interface EventInput {
   /** The day the source gives, YYYY-MM-DD. */
   occurredOn?: string | null;
   provider: string;
-  /** The provider's own id. Default: the link, company and kind. */
+  /** The provider's own id. Default: the link, company, kind, headline and date. */
   externalRef?: string;
   people?: EventPerson[];
 }
@@ -139,8 +144,11 @@ export function recordEvents(inputs: EventInput[], opts: NowOption = {}): Array<
     if (!EVENT_KINDS.includes(input.kind)) throw new Error(`"${input.kind}" is not a kind of event`);
     const sourceUrl = webLink(input.sourceUrl);
     const occurredOn = input.occurredOn && isRealDay(input.occurredOn) ? input.occurredOn : null;
-    const ref = `${input.provider}:${input.externalRef ?? JSON.stringify([sourceUrl ?? quote, companyKey, input.kind])}`;
-    const known = db.prepare("SELECT id FROM two_events WHERE external_ref = ? OR (source_url = ? AND company_key = ? AND kind = ?)").get(ref, sourceUrl, companyKey, input.kind) as { id: number } | undefined;
+    const ref = `${input.provider}:${input.externalRef ?? JSON.stringify([sourceUrl ?? quote, companyKey, input.kind, headline, occurredOn])}`;
+    // One page can carry several events (a careers page), so the link alone does not make two events the same.
+    const known = db.prepare(`SELECT id FROM two_events WHERE external_ref = ? OR (source_url = ? AND company_key = ? AND kind = ?
+      AND (occurred_on = ? OR (headline = ? AND (occurred_on IS NULL OR ? IS NULL)))) ORDER BY external_ref = ? DESC, id LIMIT 1`)
+      .get(ref, sourceUrl, companyKey, input.kind, occurredOn, headline, occurredOn, ref) as { id: number } | undefined;
     const id = known?.id ?? Number(db.prepare(`INSERT INTO two_events (company, company_key, kind, headline, quote, source_url, source_name, occurred_on, provider, external_ref, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(company, companyKey, input.kind, headline, quote, sourceUrl, oneLine(input.sourceName).slice(0, 200), occurredOn, input.provider, ref, now).lastInsertRowid);
     // A link or date that was missing before may be known now.
@@ -152,6 +160,10 @@ export function recordEvents(inputs: EventInput[], opts: NowOption = {}): Array<
     }
     return { id, created: !known, usable: getEvent(id, { db })!.sourceUrl !== null && getEvent(id, { db })!.occurredOn !== null };
   }));
+}
+
+export function addPersonName(personId: number, name: string, opts: DbOption = {}): void {
+  openTwoToday(opts).prepare("INSERT OR IGNORE INTO two_person_names (person_id, name) VALUES (?, ?)").run(personId, oneLine(name).slice(0, 200));
 }
 
 export function getEvent(id: number, opts: DbOption = {}): TwoEvent | undefined {

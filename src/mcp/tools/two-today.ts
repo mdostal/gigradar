@@ -9,7 +9,7 @@ import { wrapUntrustedBoardData } from "../../lib/board-mcp/untrusted.js";
 import { redactContactDetails } from "../../lib/people/index.js";
 import { withTransaction } from "../../lib/store/db.js";
 import { findPersonByHandle, getPerson } from "../../lib/store/people.js";
-import { addHold, EVENT_KINDS, eventsWithoutSource, getEvent, isRealDay, listRequests, listRunnersUp, nowOf, openTwoToday, recordEvents, setOutsideRequests, type TwoRequest } from "../../lib/store/two-today.js";
+import { activeHolds, addHold, EVENT_KINDS, eventsWithoutSource, getEvent, isRealDay, listRequests, listRunnersUp, nowOf, openTwoToday, recordEvents, setOutsideRequests, type TwoRequest } from "../../lib/store/two-today.js";
 import { peopleByProfile } from "../../lib/two-today/check.js";
 import { keepPerson, runDay } from "../../lib/two-today/collect.js";
 import { signalProviders, twoTodayContext } from "../../lib/two-today/context.js";
@@ -39,9 +39,9 @@ function present(request: TwoRequest, ctx: TwoContext) {
     id: request.id, day: request.day, purpose: request.purpose, status: request.status, channel: request.channel, score: request.score, personId: request.personId,
     sentAt: request.sentAt, acceptedAt: request.acceptedAt, welcomeDueAt: request.welcomeDueAt, laterUntil: request.laterUntil,
     outside: wrapUntrustedBoardData(event?.provider ?? "gigradar", {
-      name: person?.name ?? null, role: person?.role ?? null, company: person?.company?.name ?? null,
-      why: request.reasons.map(clean), personWhy: clean(request.personWhy), sharedConnection: request.sharedConnection,
-      secondOption: second ? { personId: second.id, name: second.name, role: second.role, why: clean(request.secondWhy) } : null,
+      name: clean(person?.name), role: clean(person?.role), company: clean(person?.company?.name),
+      why: request.reasons.map(clean), personWhy: clean(request.personWhy), sharedConnection: clean(request.sharedConnection),
+      secondOption: second ? { personId: second.id, name: clean(second.name), role: clean(second.role), why: clean(request.secondWhy) } : null,
       event: event ? { kind: event.kind, headline: clean(event.headline), quote: clean(event.quote), sourceUrl: event.sourceUrl, date: event.occurredOn } : null,
       note: request.note, welcome: request.welcome,
     }),
@@ -207,7 +207,10 @@ export function registerTwoTodayTools(server: McpServer): void {
       if (what === "no") addHold({ personId: id, kind: "no", holder: "owner" }, ctx);
       else if (what === "wait") {
         if (!isRealDay(until!) || until! <= localDay(nowOf(ctx), ctx.zone)) throw new Error("The date must be still to come.");
-        addHold({ personId: id, kind: "wait", holder: "owner", until: morningOf(until!, ctx.zone) }, ctx);
+        const at = morningOf(until!, ctx.zone);
+        // An agent may lengthen a wait. Only the owner shortens one, on the page.
+        if (activeHolds([id], ctx).some((hold) => hold.kind === "wait" && hold.holder === "owner" && hold.until !== null && hold.until > at)) throw new Error("They already asked to wait longer than that.");
+        addHold({ personId: id, kind: "wait", holder: "owner", until: at }, ctx);
       } else throw new Error(`\`${what}\` needs \`agent\`.`);
     } else if (what === "reserve") reserve(by, id, until, ctx);
     else if (what === "release") release(by, id, ctx);

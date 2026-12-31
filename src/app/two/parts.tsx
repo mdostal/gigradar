@@ -37,21 +37,31 @@ function profileLink(person: StoredPerson | null | undefined): string | null {
 
 const Out = ({ href, children }: { href: string; children: ReactNode }) => <a className="underline" href={href} target="_blank" rel="noreferrer">{children}</a>;
 
+/** Which request the page showed, and in what state. A change is refused when it is no longer that one. */
+const Shown = ({ request }: { request: TwoRequest }) => (
+  <>
+    <input type="hidden" name="id" value={request.id} />
+    <input type="hidden" name="personId" value={request.personId} />
+    <input type="hidden" name="channel" value={request.channel} />
+    <input type="hidden" name="updatedAt" value={request.updatedAt} />
+  </>
+);
+
 /** One button that records one step. */
-function Step({ id, step, children, look = button }: { id: number; step: string; children: ReactNode; look?: string }) {
+function Step({ request, step, children, look = button }: { request: TwoRequest; step: string; children: ReactNode; look?: string }) {
   return (
     <form action={stepAction}>
-      <input type="hidden" name="id" value={id} />
+      <Shown request={request} />
       <input type="hidden" name="step" value={step} />
       <button className={look}>{children}</button>
     </form>
   );
 }
 
-function Later({ id, tomorrow }: { id: number; tomorrow: string }) {
+function Later({ request, tomorrow }: { request: TwoRequest; tomorrow: string }) {
   return (
     <form action={stepAction} className="flex flex-wrap items-end gap-2">
-      <input type="hidden" name="id" value={id} />
+      <Shown request={request} />
       <input type="hidden" name="step" value="later" />
       <label className="text-sm">They asked to wait until
         <input className={control} type="date" name="until" min={tomorrow} required />
@@ -103,18 +113,18 @@ function Approved({ request, ctx }: { request: TwoRequest; ctx: TwoContext }) {
           <div className="mt-3 flex flex-wrap gap-2">
             {ready.text && <CopyText text={ready.text} className={primary} />}
             <form action={stepAction}>
-              <input type="hidden" name="id" value={request.id} />
+              <Shown request={request} />
               <input type="hidden" name="step" value="sent" />
               <input type="hidden" name="text" value={ready.text ?? ""} />
               <button className={ready.text ? button : primary}>I sent it</button>
             </form>
-            <Step id={request.id} step="withdraw">Change the text</Step>
+            <Step request={request} step="withdraw">Change the text</Step>
           </div>
         </>
       ) : (
         <>
           <p role="note" className="rounded bg-brand-yellow/20 p-2 text-sm">Do not send this now. {ready.why}</p>
-          <div className="mt-3"><Step id={request.id} step="withdraw">Take the approval back</Step></div>
+          <div className="mt-3"><Step request={request} step="withdraw">Take the approval back</Step></div>
         </>
       )}
     </div>
@@ -139,7 +149,7 @@ export function FirstCard({ request, ctx }: { request: TwoRequest; ctx: TwoConte
       {request.status === "suggested" ? (
         <>
           <form id={`approve-${request.id}`} action={approveAction} className="mt-4">
-            <input type="hidden" name="id" value={request.id} />
+            <Shown request={request} />
             <label className="text-sm font-medium">{direct ? "Direct message" : "Note with the connection request"}
               {/* A new draft (the second person, another channel) must replace what the box shows. */}
               <textarea key={request.note} className={`${control} ${whole} font-normal`} name="text" rows={direct ? 14 : 4} maxLength={direct ? 1900 : ctx.settings.noteMaxLength} defaultValue={request.note} required={direct} />
@@ -148,13 +158,13 @@ export function FirstCard({ request, ctx }: { request: TwoRequest; ctx: TwoConte
           </form>
           <div className="mt-3 flex flex-wrap gap-2">
             <button form={`approve-${request.id}`} className={primary}>Approve this text</button>
-            <Step id={request.id} step="skip">Skip</Step>
-            {ctx.settings.paidDirectMessages && <Step id={request.id} step={direct ? "connect" : "direct"}>{direct ? "Connection request instead" : "Direct message instead"}</Step>}
+            <Step request={request} step="skip">Skip</Step>
+            {ctx.settings.paidDirectMessages && <Step request={request} step={direct ? "connect" : "direct"}>{direct ? "Connection request instead" : "Direct message instead"}</Step>}
           </div>
           {second && (
             <div className="mt-4 border-t border-brand-border pt-3 text-sm">
               <p><span className="text-brand-text-dim">Second option:</span> {second.name}{second.role ? `, ${second.role}` : ""}. {request.secondWhy}</p>
-              <div className="mt-2"><Step id={request.id} step="second">Use {second.name} instead</Step></div>
+              <div className="mt-2"><Step request={request} step="second">Use {second.name} instead</Step></div>
             </div>
           )}
         </>
@@ -188,7 +198,7 @@ export function NextCard({ request, ctx, tomorrow }: { request: TwoRequest; ctx:
       <Conversation personId={request.personId} ctx={ctx} />
       {request.status === "welcome-ready" && (
         <form action={approveWelcomeAction} className="mt-4">
-          <input type="hidden" name="id" value={request.id} />
+          <Shown request={request} />
           <label className="text-sm font-medium">Message
             <textarea key={request.welcome} className={`${control} ${whole} font-normal`} name="text" rows={14} maxLength={1900} defaultValue={request.welcome ?? ""} required />
           </label>
@@ -204,16 +214,16 @@ export function NextCard({ request, ctx, tomorrow }: { request: TwoRequest; ctx:
 
 /** What can have happened since: only the buttons that fit the status. */
 function After({ request, tomorrow, toAnswer = false }: { request: TwoRequest; tomorrow: string; toAnswer?: boolean }) {
-  const { id, status } = request;
+  const { status } = request;
   return (
     <div className="mt-3 flex flex-wrap items-end gap-2">
-      {status === "sent" && request.channel === "connection" && <Step id={id} step="accepted">They accepted</Step>}
-      {status === "replied" && toAnswer && <Step id={id} step="answered" look={primary}>I answered them</Step>}
-      {status !== "replied" && <Step id={id} step="replied">They wrote</Step>}
-      {!request.callAt && <Step id={id} step="call">We had a call</Step>}
-      {!request.workAt && <Step id={id} step="work">It led to work</Step>}
-      <Step id={id} step="no">They said no</Step>
-      <Later id={id} tomorrow={tomorrow} />
+      {status === "sent" && request.channel === "connection" && <Step request={request} step="accepted">They accepted</Step>}
+      {status === "replied" && toAnswer && <Step request={request} step="answered" look={primary}>I answered them</Step>}
+      {status !== "replied" && <Step request={request} step="replied">They wrote</Step>}
+      {!request.callAt && <Step request={request} step="call">We had a call</Step>}
+      {!request.workAt && <Step request={request} step="work">It led to work</Step>}
+      <Step request={request} step="no">They said no</Step>
+      <Later request={request} tomorrow={tomorrow} />
     </div>
   );
 }

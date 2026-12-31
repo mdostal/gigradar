@@ -29,8 +29,8 @@ it("refuses a paid call without a gate, without a price, or when the gate says n
   expect(none.names()).toContain("create_account");
 });
 
-it("treats a tool as paid when the live server says so", async () => {
-  const { client, names } = server({}, { list_signals: { description: "Costs actions per row." } });
+it.each(["Costs actions per row.", "Costs 5 actions.", "Uses 1 enrichment action."])("treats a tool as paid when the live server says so: %s", async (description) => {
+  const { client, names } = server({}, { list_signals: { description } });
   await expect(dealframeCalls(client).signals()).rejects.toThrow("costs DealFrame credits");
   expect(names()).toEqual(["get_action_balance"]);
 });
