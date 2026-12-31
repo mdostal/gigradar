@@ -3,10 +3,8 @@
 // Playwright specs existed anywhere in this repo, and zero CI workflow
 // gated a PR on anything at all (only the tag-triggered release pipeline).
 //
-// webServer runs the REAL production build (npm run build && npm run
-// start), matching CLAUDE.md's own "npm run build && npm run start" browser
-// runtime mode -- never `npm run dev`, since that's not what any real user
-// or the packaged app actually runs. XDG_DATA_HOME/GIGRADAR_DB_PATH point
+// Build once before running Playwright. Start the same production artifact
+// that passed the build step. XDG_DATA_HOME/GIGRADAR_DB_PATH point
 // at an isolated temp dir seeded by tests/e2e/fixtures/seed.ts, same
 // "never touch the real data dir" discipline vitest.setup.ts already
 // established for the unit suite -- see that file's own header comment for
@@ -26,17 +24,17 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:3100",
     trace: "on-first-retry",
+    launchOptions: { args: ["--disable-gpu"] },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "npm run build && npm run start -- -p 3100",
+    command: "node --experimental-sqlite --require ./tests/sqlite.cjs ./node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3100",
     url: "http://127.0.0.1:3100",
     reuseExistingServer: false,
     timeout: 180_000,
     env: {
       XDG_DATA_HOME: E2E_DATA_DIR,
       GIGRADAR_DB_PATH: E2E_DB_PATH,
-      NODE_OPTIONS: "--experimental-sqlite",
     },
   },
 });
