@@ -224,3 +224,10 @@
   }
   button:not(:disabled):active, [role="button"]:active, summary:active, a[class*="rounded"]:active { scale: none; }
 }
+
+/* The command strip scrolls horizontally on phones; keep every action tappable. */
+@media (max-width: 639px) {
+  [aria-label="Now and Today command strip"] :is(a, button),
+  button[aria-label="Keyboard shortcuts"], #setup > div > a { min-height: 44px; }
+  main > header p a, #setup p a { display: inline-flex; align-items: center; min-height: 44px; }
+}

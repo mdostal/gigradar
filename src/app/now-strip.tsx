@@ -160,7 +160,7 @@ export function NowStrip({
 
           <Link
             href="/apply"
-            className="inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text"
+            className="max-sm:order-first inline-flex items-center gap-1 rounded border border-theme-surface-border bg-theme-surface-raised min-h-7 px-2 py-0.5 text-theme-text"
             title={`Apply queue: ${data.appliedToday} of ${data.dailyCap} sent today, submit policy ${data.submitMode}`}
           >
             <span className="sr-only">Apply queue:</span>
