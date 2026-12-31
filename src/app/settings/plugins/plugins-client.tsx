@@ -5,6 +5,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { askPluginAction, collectPluginAction, connectPluginAction, disconnectPluginAction, forgetPluginKeyAction, stopAskingAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
+import { wakeRouter } from "@/app/navigation-wake";
 
 const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
 const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
@@ -123,6 +124,8 @@ export function PartnerConnect({ id, name, where, offered, held, asking }: {
       setWaiting(false);
       setNote(result.ok ? { tone: "ok", text: "Connected." } : { tone: "error", text: result.error });
       router.refresh();
+      // The yes can come minutes after the last click.
+      wakeRouter();
     };
     timer = setTimeout(look, POLL_MS);
     return () => {
