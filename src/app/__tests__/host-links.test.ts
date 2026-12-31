@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import nextConfig from "../../../next.config.js";
 import { frameLinkTarget } from "../host-links";
 
-const here = "http://127.0.0.1:3917";
+const here = "http://gigradar.localhost";
 
 describe("frameLinkTarget", () => {
   it("hands outside links to the app showing the page", () => {

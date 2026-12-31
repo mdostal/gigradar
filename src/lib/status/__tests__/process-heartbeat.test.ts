@@ -157,7 +157,7 @@ describe("the sign of life", () => {
 function makeCopy(name: string) {
   const dir = path.join(tmp, name);
   fs.mkdirSync(dir);
-  fs.cpSync(path.join(ROOT, "src"), path.join(dir, "src"), { recursive: true });
+  for (const folder of ["src", "server", "vendor"]) fs.cpSync(path.join(ROOT, folder), path.join(dir, folder), { recursive: true });
   for (const file of ["package.json", "tsconfig.json", "plugins.manifest.json"]) fs.copyFileSync(path.join(ROOT, file), path.join(dir, file));
   fs.symlinkSync(path.join(ROOT, "node_modules"), path.join(dir, "node_modules"));
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" }).trim();

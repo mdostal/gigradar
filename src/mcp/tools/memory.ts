@@ -14,6 +14,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { listAnswersForReview, normalizeTopic, recallAnswersFromMemory, rememberAnswer } from "../../lib/apply/answer-memory.js";
+import { dashboardBaseUrl } from "../../lib/local-address.js";
 import { MEMORY_SYNC_SOURCES, syncMemory } from "../../lib/memory/backfill.js";
 import { memoryStatus } from "../../lib/memory/index.js";
 import { DEFAULT_LIST_LIMIT, READ_ONLY, WRITE_IDEMPOTENT, WRITE_OPEN_WORLD, listCursorSchema, listLimitSchema, paginateList, runTool } from "../tool-kit.js";
@@ -62,10 +63,10 @@ export function registerMemoryTools(server: McpServer): void {
     {
       title: "Ask the owner to confirm a saved answer",
       description:
-        "Returns one saved answer exactly as stored, whether the owner has confirmed it, and the dashboard link (`confirmPath`, or `confirmUrl` when `baseUrl` is given) where the owner confirms it with one click or edits it. Show the owner `answer` verbatim and the link. Read-only: no MCP tool marks an answer owner-confirmed; only the owner does, on the dashboard's /answers page. Until then the answer stays unconfirmed and drafts and form fills do not reuse it.",
+        "Returns one saved answer exactly as stored, whether the owner has confirmed it, and the dashboard link (`confirmUrl`, or only `confirmPath` when no dashboard is running) where the owner confirms it with one click or edits it. Show the owner `answer` verbatim and the link. Read-only: no MCP tool marks an answer owner-confirmed; only the owner does, on the dashboard's /answers page. Until then the answer stays unconfirmed and drafts and form fills do not reuse it.",
       inputSchema: {
         topic: z.string().min(1).describe("The saved answer's topic, as remember_answer or list_answers returned it."),
-        baseUrl: z.string().trim().url().optional().describe("Optional GigRadar base URL (e.g. http://127.0.0.1:3000) so the link is absolute."),
+        baseUrl: z.string().trim().url().optional().describe("GigRadar's address for the link. Defaults to the running dashboard."),
       },
       annotations: READ_ONLY,
     },
@@ -74,6 +75,7 @@ export function registerMemoryTools(server: McpServer): void {
         const key = normalizeTopic(topic);
         const saved = listAnswersForReview().find((a) => a.topic === key);
         if (!saved) throw new Error(`No saved answer for "${key}". Save it with remember_answer first.`);
+        const base = dashboardBaseUrl(baseUrl);
         const confirmPath = `/answers?topic=${encodeURIComponent(key)}#answer-${encodeURIComponent(key)}`;
         return {
           topic: saved.topic,
@@ -84,7 +86,7 @@ export function registerMemoryTools(server: McpServer): void {
           savedBy: saved.savedBy,
           confirmed: saved.savedBy === "owner",
           confirmPath,
-          ...(baseUrl ? { confirmUrl: `${baseUrl.replace(/\/+$/, "")}${confirmPath}` } : {}),
+          ...(base ? { confirmUrl: base + confirmPath } : {}),
         };
       }),
   );

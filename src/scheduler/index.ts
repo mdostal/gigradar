@@ -1,3 +1,5 @@
+import { runDueTwoToday } from "../lib/two-today/collect.js";
+import { signalProviders, twoTodayContext } from "../lib/two-today/context.js";
 import { refreshContentSources } from "../lib/content/ingest.js";
 // gigradar's scheduler (scan-scheduler epic, scan-scheduler story): a
 // standalone, long-running `npm run scheduler` process that fires runRadar()
@@ -150,8 +152,15 @@ export interface SchedulerOptions {
   refreshDailyBriefsFn?: typeof refreshDueDailyBriefs;
   /** #661: stores the board care day of each new account. Injectable for tests. */
   refreshBoardCareFn?: typeof refreshBoardCareRota;
+  /** PANT-4817: welcome drafts that are due, and the day's two once on a working morning. Injectable for tests. */
+  runTwoTodayFn?: (now: string) => ReturnType<typeof runDueTwoToday>;
   /** PANT-2530: injectable stale-code check for source-failure issues. Defaults to formatStaleSourceIssueNote("scheduler"). */
   staleIssueNoteFn?: () => StaleSourceIssueNote | null;
+}
+
+function runTwoToday(now: string): ReturnType<typeof runDueTwoToday> {
+  const context = twoTodayContext(now);
+  return runDueTwoToday(context, signalProviders(context));
 }
 
 export interface SchedulerHandle {
@@ -167,6 +176,7 @@ export interface SchedulerHandle {
   /** The every-minute notification tick. It runs whether or not a scan is scheduled. */
   getNotifyJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
+  getTwoTodayJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
   /** The active keepalive Cron job, once the scheduler has loaded a config. */
@@ -552,6 +562,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
   let notifyJob: Cron | undefined;
+  let twoTodayJob: Cron | undefined;
   let reportJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
@@ -586,6 +597,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
     notifyJob?.stop();
+    twoTodayJob?.stop();
     reportJob?.stop();
     schedulingJob?.stop();
   }
@@ -1091,6 +1103,17 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
           if (rebuilt.length) console.log(`gigradar scheduler: daily brief rebuilt for ${rebuilt.join(", ")}`);
         },
       );
+      // Reads its own settings from the raw config: the DealFrame reference must stay a reference here.
+      twoTodayJob ??= new Cron(
+        "*/5 * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: two for today failed:", error instanceof Error ? error.message : "unknown error") },
+        async () => {
+          if (stopped) return;
+          const { welcomes, day } = await (options.runTwoTodayFn ?? runTwoToday)(new Date(nowFn()).toISOString());
+          if (welcomes.length) console.log(`gigradar scheduler: ${welcomes.length} welcome draft(s) ready`);
+          if (day) console.log(`gigradar scheduler: two for today picked ${day.picked.length}${day.problems.length ? `; ${day.problems.join("; ")}` : ""}`);
+        },
+      );
       activateKeepalive(config.profile.timezone);
       if (!config.schedule) {
         console.log(
@@ -1118,6 +1141,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getEpisodeIntakeJob: () => episodeIntakeJob,
     getDailyBriefJob: () => dailyBriefJob,
     getNotifyJob: () => notifyJob,
+    getTwoTodayJob: () => twoTodayJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

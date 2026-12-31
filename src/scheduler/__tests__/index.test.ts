@@ -134,6 +134,19 @@ it("rebuilds the daily brief on its own minute job, without a scan schedule, and
   expect(refreshDailyBriefsFn).toHaveBeenCalledTimes(1);
 });
 
+it("looks after two for today on its own job, without a scan schedule, and stops it", async () => {
+  const now = Date.parse("2026-12-04T08:00:00Z");
+  const runTwoTodayFn = vi.fn(async () => ({ welcomes: [1], replied: [], failed: [], day: null }));
+  const handle = start({ loadConfigFn: () => makeConfig(), now: () => now, runTwoTodayFn });
+  const job = handle.getTwoTodayJob()!;
+  await job.trigger();
+  expect(runTwoTodayFn).toHaveBeenCalledWith("2026-12-04T08:00:00.000Z");
+  handle.stop();
+  expect(job.isStopped()).toBe(true);
+  await job.trigger();
+  expect(runTwoTodayFn).toHaveBeenCalledTimes(1);
+});
+
 it("refreshes the board care rota before the brief with only the fields it reads", async () => {
   const now = Date.parse("2026-12-04T08:00:00Z");
   const config = makeConfig({ accounts: [{ id: "example", platform: "example-board", editUrl: "https://board.example/edit" }] });

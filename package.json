@@ -18,9 +18,9 @@
     "gigradar": "scripts/gigradar-cli.mjs"
   },
   "scripts": {
-    "dev": "NODE_OPTIONS=--experimental-sqlite next dev -H 127.0.0.1",
+    "dev": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs dev",
     "build": "NODE_OPTIONS=--experimental-sqlite next build",
-    "start": "NODE_OPTIONS=--experimental-sqlite next start -H 127.0.0.1",
+    "start": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs start",
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
     "test:impacted": "NODE_OPTIONS=--experimental-sqlite node scripts/test-impacted.mjs",
@@ -33,6 +33,7 @@
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
     "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
     "history:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/history/import-cli.ts",
+    "dealframe:check": "NODE_OPTIONS=--experimental-sqlite tsx scripts/dealframe-check.ts",
     "outreach:approval": "NODE_OPTIONS=--experimental-sqlite tsx scripts/outreach-approval.ts",
     "incidents": "NODE_OPTIONS=--experimental-sqlite tsx scripts/incidents.ts",
     "sources:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/sources/import-cli.ts",

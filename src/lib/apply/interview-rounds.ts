@@ -7,6 +7,7 @@
 // This module imports store files directly (not store/index.js) because
 // the inbox recorder in the store calls into it. The debrief, which writes
 // to answer memory, is in round-debrief.ts for the same reason.
+import { agreedNextByGig, type AgreedNext } from "../cardea/agreed.js";
 import { ownerTimeZone } from "../config/owner-zone.js";
 import type { ParsedInvite } from "../inbox/interview-invite.js";
 import { applicationNameFor } from "../notify/application.js";
@@ -272,6 +273,8 @@ export interface PipelineEntry {
   stageUpdatedAt: string | null;
   rounds: StoredInterviewRound[];
   nextStep: PipelineNextStep;
+  /** What was agreed on the last call, when Cardea reported one (PANT-4785). */
+  agreedNext?: AgreedNext;
 }
 
 function withWhom(round: StoredInterviewRound): string {
@@ -300,7 +303,7 @@ const STEP_ORDER: Record<NextStepKind, number> = { "attend": 0, "debrief": 1, "s
 /**
  * Every active conversation with its next step and date. Active means the
  * application is at screen, interview or offer, or is still open and has a
- * round with no outcome yet. Steps that need the applicant come first
+ * round with no outcome yet or a next step agreed on a call. Steps that need the applicant come first
  * (upcoming rounds soonest first), then the ones waiting on the company,
  * longest wait first.
  */
@@ -313,17 +316,20 @@ export function listPipeline(opts: DbOption & { now?: string } = {}): PipelineEn
     list.push(round);
     roundsByGig.set(round.gigKey, list);
   }
+  const agreed = agreedNextByGig({ db });
   const entries: PipelineEntry[] = [];
   for (const application of listApplicationLedger({ db })) {
     const rounds = roundsByGig.get(application.gigKey) ?? [];
     const conversing = application.stage === "assessment" || application.stage === "screen" || application.stage === "interview" || application.stage === "offer";
-    if (!conversing && (CLOSED.includes(application.stage) || !rounds.some((r) => !r.outcome))) continue;
+    if (!conversing && (CLOSED.includes(application.stage) || !(agreed.has(application.gigKey) || rounds.some((r) => !r.outcome)))) continue;
     const gig = getGig(application.gigKey, { db });
     if (!gig) continue;
+    const agreedNext = agreed.get(application.gigKey);
     entries.push({
       gigKey: application.gigKey, title: gig.title, company: gig.company ?? null, url: gig.url,
       stage: application.stage, stageUpdatedAt: application.stageUpdatedAt, rounds,
       nextStep: nextStepFor(application.stage, application.stageUpdatedAt, rounds, now),
+      ...(agreedNext ? { agreedNext } : {}),
     });
   }
   return entries.sort((a, b) =>

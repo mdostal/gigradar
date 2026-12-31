@@ -834,6 +834,8 @@ export interface Config {
   scamScreen?: import("./config/scam-screen.js").ScamScreen;
   scamAlerts?: ScamAlertsConfig;
   hiringPosts?: import("./config/hiring-posts.js").HiringPosts;
+  /** Two warm people a day (PANT-4817): docs/two-for-today.md. */
+  twoForToday?: import("./config/two-for-today.js").TwoForToday;
   /**
    * Optional push path for error-severity issues (PANT-3099). `webhookUrl`
    * is only ever an `"env:VAR_NAME"` reference; `src/lib/notify/webhook.ts`
@@ -918,6 +920,15 @@ export interface Config {
    * nothing else changes. See `src/lib/practice/lesson.ts`.
    */
   practice?: { cardeaReceptionist: string; cardeaToken: string };
+  /**
+   * Events from Cardea (PANT-4785): messages, bookings and calls it reports
+   * on `POST /api/cardea/events`, and what it asks before it answers on
+   * `/api/cardea/context`. `inboundToken` is an "env:VAR" reference to the
+   * token Cardea sends, never the token. `mustNotSay` adds the owner's own
+   * lines to what Cardea is told not to say. Omitted => both addresses
+   * refuse every request. See `docs/cardea-events.md`.
+   */
+  cardea?: { inboundToken: string; mustNotSay?: string[] };
   /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and

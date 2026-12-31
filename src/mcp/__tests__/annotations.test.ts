@@ -162,6 +162,17 @@ const EXPECTED = {
   record_hiring_posts: WRITE_IDEMPOTENT,
   update_hiring_post: { ...WRITE_IDEMPOTENT, destructiveHint: true },
   list_hiring_posts: READ_ONLY,
+  get_two_today: READ_ONLY,
+  record_events: WRITE_IDEMPOTENT,
+  record_company_map: WRITE_IDEMPOTENT,
+  pick_two_today: WRITE_OPEN_WORLD,
+  check_two_today_send: READ_ONLY,
+  record_two_today_step: WRITE_IDEMPOTENT,
+  request_connection_for_application: WRITE,
+  record_other_requests: WRITE_IDEMPOTENT,
+  give_contacts: WRITE,
+  check_contact: READ_ONLY,
+  hold_contact: WRITE_IDEMPOTENT,
   get_research_dossier: READ_ONLY,
   bypass_research_gate: WRITE_IDEMPOTENT,
   report_browser_apply: WRITE_IDEMPOTENT,
@@ -244,6 +255,9 @@ const EXPECTED = {
   reconcile_calendar_placeholder: WRITE_IDEMPOTENT,
   act_on_calendar_placeholder: WRITE_IDEMPOTENT,
   dismiss_stale_calendar_placeholders: WRITE_IDEMPOTENT,
+  list_cardea_questions: READ_ONLY,
+  answer_cardea_question: WRITE_IDEMPOTENT,
+  get_cardea_context: READ_ONLY,
   list_engagements: READ_ONLY,
   get_engagement: READ_ONLY,
   draft_contract: WRITE,
@@ -354,7 +368,7 @@ describe("tool annotations", () => {
 
   it("marks only reads (and dry runs) as read-only and identifies the deleting tools as destructive", () => {
     for (const [name, a] of Object.entries(EXPECTED)) {
-      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_|check_retainer_)/.test(name);
+      const reads = /^(list_|get_|explain_|open_|search_|audit_|propose_|suggest_|check_retainer_|check_contact$|check_two_today_)/.test(name);
       expect({ name, readOnly: a.readOnlyHint }).toEqual({ name, readOnly: reads });
       expect(a.destructiveHint, name).toBe(DESTRUCTIVE.has(name));
     }

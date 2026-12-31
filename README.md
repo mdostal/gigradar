@@ -46,7 +46,7 @@ npm install
 npm run dev
 ```
 
-Either way, a local page comes up at `127.0.0.1:3000` by default (falling back to another free port automatically if 3000 is already taken — see `GIGRADAR_PORT` in `docs/gmail-oauth-setup.md` if you need a stable alternative for Gmail OAuth) — never exposed beyond your machine.
+Either way, a local page comes up at **http://gigradar.localhost**, on your machine only. The system picks a free port, so GigRadar never fights another app for one. The terminal prints the address to open, including the direct one (`http://127.0.0.1:<port>`) that always works. On Linux the name carries a port (`http://gigradar.localhost:47080`) until port 80 is allowed once. See ["The local address"](docs/ARCHITECTURE.md#the-local-address), which also covers upgrading from an install that used port 3000.
 
 **Native desktop window instead of a browser tab:** `npm run electron` runs the exact same app inside Electron (spawns the same server as a child process — server code never runs inside Electron's own process). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)'s "Two runtime modes" section for the details, and the roadmap entry for a fully packaged, auto-updating `.app`/`.dmg` (Tauri) beyond the unsigned build above.
 

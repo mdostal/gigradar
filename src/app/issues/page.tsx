@@ -1,5 +1,7 @@
 import { SessionAlerts } from "../session-alerts";
 import { listIssues } from "@/lib/notify/issues";
+import { listCardeaQuestions } from "@/lib/store/cardea-events";
+import { CardeaQuestions } from "./cardea-questions";
 import { FocusedOutage, IssuesClient } from "./issues-client";
 import { captureEligibleSourceIds } from "./capture-eligible";
 import { outageFixes } from "./outage-fixes";
@@ -31,6 +33,7 @@ export default async function IssuesPage({ searchParams }: { searchParams?: Prom
         )}
         {focused && <FocusedOutage issue={focused} fix={fixes[focused.id]!} />}
         <SessionAlerts />
+        <CardeaQuestions questions={listCardeaQuestions({ open: true })} />
         <IssuesClient open={open.filter((issue) => issue !== focused)} outageFixes={fixes} resolved={listIssues({ open: false })}
           captureEligibleSourceIds={captureEligibleSourceIds()} />
       </main>
