@@ -8,7 +8,7 @@ import {
   activeHolds, addHold, datedEvents, eventPeople, getEvent, getRequest, insertRequest, isRealDay, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
   type RequestStatus, type RunnerUp, type TwoEvent, type TwoRequest,
 } from "../store/two-today.js";
-import { contactCheck, requireFree, samePerson, wroteSince } from "./check.js";
+import { contactCheck, inboxMessages, requireFree, samePerson, wroteSince } from "./check.js";
 import { connectionNote, directMessage, laterText, VARIANTS, welcomeText, type DraftFacts, type Variant } from "./draft.js";
 import { bestOffer, choosePeople, scoreEvent, type Candidate, type ChosenPerson, type Offer } from "./rank.js";
 import { requireRoom, weeklyRoom, type TwoContext } from "./room.js";
@@ -325,10 +325,16 @@ export function recordResult(id: number, result: "call" | "work", input: { at?: 
 export function conversation(personId: number, ctx: TwoContext): Array<{ at: string; from: "them" | "you"; text: string }> {
   const person = getPerson(personId, ctx);
   if (!person) return [];
-  const ids = samePerson(person, openTwoToday(ctx));
-  return listInteractions({ personIds: ids }, ctx)
+  const db = openTwoToday(ctx);
+  const ids = samePerson(person, db);
+  // The record of a message says that it went out; the approved text says what it said.
+  const own = new Map(listRequests({}, ctx).filter((request) => ids.includes(request.personId)).flatMap((request) => [
+    [`two-for-today:${request.id}:request`, request.approvedText], [`two-for-today:${request.id}:welcome:${request.welcomedAt}`, request.welcomeApprovedText],
+  ] as Array<[string, string | null]>));
+  const noted = listInteractions({ personIds: ids }, ctx)
     .filter((item) => ["inbound-message", "outbound-message", "board-thread", "call-note", "interview"].includes(item.kind))
-    .map((item) => ({ at: item.occurredAt, from: item.kind === "inbound-message" ? "them" as const : "you" as const, text: item.summary })).reverse();
+    .map((item) => ({ at: item.occurredAt, from: item.kind === "inbound-message" ? "them" as const : "you" as const, text: (item.externalRef && own.get(item.externalRef)) || item.summary }));
+  return [...noted, ...inboxMessages(person, db)].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 /**
@@ -350,7 +356,7 @@ export function approveWelcome(id: number, input: { text: string; conversationRe
 }
 
 /**
- * Runs every minute. Notices replies, and drafts a welcome when its time has
+ * Runs every five minutes. Notices replies, and drafts a welcome when its time has
  * come. Each step is one guarded change in the database, so a restart or two
  * copies of the app never draft it twice.
  */

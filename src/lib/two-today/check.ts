@@ -121,6 +121,14 @@ export function wroteSince(personId: number, since: string, opts: DbOption = {})
   return times.filter((at) => Date.parse(at) > Date.parse(since)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
 }
 
+/** Messages in the inbox with this person, for reading the whole conversation again. */
+export function inboxMessages(person: StoredPerson, db: DatabaseSync): Array<{ at: string; from: "them" | "you"; text: string }> {
+  const people = samePerson(person, db).map((id) => getPerson(id, { db })!);
+  return inboxThreads(db, people.map((p) => p.id), handlesOf(people), simple(person.name)).flatMap((thread) =>
+    all<{ sent_at: string; direction: string; excerpt: string | null }>(db, "SELECT sent_at, direction, excerpt FROM unified_inbox_messages WHERE thread_id = ?", thread.id)
+      .map((row) => ({ at: row.sent_at, from: row.direction === "inbound" ? "them" as const : "you" as const, text: row.excerpt ?? "(No text was kept. Open the message itself.)" })));
+}
+
 export function contactCheck(personId: number, opts: CheckOptions = {}): ContactCheck {
   const db = openTwoToday(opts);
   const person = getPerson(personId, { db });
