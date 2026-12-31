@@ -44,6 +44,7 @@
     "graph:ingest": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-ingest.ts",
     "graph:interview": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-interview.ts",
     "graph:status": "NODE_OPTIONS=--experimental-sqlite tsx scripts/graph-status.ts",
+    "sosia:capabilities": "node scripts/sosia-capabilities.mjs",
     "episodes:sync": "NODE_OPTIONS=--experimental-sqlite tsx scripts/episodes-sync.ts",
     "memory:start": "tsx scripts/memory-instance.ts",
     "memory:layer": "NODE_OPTIONS=--experimental-sqlite tsx scripts/memory-layer.ts",

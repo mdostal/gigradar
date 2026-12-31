@@ -1,5 +1,8 @@
 // so-25: GigRadar's half of the switch. Sosia is a stub answer or a stand-in
 // command; never a real twin. Every name below is invented.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDailyEpisodeIntake } from "../../../scheduler/episodes.js";
@@ -50,15 +53,20 @@ describe("the career tables while Sosia owns them", () => {
     expect(nodes()).toEqual(["Kiln Firing"]);
   });
 
-  it("guards all eleven tables, the episode store's writers included", () => {
+  it("guards exactly the nine career tables and keeps intake writable", () => {
     applySosiaSwitch(own, { db });
+    expect(SOSIA_OWNED_TABLES).toEqual([
+      "career_nodes", "career_edges", "career_skill_versions", "career_evidence", "career_facets",
+      "consolidation_proposals", "interview_sessions", "interview_turns", "interview_proposals",
+    ]);
     for (const table of SOSIA_OWNED_TABLES) {
       // The refusal comes before any check of the row itself.
       expect(() => db.prepare(`INSERT INTO ${table} DEFAULT VALUES`).run(), table).toThrow(`refused this insert on ${table}`);
     }
-    expect(() => upsertEpisode({ source: "circleback", externalId: "m1", occurredAt: SINCE, title: "Intro", body: "Hello" }, { db })).toThrow(
-      "refused this insert on episodes",
-    );
+    expect(() => upsertEpisode({ source: "circleback", externalId: "m1", occurredAt: SINCE, title: "Intro", body: "Hello" }, { db })).not.toThrow();
+    expect(() => recordCorpusSources([{ source: "new-notes.md", kind: "document", status: "cached" }], { db })).not.toThrow();
+    expect(() => db.exec("UPDATE episodes SET title = 'Updated'; UPDATE corpus_sources SET status = 'ingested'" )).not.toThrow();
+    expect(() => db.exec("DELETE FROM episodes; DELETE FROM corpus_sources")).not.toThrow();
   });
 
   it("names a refusal as CareerTablesReadOnlyError, and nothing else", () => {
@@ -156,8 +164,11 @@ describe("after the way back (PANT-4258)", () => {
     records();
     await checkSosiaSwitch(config, { db, now: BEFORE, ask: async () => own });
     const check = await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => own });
-    expect(check).toMatchObject({ asked: true, state: { mode: "own", emptiedAt: AFTER.toISOString() }, emptied: { emptiedAt: AFTER.toISOString(), keptEpisodes: 0 } });
+    expect(check).toMatchObject({ asked: true, state: { mode: "own", emptiedAt: AFTER.toISOString() }, emptied: { emptiedAt: AFTER.toISOString(), keptEpisodes: 1 } });
     for (const table of SOSIA_OWNED_TABLES) expect(count(table), table).toBe(0);
+    expect([count("episodes"), count("corpus_sources")]).toEqual([1, 1]);
+    expect(() => upsertEpisode({ source: "circleback", externalId: "after", occurredAt: SINCE, title: "Later", body: "Still collecting" }, { db })).not.toThrow();
+    expect(() => recordCorpusSources([{ source: "after.md", kind: "document", status: "cached" }], { db })).not.toThrow();
     expect(triggers()).toBe(SOSIA_OWNED_TABLES.length * 3);
     expect(() => upsertCareerNode({ kind: "skill", name: "Welding" }, { db })).toThrow("refused this insert on career_nodes");
     expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = 'sosia_owns_career_nodes_delete'").get()).toMatchObject({ sql: expect.stringContaining("refused this delete on career_nodes") });
@@ -178,7 +189,7 @@ describe("after the way back (PANT-4258)", () => {
     await checkSosiaSwitch(config, { db, now: BEFORE, ask: async () => own });
     expect((await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => own })).asked && true).toBe(true);
     expect(readSosiaSwitch({ db })?.emptiedAt).toBe(AFTER.toISOString());
-    expect(db.prepare("SELECT external_id FROM episodes").all()).toEqual([{ external_id: "m2" }]);
+    expect(db.prepare("SELECT external_id FROM episodes ORDER BY external_id").all()).toEqual([{ external_id: "m1" }, { external_id: "m2" }]);
     expect(count("interview_evaluations")).toBe(1);
     expect(count("career_nodes")).toBe(0);
   });
@@ -303,23 +314,50 @@ describe("the daily recording intake", () => {
     sosia: config,
   };
 
-  it("skips the day with a note while the tables are read-only", async () => {
-    let runs = 0;
-    const runFn = async () => { runs++; return {}; };
-    const skipped = `Sosia owns the career records since ${SINCE}; GigRadar's episode tables are read-only, so recordings are taken in Sosia`;
-    expect(await runDailyEpisodeIntake({ config: intakeConfig, timezone: "UTC", db, runFn, now: "2026-03-03T08:00:00Z", askSosia: async () => own })).toEqual({
-      day: "2026-03-03", circleback: { skipped }, git: { skipped },
-    });
-    expect(runs).toBe(0);
-    expect(await runDailyEpisodeIntake({ config: intakeConfig, timezone: "UTC", db, runFn, now: "2026-03-04T08:00:00Z", askSosia: async () => mirror })).toMatchObject({ day: "2026-03-04" });
-    expect(runs).toBe(1);
+  it("collects daily without consolidation while own, and resumes consolidation in mirror", async () => {
+    const skips: Array<boolean | undefined> = [];
+    const runFn: typeof import("../../episodes/intake.js").runEpisodeIntake = async (_config, opts) => {
+      skips.push(opts?.skipConsolidation);
+      upsertEpisode({ source: "circleback", externalId: String(skips.length), occurredAt: SINCE, title: "Intro", body: "Hello" }, { db });
+      return {};
+    };
+    const options = { config: intakeConfig, timezone: "UTC", db, runFn, now: "2026-03-03T08:00:00Z", askSosia: async () => own };
+    expect(await runDailyEpisodeIntake(options)).toEqual({ day: "2026-03-03" });
+    expect(await runDailyEpisodeIntake(options)).toBeUndefined();
+    await runDailyEpisodeIntake({ ...options, now: "2026-03-04T08:00:00Z", askSosia: usage });
+    await runDailyEpisodeIntake({ ...options, config: { ...intakeConfig, sosia: undefined }, now: "2026-03-05T08:00:00Z" });
+    await runDailyEpisodeIntake({ ...options, now: "2026-03-06T08:00:00Z", askSosia: async () => mirror });
+    expect(skips).toEqual([true, true, true, false]);
+    expect(db.prepare("SELECT count(*) AS n FROM episodes").get()).toEqual({ n: 4 });
   });
+});
 
-  it("keeps skipping after a switch it saw, with the setting off", async () => {
-    applySosiaSwitch(own, { db });
-    let runs = 0;
-    const result = await runDailyEpisodeIntake({ config: { ...intakeConfig, sosia: undefined }, timezone: "UTC", db, runFn: async () => { runs++; return {}; }, now: "2026-03-03T08:00:00Z" });
-    expect(result?.git).toEqual({ skipped: expect.stringContaining("read-only") });
-    expect(runs).toBe(0);
-  });
+it("removes legacy intake triggers at startup without asking Sosia or weakening career guards", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gigradar-legacy-switch-"));
+  let legacy: DatabaseSync | undefined;
+  try {
+    const file = join(dir, "invented.db");
+    legacy = openIsolatedDb(file);
+    applySosiaSwitch(own, { db: legacy });
+    for (const table of ["episodes", "corpus_sources"]) {
+      for (const operation of ["insert", "update", "delete"]) {
+        legacy.exec(`CREATE TRIGGER sosia_owns_${table}_${operation} BEFORE ${operation} ON ${table} BEGIN SELECT RAISE(ABORT, 'old rule'); END`);
+      }
+    }
+    legacy.close();
+    legacy = undefined;
+    for (let reopen = 0; reopen < 2; reopen++) {
+      legacy = openIsolatedDb(file);
+      expect(legacy.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'sosia_owns_%'").get()).toEqual({ n: 27 });
+      upsertEpisode({ source: "circleback", externalId: "m1", occurredAt: SINCE, title: "Intro", body: "Hello" }, { db: legacy });
+      recordCorpusSources([{ source: "notes.md", kind: "document", status: "cached" }], { db: legacy });
+      expect(readSosiaSwitch({ db: legacy })).toMatchObject(own);
+      expect(() => upsertCareerNode({ kind: "skill", name: "Welding" }, { db: legacy })).toThrow("refused this insert on career_nodes");
+      legacy.close();
+      legacy = undefined;
+    }
+  } finally {
+    legacy?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

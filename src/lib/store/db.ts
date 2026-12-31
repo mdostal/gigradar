@@ -104,6 +104,13 @@ function openConnection(dbPath: string, busyTimeoutMs: number): DatabaseSyncType
   // file and flip it to WAL for the first time can otherwise collide.
   execWithBusyRetry(db, "PRAGMA journal_mode = WAL", busyTimeoutMs);
   db.exec("PRAGMA foreign_keys = ON");
+  // rt-10: older versions froze intake too. Remove only those six triggers
+  // on every connection, before any writer runs, even if Sosia is offline.
+  for (const table of ["episodes", "corpus_sources"]) {
+    for (const operation of ["insert", "update", "delete"]) {
+      execWithBusyRetry(db, `DROP TRIGGER IF EXISTS sosia_owns_${table}_${operation}`, busyTimeoutMs);
+    }
+  }
   execWithBusyRetry(db, SCHEMA_SQL, busyTimeoutMs);
   ensureColumn(db, "inbox_followups", "mail_outcome", "TEXT");
   ensureColumn(db, "inbox_followups", "closure_checked", "INTEGER NOT NULL DEFAULT 0");

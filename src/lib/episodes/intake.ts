@@ -8,6 +8,7 @@
 // config.json. It is resolved here, through the one resolver
 // (resolveEnvString), only for the request headers, and is never returned,
 // stored or put in an error message.
+import { sosiaOwnsCareerRecords } from "../sosia/switch.js";
 import { resolveEnvString } from "../config/load.js";
 import { getDefaultDataDir } from "../store/path.js";
 import type { DbOption } from "../store/gigs.js";
@@ -85,6 +86,6 @@ export async function runEpisodeIntake(config: Pick<Config, "episodes" | "profil
     else result.git = await syncGitEpisodes({ db: opts.db, repos: git.repos, authors: git.authors, days: git.days, gitLog: opts.gitLog, now: opts.now });
   }
 
-  if (!opts.skipConsolidation) result.consolidation = runConsolidation({ owner: consolidationOwner(config), db: opts.db, now: opts.now });
+  if (!opts.skipConsolidation && !sosiaOwnsCareerRecords({ db: opts.db })) result.consolidation = runConsolidation({ owner: consolidationOwner(config), db: opts.db, now: opts.now });
   return result;
 }

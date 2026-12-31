@@ -32,15 +32,13 @@ import type { DbOption } from "../store/gigs.js";
 import type { Config, DraftContent, Gig, SosiaConfig } from "../types.js";
 import { ProofSchema, readSosia, runSosiaCommand, SOSIA_CONCURRENCY, SosiaUnavailableError, type SosiaProof } from "./compare.js";
 
-/** Every table Sosia's import copies (GRAPH_TABLES and CARRIED_TABLES in its import-gigradar.ts), and the interview's waiting proposals. */
+/** Career facts and review state owned by Sosia. Intake stays writable in GigRadar. */
 export const SOSIA_OWNED_TABLES = [
   "career_nodes",
   "career_edges",
   "career_skill_versions",
   "career_evidence",
   "career_facets",
-  "episodes",
-  "corpus_sources",
   "consolidation_proposals",
   "interview_sessions",
   "interview_turns",
@@ -179,17 +177,14 @@ const EMPTY_ORDER: readonly SosiaOwnedTable[] = [
   "interview_turns",
   "interview_sessions",
   "consolidation_proposals",
-  "episodes",
-  "corpus_sources",
 ];
 
 /**
  * Empties every table Sosia owns, once, after the way back has ended
  * (Sosia's own answer, `wayBackUntil` passed). The tables stay, and so do
  * the refusing triggers: the delete trigger is lifted for this one
- * transaction and put back. An episode that a GigRadar interview evaluation
- * scores is kept (deleting it would delete the evaluation, which is
- * GigRadar's, not Sosia's); `keptEpisodes` counts them. Does nothing, and
+ * transaction and put back. All episodes and corpus sources stay;
+ * `keptEpisodes` counts every retained episode. Does nothing, and
  * returns null, unless Sosia owns, the way back is over and the tables were
  * not emptied yet. An unknown `wayBackUntil` is never "over".
  */
@@ -201,20 +196,12 @@ export function emptyCareerTables(opts: DbOption & { now?: Date } = {}): { empti
   const emptiedAt = now.toISOString();
   const since = state.switchedAt ?? "the switch";
   const exists = (table: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
-  const scored = exists("interview_evaluations");
   // A table that was never made holds nothing to empty.
   const tables = EMPTY_ORDER.filter(exists);
-  let keptEpisodes = 0;
+  const keptEpisodes = exists("episodes") ? (db.prepare("SELECT count(*) AS n FROM episodes").get() as { n: number }).n : 0;
   withTransaction(db, () => {
     for (const table of tables) db.exec(`DROP TRIGGER IF EXISTS ${triggerName(table, "delete")}`);
-    for (const table of tables) {
-      if (table === "episodes" && scored) {
-        db.exec("DELETE FROM episodes WHERE id NOT IN (SELECT episode_id FROM interview_evaluations)");
-        keptEpisodes = (db.prepare("SELECT count(*) AS n FROM episodes").get() as { n: number }).n;
-      } else {
-        db.exec(`DELETE FROM ${table}`);
-      }
-    }
+    for (const table of tables) db.exec(`DELETE FROM ${table}`);
     for (const table of tables) {
       db.exec(`CREATE TRIGGER ${triggerName(table, "delete")} BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, ${sqlText(refusal(table, "delete", since))}); END`);
     }

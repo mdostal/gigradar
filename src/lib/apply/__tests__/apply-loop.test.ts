@@ -1,3 +1,4 @@
+import { applySosiaSwitch } from "../../sosia/switch.js";
 // The apply loop end to end (PANT-1839, PANT-1863, PANT-1838, PANT-1868):
 // queue -> Greenhouse driver over saved fixtures -> answer memory ->
 // needs-answer inbox -> result log -> applications. Real temp SQLite db, a
@@ -976,6 +977,18 @@ describe("answerNeeded", () => {
       ["Do you have C# experience?", "No"],
       ["Do you have C++ experience?", "Yes"],
     ]);
+  });
+
+  it("keeps an owner's answer and resolves the question when Sosia refuses graph evidence", () => {
+    upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
+    const item = raise("How many years of Kubernetes experience do you have?");
+    applySosiaSwitch({ mode: "own", switchedAt: NOW, wayBackUntil: null }, { db });
+    const answered = answerNeeded(item.id, { answer: "Four years running Kubernetes in production." }, { db, now: NOW });
+    expect(answered.saved.savedBy).toBe("owner");
+    expect(listApplicantAnswers({ db })).toContainEqual(answered.saved);
+    expect(answered.item.status).toBe("answered");
+    expect(answered.careerGraph.failures).toEqual([{ source: `answer:${answered.saved.topic}`, reason: expect.stringContaining("refused this insert on career_evidence") }]);
+    expect(listAllCareerEvidence({ db })).toEqual([]);
   });
 
   it("writes the answer back to the career graph as owner-confirmed evidence on the nodes it names (PANT-2012)", () => {
