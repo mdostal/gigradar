@@ -89,15 +89,14 @@ export function dealframeCalls(client: DealFrameClient, spend?: SpendGate) {
     throw new Error(`DealFrame answered ${tool} in a form GigRadar does not know`);
   }
   function shape<T>(tool: ToolName, schema: z.ZodType<T>, value: unknown): T {
-    const bare = schema.safeParse(value);
-    if (bare.success) return bare.data;
-    const wrapped = z.object({ data: schema }).safeParse(value);
-    if (!wrapped.success) throw new Error(`DealFrame answered ${tool} in a form GigRadar does not know`);
-    return wrapped.data.data;
+    // Lists come as { data, meta }, or as the bare value.
+    const inner = value !== null && typeof value === "object" && "data" in value ? value.data : value;
+    const parsed = schema.safeParse(inner);
+    if (!parsed.success) throw new Error(`DealFrame answered ${tool} in a form GigRadar does not know`);
+    return parsed.data;
   }
   async function rates() {
-    const balance = shape("get_action_balance", z.object({ balance: z.number().nullish(), rate_card: z.array(rate) }), await raw("get_action_balance", {}));
-    return balance;
+    return shape("get_action_balance", z.object({ balance: z.number().nullish(), rate_card: z.array(rate) }), await raw("get_action_balance", {}));
   }
   async function call<T>(tool: ToolName, args: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
     // What the server says now decides whether a tool costs credits, also when that changed since the docs were read.
@@ -105,7 +104,7 @@ export function dealframeCalls(client: DealFrameClient, spend?: SpendGate) {
     const costs = (await live).get(tool);
     if (costs === undefined) throw new Error(`DealFrame does not offer ${tool} to this key`);
     if (costs || TOOLS[tool].metered) {
-      prices ??= rates().then((card) => new Map(card.rate_card.map((entry) => [entry.key, entry.cost])));
+      prices ??= rates().then((card) => new Map(card.rate_card.map((entry) => [entry.key, entry.cost])), () => new Map<string, number>());
       const actions = (await prices).get(tool) ?? null;
       if (!spend || !(await spend({ tool, actions }))) throw new Error(`${tool} costs DealFrame credits (${actions ?? "price not published"}) and was not allowed`);
     }
