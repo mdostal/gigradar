@@ -9,7 +9,8 @@ import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { forgetPortunusAvailability, isPortunusAvailable } from "@/lib/auth/session-backend";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { pluginManifest } from "@/lib/plugins/manifest";
-import { checkPlugin, pluginEnabled } from "@/lib/plugins/manager";
+import { keyProblem, keyVariable, readPartnerKey, savePartnerKey } from "@/lib/plugins/partner-key";
+import { checkPlugin, pluginEnabled, realProbes } from "@/lib/plugins/manager";
 import { moveSession, sessionPlacements } from "@/lib/plugins/portunus";
 
 function refresh() {
@@ -22,7 +23,8 @@ function knownPlugin(id: string): boolean {
   return pluginManifest().plugins.some((p) => p.id === id);
 }
 
-type PluginSettings = Record<string, { enabled?: boolean; url?: string }>;
+type PluginEntry = { enabled?: boolean; url?: string; token?: string };
+type PluginSettings = Record<string, PluginEntry>;
 
 function currentPlugins(raw: Record<string, unknown>): PluginSettings {
   const value = raw.plugins;
@@ -30,11 +32,12 @@ function currentPlugins(raw: Record<string, unknown>): PluginSettings {
 }
 
 /** Writes one plugin's entry, dropping keys left at their default so an untouched plugin leaves no trace in config. */
-function savePluginEntry(raw: Record<string, unknown>, id: string, entry: { enabled?: boolean; url?: string }): ActionResult<null> {
+function savePluginEntry(raw: Record<string, unknown>, id: string, entry: PluginEntry): ActionResult<null> {
   const plugins = currentPlugins(raw);
-  const next: { enabled?: boolean; url?: string } = {};
+  const next: PluginEntry = {};
   if (entry.enabled === false) next.enabled = false;
   if (entry.url) next.url = entry.url;
+  if (entry.token) next.token = entry.token;
   if (Object.keys(next).length) plugins[id] = next;
   else delete plugins[id];
   const saved = saveConfig({ plugins });
@@ -72,11 +75,76 @@ export async function setPluginUrlAction(id: string, url: string): Promise<Actio
   try {
     const entry = pluginManifest().plugins.find((p) => p.id === id);
     if (!entry) return actionErr(new Error(`Unknown plugin "${id}".`));
-    if (entry.probe.kind !== "http") return actionErr(new Error(`${entry.name} has no address to set.`));
+    if (entry.probe.kind !== "http" && entry.probe.kind !== "mcp") return actionErr(new Error(`${entry.name} has no address to set.`));
     const raw = readRawConfig();
     const result = savePluginEntry(raw, id, { ...currentPlugins(raw)[id], url: url.trim() || undefined });
     if (result.ok) refresh();
     return result;
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/**
+ * Saves a partner's key and checks it (PANT-4914). The key is tried first, so
+ * one the partner refuses never replaces a key that works. When the partner
+ * is not open the key is kept and the answer says what is left to do.
+ */
+export async function connectPluginAction(id: string, key: string): Promise<ActionResult<{ connected: boolean; detail: string }>> {
+  enterProfile(await renderedProfile());
+  try {
+    const entry = pluginManifest().plugins.find((p) => p.id === id);
+    if (!entry) return actionErr(new Error(`Unknown plugin "${id}".`));
+    if (entry.probe.kind !== "mcp") return actionErr(new Error(`${entry.name} does not use a key here.`));
+    if (typeof key !== "string") return actionErr(new Error("Paste the key first."));
+    const value = key.trim();
+    const problem = keyProblem(value);
+    if (problem) return actionErr(new Error(problem));
+    const raw = readRawConfig();
+    if (!pluginEnabled(id, raw)) return actionErr(new Error(`Switch ${entry.name} on first.`));
+    let refused = false;
+    const state = await checkPlugin(entry, raw, {
+      probes: {
+        ...realProbes,
+        readKey: () => value,
+        mcp: async (url, k) => {
+          const answer = await realProbes.mcp!(url, k);
+          refused = answer.outcome === "refused";
+          return answer;
+        },
+      },
+    });
+    if (refused) return actionErr(new Error(`${entry.name} did not accept this key, so it was not saved. Copy it again and retry.`));
+    const variable = keyVariable(currentPlugins(raw)[id]?.token, entry.probe.keyEnv);
+    const stored = savePartnerKey(variable, value);
+    if (!stored.ok) return actionErr(new Error("The key could not be saved. Check that GigRadar can write its settings folder."));
+    const saved = savePluginEntry(raw, id, { ...currentPlugins(raw)[id], token: `env:${variable}` });
+    if (!saved.ok) return saved;
+    refresh();
+    return actionOk({ connected: state.status === "connected", detail: state.detail });
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/** Forgets a partner's key on this side. The partner's own list keeps GigRadar until it is removed there. */
+export async function forgetPluginKeyAction(id: string): Promise<ActionResult<null>> {
+  enterProfile(await renderedProfile());
+  try {
+    const entry = pluginManifest().plugins.find((p) => p.id === id);
+    if (entry?.probe.kind !== "mcp") return actionErr(new Error("This plugin has no key to remove."));
+    const raw = readRawConfig();
+    const current = currentPlugins(raw)[id];
+    const variable = keyVariable(current?.token, entry.probe.keyEnv);
+    const cleared = savePartnerKey(variable, "");
+    if (!cleared.ok) return actionErr(new Error("The key could not be removed. Check that GigRadar can write its settings folder."));
+    const saved = savePluginEntry(raw, id, { ...current, token: undefined });
+    if (!saved.ok) return saved;
+    refresh();
+    if (readPartnerKey(entry.probe.keyEnv)) {
+      return actionErr(new Error(`The saved key is gone, but ${entry.probe.keyEnv} is also set outside GigRadar. Remove it there too.`));
+    }
+    return actionOk(null);
   } catch (e) {
     return actionErr(e);
   }
