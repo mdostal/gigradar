@@ -1,0 +1,222 @@
+// The one check every sender uses before a first message (PANT-4817): the
+// daily two, a request for an application, another agent asking for contacts,
+// and anything that asks over MCP. It only reads.
+import type { DatabaseSync } from "node:sqlite";
+import { knownScam } from "../forensics/screen.js";
+import { companyMemoryKey, getPerson, getRelationshipContext, listInteractions, type StoredPerson } from "../store/people.js";
+import type { DbOption } from "../store/gigs.js";
+import { activeHolds, agentPicks, openTwoToday, nowOf } from "../store/two-today.js";
+import { addDays } from "./working-days.js";
+
+/** A conversation with a message in this many days is open. */
+export const OPEN_CONVERSATION_DAYS = 60;
+
+export const REASON_CODES = [
+  "said-no", "wait", "reserved", "taken", "other-agent", "in-progress", "conversation", "application", "client", "warm-list", "networking", "handed-off", "scam", "connected",
+] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
+
+export interface CheckReason {
+  code: ReasonCode;
+  /** For the owner's screen. The door gives the state only. */
+  text: string;
+  /** Nobody may write now. False: known to the owner, so not a stranger to pick for a first request, but another agent may still ask. */
+  stops: "everyone" | "first-message";
+  until?: string;
+}
+export interface ContactCheck {
+  state: "free" | "hold" | "taken";
+  reasons: CheckReason[];
+}
+export interface CheckOptions extends DbOption {
+  now?: string;
+  /** A request does not stop itself. */
+  requestId?: number;
+  /** An agent's own reservation and the owner's pick for it do not stop it. */
+  agentId?: string;
+  /** For a request about an application, that application is the reason to write. */
+  forApplication?: boolean;
+  /** The door asks who may be written to at all; the owner knowing somebody is why they are on its list. */
+  forAgent?: boolean;
+}
+
+const hasTable = (db: DatabaseSync, name: string) => db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== undefined;
+const all = <T>(db: DatabaseSync, sql: string, ...values: (string | number)[]) => db.prepare(sql).all(...values) as unknown as T[];
+const CLOSED_STAGES = ["rejected", "withdrawn", "expired", "ghosted"];
+const simple = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+
+/**
+ * Every record that may be this person. Two records with one name are the
+ * same person unless both carry a LinkedIn profile and the profiles differ:
+ * asking a namesake too few is better than writing to somebody twice.
+ */
+export function samePerson(person: StoredPerson, db: DatabaseSync): number[] {
+  const profiles = (id: number) => all<{ handle: string }>(db, "SELECT handle FROM person_handles WHERE person_id = ? AND channel = 'linkedin'", id).map((row) => row.handle);
+  const own = profiles(person.id);
+  const names = all<{ id: number; name: string }>(db, "SELECT id, name FROM people WHERE name_key = (SELECT name_key FROM people WHERE id = ?)", person.id);
+  return names.filter(({ id }) => {
+    if (id === person.id) return true;
+    const other = profiles(id);
+    return own.length === 0 || other.length === 0 || other.some((profile) => own.includes(profile));
+  }).map((row) => row.id);
+}
+
+/** Does stored JSON name this person: a handle as a whole value, or the full name? */
+function names(json: string, handles: string[], fullName: string): boolean {
+  let found = false;
+  const visit = (value: unknown): void => {
+    if (found) return;
+    if (typeof value === "string") {
+      const text = simple(value);
+      const profile = /linkedin\.com\/(?:in|pub)\/([^/?#\s]+)/i.exec(text);
+      found = text === fullName || handles.includes(text) || (profile !== null && handles.includes(`linkedin.com/in/${profile[1]}`));
+    } else if (Array.isArray(value)) value.forEach(visit);
+    else if (value && typeof value === "object") Object.values(value).forEach(visit);
+  };
+  try {
+    visit(JSON.parse(json));
+  } catch {
+    return false;
+  }
+  return found;
+}
+
+interface InboxThread { id: number; sender: string; person_id: string | null; triage: string; last_message_at: string }
+
+function inboxThreads(db: DatabaseSync, ids: number[], handles: string[], fullName: string): InboxThread[] {
+  if (!hasTable(db, "unified_inbox_threads")) return [];
+  return all<InboxThread>(db, "SELECT id, sender, person_id, triage, last_message_at FROM unified_inbox_threads").filter((thread) => {
+    const sender = simple(thread.sender);
+    const address = /<([^<>\s]+@[^<>\s]+)>/.exec(sender)?.[1];
+    return (thread.person_id !== null && ids.includes(Number(thread.person_id))) || sender === fullName || handles.includes(sender)
+      || (address !== undefined && (handles.includes(address) || simple(sender.replace(/<[^>]*>/, "").replace(/"/g, "")) === fullName));
+  });
+}
+
+/** When this person first wrote after `since`, in any place GigRadar knows about. Null when they did not. */
+export function wroteSince(personId: number, since: string, opts: DbOption = {}): string | null {
+  const db = openTwoToday(opts);
+  const person = getPerson(personId, { db });
+  if (!person) return null;
+  const ids = samePerson(person, db);
+  const handles = ids.flatMap((id) => getPerson(id, { db })!.handles.map((h) => h.handle));
+  const fullName = simple(person.name);
+  const times = listInteractions({ personIds: ids, kinds: ["inbound-message"] }, { db }).map((item) => item.occurredAt);
+  for (const thread of inboxThreads(db, ids, handles, fullName)) {
+    times.push(...all<{ sent_at: string }>(db, "SELECT sent_at FROM unified_inbox_messages WHERE thread_id = ? AND direction = 'inbound'", thread.id).map((row) => row.sent_at));
+  }
+  times.push(...all<{ counterpart: string; at: string }>(db, "SELECT counterpart, last_message_at AS at FROM board_message_threads WHERE direction = 'inbound'")
+    .filter((row) => simple(row.counterpart) === fullName).map((row) => row.at));
+  return times.filter((at) => Date.parse(at) > Date.parse(since)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+}
+
+export function contactCheck(personId: number, opts: CheckOptions = {}): ContactCheck {
+  const db = openTwoToday(opts);
+  const person = getPerson(personId, { db });
+  if (!person) throw new Error(`No person with id ${personId}`);
+  const now = nowOf(opts);
+  const openSince = addDays(now.slice(0, 10), -OPEN_CONVERSATION_DAYS);
+  const ids = samePerson(person, db);
+  const people = ids.map((id) => getPerson(id, { db })!);
+  const marks = ids.map(() => "?").join(", ");
+  const handles = people.flatMap((p) => p.handles.map((h) => h.handle));
+  const fullName = simple(person.name);
+  const companies = [...new Set(people.flatMap((p) => (p.company ? [p.company.name] : [])))];
+  const companyKeys = new Set(companies.map(companyMemoryKey));
+  const reasons: CheckReason[] = [];
+  const add = (code: ReasonCode, text: string, stops: CheckReason["stops"], until?: string) => {
+    if (!reasons.some((r) => r.code === code && r.stops === stops)) reasons.push({ code, text, stops, ...(until ? { until } : {}) });
+  };
+
+  for (const hold of activeHolds(ids, { db, now })) {
+    if (hold.kind === "no") add("said-no", "They said no.", "everyone");
+    else if (hold.kind === "wait") add("wait", `They asked to wait until ${hold.until?.slice(0, 10) ?? "they write"}.`, "everyone", hold.until ?? undefined);
+    else if (hold.kind === "taken") add("taken", `${hold.holder} already writes to them.`, "everyone");
+    else if (hold.holder !== opts.agentId) add("reserved", `${hold.holder} asked to keep them until ${hold.until?.slice(0, 10)}.`, "everyone", hold.until ?? undefined);
+  }
+  for (const pick of agentPicks(ids, { db })) {
+    if (pick.agentId !== opts.agentId) add("other-agent", `You picked them for ${pick.agentId}.`, "everyone");
+  }
+
+  const requests = all<{ id: number; status: string; person_id: number; company_id: number | null }>(db,
+    "SELECT r.id, r.status, r.person_id, p.company_id FROM two_requests r JOIN people p ON p.id = r.person_id WHERE r.status <> 'skipped'").filter((r) => r.id !== opts.requestId);
+  const companyIds = people.flatMap((p) => (p.company ? [p.company.id] : []));
+  for (const request of requests) {
+    if (ids.includes(request.person_id)) {
+      if (request.status === "declined") add("said-no", "They said no.", "everyone");
+      else add("in-progress", "They already have a request from here.", "everyone");
+    } else if (request.company_id !== null && companyIds.includes(request.company_id) && request.status !== "declined") {
+      add("in-progress", "Somebody else at their company already has a request from here.", "first-message");
+    }
+  }
+
+  // Applications: their own, and any at the company they work for.
+  if (!opts.forApplication) {
+    const own = all<{ stage: string }>(db, `SELECT a.stage FROM applications a JOIN person_applications p ON p.gig_key = a.gig_key WHERE p.person_id IN (${marks})`, ...ids);
+    for (const { stage } of own) add("application", "They belong to one of your applications.", CLOSED_STAGES.includes(stage) ? "first-message" : "everyone");
+    if (companyKeys.size > 0) {
+      const applied = all<{ company: string }>(db, `SELECT g.company AS company FROM applications a JOIN gigs g ON g.key = a.gig_key WHERE g.company IS NOT NULL
+        UNION SELECT c.name FROM applications a JOIN company_applications l ON l.gig_key = a.gig_key JOIN companies c ON c.id = l.company_id`);
+      if (applied.some(({ company }) => companyKeys.has(companyMemoryKey(company)))) add("application", "You applied at their company.", "first-message");
+    }
+  }
+
+  // Conversations, wherever they were written.
+  const talk = (at: string | null, done = false) => add("conversation", "You already wrote with them.", !done && at !== null && at >= openSince ? "everyone" : "first-message");
+  for (const item of listInteractions({ personIds: ids }, { db })) {
+    if (["inbound-message", "outbound-message", "board-thread", "interview", "call-note"].includes(item.kind)) talk(item.occurredAt);
+  }
+  for (const thread of inboxThreads(db, ids, handles, fullName)) talk(thread.last_message_at, thread.triage === "done");
+  for (const thread of all<{ counterpart: string; last_message_at: string }>(db, "SELECT counterpart, last_message_at FROM board_message_threads")) {
+    if (simple(thread.counterpart) === fullName) talk(thread.last_message_at);
+  }
+
+  if (hasTable(db, "engagements")) {
+    for (const client of all<{ client_name: string; status: string; rolodex_ids: string }>(db, "SELECT client_name, status, rolodex_ids FROM engagements")) {
+      if (companyKeys.has(companyMemoryKey(client.client_name)) || simple(client.client_name) === fullName || names(client.rolodex_ids, ids.map(String), fullName)) {
+        add("client", client.status === "ended" ? "They were a client." : "They are a client.", client.status === "ended" ? "first-message" : "everyone");
+      }
+    }
+  }
+  if (hasTable(db, "warm_leads")) {
+    for (const lead of all<{ status: string }>(db, `SELECT status FROM warm_leads WHERE person_id IN (${marks})`, ...ids)) {
+      if (lead.status === "declined") add("said-no", "They said no.", "everyone");
+      else if (lead.status !== "dismissed") add("warm-list", "They are on your warm list.", ["needs-context", "replied", "no-reply", "referred"].includes(lead.status) ? "first-message" : "everyone");
+    }
+  }
+  if (hasTable(db, "networking_people")) {
+    for (const met of all<{ status: string }>(db, `SELECT o.status FROM networking_people n JOIN networking_opportunities o ON o.id = n.opportunity_id WHERE n.person_id IN (${marks})`, ...ids)) {
+      if (met.status !== "dismissed") add("networking", "You met them through networking.", "first-message");
+    }
+  }
+
+  // Other senders: messages filed for approval, call lists and Cardea's.
+  for (const message of all<{ opening: string; state: string; updated_at: string }>(db, "SELECT opening, state, updated_at FROM outreach_messages")) {
+    if (["refused", "ended", "failed"].includes(message.state)) continue;
+    let recipients = "";
+    try {
+      const to = (JSON.parse(message.opening) as { message?: { to?: unknown; cc?: unknown } }).message;
+      recipients = JSON.stringify([to?.to, to?.cc]);
+    } catch { /* an unreadable row names nobody */ }
+    if (names(recipients, handles, fullName)) add("handed-off", "A message to them is filed or was sent.", message.updated_at >= openSince ? "everyone" : "first-message");
+  }
+  for (const { json } of all<{ json: string }>(db, `SELECT dispatch AS json FROM funnel_batches WHERE dispatch IS NOT NULL
+    UNION ALL SELECT payload FROM cardea_handoff_events`)) {
+    if (names(json, handles, fullName)) add("handed-off", "They are on a list that another sender has.", "everyone");
+  }
+
+  if (companies.some((company) => knownScam({ db }, company, person.name)) || knownScam({ db }, undefined, person.name) || handles.some((handle) => knownScam({ db }, undefined, handle))) {
+    add("scam", "You marked them or their company as a scam.", "everyone");
+  }
+  if (ids.some((id) => getRelationshipContext(id, { db }).connectionDegree === 1)) add("connected", "You are already connected.", "first-message");
+
+  const stopping = reasons.filter((reason) => reason.stops === "everyone" || !opts.forAgent);
+  const state = stopping.length === 0 ? "free" : stopping.every((reason) => reason.code === "wait" || reason.code === "reserved") ? "hold" : "taken";
+  return { state, reasons: stopping };
+}
+
+/** Throws with the reason when a first message may not go to this person. */
+export function requireFree(personId: number, opts: CheckOptions = {}): void {
+  const check = contactCheck(personId, opts);
+  if (check.state !== "free") throw new Error(`No first message: ${check.reasons.map((reason) => reason.text).join(" ")}`);
+}
