@@ -9,7 +9,12 @@ import { payMarkers } from "@/lib/matching/pay-unknown";
 import type { ScamAlertSummary } from "@/lib/types";
 import { listIssues } from "@/lib/notify/issues";
 import { captureEligibleSourceIds } from "./issues/capture-eligible";
+import { utcToZonedTime } from "@/lib/apply/zoned-time";
 import { getGig, listDrafts, listGigs } from "@/lib/store";
+import { getPerson } from "@/lib/store/people";
+import { getEvent, listRequests } from "@/lib/store/two-today";
+import { twoTodayContext } from "@/lib/two-today/context";
+import { waitsForAnswer } from "@/lib/two-today/flow";
 import { ConfigClient } from "./config/config-client";
 import { loadConfigPageData } from "./config/config-data";
 import { TauriVersionReadout } from "./config/tauri-version-readout";
@@ -115,6 +120,59 @@ function sendingSafety(): { mode: string; dailyCap: number; killSwitch: boolean 
   };
 }
 
+/** The people to write to today, on top. The texts and approvals are on /two. */
+function TwoToday() {
+  const ctx = twoTodayContext();
+  const today = utcToZonedTime(new Date().toISOString(), ctx.zone).slice(0, 10);
+  const toDecide = listRequests({ statuses: ["suggested", "approved", "welcome-ready", "welcome-approved", "replied"] }, ctx)
+    .filter((request) => request.status !== "replied" || waitsForAnswer(request, ctx));
+  const isPick = (request: (typeof toDecide)[number]) => request.purpose === "daily" && request.day === today && ["suggested", "approved"].includes(request.status);
+  const picks = toDecide.filter(isPick);
+  const more = toDecide.length - picks.length;
+  return (
+    <section id="two-for-today" aria-labelledby="two-for-today-heading" className="scroll-mt-28">
+      <h2 id="two-for-today-heading" className={sectionHeading}>
+        Two for today
+      </h2>
+      {picks.length === 0 ? (
+        <p className="text-sm text-theme-text-dim">
+          {ctx.settings.offers.length === 0 ? "Say what you can help with, and GigRadar finds up to two people a day to connect with." : "Nobody is picked today."}{" "}
+          <Link className="underline hover:text-theme-text" href="/two">
+            {ctx.settings.offers.length === 0 ? "Set it up" : "Open"}
+          </Link>
+        </p>
+      ) : (
+        <ul className="mt-3 grid gap-3 md:grid-cols-2">
+          {picks.map((request) => {
+            const person = getPerson(request.personId, ctx);
+            const event = request.eventId === null ? null : getEvent(request.eventId, ctx);
+            return (
+              <li key={request.id}>
+                <Link
+                  href="/two"
+                  className="block h-full rounded-xl border border-theme-surface-border bg-theme-surface p-4 transition-[border-color,transform] duration-150 ease-out hover:border-theme-surface-border-strong active:scale-[0.98] motion-reduce:transition-none"
+                >
+                  <span className="block font-medium text-theme-text">{person?.name ?? "Unknown"}</span>
+                  <span className="block text-sm text-theme-text-dim">{[person?.role, person?.company?.name].filter(Boolean).join(" at ")}</span>
+                  {event && <span className="mt-2 block text-sm text-theme-text">{event.headline}</span>}
+                  <span className="mt-2 block text-xs text-theme-text-dim">{request.status === "approved" ? "Approved, ready for you to send" : "Read and approve the note"}</span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {more > 0 && (
+        <p className="mt-2 text-sm">
+          <Link className="underline" href="/two">
+            {more === 1 ? "1 more person needs a text from you" : `${more} more people need a text from you`}
+          </Link>
+        </p>
+      )}
+    </section>
+  );
+}
+
 export default async function FallbackPage() {
   const data = await loadConfigPageData();
   const safety = sendingSafety();
@@ -209,6 +267,8 @@ export default async function FallbackPage() {
         <Suspense fallback={null}>
           <SessionAlerts />
         </Suspense>
+
+        <TwoToday />
 
         <section id="living-list" className="scroll-mt-28">
           <LivingList initialSnapshot={livingListSnapshot} variant="today" />

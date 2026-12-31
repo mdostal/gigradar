@@ -20,6 +20,7 @@ import { classifyReceipt } from "../inbox/receipts.js";
 import { inviteFromMail, parseCalendarInvite } from "../inbox/interview-invite.js";
 import { ingestInvite } from "../apply/interview-rounds.js";
 import { closeApplyItemsForRecordedSubmission } from "./apply-queue.js";
+import type { DatabaseSync } from "node:sqlite";
 import { getDb, withTransaction } from "./db.js";
 import { projectMailOutcomes } from "./unified-inbox.js";
 import { listGigs, setOutcome, setStatus, type DbOption } from "./gigs.js";
@@ -469,4 +470,10 @@ export function listDayMailEvents(start: string, end: string, opts: DbOption = {
     ORDER BY received_at, gig_key`).all(Date.parse(start), Date.parse(end)) as {
       gigKey: string; receivedAt: number; outcome: "interview" | "closed" | "rejection" | "reply";
     }[];
+}
+
+/** The jobs mail in this thread was already linked to. */
+export function gigKeysForMailThread(mailbox: string, threadId: string, opts: { db?: DatabaseSync } = {}): string[] {
+  return ((opts.db ?? getDb()).prepare("SELECT DISTINCT gig_key FROM inbox_followups WHERE mailbox = ? AND thread_id = ? AND gig_key IS NOT NULL")
+    .all(mailbox, threadId) as { gig_key: string }[]).map((row) => row.gig_key);
 }

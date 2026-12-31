@@ -26,6 +26,15 @@ function rawSourceConfig(sourceId: string): SourceConfig | undefined {
 }
 
 /**
+ * The address the browser is on, so Settings opens there. Behind the custom
+ * server `nextUrl.origin` is always the direct address, never the local name.
+ */
+function openedAt(request: NextRequest): string {
+  const host = request.headers.get("host") ?? "";
+  return /^(?:(?:[a-z0-9-]+\.)?localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i.test(host) ? `http://${host}` : request.nextUrl.origin;
+}
+
+/**
  * GET /api/oauth/[provider]/callback?code=...&state=...
  *
  * An unknown `provider` route param is a 404 -- only ids present in
@@ -44,7 +53,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   const code = request.nextUrl.searchParams.get("code");
   const state = request.nextUrl.searchParams.get("state");
-  const configUrl = new URL("/settings", request.nextUrl.origin);
+  const configUrl = new URL("/settings", openedAt(request));
   configUrl.hash = "mail";
 
   if (!code || !state) {

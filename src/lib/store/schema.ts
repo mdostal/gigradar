@@ -446,7 +446,7 @@ CREATE INDEX IF NOT EXISTS idx_applications_submitted_at ON applications(submitt
 -- move it (kind = 'event': "resume downloaded", "posting closed"). Append
 -- only: application-stages.ts exports no update or delete. \`at\` is when it
 -- happened or was observed; \`learned_from\` is where gigradar learned it
--- (tracker, mail, manual, apply-engine, import, scan, migration);
+-- (tracker, mail, manual, apply-engine, import, scan, automation, cardea, migration);
 -- \`evidence\` is a reference (a tracker row URL, a mail id, the board's own
 -- label), never an answer or a secret.
 CREATE TABLE IF NOT EXISTS application_stage_history (
@@ -1557,6 +1557,77 @@ CREATE TABLE IF NOT EXISTS guided_sessions (
   revision INTEGER NOT NULL,
   updated_at TEXT NOT NULL
 ) STRICT;
+
+-- PANT-4785: what Cardea (the assistant that owns mail, messages, calendars
+-- and calls) told gigradar. One row per event. \`event_id\` and
+-- \`message_ref\` (channel, account, message id) make a repeat change
+-- nothing. The text of a message is never kept: \`facts_json\` holds what was
+-- read from it. status: applied, waiting (on an open question), unmatched
+-- (about no job here), stale (an older booking event that came late).
+CREATE TABLE IF NOT EXISTS cardea_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_key TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  candidates_json TEXT NOT NULL,
+  asked_at TEXT NOT NULL,
+  answered_at TEXT,
+  answer TEXT CHECK (answer IN ('linked', 'none')),
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  person_id INTEGER,
+  company_id INTEGER
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_cardea_questions_open ON cardea_questions(conversation_key) WHERE answered_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS cardea_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL UNIQUE,
+  message_ref TEXT UNIQUE,
+  type TEXT NOT NULL,
+  account TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  conversation_key TEXT NOT NULL,
+  other_key TEXT,
+  person_key TEXT,
+  occurred_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('applied', 'waiting', 'unmatched', 'stale')),
+  matched_by TEXT,
+  gig_key TEXT REFERENCES gigs(key) ON DELETE SET NULL,
+  person_id INTEGER,
+  company_id INTEGER,
+  question_id INTEGER REFERENCES cardea_questions(id),
+  source_url TEXT,
+  facts_json TEXT NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS idx_cardea_events_conversation ON cardea_events(conversation_key);
+CREATE INDEX IF NOT EXISTS idx_cardea_events_other ON cardea_events(other_key) WHERE other_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cardea_events_gig ON cardea_events(gig_key) WHERE gig_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_cardea_events_question ON cardea_events(question_id) WHERE question_id IS NOT NULL;
+
+-- Urgent texts (PANT-4904): one row per decision, sent or not, and why.
+-- \`dedupe_key\` holds one text per event: a second row for the same event
+-- is recorded as skipped. \`text\` names the event and the next step only;
+-- never a message body or a secret. A pending row waits for \`not_before\`
+-- (the owner's hours, or an hour into a blocked run) and for Cardea.
+CREATE TABLE IF NOT EXISTS urgent_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dedupe_key TEXT,
+  kind TEXT,
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'skipped', 'cancelled')),
+  reason TEXT NOT NULL,
+  text TEXT,
+  gig_key TEXT,
+  source_url TEXT,
+  not_before TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  decided_at TEXT NOT NULL,
+  sent_at TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_urgent_alerts_dedupe ON urgent_alerts(dedupe_key) WHERE status IN ('pending', 'sent');
+CREATE INDEX IF NOT EXISTS idx_urgent_alerts_status ON urgent_alerts(status, not_before);
 
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;

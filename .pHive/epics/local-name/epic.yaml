@@ -1,0 +1,10 @@
+name: local-name
+title: GigRadar opens by its own local name, with no fixed port
+methodology: classic
+git_flow:
+  base_branch: dev
+tracking:
+  planning_issue: PANT-4783
+  contract: mdostal/vulcan docs/local-names.md (PANT-4428, ln-01 to ln-05)
+  blocks: PANT-4790
+stories: [server, move-over, callers, docs]

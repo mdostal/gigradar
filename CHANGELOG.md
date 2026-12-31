@@ -6,6 +6,49 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Urgent events reach the owner by text (PANT-4904).** GigRadar picks
+  the few events that deserve a text: an offer, a call in the next 48 hours
+  booked, moved or cancelled, an answer or signature due by tomorrow, paid
+  work ready to start or about to lapse, an account problem confirmed on the
+  site, and a run blocked on the owner for over an hour. Only from someone
+  on file; a cold sender never triggers one. One text per event, naming the
+  event and the next step, with no subject, body or secret. Cardea sends it;
+  if Cardea can't be reached the alert stays pending and shows on the Issues
+  page. Every decision is logged ("Urgent texts" on the Issues page,
+  `list_urgent_alerts`). Off until `urgentAlerts.enabled` is set.
+  `CONFIG_SCHEMA_VERSION` is 10: remove `urgentAlerts` from `config.json`
+  before going back to an older build. See `docs/urgent-events.md`.
+- **A private address on your tailnet (PANT-4812).** With Tailscale and
+  Vulcan's tailnet names turned on, GigRadar opens at its own HTTPS address on
+  your other devices. Only its owner gets in: `GIGRADAR_TAILNET_OWNER`, or the
+  Tailscale login that signed in its device. Other tailnet users, even ones
+  the front door allows, get `403`. It still listens on `127.0.0.1` only, and
+  without Tailscale nothing changes. See `docs/ARCHITECTURE.md`, "The local
+  address".
+- **Two for today (PANT-4817).** The new page `/two` picks at most two people
+  a day because something just happened at their company: a dated source, the
+  person who owns the problem, a second option and a draft. The card opens
+  with the chart of the company, with guesses marked as guesses. You approve the
+  exact text; nothing here sends. After they accept, a welcome draft comes two
+  working days later, unless they wrote first. It has a weekly limit with a
+  split, one check shared by all senders, results by event, role and wording,
+  and a switch for paid direct messages (off). Other agents of yours can ask
+  for contacts; they get name, role and email address, and those people are
+  then taken.
+  The DealFrame adapter now uses the tools its docs publish, and
+  `npm run dealframe:check` compares them with your key.
+  `CONFIG_SCHEMA_VERSION` is 9: remove `twoForToday` from `config.json`
+  before going back to an older build. See `docs/two-for-today.md`.
+- **Results come back from Cardea (PANT-4785).** Cardea can post messages,
+  replies, bookings, calls and judged senders to `/api/cardea/events`. Each
+  is matched to its job, person or company and updates the stage, interview
+  rounds, history and next step, with a link to the source. An uncertain
+  match asks once, on the Issues page or through `list_cardea_questions` and
+  `answer_cardea_question`. `/api/cardea/context` tells Cardea what it needs
+  before it answers. Off until `cardea.inboundToken` is set; nothing on this
+  path sends. `CONFIG_SCHEMA_VERSION` is 8: remove `cardea` from
+  `config.json` before going back to an older build. See
+  `docs/cardea-events.md`.
 - **Round type, interview date and queue time on learning gaps
   (PANT-4335).** A `gap` item from `list_learning_signals` now carries
   optional `roundType`, `interviewedAt` and `queuedAt` in its `detail`, and
@@ -463,6 +506,15 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **GigRadar opens at `http://gigradar.localhost`, and the system picks the
+  port (PANT-4783).** It follows the shared local-names contract, so it no
+  longer needs port 3000 or 3917. The direct address
+  (`http://127.0.0.1:<port>`) still works and is printed at start. An existing
+  install moves by itself: its old port redirects for 30 days, and a Google
+  "Web application" client keeps its registered sign-in address. To keep a
+  fixed port set `GIGRADAR_PORT`. Requests with any other Host now get `421`,
+  and listening on the network (`-H 0.0.0.0`) is gone. See "The local
+  address" in `docs/ARCHITECTURE.md`.
 - **Local app UI overhaul (Ariadne 3-pass + 30-persona panel).** Today leads
   with an at-a-glance strip (needs you, ready to send, open gigs, settings)
   and keeps only sending safety (kill switch, submit policy, auto-send rules),

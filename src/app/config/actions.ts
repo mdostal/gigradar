@@ -9,7 +9,7 @@ import { checkCaptureReadiness, type CaptureReadiness } from "@/lib/auth/capture
 import { cancelCapture, finishCapture, getCapturePage, startCapture } from "@/lib/auth/session-capture";
 import { finishEmbeddedCapture, type RawEmbeddedStorageState } from "@/lib/auth/embedded-capture";
 import { sessionBackendFrom } from "@/lib/auth/session-backend";
-import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, storeTokenSet } from "@/lib/auth/oauth2";
+import { buildAuthorizationUrl, deleteTokenSet, loadTokenSet, openSignInAddress, storeTokenSet } from "@/lib/auth/oauth2";
 import { resolveOAuthClientCredentials } from "@/lib/auth/oauth-credentials";
 import { GMAIL_PROVIDER, GMAIL_SEND_PROVIDER, gmailProviderFor } from "@/lib/auth/oauth-providers/gmail";
 import { resolveLlmCredential, setEnvVar } from "@/lib/config/env-store";
@@ -791,6 +791,7 @@ export async function startGmailOAuthAction(sourceId: string): Promise<ActionRes
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_PROVIDER);
     // Read-only, unless this mailbox's owner turned receipt filing on (#295).
     const provider = gmailProviderFor(rawSourceConfigFor(readRawConfig().sources, sourceId));
+    await openSignInAddress();
     const { url } = buildAuthorizationUrl(provider, sourceId, clientId);
     return actionOk({ authorizationUrl: url });
   } catch (e) {
@@ -806,6 +807,7 @@ export async function startGmailSendOAuthAction(sourceId: string): Promise<Actio
       throw new Error("Select a Gmail mailbox.");
     }
     const { clientId } = resolveOAuthClientCredentials(sourceId, GMAIL_SEND_PROVIDER);
+    await openSignInAddress();
     const { url } = buildAuthorizationUrl(GMAIL_SEND_PROVIDER, sourceId, clientId);
     return actionOk({ authorizationUrl: url });
   } catch (e) {

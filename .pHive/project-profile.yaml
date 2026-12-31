@@ -6,6 +6,11 @@ source: "README.md + docs/ARCHITECTURE.md + codebase scan + legacy-tool inspecti
 project_type: consumer-app
 has_ui: true
 
+# mdostal/vulcan docs/local-names.md
+local_names:
+  name: gigradar
+  tailnet: identity
+
 ship_target:
   kind: github-release
 
@@ -80,11 +85,13 @@ conventions:
   naming: >
     camelCase for functions/vars, PascalCase for types/interfaces (types.ts is
     the single source of truth all other files import from).
-  file_organization: src/lib/<domain>/<file>.ts (matching, sources, apply); one
+  file_organization: >
+    src/lib/<domain>/<file>.ts (matching, sources, apply); one
     concern per file; JSDoc-style comments on exported types explain the "why"
     of each field (see types.ts).
   branching: not yet established (single commit on main so far)
-  commit_messages: not yet established (one commit: "Scaffold gigradar: generic
+  commit_messages: >
+    not yet established (one commit: "Scaffold gigradar: generic
     OSS core for finding + interacting with engagements")
 
 test_infrastructure:
@@ -226,14 +233,17 @@ legacy_source:
     run-radar.sh/start-radar.sh; a local server.mjs serves a static
     dashboard.html.
   what_to_port:
-    - platforms.mjs: a ~15-entry platform registry (key, url, session, login
+    - >-
+      platforms.mjs: a ~15-entry platform registry (key, url, session, login
       type, scrape boolean, tier) — the shape a new Source-plugin registry
       should generalize.
-    - sources.mjs: per-platform discovery logic driving playwright sessions —
+    - >-
+      sources.mjs: per-platform discovery logic driving playwright sessions —
       reference for how real (non-demo) Source.fetch() implementations behave,
       including the "throw on auth failure, never silent-zero" rule already
       captured in this repo's ARCHITECTURE.md.
-    - gate.mjs + config.mjs: the deterministic gate already ported to
+    - >-
+      gate.mjs + config.mjs: the deterministic gate already ported to
       src/lib/matching/gate.ts, plus a green/yellow/red role-area TIERING layer
       (word-boundary keyword matching, title-first precedence) that has NOT
       been ported yet.

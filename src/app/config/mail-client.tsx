@@ -21,7 +21,6 @@ export interface MailSetup {
   coverage: MailCoverage;
   /** The redirect URI for the port this server is running on. */
   redirectUri: string;
-  port: string;
   /** A Google OAuth client id and secret are already saved in `.env`. */
   gmailClientSaved: boolean;
   schedulingPolicy?: SchedulingPolicy;
@@ -359,15 +358,15 @@ export function MailClient({ setup }: { setup: MailSetup }) {
                   mailbox with filing on.
                 </li>
                 <li>
-                  Under <b>APIs &amp; Services → Credentials → Create credentials → OAuth client ID</b>, choose <b>Web application</b> and add
-                  exactly this authorized redirect URI:
+                  Under <b>APIs &amp; Services → Credentials → Create credentials → OAuth client ID</b>, choose <b>Desktop app</b>. It needs no
+                  redirect URI and works on whatever port gigradar gets. If you already have a <b>Web application</b> client, it has to list
+                  exactly this redirect URI:
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     <code data-testid="redirect-uri" className="rounded bg-theme-surface-raised px-2 py-1 font-theme-mono text-xs">{setup.redirectUri}</code>
                     <button type="button" className={BUTTON} onClick={() => void navigator.clipboard?.writeText(setup.redirectUri)}>Copy</button>
                   </div>
                   <span className="text-xs text-theme-text-dim">
-                    gigradar is running on port {setup.port}. The URI has to match the port it runs on; set GIGRADAR_PORT to keep the port
-                    the same on every launch.
+                    With a Web application client, also set GIGRADAR_PORT to a free port so this URI stays the same on every launch.
                   </span>
                 </li>
                 <li>Under <b>APIs &amp; Services → Library</b>, find <b>Gmail API</b> and <b>Google Calendar API</b> and press <b>Enable</b> on each.</li>

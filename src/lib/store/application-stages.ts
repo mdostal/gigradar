@@ -34,9 +34,10 @@ export type ApplicationStage = (typeof APPLICATION_STAGES)[number];
  * - `import`: a bulk import of applications made elsewhere
  * - `scan`: a scan noticed the listing was gone
  * - `automation`: an inactivity rule
+ * - `cardea`: an event from Cardea, the assistant that owns mail, messages, calendars and calls
  * - `migration`: derived from what the store held before the ledger existed
  */
-export const STAGE_SOURCES = ["tracker", "mail", "manual", "apply-engine", "import", "scan", "automation", "migration"] as const;
+export const STAGE_SOURCES = ["tracker", "mail", "manual", "apply-engine", "import", "scan", "automation", "cardea", "migration"] as const;
 export type StageSource = (typeof STAGE_SOURCES)[number];
 
 export function isApplicationStage(value: unknown): value is ApplicationStage {

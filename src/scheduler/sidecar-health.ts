@@ -20,19 +20,18 @@
 // Reuses raiseIssue()'s existing dedupe/desktop-notification mechanism
 // (notify/issues.ts) -- no new notification path, no new persistence
 // table.
+import { runningDashboard } from "../lib/local-address.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 
 const HEALTH_CHECK_SOURCE = "sidecar-health-check";
 const HEALTH_CHECK_TITLE = "gigradar's own server isn't responding";
 
 export interface SidecarHealthCheckOptions {
-  /** Defaults to GIGRADAR_PORT (matching src-tauri/src/lib.rs's own port-resolution convention) or 3000. */
-  port?: number;
   /** How often to poll. Default 5 minutes -- frequent enough to catch a real outage fast, infrequent enough to be a non-issue in cost/noise. */
   intervalMs?: number;
   /** Consecutive failed checks required before raising an issue -- tolerates a brief restart (e.g. a real app update) without a false alarm. Default 3 (with the default 5-minute interval, ~10-15 minutes of continuous downtime). */
   consecutiveFailureThreshold?: number;
-  /** Injectable for tests -- a function that resolves iff the server is healthy, rejects/throws otherwise. Defaults to a real fetch against http://127.0.0.1:{port}/. */
+  /** Injectable for tests -- a function that resolves iff the server is healthy, rejects/throws otherwise. Defaults to a real fetch of the running dashboard. */
   checkFn?: () => Promise<void>;
   raiseIssueFn?: typeof raiseIssue;
   resolveIssuesForSourceFn?: typeof resolveIssuesForSource;
@@ -46,12 +45,15 @@ export interface SidecarHealthCheckHandle {
   getConsecutiveFailures: () => number;
 }
 
-async function defaultCheck(port: number): Promise<void> {
+async function defaultCheck(): Promise<void> {
+  // Looked up every time: a restarted server gets another port.
+  const dashboard = runningDashboard();
+  if (!dashboard) throw new Error("gigradar sidecar-health-check: no gigradar server is running");
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/`, { signal: controller.signal });
-    if (!res.ok) throw new Error(`gigradar sidecar-health-check: got HTTP ${res.status} from port ${port}`);
+    const res = await fetch(new URL("/", dashboard.direct), { signal: controller.signal });
+    if (!res.ok) throw new Error(`gigradar sidecar-health-check: got HTTP ${res.status} from ${dashboard.direct}`);
   } finally {
     clearTimeout(timeout);
   }
@@ -63,11 +65,9 @@ async function defaultCheck(port: number): Promise<void> {
  * this function's own return is synchronous and always succeeds.
  */
 export function startSidecarHealthCheck(options: SidecarHealthCheckOptions = {}): SidecarHealthCheckHandle {
-  const envPort = Number(process.env.GIGRADAR_PORT);
-  const port = options.port ?? (Number.isFinite(envPort) && envPort > 0 ? envPort : 3000);
   const intervalMs = options.intervalMs ?? 5 * 60 * 1000;
   const threshold = options.consecutiveFailureThreshold ?? 3;
-  const checkFn = options.checkFn ?? (() => defaultCheck(port));
+  const checkFn = options.checkFn ?? defaultCheck;
   const raiseIssueFn = options.raiseIssueFn ?? raiseIssue;
   const resolveIssuesForSourceFn = options.resolveIssuesForSourceFn ?? resolveIssuesForSource;
   const setIntervalFn = options.setIntervalFn ?? ((fn: () => void, ms: number) => setInterval(fn, ms));
@@ -94,7 +94,7 @@ export function startSidecarHealthCheck(options: SidecarHealthCheckOptions = {})
           source: HEALTH_CHECK_SOURCE,
           title: HEALTH_CHECK_TITLE,
           message: `gigradar's local server has not responded to ${consecutiveFailures} consecutive health checks. If the app looks frozen, quitting and relaunching it usually fixes this. (${message})`,
-          context: { port, consecutiveFailures },
+          context: { consecutiveFailures },
         });
         issueRaisedThisOutage = true;
       }

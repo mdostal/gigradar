@@ -20,6 +20,13 @@
  * NOT a full dark-mode conversion of the data-dense dashboard/config pages,
  * which stay light for table/form readability.
  */
+/* Native controls (checkbox, date field, scrollbar) in the page's own mode; used by /two. */
+.native-in-mode { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme-mode="light"]) .native-in-mode { color-scheme: dark; }
+}
+[data-theme-mode="dark"] .native-in-mode { color-scheme: dark; }
+
 @theme inline {
   /* Legacy brand-* utilities now follow the active theme and light/dark mode
      (they were fixed dark-navy values, so they broke contrast in light mode

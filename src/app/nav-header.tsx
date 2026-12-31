@@ -14,6 +14,7 @@ import { SearchProfileSwitcher, type SearchProfileNav } from "./search-profile-s
 /** Exported so it's directly assertable in tests without rendering. */
 export const NAV_LINKS = [
   { href: "/", label: "Today" },
+  { href: "/two", label: "Two for today" },
   { href: "/inbox", label: "Inbox" },
   { href: "/pipeline", label: "Pipeline" },
   { href: "/engagements", label: "Engagements" },

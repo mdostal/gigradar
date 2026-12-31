@@ -1,5 +1,6 @@
 import { ScamScreenSchema } from "./scam-screen.js";
 import { HiringPostsSchema } from "./hiring-posts.js";
+import { TwoForTodaySchema } from "./two-for-today.js";
 import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
@@ -14,6 +15,7 @@ import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // valid state (see types.ts's doc comments: no roleArea => every gig tiers
 // "yellow", the correct do-nothing default, not an error condition).
 import { z } from "zod";
+import { isValidTimeZone } from "../apply/zoned-time.js";
 
 /**
  * Which config keys this build knows. `list_apply_batch` returns it as
@@ -26,7 +28,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 7;
+export const CONFIG_SCHEMA_VERSION = 10;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -756,6 +758,7 @@ export const ConfigObjectSchema = z.object({
   researchGate: ResearchGateConfigSchema.optional(),
   scamScreen: ScamScreenSchema.optional(),
   hiringPosts: HiringPostsSchema.optional(),
+  twoForToday: TwoForTodaySchema.optional(),
   scamAlerts: ScamAlertsConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
@@ -813,6 +816,39 @@ export const ConfigObjectSchema = z.object({
       cardeaToken: z
         .string()
         .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_TOKEN", never the token'),
+    })
+    .optional(),
+  // Events from Cardea (PANT-4785): see types.ts's Config.cardea.
+  cardea: z
+    .strictObject({
+      inboundToken: z
+        .string()
+        .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_INBOUND_TOKEN", never the token'),
+      mustNotSay: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+    })
+    .optional(),
+  // Urgent texts (PANT-4904): see types.ts's Config.urgentAlerts.
+  urgentAlerts: z
+    .strictObject({
+      enabled: z.boolean(),
+      kinds: z.array(z.enum(["offer", "booking-soon", "due-soon", "work-ready", "account-problem", "blocked-run"])).max(6).optional(),
+      hours: z
+        .strictObject({
+          from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour "HH:MM", such as "09:00"'),
+          to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use 24-hour "HH:MM", such as "20:00"'),
+        })
+        .optional(),
+      timeZone: z.string().refine(isValidTimeZone, 'Use an IANA time zone such as "America/Chicago"').optional(),
+      send: z
+        .strictObject({
+          url: z.string().regex(/^https?:\/\//i, "Use the http(s) address Cardea takes alerts on"),
+          token: z
+            .string()
+            .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:CARDEA_ALERT_TOKEN", never the token')
+            .optional(),
+        })
+        .optional(),
+      blockedRunMinutes: z.number().int().min(1).max(1440).optional(),
     })
     .optional(),
   // Accounts registry (PANT-1941): see types.ts's Config.accounts.
