@@ -21,7 +21,7 @@
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
     "test:impacted": "NODE_OPTIONS=--experimental-sqlite node scripts/test-impacted.mjs",
-    "test:e2e": "node --experimental-sqlite --import tsx ./node_modules/@playwright/test/cli.js test",
+    "test:e2e": "node --experimental-sqlite --require ./tests/sqlite.cjs --import tsx ./node_modules/@playwright/test/cli.js test",
     "radar": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/runner.ts",
     "mcp": "NODE_OPTIONS=--experimental-sqlite tsx src/mcp/server.ts",
     "mcp:google-workspace": "NODE_OPTIONS=--experimental-sqlite tsx scripts/google-workspace-mcp.ts",
