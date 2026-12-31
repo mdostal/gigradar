@@ -1,0 +1,17 @@
+id: notifications-worth-reading
+title: "Notifications worth reading"
+ticket: PANT-4782
+status: in-progress
+base_branch: dev
+goal: >
+  A popup only for something the person must do or wants to know now.
+  Everything else is stored on the Issues page and appears, at most, as one
+  line of a daily summary.
+acceptance:
+  - Every issue is still stored and shown on the Issues page.
+  - Popups only for replies, interviews, calls starting soon, answers only the person can give, and a board really signed out after a retry.
+  - One daily summary, only when it holds something; a sync that changed nothing is neither a popup nor an error.
+  - A failing source is told once after a set time (default 24 h), with one fixing button, and not again until it has worked.
+  - Each popup says what happened, why it matters, and has one action; no raw URLs, HTTP codes or internal source names.
+  - Settings with visible controls (on / summary / off per kind, quiet hours, maximum per day).
+  - A replay test of the 24-31 December week gives 0 popups and at most one summary line per kind.
