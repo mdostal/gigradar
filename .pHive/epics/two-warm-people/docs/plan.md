@@ -34,6 +34,8 @@ The owner approves exact text. Nothing in core sends.
 | Provider text that reads like an instruction | It is untrusted data: wrapped in MCP results, never used as approval. |
 | Spending by accident | Metered DealFrame tools are refused when the price is unknown, or the day's limit (default 0) would be passed. |
 | DealFrame can send email and run cadences | None of those tools are in the adapter's allow list. |
+| A chart line nobody stated | Drawn dashed and called guessed. An unknown boss is listed apart, never invented. |
+| DealFrame overwrites the chart the owner made | A chart made by hand stays; only a missing map link is filled in. |
 
 ## Not in this epic
 

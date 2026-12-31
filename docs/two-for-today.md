@@ -37,6 +37,25 @@ Open **Two for today** (`/two`).
 - **What works** counts requests, yeses, answers, calls and work by event,
   role and wording, and says "too few to say" below your limit.
 
+## Who is who
+
+Each card opens with the chart of the company: who leads, who reports to
+whom, who owns the problem, who decides and who can introduce you. The person
+to contact first is outlined.
+
+- **Guessed** marks (dashed) and lines come from a job title or from wording
+  the source itself calls a guess. Everything else was stated by the source.
+- Somebody whose boss no source names is listed under the chart, not placed
+  in it.
+- Above 12 people the card shows the marked people and the line above them.
+  **Show all** opens the rest.
+- **Open the map in DealFrame** is there when the map is known.
+
+The chart comes from DealFrame after the two are picked and is fetched again
+after 7 days. To prepare one by hand, tell your assistant who works there and
+who reports to whom; it saves that with `record_company_map`. Give the source
+and mark what you guess. A chart made by hand is never replaced by DealFrame.
+
 ## The week
 
 Requests are split into the daily two, applications and held back, and never
@@ -71,6 +90,7 @@ only agents you trust with all of them.
 | `pick_two_today` | Collects and picks. |
 | `check_two_today_send` | Gives the approved text right before sending, or says why not. |
 | `record_two_today_step` | Sent, accepted, replied, later, no, call, work. |
+| `record_company_map` | Saves the chart of a company: people, bosses, who owns and decides, what is guessed. |
 | `give_contacts` | Gives another agent people for its product, and marks them as taken. |
 | `hold_contact` | Reserves a person, or says taken, wait or no. |
 

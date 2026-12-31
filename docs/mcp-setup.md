@@ -207,6 +207,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `update_hiring_post` | write, idempotent, destructive | Correct a hiring post's reading, add research, mark it gone, join it to another, or erase it. |
 | `list_hiring_posts` | read-only | List hiring posts to research and ranked, or the unclear, aside and gone ones. |
 | `get_two_today` | read-only | Today's picked people with the dated event, the reasons and the draft, plus the runners-up, the weekly room and the results so far. See [two-for-today.md](two-for-today.md). |
+| `record_company_map` | write, idempotent | Keep the chart of a company for the Two for today card: `company`, `source`, `asOf`, `mapLink` (https) and up to 200 `people` with `reportsTo` (name or profile link), `leads`, `ownsProblem`, `decides` (`true` or `"guessed"`), `canIntroduce` and `knownThrough`. Replaces the earlier chart; an unclear name or a circle is refused. DealFrame does not replace a chart recorded here. Record it before `pick_two_today`. Writes to nobody. |
 | `record_events` | write, idempotent | Keep dated events about companies, each with its source link and exact words. An event without a date or link is kept aside and never leads to a message. |
 | `pick_two_today` | write, open-world | Collect the day's events and pick at most the number of people the owner set. Contacts nobody; picking again the same day returns the same people. |
 | `check_two_today_send` | read-only | Ask right before sending: returns the text only when the owner approved it and nothing changed since. |

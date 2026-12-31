@@ -8,7 +8,8 @@ All notable changes to this project are documented in this file.
 
 - **Two for today (PANT-4817).** The new page `/two` picks at most two people
   a day because something just happened at their company: a dated source, the
-  person who owns the problem, a second option and a draft. You approve the
+  person who owns the problem, a second option and a draft. The card opens
+  with the chart of the company, with guesses marked as guesses. You approve the
   exact text; nothing here sends. After they accept, a welcome draft comes two
   working days later, unless they wrote first. It has a weekly limit with a
   split, one check shared by all senders, results by event, role and wording,

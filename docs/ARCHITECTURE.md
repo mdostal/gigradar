@@ -5364,6 +5364,12 @@ relations stay in the people store.
   no longer match. Sent text must equal approved text. The welcome is made by
   `followUps()` from a stored due time, so a restart neither loses nor
   repeats it.
+- `company-map.ts` keeps the chart of a company (`two_maps`,
+  `two_map_people`) and builds what the card draws. Each claim is `stated`,
+  `guessed` or absent; a role alone only ever gives `guessed`. A chart made
+  by hand refuses unclear input and is never replaced by a provider; a
+  provider's unclear lines are dropped. `keep-person.ts` is the one way a
+  found person enters the people store.
 - `door.ts` serves other agents, which write in their own name. It gives a
   person with the email address and marks them taken in one transaction,
   after a fresh check; every other text goes through
