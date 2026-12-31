@@ -54,7 +54,7 @@ export function SettingsForm({ settings }: { settings: TwoSettings }) {
 
       <fieldset>
         <legend className="font-medium">Picking</legend>
-        <label className="mt-2 flex items-start gap-2 text-sm leading-6"><input className={check} type="checkbox" name="enabled" defaultChecked={settings.enabled} /> Pick by itself on weekdays</label>
+        <label className="mt-2 flex items-start gap-2 text-sm leading-6 max-sm:min-h-11"><input className={check} type="checkbox" name="enabled" defaultChecked={settings.enabled} /> Pick by itself on weekdays</label>
         <div className="mt-3 grid gap-3 sm:grid-cols-3">
           <Whole name="perDay" label="People a day" value={settings.perDay} min={1} max={2} />
           <Whole name="minimumScore" label="Lowest score to pick" value={settings.minimumScore} max={100} />
@@ -83,7 +83,7 @@ export function SettingsForm({ settings }: { settings: TwoSettings }) {
           <Line name="group" label="Your group, for the welcome (optional)" value={settings.group ?? ""} hint="One line: that you are part of a group and glad to introduce somebody else." />
           <Line name="holidays" label="Holidays (optional)" value={settings.holidays.join(", ")} max={6000} hint="As 2027-01-01, separated by commas. No welcome comes on these days." />
         </div>
-        <label className="mt-3 flex items-start gap-2 text-sm leading-6"><input className={check} type="checkbox" name="paidDirectMessages" defaultChecked={settings.paidDirectMessages} />
+        <label className="mt-3 flex items-start gap-2 text-sm leading-6 max-sm:min-h-11"><input className={check} type="checkbox" name="paidDirectMessages" defaultChecked={settings.paidDirectMessages} />
           <span>Paid LinkedIn: allow direct messages to people you are not connected to<span className="block text-xs text-brand-text-dim">Turn this on when you have the paid plan. It buys nothing.</span></span>
         </label>
       </fieldset>

@@ -13,7 +13,7 @@ import { CopyText } from "./copy-text";
 
 export const control = "mt-1 block w-full rounded border border-brand-border bg-brand-bg p-2 text-brand-text max-sm:min-h-11 max-sm:text-base";
 export const check = "size-6 shrink-0 accent-brand-accent";
-export const link = "inline-flex min-h-6 items-center underline";
+export const link = "py-1.5 underline";
 /** The box grows with its text: what is approved must be in view. */
 const whole = "min-h-24! [field-sizing:content]";
 export const button = "rounded-md border border-brand-border bg-brand-bg-elevated px-3 py-2 text-sm font-medium max-sm:min-h-11 text-brand-text hover:border-brand-accent motion-reduce:transition-none";
@@ -204,7 +204,7 @@ export function NextCard({ request, ctx, tomorrow }: { request: TwoRequest; ctx:
           <label className="text-sm font-medium">Message
             <textarea key={request.welcome} className={`${control} ${whole} font-normal`} name="text" rows={14} maxLength={1900} defaultValue={request.welcome ?? ""} required />
           </label>
-          <label className="mt-2 flex items-center gap-2 text-sm"><input className={check} type="checkbox" name="read" required /> I read the whole conversation again</label>
+          <label className="mt-2 flex items-center gap-2 text-sm max-sm:min-h-11"><input className={check} type="checkbox" name="read" required /> I read the whole conversation again</label>
           <button className={`${primary} mt-3`}>Approve this text</button>
         </form>
       )}

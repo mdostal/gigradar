@@ -66,7 +66,7 @@ function ForApplication({ ctx }: { ctx: TwoContext }) {
                 {people.map((person) => <option key={person.id} value={person.id}>{[person.name, person.role, person.company?.name].filter(Boolean).join(", ")}</option>)}</select></label>
               <label>Application<select className={control} name="gigKey" required defaultValue=""><option value="" disabled>Choose an application</option>
                 {applications.map((item) => <option key={item.gigKey} value={item.gigKey}>{item.label}</option>)}</select></label>
-              <label className="flex items-center gap-2 sm:col-span-2"><input className={check} type="checkbox" name="held" /> Use the requests held back, not the share for applications</label>
+              <label className="flex items-center gap-2 max-sm:min-h-11 sm:col-span-2"><input className={check} type="checkbox" name="held" /> Use the requests held back, not the share for applications</label>
               <div><button className={button}>Add this person</button></div>
             </form>}
       </div>
@@ -155,7 +155,7 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
   return (
     <>
       <RenderedProfileMarker />
-      <main className="mx-auto max-w-6xl space-y-8 p-4 text-brand-text sm:p-6">
+      <main className="native-in-mode mx-auto max-w-6xl space-y-8 p-4 text-brand-text sm:p-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <h1 className="font-theme-heading text-3xl font-bold tracking-tight">Two for today</h1>
@@ -178,7 +178,7 @@ export default async function TwoForTodayPage({ searchParams }: { searchParams: 
               <ul className="divide-y divide-brand-border px-4 pb-2 text-sm">{runnersUp.map((item) => {
                 const event = getEvent(item.eventId, ctx);
                 return event && <li key={item.eventId} className="py-2">
-                  <p><span className="font-medium">{event.company}</span>: {event.sourceUrl ? <a className="inline-block py-1 underline" href={event.sourceUrl} target="_blank" rel="noreferrer">{event.headline}</a> : event.headline} <span className="text-brand-text-dim">({event.occurredOn ? dayWords(event.occurredOn) : "no date"}{item.score === null ? "" : `, score ${item.score}`})</span></p>
+                  <p><span className="font-medium">{event.company}</span>: {event.sourceUrl ? <a className="py-1.5 underline" href={event.sourceUrl} target="_blank" rel="noreferrer">{event.headline}</a> : event.headline} <span className="text-brand-text-dim">({event.occurredOn ? dayWords(event.occurredOn) : "no date"}{item.score === null ? "" : `, score ${item.score}`})</span></p>
                   <p className="text-brand-text-dim">{item.whyNot}</p>
                 </li>;
               })}</ul>
