@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Sosia in Settings → Plugins (PANT-4914).** The page now offers Sosia:
+  where to get it, plain setup steps, a field for its key and a check.
+  "Connected" means Sosia accepted the key and listed its tools; the check
+  calls none of them. GigRadar finds a running Sosia by itself. The key is
+  kept in the encrypted `.env`; `config.json` holds a reference in the new
+  `plugins.<id>.token`. `CONFIG_SCHEMA_VERSION` is 9: press Remove key (or
+  remove `token`) before going back to an older build.
 - **Results come back from Cardea (PANT-4785).** Cardea can post messages,
   replies, bookings, calls and judged senders to `/api/cardea/events`. Each
   is matched to its job, person or company and updates the stage, interview

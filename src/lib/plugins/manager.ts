@@ -12,9 +12,12 @@
 import { spawn } from "node:child_process";
 import { peekRawConfig } from "../config/save.js";
 import { pinCommand, pluginManifest, type PluginManifestEntry } from "./manifest.js";
+import { programPresent, runningApp, type LocalApp } from "./local-app.js";
+import { listMcpTools, safeForKey, type McpAnswer } from "./mcp-probe.js";
+import { keyVariable, readPartnerKey } from "./partner-key.js";
 import { findVersion, satisfies } from "./semver.js";
 
-export type PluginStatus = "not-installed" | "installed" | "connected" | "version-mismatch" | "error" | "disabled";
+export type PluginStatus = "not-installed" | "installed" | "needs-key" | "connected" | "version-mismatch" | "error" | "disabled";
 
 export interface CliAnswer {
   /** False when the command is missing, timed out or exited non-zero. */
@@ -32,6 +35,11 @@ export interface HttpAnswer {
 export interface PluginProbes {
   cli(command: string, args: string[]): Promise<CliAnswer>;
   http(url: string): Promise<HttpAnswer>;
+  /** The partner probes (PANT-4914). Optional so a test that has no partner need not fake them. */
+  mcp?(url: string, key: string): Promise<McpAnswer>;
+  running?(localName: string): LocalApp | null;
+  present?(programs: string[]): boolean;
+  readKey?(variable: string): string | undefined;
 }
 
 export interface PluginState {
@@ -54,6 +62,8 @@ export interface PluginState {
   /** The install command for the pinned version, when it has one. */
   pinCommand: string | null;
   setup: string[];
+  /** For a partner reached with a key: where to get it, and whether one is saved. Never the key. */
+  key: { help: string; saved: boolean } | null;
 }
 
 const CLI_TIMEOUT_MS = 5000;
@@ -101,7 +111,9 @@ async function getHealth(url: string): Promise<HttpAnswer> {
   }
 }
 
-export const realProbes: PluginProbes = { cli: runCli, http: getHealth };
+export const realProbes: PluginProbes = {
+  cli: runCli, http: getHealth, mcp: listMcpTools, running: runningApp, present: programPresent, readKey: readPartnerKey,
+};
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
@@ -138,7 +150,7 @@ function withoutCredentials(url: string): string {
 /** Where an http plugin is probed: the owner's `plugins[id].url`, else the manifest's env var, else its default. */
 export function pluginBaseUrl(entry: PluginManifestEntry, raw: Record<string, unknown>,
   env: Record<string, string | undefined>): string | null {
-  if (entry.probe.kind !== "http") return null;
+  if (entry.probe.kind !== "http" && entry.probe.kind !== "mcp") return null;
   const configured = record(record(raw.plugins)[entry.id]).url;
   if (typeof configured === "string" && configured.trim()) return configured.trim();
   const fromEnv = entry.probe.urlEnv ? env[entry.probe.urlEnv]?.trim() : undefined;
@@ -147,7 +159,9 @@ export function pluginBaseUrl(entry: PluginManifestEntry, raw: Record<string, un
 }
 
 function joinUrl(base: string, path: string): string {
-  return `${base.replace(/\/+$/, "")}${path}`;
+  const trimmed = base.replace(/\/+$/, "");
+  // A partner shows its full address, path included, so that may be what was pasted.
+  return trimmed.endsWith(path) ? trimmed : `${trimmed}${path}`;
 }
 
 function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
@@ -167,6 +181,7 @@ function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
     detail: "",
     pinCommand: pinCommand(entry),
     setup: entry.setup,
+    key: null,
   };
 }
 
@@ -174,8 +189,49 @@ function mismatch(state: PluginState, version: string): PluginState {
   return {
     ...state,
     status: "version-mismatch",
-    detail: `Version ${version} is outside the tested range ${state.compatible}. Install ${state.pinned} with the command below.`,
+    detail: `Version ${version} is outside the tested range ${state.compatible}. Install ${state.pinned} ${/^https:/.test(state.pinCommand ?? "") ? "from the page" : "with the command"} below.`,
   };
+}
+
+/**
+ * A partner reached over MCP with a key (PANT-4914). "Connected" means it
+ * accepted the key and listed its tools; an open port alone is not enough.
+ */
+async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginManifestEntry["probe"], { kind: "mcp" }>,
+  raw: Record<string, unknown>, env: Record<string, string | undefined>, probes: PluginProbes, start: PluginState): Promise<PluginState> {
+  const { name } = entry;
+  const key = (probes.readKey ?? readPartnerKey)(keyVariable(record(record(raw.plugins)[entry.id]).token, probe.keyEnv));
+  const state: PluginState = { ...start, key: { help: probe.keyHelp, saved: key !== undefined } };
+  const set = pluginBaseUrl(entry, raw, env);
+  const app = !set && probe.localName ? (probes.running ?? runningApp)(probe.localName) : null;
+  const url = set ?? app?.url;
+  if (!url) {
+    return (probes.present ?? programPresent)(probe.programs ?? [])
+      ? { ...state, status: "installed", detail: `${name} is installed but not open. Open it, then press Check again.` }
+      : { ...state, detail: `${name} is not open on this computer. Install it, or open it if you have it, then press Check again.` };
+  }
+  const endpoint = withoutCredentials(url);
+  const listed = app?.version ? findVersion(app.version) : null;
+  const found = { ...state, endpoint, installed: listed };
+  if (!safeForKey(url)) {
+    return { ...found, status: "error", detail: `GigRadar does not send a key to ${endpoint}: use an https address, or one on this computer.` };
+  }
+  if (listed && entry.compatible && !satisfies(listed, entry.compatible)) return mismatch(found, listed);
+  if (!key) return { ...found, status: "needs-key", detail: `${name} still needs a key. Paste it below and press Connect.` };
+
+  const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key);
+  if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer at ${endpoint}. Check that it is open, then press Check again.` };
+  if (answer.outcome === "refused") return { ...found, status: "error", detail: `${name} did not accept the saved key. Get a new one and paste it below.` };
+  if (answer.outcome === "failed") {
+    return { ...found, status: "error", detail: `${endpoint} answered, but not as ${name} should${answer.status ? ` (HTTP ${answer.status})` : ""}. Check the address, then press Check again.` };
+  }
+  const version = (answer.version ? findVersion(answer.version) : null) ?? listed;
+  const known = { ...found, installed: version };
+  if (version && entry.compatible && !satisfies(version, entry.compatible)) return mismatch(known, version);
+  if (answer.tools.length === 0) {
+    return { ...known, status: "error", detail: `${name} accepted the key but lets GigRadar use nothing yet. Allow it there, then press Check again.` };
+  }
+  return { ...known, status: "connected", detail: `${name} accepted the key and offers GigRadar ${answer.tools.length} ${answer.tools.length === 1 ? "tool" : "tools"}.` };
 }
 
 /** One plugin's state. Never throws. */
@@ -202,6 +258,7 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
     if (probe.kind === "builtin") {
       return { ...state, status: "installed", detail: "The adapter ships with GigRadar; nothing to install." };
     }
+    if (probe.kind === "mcp") return await checkPartner(entry, probe, raw, env, probes, state);
     if (probe.kind === "cli") {
       const answer = await probes.cli(probe.command, probe.args);
       if (!answer.ok) {

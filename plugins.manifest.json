@@ -63,6 +63,35 @@
       ]
     },
     {
+      "id": "plugin.sosia",
+      "name": "Sosia",
+      "role": "Career record: what you have done, with the proof behind each skill",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/sosia",
+      "compatible": ">=0.13.0 <0.14.0",
+      "pinned": "0.13.0",
+      "probe": {
+        "kind": "mcp",
+        "localName": "sosia",
+        "urlEnv": "SOSIA_URL",
+        "path": "/mcp",
+        "keyEnv": "SOSIA_NEIGHBOUR_TOKEN",
+        "keyHelp": "In Sosia, open Settings, then Neighbours. Add GigRadar, tick what it may read, and copy the token. Sosia shows it once.",
+        "programs": [
+          "sosia",
+          "sosia-desktop"
+        ]
+      },
+      "install": "https://github.com/mdostal/sosia/releases/tag/v{pinned}",
+      "setup": [
+        "Download Sosia for your computer from the page above and open it. It is not signed, so your computer warns you the first time; Sosia's install guide shows how to go on.",
+        "Go through Sosia's first start. GigRadar finds Sosia by itself while it is open.",
+        "In Sosia, open Settings, then Neighbours, and add GigRadar. Tick \"What can be proven\", then copy the token. Sosia shows it once.",
+        "Paste the token here and press Connect.",
+        "If Sosia runs on another computer, enter its https address here first."
+      ]
+    },
+    {
       "id": "plugin.kuebiko",
       "name": "Kuebiko",
       "role": "Learning engine: lessons on a gap or before a round, held by voice or chat through Cardea",

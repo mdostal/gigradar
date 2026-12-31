@@ -9,13 +9,14 @@ import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { peekRawConfig } from "@/lib/config/save";
 import { checkPlugins, type PluginState, type PluginStatus } from "@/lib/plugins/manager";
 import { sessionPlacements } from "@/lib/plugins/portunus";
-import { CheckAgainButton, PluginControls, SessionMoveButton } from "./plugins-client";
+import { CheckAgainButton, PartnerKeyForm, PluginControls, SessionMoveButton } from "./plugins-client";
 
 export const dynamic = "force-dynamic";
 
 const STATUS: Record<PluginStatus, { label: string; tone: string }> = {
   connected: { label: "Connected", tone: "border-theme-ok-border bg-theme-ok-bg text-theme-ok-fg" },
   installed: { label: "Installed, not answering", tone: "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg" },
+  "needs-key": { label: "Needs a key", tone: "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg" },
   "not-installed": { label: "Not installed", tone: "border-theme-surface-border text-theme-text-dim" },
   "version-mismatch": { label: "▲ Version mismatch", tone: "border-theme-err-border bg-theme-err-bg text-theme-err-fg" },
   error: { label: "▲ Error", tone: "border-theme-err-border bg-theme-err-bg text-theme-err-fg" },
@@ -43,6 +44,8 @@ function configuredUrl(raw: Record<string, unknown>, id: string): string {
 function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, unknown> }) {
   const status = STATUS[plugin.status];
   const loud = plugin.status === "version-mismatch";
+  // A partner that comes as a download has a page, not a command.
+  const download = plugin.pinCommand?.startsWith("https://") ? plugin.pinCommand : null;
   return (
     <li
       data-plugin={plugin.id}
@@ -87,7 +90,19 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
 
       <p className={`text-sm ${loud || plugin.status === "error" ? "font-medium text-theme-err-fg" : "text-theme-text"}`}>{plugin.detail}</p>
 
-      {plugin.pinCommand && plugin.enabled && plugin.status !== "connected" && (
+      {download && plugin.enabled && (plugin.status === "not-installed" || loud) && (
+        <p className="text-sm">
+          <a className="font-medium text-theme-info-fg underline" href={download} target="_blank" rel="noreferrer">
+            Get {plugin.name} {plugin.pinned}
+          </a>
+        </p>
+      )}
+
+      {plugin.key && plugin.enabled && (
+        <PartnerKeyForm id={plugin.id} name={plugin.name} help={plugin.key.help} saved={plugin.key.saved} />
+      )}
+
+      {plugin.pinCommand && !download && plugin.enabled && plugin.status !== "connected" && (
         <div>
           <p className="text-xs text-theme-text-dim">{loud ? "Install the pinned version:" : "Install command (pinned version):"}</p>
           <pre className="mt-1 overflow-x-auto rounded-md border border-theme-surface-border bg-theme-surface-raised p-2 font-theme-mono text-xs text-theme-text">
@@ -110,7 +125,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
         name={plugin.name}
         enabled={plugin.enabled}
         url={configuredUrl(raw, plugin.id)}
-        hasAddress={plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
+        hasAddress={plugin.key !== null || plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
       />
     </li>
   );
@@ -157,7 +172,7 @@ export default async function PluginsPage() {
 
       {attention > 0 && (
         <p role="alert" className="rounded-xl border border-theme-err-border bg-theme-err-bg p-3 text-sm font-medium text-theme-err-fg">
-          ▲ {attention} {attention === 1 ? "plugin needs" : "plugins need"} attention. The card below shows the exact command to fix it.
+          ▲ {attention} {attention === 1 ? "plugin needs" : "plugins need"} attention. The card below says how to fix it.
         </p>
       )}
 
