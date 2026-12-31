@@ -18,9 +18,9 @@
     "gigradar": "scripts/gigradar-cli.mjs"
   },
   "scripts": {
-    "dev": "NODE_OPTIONS=--experimental-sqlite next dev -H 127.0.0.1",
+    "dev": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs dev",
     "build": "NODE_OPTIONS=--experimental-sqlite next build",
-    "start": "NODE_OPTIONS=--experimental-sqlite next start -H 127.0.0.1",
+    "start": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs start",
     "typecheck": "tsc --noEmit",
     "test": "NODE_OPTIONS=--experimental-sqlite vitest run",
     "test:impacted": "NODE_OPTIONS=--experimental-sqlite node scripts/test-impacted.mjs",

@@ -1,0 +1,11 @@
+id: callers
+epic: local-name
+title: Everything that opened port 3000 or 3917 asks for the address
+status: pending
+depends_on: [server]
+acceptance_criteria:
+  - Electron and Tauri open the direct address the server reports, not a guessed port.
+  - MCP links, status, the watchdog, the scheduler health check and the update script look up the running address.
+  - The T3 preview and embed view use the name.
+verification:
+  - Unit tests per caller; no literal 3000 or 3917 default left outside the move-over code.

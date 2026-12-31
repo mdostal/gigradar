@@ -428,3 +428,27 @@ entries:
         at: "2026-09-07T18:58:00Z"
       - state: closed
         at: "2026-09-07T19:10:00Z"
+
+  - id: t-004
+    state: plan-ready
+    kind: idea
+    title: "GigRadar opens by its own local name, with no fixed port"
+    description: |
+      PANT-4783. GigRadar claims port 3000 (3917 under systemd). Any other
+      local program that wants the port collides with it. Adopt the
+      local-names contract (mdostal/vulcan docs/local-names.md, PANT-4428):
+      the system picks the port and the app opens at
+      http://gigradar.localhost. Existing installs move over by themselves.
+    reporter: "owner, via PANT-4783"
+    reported_at: "2026-12-31T00:00:00Z"
+    priority: p1
+    severity: major
+    linked_epic: local-name
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - {state: inbox, at: "2026-12-31T00:00:00Z"}
+      - {state: clarified, at: "2026-12-31T00:00:00Z"}
+      - {state: prioritized, at: "2026-12-31T00:00:00Z"}
+      - {state: plan-ready, at: "2026-12-31T00:00:00Z"}

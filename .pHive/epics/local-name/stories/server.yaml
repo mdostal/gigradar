@@ -1,0 +1,14 @@
+id: server
+epic: local-name
+title: One server start that takes a system port and the local name
+status: in-progress
+depends_on: []
+acceptance_criteria:
+  - With no setting the system picks the port, on 127.0.0.1 only.
+  - The app is reachable at http://gigradar.localhost through the shared front door, and at its direct address with no front door.
+  - A second install gets gigradar-2. The first name an install gets is saved and asked for again.
+  - Every request and WebSocket upgrade with a Host outside the contract's list gets 421 before Next sees it.
+  - A fixed port set on purpose is used. When it is taken, GigRadar says so and starts on a system port.
+verification:
+  - Vitest cases copied from the contract's test list, with real sockets and temporary folders.
+  - Real start of the built app, the standalone bundle and the dev server with hot reload through the front door.
