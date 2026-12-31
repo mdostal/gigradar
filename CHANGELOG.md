@@ -6,6 +6,25 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Connect Sosia with one click (PANT-4914).** Press Connect, say yes in
+  Sosia, and the plugins page shows "Connected". Nothing to copy. Sosia
+  decides what GigRadar may read and can pause or end it; Disconnect ends it
+  on both sides. Other partners get the button once their release takes
+  connections (Cardea and Kuebiko do not yet). GigRadar now keeps one id per
+  install in the list of running apps.
+- **DealFrame connects from Settings → Plugins (PANT-4914).** A sign-up link,
+  setup steps, a key field and a free check that the key works. The outreach CLI
+  uses the same key, finds DealFrame's tools by itself and shows your balance
+  and DealFrame's prices before anything is spent. It uses a company or person
+  already in DealFrame instead of adding it again. `DEALFRAME_TOOLS` is no
+  longer read. Not yet tried with a live account.
+- **Sosia in Settings → Plugins (PANT-4914).** The page now offers Sosia:
+  where to get it, plain setup steps, a field for its key and a check.
+  "Connected" means Sosia accepted the key and listed its tools; the check
+  calls none of them. GigRadar finds a running Sosia by itself. The key is
+  kept in the encrypted `.env`; `config.json` holds a reference in the new
+  `plugins.<id>.token`. `CONFIG_SCHEMA_VERSION` is 9: press Remove key (or
+  remove `token`) before going back to an older build.
 - **Results come back from Cardea (PANT-4785).** Cardea can post messages,
   replies, bookings, calls and judged senders to `/api/cardea/events`. Each
   is matched to its job, person or company and updates the stage, interview

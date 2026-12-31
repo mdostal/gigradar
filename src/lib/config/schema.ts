@@ -26,7 +26,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 8;
+export const CONFIG_SCHEMA_VERSION = 9;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -801,6 +801,8 @@ export const ConfigObjectSchema = z.object({
       z.strictObject({
         enabled: z.boolean().optional(),
         url: z.url({ protocol: /^https?$/ }).refine((u) => !new URL(u).username && !new URL(u).password, "Keep credentials out of the address").optional(),
+        // A partner's key (PANT-4914), as a reference only.
+        token: z.string().regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, 'Store a reference such as "env:SOSIA_NEIGHBOUR_TOKEN", never the key').optional(),
       }),
     )
     .optional(),

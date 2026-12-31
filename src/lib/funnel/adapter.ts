@@ -37,12 +37,20 @@ export type Batch = Plan & { batchId: string; opportunityId: string };
 export type ContactContext = { contact: string; history: CardeaContext };
 export const pipelineStage = (event: Outcome) => stages[event.kind];
 
+/** A failure whose message is GigRadar's own words, safe to show. Never put a provider's text or a key in it. */
+export class FunnelProblem extends Error {}
+
+/** What a run may spend at the provider, in its own unit and prices, read just before the owner is asked. */
+export type Cost = { balance: number; steps: string[]; prices: string[] };
+
 export interface FunnelAdapter {
+  /** For a provider that charges: read the balance and prices without spending or naming the target. Throws when it cannot. */
+  quote?(): Promise<Cost>;
   upsertCompany(target: Company): Promise<void>;
   upsertProspect(contact: Prospect): Promise<void>;
   fetchStakeholderMap(companyDomain: string): Promise<z.infer<typeof stakeholderMap>>;
   generateCallList(approvedTargetIds: string[]): Promise<Plan>;
-  syncPipelineStage(opportunityId: string, stage: string, metadata: Outcome): Promise<void>;
+  syncPipelineStage(target: Company, stage: string, metadata: Outcome): Promise<void>;
 }
 
 export interface CommsChannel {

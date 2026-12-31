@@ -7,15 +7,17 @@ import { PORTUNUS_REF } from "@/lib/config/secret-fields";
 import Link from "next/link";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { peekRawConfig } from "@/lib/config/save";
+import { openAsk } from "@/lib/plugins/connect";
 import { checkPlugins, type PluginState, type PluginStatus } from "@/lib/plugins/manager";
 import { sessionPlacements } from "@/lib/plugins/portunus";
-import { CheckAgainButton, PluginControls, SessionMoveButton } from "./plugins-client";
+import { CheckAgainButton, PartnerConnect, PartnerKeyForm, PluginControls, SessionMoveButton } from "./plugins-client";
 
 export const dynamic = "force-dynamic";
 
 const STATUS: Record<PluginStatus, { label: string; tone: string }> = {
   connected: { label: "Connected", tone: "border-theme-ok-border bg-theme-ok-bg text-theme-ok-fg" },
   installed: { label: "Installed, not answering", tone: "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg" },
+  "needs-key": { label: "Needs a key", tone: "border-theme-warn-border bg-theme-warn-bg text-theme-warn-fg" },
   "not-installed": { label: "Not installed", tone: "border-theme-surface-border text-theme-text-dim" },
   "version-mismatch": { label: "▲ Version mismatch", tone: "border-theme-err-border bg-theme-err-bg text-theme-err-fg" },
   error: { label: "▲ Error", tone: "border-theme-err-border bg-theme-err-bg text-theme-err-fg" },
@@ -43,6 +45,11 @@ function configuredUrl(raw: Record<string, unknown>, id: string): string {
 function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, unknown> }) {
   const status = STATUS[plugin.status];
   const loud = plugin.status === "version-mismatch";
+  // A partner that comes as a download has a page, not a command.
+  const download = plugin.pinCommand?.startsWith("https://") ? plugin.pinCommand : null;
+  const keyForm = (key: NonNullable<PluginState["key"]>) => <PartnerKeyForm id={plugin.id} name={plugin.name} help={key.help} saved={key.saved} />;
+  // A saved key that works needs no second way in; one that stopped working can be replaced with one click.
+  const oneClick = plugin.enabled && plugin.connect !== null && !(plugin.key?.saved && plugin.status === "connected");
   return (
     <li
       data-plugin={plugin.id}
@@ -62,11 +69,11 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <Badge className={plugin.origin === "official" ? "border-theme-info-border text-theme-info-fg" : "border-theme-surface-border text-theme-text-dim"}>
             {plugin.origin === "official" ? "Official" : "Community"}
           </Badge>
-          <Badge className={status.tone}>{status.label}</Badge>
+          <Badge className={status.tone}>{plugin.status === "needs-key" && plugin.connect?.offered ? "Not connected" : status.label}</Badge>
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+      {!plugin.hosted && <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
         <div>
           <dt className="text-xs text-theme-text-dim">Pinned</dt>
           <dd className="font-theme-mono text-theme-text">{plugin.pinned ?? "n/a"}</dd>
@@ -83,11 +90,39 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <dt className="text-xs text-theme-text-dim">Address checked</dt>
           <dd className="truncate font-theme-mono text-theme-text">{plugin.endpoint ?? "n/a"}</dd>
         </div>
-      </dl>
+      </dl>}
 
       <p className={`text-sm ${loud || plugin.status === "error" ? "font-medium text-theme-err-fg" : "text-theme-text"}`}>{plugin.detail}</p>
 
-      {plugin.pinCommand && plugin.enabled && plugin.status !== "connected" && (
+      {download && plugin.enabled && (plugin.status === "not-installed" || loud) && (
+        <p className="text-sm">
+          <a className="font-medium text-theme-info-fg underline" href={download} target="_blank" rel="noreferrer">
+            Get {plugin.name} {plugin.pinned}
+          </a>
+        </p>
+      )}
+
+      {plugin.signUp && plugin.enabled && !plugin.key?.saved && (
+        <p className="text-sm">
+          <a className="font-medium text-theme-info-fg underline" href={plugin.signUp} target="_blank" rel="noreferrer">
+            Create a {plugin.name} account
+          </a>{" "}
+          <span className="text-theme-text-dim">or sign in if you have one.</span>
+        </p>
+      )}
+
+      {oneClick && plugin.connect && (
+        <PartnerConnect id={plugin.id} name={plugin.name} where={plugin.connect.where} offered={plugin.connect.offered} held={plugin.connect.held} asking={openAsk(plugin.id) !== null} />
+      )}
+
+      {plugin.key && plugin.enabled && !plugin.connect?.held && (plugin.connect?.offered && !plugin.key.saved ? (
+        <details className="text-sm text-theme-text">
+          <summary className="cursor-pointer text-theme-text-dim">Use a key instead</summary>
+          <div className="mt-2">{keyForm(plugin.key)}</div>
+        </details>
+      ) : keyForm(plugin.key))}
+
+      {plugin.pinCommand && !download && plugin.enabled && plugin.status !== "connected" && (
         <div>
           <p className="text-xs text-theme-text-dim">{loud ? "Install the pinned version:" : "Install command (pinned version):"}</p>
           <pre className="mt-1 overflow-x-auto rounded-md border border-theme-surface-border bg-theme-surface-raised p-2 font-theme-mono text-xs text-theme-text">
@@ -110,7 +145,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
         name={plugin.name}
         enabled={plugin.enabled}
         url={configuredUrl(raw, plugin.id)}
-        hasAddress={plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
+        hasAddress={plugin.key !== null || plugin.endpoint !== null || configuredUrl(raw, plugin.id) !== ""}
       />
     </li>
   );
@@ -157,7 +192,7 @@ export default async function PluginsPage() {
 
       {attention > 0 && (
         <p role="alert" className="rounded-xl border border-theme-err-border bg-theme-err-bg p-3 text-sm font-medium text-theme-err-fg">
-          ▲ {attention} {attention === 1 ? "plugin needs" : "plugins need"} attention. The card below shows the exact command to fix it.
+          ▲ {attention} {attention === 1 ? "plugin needs" : "plugins need"} attention. The card below says how to fix it.
         </p>
       )}
 

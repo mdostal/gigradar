@@ -11,7 +11,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { control } from "../../vendor/local-names/control.mjs";
 import { pidAlive, readEntry, register } from "../../vendor/local-names/registry.mjs";
-import { dashboardAddress, installDataDir, readState, writeState } from "../address.mjs";
+import { dashboardAddress, installDataDir, ownEntry, readState, writeState } from "../address.mjs";
 import { fixedPort, OLD_ADDRESS_DAYS, startDashboard } from "../start.mjs";
 import { getInstallDataDir } from "../../src/lib/store/path";
 
@@ -206,6 +206,24 @@ describe("the name", () => {
     await b.stop(0);
     expect((await start({ env: second })).name).toBe("gigradar-2");
     expect((await start()).name).toBe("gigradar");
+  });
+
+  it("comes with an id that stays the same, so a connected app knows this install again", async () => {
+    const first = await start({ version: "1.0.0" });
+    const own = ownEntry(env)!;
+    expect(own).toEqual({ id: readEntry("gigradar", { dir: first.dir })!.id, name: "gigradar", version: "1.0.0" });
+    // A second server of the same install is told apart from the first.
+    const beside = await start();
+    expect(readEntry(beside.name!, { dir: beside.dir })!.id).not.toBe(own.id);
+    expect(ownEntry(env)).toEqual(own);
+    const other = install("two");
+    await start({ env: other });
+    expect(ownEntry(other)!.id).not.toBe(own.id);
+    await beside.stop(0);
+    await first.stop(0);
+    expect(ownEntry(env)).toBeNull();
+    await start({ version: "1.1.0" });
+    expect(ownEntry(env)).toEqual({ ...own, version: "1.1.0" });
   });
 
   it("is taken over from an entry a crash left behind", async () => {
