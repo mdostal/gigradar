@@ -26,6 +26,7 @@ import {
   resolveIssue,
   resolveIssuesForSource,
 } from "@/lib/notify/issues";
+import { recordSourceSuccess } from "@/lib/notify/outages";
 import { registerAllSources } from "@/lib/sources/register-all";
 import type { ActionResult } from "@/lib/actions/result";
 import { enterProfile } from "@/lib/store/profile-context";
@@ -346,6 +347,7 @@ export async function retrySourceAction(
     }
 
     resolveIssuesForSource(sourceId);
+    recordSourceSuccess(sourceId, "scan");
     revalidatePath("/");
     return actionOk({ ok: true, foundCount: result.results.length });
   } catch (e) {

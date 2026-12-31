@@ -1,7 +1,7 @@
 // A source that fails now and then is not news (PANT-4782). Each attempt is
 // reported here; a success forgets the outage. The person is told once, when
 // it has lasted, and never again until the source has worked.
-import { platformLabel } from "../metrics/application-dimensions.js";
+import { platformLabel } from "../metrics/platform-label.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { listIssues, persistIssue, resolveIssue } from "./issues.js";
 import type { Stamp } from "./events.js";

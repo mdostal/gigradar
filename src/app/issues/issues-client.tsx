@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import {
   cancelCaptureAction,
@@ -17,6 +18,8 @@ import {
   resolveIssueAction,
   retrySourceAction,
 } from "./actions";
+import { checkAgainAction } from "./outage-actions";
+import type { OutageFix } from "./outage-fixes";
 import { OpenInT3Link } from "../open-in-t3-link";
 
 const SEVERITY_BADGE_CLASS: Record<StoredIssue["severity"], string> = {
@@ -103,10 +106,12 @@ function IssueGroup({
   title,
   items,
   captureEligibleSourceIds,
+  outageFixes,
 }: {
   title: string;
   items: StoredIssue[];
   captureEligibleSourceIds: Set<string>;
+  outageFixes: Record<string, OutageFix>;
 }) {
   const subjects = [...new Set(items.map(issueSubject))];
   const severity = items.some((i) => i.severity === "error") ? "error" : "warning";
@@ -134,7 +139,7 @@ function IssueGroup({
           <ResolveAllButton items={items} />
         </div>
         {items.map((issue) => (
-          <IssueRow key={issue.id} issue={issue} resolvable captureEligibleSourceIds={captureEligibleSourceIds} />
+          <IssueRow key={issue.id} issue={issue} resolvable captureEligibleSourceIds={captureEligibleSourceIds} outageFix={outageFixes[issue.id]} />
         ))}
       </div>
     </details>
@@ -257,7 +262,18 @@ function RetryNowButton({ sourceId }: { sourceId: string }) {
  * "spawn a real headed browser, wait for the user, then finish/cancel"
  * mechanism, same as every other Capture Login entry point in this app.
  */
-export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
+export function CaptureLoginAction({
+  sourceId,
+  label = "Capture login",
+  name = sourceId,
+  onCaptured,
+}: {
+  sourceId: string;
+  label?: string;
+  /** What the person calls this source. */
+  name?: string;
+  onCaptured?: () => void;
+}) {
   const [isPending, startTransition] = useTransition();
   const [state, setState] = useState<
     | { status: "idle" }
@@ -294,6 +310,7 @@ export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
           : { status: "success-portunus" },
       );
       setReadinessNote(null);
+      onCaptured?.();
     });
   }
 
@@ -327,7 +344,7 @@ export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
     return (
       <div className="mt-2 rounded-md border border-theme-warn-border bg-theme-warn-bg p-3 text-sm text-theme-warn-fg">
         <p>
-          A browser window opened — log in to {sourceId}, then click
+          A browser window opened — log in to {name}, then click
           &ldquo;I&rsquo;m done&rdquo;.
         </p>
         <div className="mt-2 flex flex-wrap gap-2">
@@ -367,10 +384,10 @@ export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
         type="button"
         onClick={handleStart}
         disabled={isPending}
-        aria-label={`Capture login for ${sourceId}`}
+        aria-label={`${label} ${label === "Capture login" ? "for" : "to"} ${name}`}
         className={actionButtonClass}
       >
-        {isPending ? "Opening browser…" : "Capture login"}
+        {isPending ? "Opening browser…" : label}
       </button>
       {state.status === "success" && (
         <p className="text-xs text-theme-ok-fg">
@@ -384,6 +401,54 @@ export function CaptureLoginAction({ sourceId }: { sourceId: string }) {
         <p className="text-xs text-theme-err-fg">{state.message}</p>
       )}
     </div>
+  );
+}
+
+/**
+ * The one button on a "has stopped working" issue: sign in (then check by
+ * itself), or check again. A success resolves the issue on the server.
+ */
+function OutageFixButton({ fix }: { fix: OutageFix }) {
+  const [isPending, startTransition] = useTransition();
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  function check() {
+    setResult(null);
+    startTransition(async () => {
+      const outcome = await checkAgainAction(fix.sourceId, fix.channel);
+      setResult(outcome.ok ? { ok: true, text: "✓ It is working again." } : { ok: false, text: `Still not working: ${outcome.error}` });
+    });
+  }
+
+  return (
+    <div className="mt-2">
+      {fix.signInSourceId ? (
+        <CaptureLoginAction sourceId={fix.signInSourceId} label="Sign in" name={fix.name} onCaptured={check} />
+      ) : fix.connectPage ? (
+        <Link href={fix.connectPage} className={`inline-block ${actionButtonClass}`}>Connect it again</Link>
+      ) : (
+        <button type="button" onClick={check} disabled={isPending} aria-label={`Check ${fix.name} again`} className={actionButtonClass}>
+          {isPending ? "Checking…" : "Check again"}
+        </button>
+      )}
+      {fix.signInSourceId && isPending && <p role="status" className="mt-2 text-xs text-theme-text-dim">Checking that it works…</p>}
+      {result && (
+        <p role={result.ok ? "status" : "alert"} className={`mt-2 text-xs ${result.ok ? "text-theme-ok-fg" : "text-theme-err-fg"}`}>
+          {result.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** What a notification about a failing source opens: what happened, why it matters, and the one button. */
+export function FocusedOutage({ issue, fix }: { issue: StoredIssue; fix: OutageFix }) {
+  return (
+    <section aria-label="Opened from your notification" className="rounded-xl border border-theme-err-border bg-theme-surface p-4">
+      <h2 className="font-theme-heading text-lg font-semibold text-theme-text">{issue.title}</h2>
+      <p className="mt-1 text-sm text-theme-text-dim">{issue.message}</p>
+      <OutageFixButton fix={fix} />
+    </section>
   );
 }
 
@@ -552,10 +617,12 @@ function IssueRow({
   issue,
   resolvable,
   captureEligibleSourceIds,
+  outageFix,
 }: {
   issue: StoredIssue;
   resolvable: boolean;
   captureEligibleSourceIds: Set<string>;
+  outageFix?: OutageFix;
 }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -622,6 +689,7 @@ function IssueRow({
         <CaptureLoginAction sourceId={sourceDownId} />
       )}
       {sourceDownId && <RetryNowButton sourceId={sourceDownId} />}
+      {resolvable && outageFix && <OutageFixButton fix={outageFix} />}
       {error && <p className="mt-2 text-xs text-theme-err-fg">{error}</p>}
     </div>
   );
@@ -631,10 +699,12 @@ export function IssuesClient({
   open,
   resolved,
   captureEligibleSourceIds,
+  outageFixes = {},
 }: {
   open: StoredIssue[];
   resolved: StoredIssue[];
   captureEligibleSourceIds: string[];
+  outageFixes?: Record<string, OutageFix>;
 }) {
   const [showResolved, setShowResolved] = useState(false);
   const eligibleIds = new Set(captureEligibleSourceIds);
@@ -649,6 +719,7 @@ export function IssuesClient({
               title={entry.title}
               items={entry.items}
               captureEligibleSourceIds={eligibleIds}
+              outageFixes={outageFixes}
             />
           ) : (
             <IssueRow
@@ -656,6 +727,7 @@ export function IssuesClient({
               issue={entry}
               resolvable
               captureEligibleSourceIds={eligibleIds}
+              outageFix={outageFixes[entry.id]}
             />
           ),
         )}

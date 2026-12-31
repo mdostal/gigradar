@@ -54,6 +54,7 @@ import { computeSlotBudget, type ApplyPolicyConfig } from "./pacing.js";
 import { effectivePlatformLimit, nextApplyItem, platformForUrl, recordApplyResult, remainingToday, type EffectivePlatformLimit } from "./queue.js";
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
+import { applicationName, needsAnswerNotice } from "../notify/application.js";
 import { raiseIssue } from "../notify/issues.js";
 import { readOnlyRefusal } from "../sosia/switch.js";
 import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
@@ -361,6 +362,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         source: `apply:${item.gigKey}`,
         title: "Check whether this application was sent",
         message: `${item.role}${item.company ? ` at ${item.company}` : ""}: an attempt stopped after it may have sent the application. Check ${item.url}, then on the Apply page mark it sent or say it was not.`,
+        notify: needsAnswerNotice(item.gigKey, applicationName(item), "It may or may not have been sent. Check on the site, then say which."),
       },
       { db, now: nowIso(opts) },
     ).catch(() => undefined);
@@ -371,6 +373,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         source: `apply:${item.gigKey}`,
         title: "Application needs you",
         message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${reason}. Open ${item.url} to finish it.`,
+        notify: needsAnswerNotice(item.gigKey, applicationName(item), "It stopped at a step only you can do."),
       },
       { db, now: nowIso(opts) },
     ).catch(() => undefined);
@@ -454,6 +457,7 @@ export async function runNextApplication(opts: ApplyLoopOptions): Promise<ApplyL
         source: `apply:${item.gigKey}`,
         title: "Application needs a resume choice",
         message: `${item.role}${item.company ? ` at ${item.company}` : ""}: ${resumeChoice.reason}`,
+        notify: needsAnswerNotice(item.gigKey, applicationName(item), "Choose which resume to send with it."),
       },
       { db, now: nowIso(opts) },
     ).catch(() => undefined);
@@ -660,6 +664,7 @@ function raiseHumanVerificationIssue(
       title: HUMAN_VERIFICATION_ISSUE_TITLE,
       message: `${item.role}${item.company ? ` at ${item.company}` : ""}: the form stopped on ${what}. gigradar never answers one itself: open the browser to clear it, then finish here and the application goes back in the queue.${after}`,
       context: { ...context },
+      notify: needsAnswerNotice(item.gigKey, applicationName(item), `The form stopped on ${what}, which only you can clear.`),
     },
     opts,
   ).catch(() => undefined);

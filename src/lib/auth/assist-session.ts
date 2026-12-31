@@ -37,7 +37,7 @@ import { acquireRealChrome, closeRealChrome, positionChromeWindowSideBySide, rel
 import type { SessionBackendId } from "./session-backend.js";
 import { openSessionBackend } from "./session-store.js";
 import { resolveEnvString } from "../config/load.js";
-import { sendDesktopNotification } from "../notify/desktop.js";
+import { noticeBrowserWaiting } from "../notify/browser-waiting.js";
 import { resolveAllowedOrigins, resolveProfileUrl } from "../sources/origins.js";
 import type { SourceConfig } from "../types.js";
 
@@ -249,10 +249,7 @@ export async function startAssistSession(
   // "manual"/"guided" -- "full-auto" means no human is expected to look at
   // this window at all, by design, so notifying there would just be noise.
   if (mode !== "full-auto") {
-    void sendDesktopNotification({
-      title: "gigradar: browser opened to help with your profile",
-      body: `A browser window opened for ${sourceId} in ${mode} mode -- follow along and help where needed.`,
-    });
+    noticeBrowserWaiting("help with your profile");
   }
 
   // embedded-browser-and-guided-session epic: "guided"/"full-auto" work is

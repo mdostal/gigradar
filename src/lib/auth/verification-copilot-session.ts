@@ -23,7 +23,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { applyStorageStateToContext, filterStorageStateToAllowlist, readStorageStateFile } from "./browser-session.js";
 import { acquireRealChrome, closeRealChrome, releaseRealChrome, type RealChromeHandle } from "./real-chrome.js";
 import { resolveEnvString } from "../config/load.js";
-import { sendDesktopNotification } from "../notify/desktop.js";
+import { noticeBrowserWaiting } from "../notify/browser-waiting.js";
 import { SOURCE_ORIGINS } from "../sources/origins.js";
 
 const MODULE_PREFIX = "gigradar verification-copilot-session";
@@ -201,12 +201,9 @@ async function startSession(sourceId: string, url: string, scopedStorageState: S
   // product-review-followups epic, notifications-and-filter-persistence
   // story: same reasoning as session-capture.ts's startCapture() -- a real,
   // visible Chrome window just opened, and nothing told the user until
-  // now. Best-effort/fire-and-forget (sendDesktopNotification() never
+  // now. Best-effort/fire-and-forget (noticeBrowserWaiting() never
   // throws).
-  void sendDesktopNotification({
-    title: "gigradar: browser opened to help clear a verification",
-    body: `A browser window opened for ${sourceId} -- clear whatever it's showing, then use "Check if it looks cleared" or "I'm done" in gigradar.`,
-  });
+  noticeBrowserWaiting("clear a check");
 
   const sessionId = crypto.randomUUID();
 

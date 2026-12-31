@@ -4,6 +4,7 @@ import { hasPortunusCredentials, portunusProblem } from "../config/portunus.js";
 // login (`kind: "imap-mailbox"`, an app password named by an env var).
 // Each has its own credentials and its own health (`mailbox_runs`).
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
+import { recordSourceFailure, recordSourceSuccess } from "../notify/outages.js";
 import type { DbOption } from "../store/gigs.js";
 import { getDb } from "../store/db.js";
 import {
@@ -72,6 +73,7 @@ export async function recordMailboxRead(
   try {
     const mailbox = await read();
     recordMailboxRun({ sourceId: source.id, outcome: "ok", mailbox, ranAt }, { db });
+    recordSourceSuccess(source.id, "mailbox", { db, now: ranAt });
     for (const issue of listIssues({ open: true }, { db })) {
       if (issue.source === MAILBOX_ISSUE_SOURCE && issue.context?.sourceId === source.id) resolveIssue(issue.id, { db, now: ranAt });
     }
@@ -83,6 +85,7 @@ export async function recordMailboxRead(
     const outcome: MailboxRunOutcome = isSignInError(e) ? "needs-sign-in" : "failed";
     const mailbox = (source.kind === "imap-mailbox" ? imapMailboxAddress(source) : undefined) ?? null;
     recordMailboxRun({ sourceId: source.id, outcome, mailbox, error, ranAt }, { db });
+    recordSourceFailure({ sourceId: source.id, channel: "mailbox", needsSignIn: outcome === "needs-sign-in" }, { db, now: ranAt });
     return { sourceId: source.id, mailbox, outcome, error };
   }
 }
@@ -130,6 +133,7 @@ async function noteFilingPermission(source: SourceConfig, mailbox: string, filin
       // a source whose scan worked, and a Gmail digest source's scan says
       // nothing about this grant, so the issue would be raised anew each cycle.
       context: { mailboxSourceId: source.id, kind: source.kind, url: "/" },
+      notify: { kind: "problem", title: "A mailbox needs one more Google permission to file receipts", body: "" },
     }, { db, now });
     return;
   }

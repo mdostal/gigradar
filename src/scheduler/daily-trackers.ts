@@ -5,6 +5,7 @@ import { BrowserAttachError, SessionAuthError } from "../lib/auth/browser-sessio
 import { sessionBackendFrom } from "../lib/auth/session-backend.js";
 import { cdpUrlFrom } from "../lib/trackers/extract.js";
 import { raiseIssue } from "../lib/notify/issues.js";
+import { recordSourceFailure, recordSourceSuccess } from "../lib/notify/outages.js";
 import { VerificationChallengeError } from "../lib/sources/verification-challenge.js";
 import { claimTrackerSyncDay, latestTrackerRuns, recordTrackerRun } from "../lib/store/tracker-runs.js";
 import type { DbOption } from "../lib/store/gigs.js";
@@ -195,12 +196,25 @@ export async function runDailyTrackerSync(options: DailyTrackerSyncOptions): Pro
   if (summary.unknownLabels > 0) parts.push(`Labels not understood: ${summary.unknownLabels}.`);
   if (summary.failed.length > 0) parts.push(`Failed: ${summary.failed.map((f) => f.trackerId).join(", ")}.`);
   parts.push(...threadWarnings);
+  const broken = new Set([...summary.failed, ...(summary.parseFailed ?? []), ...summary.needsHuman].map((t) => t.trackerId));
+  for (const tracker of trackers) {
+    // One that only imports snapshots has nothing that could fail by itself.
+    if (!tracker.fetchApplications) continue;
+    if (broken.has(tracker.id)) recordSourceFailure({ sourceId: tracker.id, channel: "tracker", needsSignIn: summary.needsSignIn.includes(tracker.id) }, { db: options.db, now });
+    else recordSourceSuccess(tracker.id, "tracker", { db: options.db, now });
+  }
+  const changes = summary.moved + summary.new + summary.unmatched;
   await raiseIssue({
-    severity: summary.failed.length > 0 || (summary.parseFailed?.length ?? 0) > 0 ? "error" : "warning",
+    // A log of the run. A tracker that keeps failing raises its own error through its outage (PANT-4782).
+    severity: "warning",
     source: `tracker-sync:${day}`,
     title: "Application status sync summary",
     message: parts.join(" "),
     context: { ...summary },
+    notify: changes > 0 && {
+      kind: "activity", key: `tracker-sync:${day}`, page: "/pipeline", action: "Open applications", body: "",
+      title: `Application statuses: ${[summary.moved && `${summary.moved} moved`, summary.new && `${summary.new} new`, summary.unmatched && `${summary.unmatched} to match`].filter(Boolean).join(", ")}`,
+    },
   }, { db: options.db, now });
   return summary;
 }

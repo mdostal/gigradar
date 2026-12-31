@@ -21,6 +21,7 @@ import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 export const dynamic = "force-dynamic";
 
 const MORE_TOOLS = [
+  { href: "/settings/notifications", label: "Notifications", hint: "What may interrupt you, quiet hours and the daily summary" },
   { href: "/settings/plugins", label: "Plugins", hint: "Companion tools, their versions and Portunus sessions" },
   { href: "/answers", label: "Saved answers", hint: "Confirm or edit the answers forms reuse" },
   { href: "/content", label: "Content library", hint: "Reusable answers, bios and writing samples" },

@@ -65,13 +65,17 @@ function noticeReplies(db: Db, now: Date): void {
   if (!since) { setState(db, REPLY_BASELINE, iso); return; }
   const floor = new Date(Math.max(Date.parse(since), now.getTime() - REPLY_FRESH_MS)).toISOString();
   const rows = db.prepare(`
-    SELECT t.id, t.sender, t.subject, t.last_inbound_at, g.title AS role, g.company
+    SELECT t.id, t.category, t.gig_key, t.sender, t.subject, t.last_inbound_at, g.title AS role, g.company
     FROM unified_inbox_threads t LEFT JOIN gigs g ON g.key = t.gig_key
     WHERE t.category IN ('direct-message', 'interview-scheduling') AND t.triage = 'needs-action'
       AND t.notification_of IS NULL AND julianday(t.last_inbound_at) >= julianday(?)
-  `).all(floor) as unknown as { id: number; sender: string; subject: string | null; last_inbound_at: string; role: string | null; company: string | null }[];
+  `).all(floor) as unknown as { id: number; category: string; gig_key: string | null; sender: string; subject: string | null; last_inbound_at: string; role: string | null; company: string | null }[];
+  // An invite is told as an interview; its mail is not a second popup.
+  const interview = db.prepare("SELECT 1 FROM notification_events WHERE kind = 'interview' AND page = ? AND created_at >= ?");
+  const toldAsInterview = (gigKey: string) =>
+    interview.get(`/gigs/${encodeURIComponent(gigKey)}/interview`, new Date(now.getTime() - REPLY_FRESH_MS).toISOString()) !== undefined;
   for (const row of rows) {
-    if (isAutomatedSender(row.sender)) continue;
+    if (isAutomatedSender(row.sender) || (row.category === "interview-scheduling" && row.gig_key && toldAsInterview(row.gig_key))) continue;
     const name = plainText(senderDisplayName(row.sender) ?? row.sender).slice(0, 60) || "someone";
     const about = plainText(row.role ? `${row.role}${row.company ? ` at ${row.company}` : ""}` : row.subject ?? "").slice(0, 90);
     recordNotificationEvent({
@@ -147,7 +151,8 @@ function decide(db: Db, settings: NotificationSettings, now: Date, timeZone: str
   for (const kind of NOTIFICATION_KINDS) {
     const events = popups.get(kind);
     if (!events) continue;
-    if (sent >= settings.maxPerDay) {
+    // A call cannot wait for the summary, so the maximum never holds it back.
+    if (sent >= settings.maxPerDay && kind !== "call-soon") {
       for (const event of events) settle.run("summary", "daily-maximum", null, iso, event.id);
       continue;
     }

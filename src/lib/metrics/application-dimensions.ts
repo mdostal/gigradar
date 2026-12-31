@@ -1,32 +1,11 @@
 import { platformForUrl } from "../apply/queue.js";
 import { effectiveEngagementType } from "../matching/gate.js";
 import type { ApplicationLedgerEntry, StoredGig } from "../store/index.js";
+import { platformLabel } from "./platform-label.js";
 import { DEFAULT_MIN_APPLICATIONS, type AnalyticsApplication } from "./application-analytics.js";
 
 const ATS = new Set(["greenhouse", "lever", "ashby", "workable", "smartrecruiters", "workday", "icims", "jobvite", "bamboohr"]);
-const PLATFORM_LABELS: Record<string, string> = {
-  "linkedin-easy-apply": "LinkedIn Easy Apply",
-  ashby: "Ashby",
-  lever: "Lever",
-  greenhouse: "Greenhouse",
-  ladders: "Ladders",
-  indeed: "Indeed",
-  ziprecruiter: "ZipRecruiter",
-  dice: "Dice",
-  glassdoor: "Glassdoor",
-  builtin: "Built In",
-  "builtin-signed-in": "Built In",
-  wellfound: "Wellfound",
-  mail: "Mail leads",
-  email: "Mail leads",
-  "gmail-digest": "Mail leads",
-  direct: "Direct",
-};
 const GENERIC_CHANNELS = new Set(["", "manual", "browser", "unknown"]);
-
-export function platformLabel(id: string): string {
-  return Object.hasOwn(PLATFORM_LABELS, id) ? PLATFORM_LABELS[id]! : id;
-}
 
 function applicationPlatform(channel: string, source: string, platform?: string): string {
   if (!GENERIC_CHANNELS.has(channel)) return platformLabel(channel);

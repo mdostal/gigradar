@@ -1,10 +1,7 @@
-// Best-effort native desktop notifications — used by the scheduler
-// (notify-on-green-match story) to alert on new green-tier matches without
-// requiring the dashboard to be open. Deliberately zero external
-// dependencies: shells out to whatever notification tool the OS already
-// ships (osascript on macOS, notify-send on Linux), rather than pulling in
-// a cross-platform notification npm package for what's ultimately an
-// optional, non-critical nicety.
+// Best-effort native desktop notifications. deliver.ts is the only caller: it
+// decides what is worth a popup. Zero dependencies: shells out to whatever
+// tool the OS has (osascript or terminal-notifier on macOS, notify-send on
+// Linux).
 import { execFile } from "node:child_process";
 
 /** The one thing to do about it: a button, or a click, that opens a dashboard page. */

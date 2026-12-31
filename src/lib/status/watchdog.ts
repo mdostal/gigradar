@@ -1,3 +1,5 @@
+import { readDeliveryConfig } from "../notify/config.js";
+import { deliverNotifications } from "../notify/deliver.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
 import { getLastScanCycle } from "../store/scan-cycles.js";
 import { probeDashboard } from "./dashboard-health.js";
@@ -33,6 +35,9 @@ async function check() {
     dashboard === "down" ? "The local dashboard health check failed." : null);
   await reportOutage("watchdog:sweep", "Sweep overdue",
     outage && t3 ? `Scheduled T3 sweep: ${outage}` : outage);
+  // The scheduler normally sends notifications. When it is what stopped, this still does.
+  const { config, timeZone } = readDeliveryConfig();
+  await deliverNotifications(config, { timeZone });
 }
 
 check().catch((error: unknown) => {

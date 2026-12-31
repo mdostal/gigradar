@@ -61,11 +61,18 @@ import { runRadar, stageApplication } from "../lib/apply/runner.js";
 import { annualPostedPay } from "../lib/daily/brief.js";
 import { loadConfig } from "../lib/config/load.js";
 import { resolveLlmCredential } from "../lib/config/env-store.js";
+import { applicationName } from "../lib/notify/application.js";
+import { readDeliveryConfig } from "../lib/notify/config.js";
+import { deliverNotifications } from "../lib/notify/deliver.js";
 import { sendDesktopNotification } from "../lib/notify/desktop.js";
+import { recordNotificationEvent } from "../lib/notify/events.js";
+import { recordSessionWorking, recordSourceFailure, recordSourceSuccess } from "../lib/notify/outages.js";
+import { notificationSettings } from "../lib/notify/policy.js";
 import { raiseIssue, resolveIssuesForSource } from "../lib/notify/issues.js";
 import { registerAllSources } from "../lib/sources/register-all.js";
 import { registerAllTrackers } from "../lib/trackers/register-all.js";
 import { ensureMatchingRules } from "../lib/store/matching-rules.js";
+import type { DbOption } from "../lib/store/gigs.js";
 import { getDraft, gigKey, linkSourceRunsToCycle, recordScanCycle, runStaleGigMaintenance } from "../lib/store/index.js";
 import { keepaliveTargets, keepAliveSession, storedSource, probeSession } from "../lib/auth/session-keepalive.js";
 import { getSubmitAdapter } from "../lib/submit/adapter.js";
@@ -107,7 +114,7 @@ export interface SchedulerOptions {
   stageApplicationFn?: typeof stageApplication;
   /** Defaults to the real getDraft(). Overridable so tests simulate an already-drafted gig without a live DB — mirrors runRadarFn's own injectable-options pattern. */
   getDraftFn?: typeof getDraft;
-  /** Defaults to the real sendDesktopNotification(). Overridable so tests observe/simulate notify-on-green-match calls without firing a real OS notification — mirrors runRadarFn's own injectable-options pattern. */
+  /** Defaults to the real sendDesktopNotification(). Overridable so tests observe the popups the notification job sends without firing a real OS notification — mirrors runRadarFn's own injectable-options pattern. */
   notifyFn?: typeof sendDesktopNotification;
   /** ms between idle rechecks when Config.schedule is unset. Defaults to DEFAULT_IDLE_RECHECK_MS (1 hour); tests override with a tiny value or a synchronous-firing setTimeoutFn to avoid real waiting. */
   idleRecheckMs?: number;
@@ -158,6 +165,8 @@ export interface SchedulerHandle {
   getWeeklyReviewJob: () => Cron | undefined;
   getDailyMailJob: () => Cron | undefined;
   getEpisodeIntakeJob: () => Cron | undefined;
+  /** The every-minute notification tick. It runs whether or not a scan is scheduled. */
+  getNotifyJob: () => Cron | undefined;
   getDailyBriefJob: () => Cron | undefined;
   /** The active BackoffTracker, once activate() has run — undefined while idling. */
   getTracker: () => BackoffTracker | undefined;
@@ -443,16 +452,13 @@ export async function runAutoDraft(
 
 /**
  * `notify-on-green-match` story: after a cycle's `runRadarFn()` returns its
- * `passed` matches and `newlyInsertedKeys`, fires ONE best-effort desktop
- * notification (`notifyFn`, `sendDesktopNotification()` unmodified) when the
- * cycle found one or more BRAND-NEW green-tier matches — opt-in via
- * `config.notifyOnGreenMatch`. "Green-tier match" means green for at least
- * one in-scope group (group-aware-auto-draft-and-notify story — see
- * `isGreenForAnyGroup()` above; NOT limited to the primary group), same
- * widening as `runAutoDraft()`'s own eligibility check above. Never throws:
- * `sendDesktopNotification()` itself never rejects (see its own doc
- * comment), and the call here is still wrapped defensively so a
- * notification can never fail the cycle.
+ * `passed` matches and `newlyInsertedKeys`, records ONE `new-match` event
+ * when the cycle found one or more BRAND-NEW green-tier matches, unless that
+ * kind is off (it is on with `config.notifyOnGreenMatch`). Whether it becomes
+ * a popup is decided in src/lib/notify/deliver.ts. "Green-tier match" means
+ * green for at least one in-scope group (group-aware-auto-draft-and-notify
+ * story, see `isGreenForAnyGroup()` above; NOT limited to the primary
+ * group). Never throws: a notification can never fail the cycle.
  *
  * "New" is `newlyInsertedKeys` (from `runRadar()`'s own `recordScan()`
  * insertion signal) — a gig re-seen on a later scan is never re-notified,
@@ -460,13 +466,13 @@ export async function runAutoDraft(
  * notification per cycle, never one per gig — same "no per-item spam"
  * discipline `runAutoDraft()`'s own log line follows.
  */
-export async function runNotifyOnGreenMatch(
-  config: Config,
+export function runNotifyOnGreenMatch(
+  config: Pick<Config, "notify" | "notifyOnGreenMatch">,
   passed: MatchResult[],
   newlyInsertedKeys: string[],
-  notifyFn: typeof sendDesktopNotification,
-): Promise<void> {
-  if (!config.notifyOnGreenMatch) return;
+  opts: DbOption & { now?: string } = {},
+): void {
+  if (notificationSettings(config).kinds["new-match"] === "off") return;
 
   const newKeys = new Set(newlyInsertedKeys);
   // group-aware-auto-draft-and-notify story: this used to read the flat
@@ -481,20 +487,20 @@ export async function runNotifyOnGreenMatch(
 
   if (newGreenMatches.length === 0) return;
 
-  const first = newGreenMatches[0];
-  const title = newGreenMatches.length === 1 ? "gigradar: new green-tier match" : "gigradar: new green-tier matches";
-  const body =
-    newGreenMatches.length === 1
-      ? `${first?.gig.title} @ ${first?.gig.company ?? "?"}`
-      : `${newGreenMatches.length} new matches, including "${first?.gig.title}"`;
-
+  const [first] = newGreenMatches;
+  const name = applicationName({ role: first?.gig.title, company: first?.gig.company });
   try {
-    await notifyFn({ title, body });
+    recordNotificationEvent({
+      key: `new-match:${newGreenMatches.map((r) => gigKey(r.gig.sourceId, r.gig.externalId)).sort().join("|")}`,
+      kind: "new-match", subject: name,
+      title: newGreenMatches.length === 1 ? `New top match: ${name}` : `${newGreenMatches.length} new top matches`,
+      body: newGreenMatches.length === 1 ? "It fits all your criteria. Early applications are read first." : `One is ${name}. Early applications are read first.`,
+    }, opts);
   } catch (e) {
     console.warn(`gigradar scheduler: notify-on-green-match failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  console.log(`gigradar scheduler: ${newGreenMatches.length} new green-tier match(es) this cycle — notified.`);
+  console.log(`gigradar scheduler: ${newGreenMatches.length} new green-tier match(es) this cycle.`);
 }
 
 /**
@@ -546,6 +552,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
   // owner's day starts (Config.dailyBrief.refreshesPerDay, four at most).
   let schedulingJob: Cron | undefined;
   let dailyBriefJob: Cron | undefined;
+  let notifyJob: Cron | undefined;
   let reportJob: Cron | undefined;
   let tracker: BackoffTracker | undefined;
   // real-chrome-leak-proof-cleanup story (2026-09-15, owner's own real,
@@ -579,6 +586,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     episodeIntakeJob?.stop();
     applicationDueJob?.stop();
     dailyBriefJob?.stop();
+    notifyJob?.stop();
     reportJob?.stop();
     schedulingJob?.stop();
   }
@@ -605,6 +613,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         if (!sourceConfig) continue;
         await keepAliveSessionFn(target, sourceConfig);
         keepaliveTracker.recordSuccess(target.sourceId);
+        recordSessionWorking(target.sourceId);
         console.log(`gigradar scheduler: keepalive succeeded for "${target.sourceId}".`);
       } catch {
         keepaliveTracker.recordFailure(target.sourceId);
@@ -686,6 +695,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       for (const source of cycleConfig.sources as SourceConfig[]) {
         if (!source.enabled || erroredIds.has(source.id)) continue;
         resolveIssuesForSource(source.id);
+        recordSourceSuccess(source.id, "scan");
       }
 
       logCycleSummary(result, tracker, skippedSourceIds);
@@ -723,6 +733,8 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // for the same source.
       const staleNote = result.errors.length > 0 ? staleIssueNoteFn() : null;
       for (const e of result.errors) {
+        // Stored on the Issues page only. The person is told by the outage, once it has lasted (PANT-4782).
+        recordSourceFailure({ sourceId: e.sourceId, channel: "scan", needsSignIn: e.needsVerification && e.outcome === "needs-sign-in" });
         const message = staleNote ? `${e.message}\n\n${staleNote.messageSuffix}` : e.message;
         if (e.needsVerification) {
           await raiseIssue({
@@ -730,6 +742,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
             source: `runRadar:${e.sourceId}`,
             title: e.outcome === "needs-sign-in" ? "Needs sign-in" : "Needs human verification",
             message,
+            notify: false,
             context: {
               sourceId: e.sourceId,
               blockedUrl: e.blockedUrl,
@@ -743,6 +756,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
             source: `runRadar:${e.sourceId}`,
             title: "Source fetch failed",
             message,
+            notify: false,
             context: {
               sourceId: e.sourceId,
               ...(staleNote ? staleNote.context : {}),
@@ -770,7 +784,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
       // notify-on-green-match story: opt-in, off by default (same no-op
       // pattern as runAutoDraft() above) — see that function's own doc
       // comment for the full behavior.
-      await runNotifyOnGreenMatch(config, result.passed, result.newlyInsertedKeys, notifyFn);
+      runNotifyOnGreenMatch(config, result.passed, result.newlyInsertedKeys);
 
       // company-slot budgeting (#434): after this cycle's new, closed and
       // archived roles, re-rank siblings at budgeted employers so a closed
@@ -1031,7 +1045,17 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
         },
         () => {
           const current = reloadConfigForCycle();
-          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), notifyFn, { policy: current.assessmentPolicy, timezone: readDailyConfig(current).timezone });
+          if (!stopped && current) return runDailyApplicationDue(current.applicationDue ?? {}, nowFn(), { policy: current.assessmentPolicy, timezone: readDailyConfig(current).timezone });
+        },
+      );
+      // The only sender of popups: everything else records what happened, and this decides (PANT-4782).
+      notifyJob ??= new Cron(
+        "* * * * *",
+        { protect: true, catch: (error: unknown) => console.warn("gigradar scheduler: notifications failed:", error instanceof Error ? error.message : error) },
+        async () => {
+          if (stopped) return;
+          const { config: delivery, timeZone } = readDeliveryConfig();
+          await deliverNotifications(delivery, { now: new Date(nowFn()), timeZone, send: notifyFn });
         },
       );
       schedulingJob ??= new Cron(
@@ -1096,6 +1120,7 @@ export function startScheduler(options: SchedulerOptions = {}): SchedulerHandle 
     getDailyMailJob: () => dailyMailJob,
     getEpisodeIntakeJob: () => episodeIntakeJob,
     getDailyBriefJob: () => dailyBriefJob,
+    getNotifyJob: () => notifyJob,
     getTracker: () => tracker,
     getKeepaliveJob: () => keepaliveJob,
     getKeepaliveTracker: () => keepaliveTracker,

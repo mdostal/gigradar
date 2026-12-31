@@ -17,6 +17,7 @@ import { formatCopyReadyDraft } from "./drafts/drafts-filter";
 import { ApprovedDrafts, type ApprovedDraftItem } from "./fallback/approved-drafts";
 import { fallbackGigRows, howToApplyChips } from "./fallback/gig-rows";
 import { IssuesClient } from "./issues/issues-client";
+import { outageFixes } from "./issues/outage-fixes";
 import { OpenInT3Link } from "./open-in-t3-link";
 import { HashDetails } from "./fallback/hash-details";
 import { SessionAlerts } from "./session-alerts";
@@ -214,7 +215,7 @@ export default async function FallbackPage() {
           <p className="text-sm text-theme-text-dim">
             {openIssues.length === 0 ? "Nothing needs attention right now." : `${openIssues.length} open issue${openIssues.length === 1 ? "" : "s"}, newest first.`}
           </p>
-          <IssuesClient open={openIssues} resolved={resolvedIssues} captureEligibleSourceIds={captureEligibleSourceIds()} />
+          <IssuesClient open={openIssues} resolved={resolvedIssues} captureEligibleSourceIds={captureEligibleSourceIds()} outageFixes={outageFixes(openIssues)} />
         </section>
 
         <section id="approved-drafts" aria-labelledby="approved-drafts-heading" className="scroll-mt-28">
