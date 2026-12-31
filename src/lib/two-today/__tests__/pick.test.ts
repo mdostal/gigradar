@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { recordInteraction, setRelationshipContext } from "../../store/people.js";
 import { addHold, EVENT_KINDS, getEvent, listRequests, listRunnersUp } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
+import { keepPerson } from "../collect.js";
 import { connectionNote, VARIANTS } from "../draft.js";
 import { addForApplication, approveRequest, pickToday, recordNo, setChannel, skipRequest, useSecondPerson } from "../flow.js";
 import { bestOffer, mentions } from "../rank.js";
@@ -129,6 +130,17 @@ describe("who never appears", () => {
     const again = Number(ctx.db.prepare("INSERT INTO people (name, name_key, created_at, updated_at) SELECT name, name_key, created_at, updated_at FROM people WHERE id = ?").run(id).lastInsertRowid);
     addHold({ personId: again, kind: "no", holder: "owner" }, ctx);
     expect(contactCheck(id, ctx)).toMatchObject({ state: "taken", reasons: [{ code: "said-no" }] });
+  });
+
+  it("knows one LinkedIn profile however the link is written, under any name", () => {
+    const ctx = context();
+    const first = person(ctx, "Uma Vale", "CTO", "Aco", [{ channel: "linkedin", handle: "https://www.linkedin.com/in/uma-v/?trk=x" }]);
+    const second = person(ctx, "U. Vale", "CTO", "Bco", [{ channel: "linkedin", handle: "linkedin.com/in/uma-v" }]);
+    const namesake = person(ctx, "Una Vale", "CTO", "Cco", [{ channel: "linkedin", handle: "linkedin.com/in/uma-v2" }]);
+    addHold({ personId: first, kind: "no", holder: "owner" }, ctx);
+    expect(contactCheck(second, ctx).state).toBe("taken");
+    expect(contactCheck(namesake, ctx).state).toBe("free");
+    expect(keepPerson({ name: "Uma Vale", profileUrl: "https://linkedin.com/in/UMA-V" }, "Aco", ctx)).toBe(first);
   });
 
   it("a date that has passed frees them; a no does not pass", () => {

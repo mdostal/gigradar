@@ -22,7 +22,7 @@ describe("the door for other agents", () => {
     const list = doorContacts("dev-tool", ctx);
     expect(list.map((item) => item.personId)).toEqual([ana, ben]);
     expect(list[0]).toEqual({
-      personId: ana, name: "Ana One", role: "CTO", company: "Acme", profileLink: "https://linkedin.com/in/ana-one", howTheOwnerKnowsThem: "Worked together, reach them at [email removed]",
+      personId: ana, name: "Ana One", role: "CTO", company: "Acme", profileLink: "https://www.linkedin.com/in/ana-one", howTheOwnerKnowsThem: "Worked together, reach them at [email removed]",
       whyTheyFit: "Their role is CTO, and Dev Tool is for CTO.", picked: false, state: "free", reservedUntil: null,
     });
     expect(JSON.stringify(list)).not.toMatch(/@|555|SECRET|PRIVATE|close/);

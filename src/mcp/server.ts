@@ -57,6 +57,7 @@ import { registerPeopleTools } from "./tools/people.js";
 import { registerNetworkingTools } from "./tools/networking.js";
 import { registerResearchTools } from "./tools/research.js";
 import { registerHiringPostTools } from "./tools/hiring-posts.js";
+import { registerTwoTodayTools } from "./tools/two-today.js";
 import { registerInboxTools } from "./tools/inbox.js";
 import { registerWarmLeadTools } from "./tools/warm-leads.js";
 import { registerProfileTools } from "./tools/profile.js";
@@ -134,6 +135,7 @@ export function createServer(): McpServer {
   registerDutyFitTools(server);
   registerResearchTools(server);
   registerHiringPostTools(server);
+  registerTwoTodayTools(server);
   registerT3ApplyTools(server);
   registerInterviewTools(server);
   registerSchedulingTools(server);

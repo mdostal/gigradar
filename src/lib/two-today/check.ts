@@ -3,7 +3,7 @@
 // and anything that asks over MCP. It only reads.
 import type { DatabaseSync } from "node:sqlite";
 import { knownScam } from "../forensics/screen.js";
-import { companyMemoryKey, getPerson, getRelationshipContext, listInteractions, type StoredPerson } from "../store/people.js";
+import { companyMemoryKey, getPerson, getRelationshipContext, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { DbOption } from "../store/gigs.js";
 import { activeHolds, agentPicks, openTwoToday, nowOf } from "../store/two-today.js";
 import { addDays } from "./working-days.js";
@@ -45,20 +45,31 @@ const all = <T>(db: DatabaseSync, sql: string, ...values: (string | number)[]) =
 const CLOSED_STAGES = ["rejected", "withdrawn", "expired", "ghosted"];
 const simple = (value: string) => value.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
+/** The records that carry this LinkedIn profile. Links are stored as they were typed (`www.`, a trailing slash, a query), so they are compared in one form. */
+export function peopleByProfile(link: string, db: DatabaseSync): number[] {
+  const profile = linkedinProfileHandle(link);
+  const slug = profile.replace("linkedin.com/in/", "");
+  return all<{ person_id: number; handle: string }>(
+    db, "SELECT person_id, handle FROM person_handles WHERE channel = 'linkedin' AND (instr(handle, ?) > 0 OR instr(handle, '%') > 0) ORDER BY person_id", slug,
+  ).filter((row) => linkedinProfileHandle(row.handle) === profile).map((row) => row.person_id);
+}
+
+/** Every address of these people, with LinkedIn profiles also in their one form. */
+const handlesOf = (people: StoredPerson[]): string[] =>
+  [...new Set(people.flatMap((person) => person.handles.flatMap((h) => (h.channel === "linkedin" ? [h.handle, linkedinProfileHandle(h.handle)] : [h.handle]))))];
+
 /**
- * Every record that may be this person. Two records with one name are the
- * same person unless both carry a LinkedIn profile and the profiles differ:
- * asking a namesake too few is better than writing to somebody twice.
+ * Every record that may be this person: the ones with the same LinkedIn
+ * profile, and the ones with the same name unless both carry a profile and
+ * the profiles differ. Asking a namesake too few is better than writing to
+ * somebody twice.
  */
 export function samePerson(person: StoredPerson, db: DatabaseSync): number[] {
-  const profiles = (id: number) => all<{ handle: string }>(db, "SELECT handle FROM person_handles WHERE person_id = ? AND channel = 'linkedin'", id).map((row) => row.handle);
+  const profiles = (id: number) => all<{ handle: string }>(db, "SELECT handle FROM person_handles WHERE person_id = ? AND channel = 'linkedin'", id).map((row) => linkedinProfileHandle(row.handle));
   const own = profiles(person.id);
-  const names = all<{ id: number; name: string }>(db, "SELECT id, name FROM people WHERE name_key = (SELECT name_key FROM people WHERE id = ?)", person.id);
-  return names.filter(({ id }) => {
-    if (id === person.id) return true;
-    const other = profiles(id);
-    return own.length === 0 || other.length === 0 || other.some((profile) => own.includes(profile));
-  }).map((row) => row.id);
+  const named = all<{ id: number }>(db, "SELECT id FROM people WHERE name_key = (SELECT name_key FROM people WHERE id = ?)", person.id).map((row) => row.id)
+    .filter((id) => own.length === 0 || id === person.id || profiles(id).length === 0);
+  return [...new Set([person.id, ...named, ...own.flatMap((profile) => peopleByProfile(profile, db))])];
 }
 
 /** Does stored JSON name this person: a handle as a whole value, or the full name? */
@@ -99,7 +110,7 @@ export function wroteSince(personId: number, since: string, opts: DbOption = {})
   const person = getPerson(personId, { db });
   if (!person) return null;
   const ids = samePerson(person, db);
-  const handles = ids.flatMap((id) => getPerson(id, { db })!.handles.map((h) => h.handle));
+  const handles = handlesOf(ids.map((id) => getPerson(id, { db })!));
   const fullName = simple(person.name);
   const times = listInteractions({ personIds: ids, kinds: ["inbound-message"] }, { db }).map((item) => item.occurredAt);
   for (const thread of inboxThreads(db, ids, handles, fullName)) {
@@ -119,7 +130,7 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
   const ids = samePerson(person, db);
   const people = ids.map((id) => getPerson(id, { db })!);
   const marks = ids.map(() => "?").join(", ");
-  const handles = people.flatMap((p) => p.handles.map((h) => h.handle));
+  const handles = handlesOf(people);
   const fullName = simple(person.name);
   const companies = [...new Set(people.flatMap((p) => (p.company ? [p.company.name] : [])))];
   const companyKeys = new Set(companies.map(companyMemoryKey));

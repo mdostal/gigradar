@@ -3,10 +3,11 @@
 // through record_events. Reads only: nothing here costs credits or contacts anybody.
 import { readRawConfig } from "../config/save.js";
 import { HiringPostsSchema } from "../config/hiring-posts.js";
-import { companyMemoryKey, getCompany, listPeople, upsertPerson } from "../store/people.js";
+import { companyMemoryKey, getCompany, getPerson, linkedinProfileHandle, listPeople, upsertPerson } from "../store/people.js";
 import { listGigs } from "../store/gigs.js";
 import { listHiringPosts } from "../store/hiring-posts.js";
 import { claimPickDay, eventPeople, isRealDay, listEventsOf, nowOf, openTwoToday, pickedDay, recordEvents, type EventInput, type EventPerson } from "../store/two-today.js";
+import { peopleByProfile } from "./check.js";
 import { followUps, pickToday, type PickResult } from "./flow.js";
 import type { SignalProvider } from "./provider.js";
 import { bestOffer, mentions } from "./rank.js";
@@ -24,13 +25,17 @@ export interface PersonInput { name: string; role?: string | null; profileUrl?: 
 /** Keeps a person a source names, and returns their id. Null when the record can't be matched safely. */
 export function keepPerson(person: PersonInput, company: string, ctx: TwoContext): number | null {
   const linkedin = person.profileUrl && /linkedin\.com\/(?:in|pub)\//i.test(person.profileUrl) ? person.profileUrl : null;
+  const db = openTwoToday(ctx);
+  const known = linkedin ? peopleByProfile(linkedin, db)[0] : undefined;
+  // The link as it is stored, so the record is found again and can learn a role.
+  const stored = known === undefined ? undefined : getPerson(known, { db })?.handles.find((h) => h.channel === "linkedin" && linkedinProfileHandle(h.handle) === linkedinProfileHandle(linkedin!));
   try {
     return upsertPerson({
       name: person.name, ...(person.role ? { role: person.role } : {}), company: { name: company },
-      ...(linkedin ? { handles: [{ channel: "linkedin", handle: linkedin }] } : {}),
-    }, { db: openTwoToday(ctx), now: nowOf(ctx) }).id;
+      ...(linkedin ? { handles: [{ channel: "linkedin", handle: stored?.handle ?? linkedinProfileHandle(linkedin) }] } : {}),
+    }, { db, now: nowOf(ctx) }).id;
   } catch {
-    return null;
+    return known ?? null;
   }
 }
 

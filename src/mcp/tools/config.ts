@@ -18,12 +18,13 @@
 // switch (on only; clearing it is owner-only). engage_kill_switch is the one-call stop. Resume rule
 // changes use save_resume_rules; source and resume-file edits are deferred
 // to story 5 (docs/t3-integration.md).
+import { isDeepStrictEqual } from "node:util";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { HiringPostsSchema } from "../../lib/config/hiring-posts.js";
-import { TwoForTodaySchema } from "../../lib/config/two-for-today.js";
+import { TwoForTodaySchema, type TwoForToday } from "../../lib/config/two-for-today.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
@@ -128,6 +129,19 @@ function sectionUpdate(edits: ConfigSectionEdits, tool: string): { update: Recor
     throw new Error(`${tool}: schedule "${parsed.data.schedule}" isn't a cron expression gigradar understands`);
   }
   const { groups, ...sections } = parsed.data;
+  if (sections.twoForToday) {
+    // Who else may ask for contacts, the paid switch and the DealFrame key and
+    // spend limit are the owner's, set on the Two for today page. An agent may
+    // send them back as they are, or leave them out: then they stay.
+    const stored = TwoForTodaySchema.safeParse(readRawConfig().twoForToday ?? {}).data ?? {};
+    const edits = sections.twoForToday;
+    const kept: Partial<TwoForToday> = {};
+    for (const key of ["agents", "paidDirectMessages", "dealframe"] as const) {
+      if (edits[key] !== undefined && !isDeepStrictEqual(edits[key], stored[key])) throw new Error(`${tool}: twoForToday.${key} is set by the owner on the Two for today page`);
+      if (stored[key] !== undefined) Object.assign(kept, { [key]: stored[key] });
+    }
+    sections.twoForToday = { ...edits, ...kept };
+  }
   const levels = sections.apply?.priorityLevels;
   if (levels?.some((level) => level.rate?.atLeast === REDACTED)) {
     const stored = ApplyConfigSchema.safeParse(readRawConfig().apply).data?.priorityLevels;
