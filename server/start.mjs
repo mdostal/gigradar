@@ -287,23 +287,26 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
   };
 }
 
-/** @param {boolean} dev @returns {(info: { port: number }) => Promise<Handlers>} */
-function nextHandlers(dev) {
+/** The real app, or for the test another Next.js project. @param {boolean} dev @param {string} [root] @returns {(info: { port: number }) => Promise<Handlers>} */
+export function nextHandlers(dev, root = ROOT) {
   return async ({ port }) => {
     /** @type {Record<string, string | undefined>} */ (process.env).NODE_ENV = dev ? "development" : "production";
     process.env.PORT = String(port);
     // The packaged app is Next's standalone bundle, which has no next.config.js.
-    const required = path.join(ROOT, ".next", "required-server-files.json");
-    if (!dev && !fs.existsSync(path.join(ROOT, "next.config.js")) && fs.existsSync(required)) {
+    const required = path.join(root, ".next", "required-server-files.json");
+    if (!dev && !fs.existsSync(path.join(root, "next.config.js")) && fs.existsSync(required)) {
       process.env.__NEXT_PRIVATE_STANDALONE_CONFIG = JSON.stringify(JSON.parse(fs.readFileSync(required, "utf8")).config);
     }
-    process.chdir(ROOT);
+    process.chdir(root);
     const next = createRequire(import.meta.url)("next");
     // Next adds its own upgrade listener to `httpServer`, past the Host
     // check. It gets a server that never listens; upgrades come from ours.
-    const app = next({ dev, dir: ROOT, hostname: "127.0.0.1", port, httpServer: http.createServer() });
+    const app = next({ dev, dir: root, hostname: "127.0.0.1", port, httpServer: http.createServer() });
     await app.prepare();
-    return { request: app.getRequestHandler(), upgrade: app.getUpgradeHandler() };
+    // `getUpgradeHandler()` does nothing on a custom server, so hot reload would
+    // never connect. This is the handler Next attaches itself.
+    const { upgradeHandler } = /** @type {{ upgradeHandler: Handlers["upgrade"] }} */ (/** @type {unknown} */ (app));
+    return { request: app.getRequestHandler(), upgrade: upgradeHandler };
   };
 }
 
