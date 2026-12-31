@@ -42,6 +42,13 @@ const probe = z.discriminatedUnion("kind", [
     testCall: z.string().min(1).optional(),
     /** Commands whose presence means the app is installed, though not running. */
     programs: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).max(4).optional(),
+    /** One-click connect (Vulcan's docs/connections.md): what GigRadar asks for, with the reason the owner reads in the partner, and the .env variable that keeps the connection. */
+    connect: z.strictObject({
+      env: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+      /** Where in the partner the owner says yes, after "In <name>,". */
+      where: z.string().min(1),
+      asks: z.array(z.strictObject({ scope: z.string().regex(/^[a-z][a-z0-9_.-]*$/), why: z.string().min(1).max(500) })).min(1).max(10),
+    }).optional(),
   }),
   z.strictObject({ kind: z.literal("builtin"), module: z.string().min(1) }),
   z.strictObject({ kind: z.literal("planned") }),

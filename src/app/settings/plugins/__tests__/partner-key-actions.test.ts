@@ -9,6 +9,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const partner = vi.hoisted(() => ({ accepts: "good-key-1", open: true }));
 vi.mock("@/lib/plugins/local-app", () => ({
   programPresent: () => false,
+  runningAppById: async () => null,
   runningApp: () => (partner.open ? { url: "http://127.0.0.1:4555", version: "0.13.0" } : null),
 }));
 vi.mock("@/lib/plugins/mcp-probe", async (original) => ({

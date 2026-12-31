@@ -2,9 +2,9 @@
 
 // Settings → Plugins controls (PANT-3931): the on/off switch and address
 // per plugin, "Check again", and moving a source's session to Portunus.
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { connectPluginAction, forgetPluginKeyAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
+import { askPluginAction, collectPluginAction, connectPluginAction, disconnectPluginAction, forgetPluginKeyAction, stopAskingAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
 
 const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
 const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
@@ -84,6 +84,89 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
           <button type="button" className={BUTTON} disabled={isPending || address.trim() === url} onClick={saveAddress}>Save address</button>
         </div>
       )}
+      <NoteLine note={note} />
+    </div>
+  );
+}
+
+const PRIMARY = "rounded-md bg-theme-accent px-3 py-1.5 text-sm font-semibold text-theme-accent-ink disabled:opacity-50";
+const POLL_MS = 2000;
+
+/** One click to connect with a partner on this computer, then a yes in its own window (PANT-4914). */
+export function PartnerConnect({ id, name, where, offered, held, asking }: {
+  id: string;
+  name: string;
+  /** Where in the partner the owner says yes. */
+  where: string;
+  offered: boolean;
+  held: boolean;
+  /** A request was open when the page was made, so go on waiting for its answer. */
+  asking: boolean;
+}) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [waiting, setWaiting] = useState(asking);
+  const [note, setNote] = useState<Note>(null);
+
+  useEffect(() => {
+    if (!waiting) return;
+    let over = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      const result = await collectPluginAction(id).catch(() => null);
+      if (over) return;
+      // No answer at all: GigRadar itself may be restarting. The request runs out on its own.
+      if (!result || (result.ok && result.data.waiting)) {
+        timer = setTimeout(look, POLL_MS);
+        return;
+      }
+      setWaiting(false);
+      setNote(result.ok ? { tone: "ok", text: "Connected." } : { tone: "error", text: result.error });
+      router.refresh();
+    };
+    timer = setTimeout(look, POLL_MS);
+    return () => {
+      over = true;
+      clearTimeout(timer);
+    };
+  }, [waiting, id, router]);
+
+  function ask() {
+    startTransition(async () => {
+      const result = await askPluginAction(id);
+      setNote(result.ok ? null : { tone: "error", text: result.error });
+      if (result.ok) setWaiting(true);
+    });
+  }
+
+  function stop() {
+    setWaiting(false);
+    startTransition(async () => {
+      await stopAskingAction(id);
+    });
+  }
+
+  function disconnect() {
+    startTransition(async () => {
+      const result = await disconnectPluginAction(id);
+      if (!result.ok) setNote({ tone: "error", text: result.error });
+      else setNote({ tone: "ok", text: result.data.ended ? "Disconnected." : `Disconnected here. ${name} was not open, so remove GigRadar there too.` });
+      router.refresh();
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      {waiting ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
+          <p role="status">Waiting for your yes. In {name}, {where}.</p>
+          <button type="button" className={BUTTON} onClick={stop}>Stop waiting</button>
+        </div>
+      ) : held ? (
+        <div><button type="button" className={BUTTON} disabled={isPending} onClick={disconnect}>{isPending ? "Disconnecting…" : `Disconnect ${name}`}</button></div>
+      ) : offered ? (
+        <div><button type="button" className={PRIMARY} disabled={isPending} onClick={ask}>{isPending ? "Asking…" : `Connect ${name}`}</button></div>
+      ) : null}
       <NoteLine note={note} />
     </div>
   );

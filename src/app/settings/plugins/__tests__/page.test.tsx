@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // process is spawned and nothing is fetched.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("../actions", () => ({
+  askPluginAction: vi.fn(), collectPluginAction: vi.fn(), disconnectPluginAction: vi.fn(), stopAskingAction: vi.fn(),
   connectPluginAction: vi.fn(), forgetPluginKeyAction: vi.fn(),
   moveSessionAction: vi.fn(), recheckPluginsAction: vi.fn(), setPluginEnabledAction: vi.fn(), setPluginUrlAction: vi.fn(),
 }));

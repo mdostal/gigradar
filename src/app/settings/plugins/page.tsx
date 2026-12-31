@@ -7,9 +7,10 @@ import { PORTUNUS_REF } from "@/lib/config/secret-fields";
 import Link from "next/link";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { peekRawConfig } from "@/lib/config/save";
+import { openAsk } from "@/lib/plugins/connect";
 import { checkPlugins, type PluginState, type PluginStatus } from "@/lib/plugins/manager";
 import { sessionPlacements } from "@/lib/plugins/portunus";
-import { CheckAgainButton, PartnerKeyForm, PluginControls, SessionMoveButton } from "./plugins-client";
+import { CheckAgainButton, PartnerConnect, PartnerKeyForm, PluginControls, SessionMoveButton } from "./plugins-client";
 
 export const dynamic = "force-dynamic";
 
@@ -46,6 +47,9 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
   const loud = plugin.status === "version-mismatch";
   // A partner that comes as a download has a page, not a command.
   const download = plugin.pinCommand?.startsWith("https://") ? plugin.pinCommand : null;
+  const keyForm = (key: NonNullable<PluginState["key"]>) => <PartnerKeyForm id={plugin.id} name={plugin.name} help={key.help} saved={key.saved} />;
+  // A saved key that works needs no second way in; one that stopped working can be replaced with one click.
+  const oneClick = plugin.enabled && plugin.connect !== null && !(plugin.key?.saved && plugin.status === "connected");
   return (
     <li
       data-plugin={plugin.id}
@@ -65,7 +69,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <Badge className={plugin.origin === "official" ? "border-theme-info-border text-theme-info-fg" : "border-theme-surface-border text-theme-text-dim"}>
             {plugin.origin === "official" ? "Official" : "Community"}
           </Badge>
-          <Badge className={status.tone}>{status.label}</Badge>
+          <Badge className={status.tone}>{plugin.status === "needs-key" && plugin.connect?.offered ? "Not connected" : status.label}</Badge>
         </div>
       </div>
 
@@ -107,9 +111,16 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
         </p>
       )}
 
-      {plugin.key && plugin.enabled && (
-        <PartnerKeyForm id={plugin.id} name={plugin.name} help={plugin.key.help} saved={plugin.key.saved} />
+      {oneClick && plugin.connect && (
+        <PartnerConnect id={plugin.id} name={plugin.name} where={plugin.connect.where} offered={plugin.connect.offered} held={plugin.connect.held} asking={openAsk(plugin.id) !== null} />
       )}
+
+      {plugin.key && plugin.enabled && !plugin.connect?.held && (plugin.connect?.offered && !plugin.key.saved ? (
+        <details className="text-sm text-theme-text">
+          <summary className="cursor-pointer text-theme-text-dim">Use a key instead</summary>
+          <div className="mt-2">{keyForm(plugin.key)}</div>
+        </details>
+      ) : keyForm(plugin.key))}
 
       {plugin.pinCommand && !download && plugin.enabled && plugin.status !== "connected" && (
         <div>

@@ -76,6 +76,16 @@
         "urlEnv": "SOSIA_URL",
         "path": "/mcp",
         "keyEnv": "SOSIA_NEIGHBOUR_TOKEN",
+        "connect": {
+          "env": "SOSIA_CONNECTION",
+          "where": "open Settings, then Neighbours, then \"Connect other programs\"",
+          "asks": [
+            {
+              "scope": "twin.prove",
+              "why": "See which of the skills a gig asks for you can prove"
+            }
+          ]
+        },
         "keyHelp": "In Sosia, open Settings, then Neighbours. Add GigRadar, tick what it may read, and copy the token. Sosia shows it once.",
         "programs": [
           "sosia",
@@ -86,9 +96,8 @@
       "setup": [
         "Download Sosia for your computer from the page above and open it. It is not signed, so your computer warns you the first time; Sosia's install guide shows how to go on.",
         "Go through Sosia's first start. GigRadar finds Sosia by itself while it is open.",
-        "In Sosia, open Settings, then Neighbours, and add GigRadar. Tick \"What can be proven\", then copy the token. Sosia shows it once.",
-        "Paste the token here and press Connect.",
-        "If Sosia runs on another computer, enter its https address here first."
+        "Press Connect here, then say yes in Sosia: open Settings, then Neighbours, then \"Connect other programs\".",
+        "If Sosia runs on another computer, enter its https address here. Then, in Sosia, open Settings, then Neighbours, add GigRadar, tick \"What can be proven\", and paste the token here."
       ]
     },
     {

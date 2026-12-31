@@ -12,7 +12,8 @@
 import { spawn } from "node:child_process";
 import { peekRawConfig } from "../config/save.js";
 import { pinCommand, pluginManifest, type PluginManifestEntry } from "./manifest.js";
-import { programPresent, runningApp, type LocalApp } from "./local-app.js";
+import { checkConnection, readConnection, type Connection, type ConnectionCheck } from "./connect.js";
+import { programPresent, runningApp, runningAppById, type LocalApp } from "./local-app.js";
 import { listMcpTools, safeForKey, type McpAnswer } from "./mcp-probe.js";
 import { keyVariable, readPartnerKey } from "./partner-key.js";
 import { findVersion, satisfies } from "./semver.js";
@@ -40,6 +41,9 @@ export interface PluginProbes {
   running?(localName: string): LocalApp | null;
   present?(programs: string[]): boolean;
   readKey?(variable: string): string | undefined;
+  runningById?(id: string): Promise<LocalApp | null>;
+  readConnection?(variable: string): Connection | null;
+  connection?(app: LocalApp, connection: Connection): Promise<ConnectionCheck>;
 }
 
 export interface PluginState {
@@ -64,6 +68,8 @@ export interface PluginState {
   setup: string[];
   /** For a partner reached with a key: where to get it, and whether one is saved. Never the key. */
   key: { help: string; saved: boolean } | null;
+  /** One-click connect: whether the partner takes a request right now, and whether a connection is held. Null when GigRadar has no such way in. */
+  connect: { offered: boolean; held: boolean; where: string } | null;
   /** A service on the web: nothing is installed, so it has no version to compare. */
   hosted: boolean;
   /** Where to create an account with a hosted partner. */
@@ -117,6 +123,7 @@ async function getHealth(url: string): Promise<HttpAnswer> {
 
 export const realProbes: PluginProbes = {
   cli: runCli, http: getHealth, mcp: listMcpTools, running: runningApp, present: programPresent, readKey: readPartnerKey,
+  runningById: runningAppById, readConnection, connection: checkConnection,
 };
 
 function record(value: unknown): Record<string, unknown> {
@@ -202,6 +209,7 @@ function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
     pinCommand: pinCommand(entry),
     setup: entry.setup,
     key: null,
+    connect: null,
     hosted: entry.probe.kind === "mcp" && !entry.probe.localName,
     signUp: entry.probe.kind === "mcp" ? entry.probe.signUp ?? null : null,
   };
@@ -215,6 +223,29 @@ function mismatch(state: PluginState, version: string): PluginState {
   };
 }
 
+const notOpen = (name: string) => `${name} is installed but not open. Open it, then press Check again.`;
+
+/** A partner the owner said yes in. "Connected" means it still knows the key and lets GigRadar read something. */
+async function checkConnected(entry: PluginManifestEntry, connect: { where: string; asks: Array<{ scope: string }> }, held: Connection, probes: PluginProbes, start: PluginState): Promise<PluginState> {
+  const { name } = entry;
+  const app = await (probes.runningById ?? runningAppById)(held.app.id);
+  const state: PluginState = { ...start, connect: { offered: Boolean(app?.connect), held: true, where: connect.where } };
+  if (!app) return { ...state, status: "installed", detail: notOpen(name) };
+  const version = app.version ? findVersion(app.version) : null;
+  const found = { ...state, endpoint: withoutCredentials(app.url), installed: version };
+  if (version && entry.compatible && !satisfies(version, entry.compatible)) return mismatch(found, version);
+  if (!app.connect) return { ...found, status: "error", detail: `This ${name} takes no connections. Update it, then press Check again.` };
+  const answer = await (probes.connection ?? checkConnection)(app, held);
+  if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer. Check that it is open, then press Check again.` };
+  if (answer.outcome === "ended") return { ...found, status: "needs-key", connect: { offered: true, held: false, where: connect.where }, detail: `The connection was ended in ${name}. Press Connect to ask again.` };
+  if (answer.outcome === "paused") return { ...found, status: "error", detail: `The connection is paused in ${name}. Switch it on there, then press Check again.` };
+  if (answer.outcome === "failed") return { ...found, status: "error", detail: `${name} gave an answer GigRadar does not understand${answer.status ? ` (HTTP ${answer.status})` : ""}. Update both, then press Check again.` };
+  if (!connect.asks.some((ask) => answer.scopes.includes(ask.scope))) {
+    return { ...found, status: "error", detail: `${name} lets GigRadar read nothing it can use. Disconnect, connect again, and allow it there.` };
+  }
+  return { ...found, status: "connected", detail: `${name} knows GigRadar and lets it read what you allowed.` };
+}
+
 /**
  * A partner reached over MCP with a key (PANT-4914). "Connected" means it
  * accepted the key and listed its tools; an open port alone is not enough.
@@ -222,14 +253,21 @@ function mismatch(state: PluginState, version: string): PluginState {
 async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginManifestEntry["probe"], { kind: "mcp" }>,
   raw: Record<string, unknown>, env: Record<string, string | undefined>, probes: PluginProbes, start: PluginState): Promise<PluginState> {
   const { name } = entry;
+  // An address the owner set can be another computer, where only a pasted key works.
+  const held = probe.connect && !pluginBaseUrl(entry, raw, env) ? (probes.readConnection ?? readConnection)(probe.connect.env) : null;
+  if (probe.connect && held) return await checkConnected(entry, probe.connect, held, probes, { ...start, key: { help: probe.keyHelp, saved: false } });
   const key = (probes.readKey ?? readPartnerKey)(keyVariable(record(record(raw.plugins)[entry.id]).token, probe.keyEnv));
-  const state: PluginState = { ...start, key: { help: probe.keyHelp, saved: key !== undefined } };
   const set = pluginBaseUrl(entry, raw, env);
   const app = !set && probe.localName ? (probes.running ?? runningApp)(probe.localName) : null;
+  const state: PluginState = {
+    ...start,
+    key: { help: probe.keyHelp, saved: key !== undefined },
+    connect: probe.connect ? { offered: Boolean(app?.connect), held: false, where: probe.connect.where } : null,
+  };
   const url = set ?? app?.url;
   if (!url) {
     return (probes.present ?? programPresent)(probe.programs ?? [])
-      ? { ...state, status: "installed", detail: `${name} is installed but not open. Open it, then press Check again.` }
+      ? { ...state, status: "installed", detail: notOpen(name) }
       : { ...state, detail: `${name} is not open on this computer. Install it, or open it if you have it, then press Check again.` };
   }
   const endpoint = withoutCredentials(url);
@@ -239,7 +277,7 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
     return { ...found, status: "error", detail: `GigRadar does not send a key to ${endpoint}: use an https address, or one on this computer.` };
   }
   if (listed && entry.compatible && !satisfies(listed, entry.compatible)) return mismatch(found, listed);
-  if (!key) return { ...found, status: "needs-key", detail: `${name} still needs a key. Paste it below and press Connect.` };
+  if (!key) return { ...found, status: "needs-key", detail: state.connect?.offered ? `${name} is open. Press Connect, then say yes in ${name}.` : `${name} still needs a key. Paste it below and press Connect.` };
 
   const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key, probe.testCall);
   if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer at ${endpoint}. Check that it is open, then press Check again.` };
