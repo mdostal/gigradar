@@ -6309,6 +6309,23 @@ half. The points that bind the code:
 - **It never sends.** Nothing in `src/lib/cardea/` makes a network call or
   reaches outreach or submit code; a test pins this.
 
+## Urgent events (`src/lib/urgent/`, PANT-4904)
+
+GigRadar decides which events deserve a text to the owner; Cardea sends
+it. See [`docs/urgent-events.md`](./urgent-events.md). The points that
+bind the code:
+
+- **Six kinds, from someone on file.** `decide.ts` looks at each event
+  Cardea hands over once, after `ingest.ts` takes it, plus account problems
+  confirmed on the site and runs blocked on the owner. A cold sender is
+  logged and never texted.
+- **One row per decision** in `urgent_alerts`, sent or not, with why. A
+  unique key on live rows (pending or sent) makes it one text per event.
+- **Text from what is on file**, never the subject, body or a secret.
+- **Delivery is separate** (`deliver.ts`): it is the only network call,
+  outside `src/lib/cardea/`. A failure keeps the alert pending and raises an
+  issue; the next run tries again. The token stays a reference until sent.
+
 ## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
 
 In `claude-code-harness` mode every LLM call runs on the one `~/.claude`

@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Urgent events reach the owner by text (PANT-4904).** GigRadar picks
+  the few events that deserve a text: an offer, a call in the next 48 hours
+  booked, moved or cancelled, an answer or signature due by tomorrow, paid
+  work ready to start or about to lapse, an account problem confirmed on the
+  site, and a run blocked on the owner for over an hour. Only from someone
+  on file; a cold sender never triggers one. One text per event, naming the
+  event and the next step, with no subject, body or secret. Cardea sends it;
+  if Cardea can't be reached the alert stays pending and shows on the Issues
+  page. Every decision is logged ("Urgent texts" on the Issues page,
+  `list_urgent_alerts`). Off until `urgentAlerts.enabled` is set.
+  `CONFIG_SCHEMA_VERSION` is 10: remove `urgentAlerts` from `config.json`
+  before going back to an older build. See `docs/urgent-events.md`.
 - **Two for today (PANT-4817).** The new page `/two` picks at most two people
   a day because something just happened at their company: a dated source, the
   person who owns the problem, a second option and a draft. The card opens
