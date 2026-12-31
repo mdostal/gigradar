@@ -1,0 +1,896 @@
+{
+  "repo": "gigradar",
+  "sites": [
+    {
+      "name": "site",
+      "static": "site/_site",
+      "mount": "/gigradar/",
+      "pages": [
+        {
+          "path": "",
+          "name": "/ uc-fulltime",
+          "click": [
+            "#t-uc-fulltime",
+            "#p-uc-fulltime:visible"
+          ],
+          "waitFor": "#t-uc-fulltime"
+        },
+        {
+          "path": "",
+          "name": "/ uc-local",
+          "click": [
+            "#t-uc-local",
+            "#p-uc-local:visible"
+          ],
+          "waitFor": "#t-uc-local"
+        },
+        {
+          "path": "",
+          "name": "/ gate",
+          "click": [
+            "#t-gate",
+            "#p-gate:visible"
+          ],
+          "waitFor": "#t-gate"
+        },
+        {
+          "path": "",
+          "name": "/ apply",
+          "click": [
+            "#t-apply",
+            "#p-apply:visible"
+          ],
+          "waitFor": "#t-apply"
+        },
+        {
+          "path": "",
+          "name": "/ track",
+          "click": [
+            "#t-track",
+            "#p-track:visible"
+          ],
+          "waitFor": "#t-track"
+        },
+        {
+          "path": "",
+          "name": "/ interview",
+          "click": [
+            "#t-interview",
+            "#p-interview:visible"
+          ],
+          "waitFor": "#t-interview"
+        },
+        {
+          "path": "",
+          "name": "/ profile",
+          "click": [
+            "#t-profile",
+            "#p-profile:visible"
+          ],
+          "waitFor": "#t-profile"
+        },
+        {
+          "path": "",
+          "name": "/ scam",
+          "click": [
+            "#t-scam",
+            "#p-scam:visible"
+          ],
+          "waitFor": "#t-scam"
+        },
+        {
+          "path": "",
+          "name": "/ mcp",
+          "click": [
+            "#t-mcp",
+            "#p-mcp:visible"
+          ],
+          "waitFor": "#t-mcp"
+        }
+      ]
+    },
+    {
+      "name": "app",
+      "url": "http://127.0.0.1:43940/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "full",
+            "43940"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "",
+          "name": "/ all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "?embed=janus",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "",
+          "name": "/ assistants",
+          "click": [
+            "button[aria-controls=\"gigradar-assistants-dock\"]",
+            "#gigradar-assistants-dock h2"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile-assist",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile-assist",
+          "name": "profile-assist Guided",
+          "click": [
+            "main [role=\"tab\"]:has-text(\"Guided\")",
+            "main [role=\"tab\"][aria-selected=\"true\"]:has-text(\"Guided\")"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile-assist",
+          "name": "profile-assist Full auto",
+          "click": [
+            "main [role=\"tab\"]:has-text(\"Full auto\")",
+            "main [role=\"tab\"][aria-selected=\"true\"]:has-text(\"Full auto\")"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "content",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "content",
+          "name": "content all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "avenues",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "avenues",
+          "name": "avenues all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "avenues?error=import",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "issues",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "pipeline",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "name": "inbox all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox-replies/3",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox-replies/404",
+          "name": "inbox-replies not found",
+          "waitFor": "body"
+        },
+        {
+          "path": "inbox/people/1",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox/people/404",
+          "name": "inbox/people not found",
+          "waitFor": "body"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "name": "engagements Time & Cap",
+          "click": [
+            "main [role=\"tab\"]:has-text(\"Time & Cap\")",
+            "main [role=\"tab\"][aria-selected=\"true\"]:has-text(\"Time & Cap\")"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "name": "engagements Invoices",
+          "click": [
+            "main [role=\"tab\"]:has-text(\"Invoices\")",
+            "main [role=\"tab\"][aria-selected=\"true\"]:has-text(\"Invoices\")"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "name": "engagements Obligations",
+          "click": [
+            "main [role=\"tab\"]:has-text(\"Obligations\")",
+            "main [role=\"tab\"][aria-selected=\"true\"]:has-text(\"Obligations\")"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "name": "settings all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings/plugins",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings/plugins",
+          "name": "settings/plugins all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "answers",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "answers",
+          "name": "answers all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "evals",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "in-person",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "in-person",
+          "name": "in-person all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "in-person?error=Sample%20error&saved=Sample%20note",
+          "name": "in-person with messages",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "name": "profile all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/interview",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/review",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/growth",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/growth?archetype=Head%20of%20Platform",
+          "name": "profile/growth compared",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "applied",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "name": "apply all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "gigs/braintrust%3Ae2e-5/interview",
+          "name": "gigs/interview",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "gigs/braintrust%3Ae2e-5/interview",
+          "name": "gigs/interview all open",
+          "click": [
+            "main details:not([open]) > summary:visible >> nth=0",
+            "body:not(:has(main details:not([open]) > summary:visible)) main h1"
+          ],
+          "waitFor": "main h1"
+        },
+        {
+          "path": "gigs/braintrust%3Ae2e-5/interview/notes/1",
+          "name": "gigs/interview/notes 1",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "gigs/braintrust%3Ae2e-5/interview/notes/2",
+          "name": "gigs/interview/notes 2",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "gigs/404-sample/interview",
+          "name": "gigs/interview not found",
+          "waitFor": "body"
+        },
+        {
+          "path": "404-sample",
+          "name": "not found",
+          "waitFor": "h1:has-text(\"404\")"
+        }
+      ]
+    },
+    {
+      "name": "app-empty",
+      "url": "http://127.0.0.1:43941/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "empty",
+            "43941"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile-assist",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "content",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "avenues",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "issues",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "pipeline",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings/plugins",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "answers",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "evals",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "in-person",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/interview",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/review",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile/growth",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "applied",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        }
+      ]
+    },
+    {
+      "name": "app-radar",
+      "url": "http://127.0.0.1:43942/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "radar",
+            "43942"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        }
+      ]
+    },
+    {
+      "name": "app-editorial",
+      "url": "http://127.0.0.1:43943/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "editorial",
+            "43943"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        }
+      ]
+    },
+    {
+      "name": "app-terminal",
+      "url": "http://127.0.0.1:43944/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "terminal",
+            "43944"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        }
+      ]
+    },
+    {
+      "name": "app-signal-desk",
+      "url": "http://127.0.0.1:43945/",
+      "servers": [
+        {
+          "command": [
+            "node",
+            "--experimental-sqlite",
+            "--import",
+            "tsx",
+            "docs/ariadne/tools/serve.mjs",
+            "signal-desk",
+            "43945"
+          ]
+        }
+      ],
+      "pages": [
+        {
+          "path": "",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "apply",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "settings",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "engagements",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "inbox",
+          "waitFor": "main h1"
+        },
+        {
+          "path": "profile",
+          "waitFor": "main h1"
+        }
+      ]
+    }
+  ],
+  "leftOut": [
+    {
+      "page": "site/ARCHITECTURE.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-2750.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-2751.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-2906.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-2984.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-2986.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3157.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3250.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3251.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3254.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3912.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3926.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-3931.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-4336.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/PANT-4661.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/application-snapshot.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/ateam-fast-apply.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/axial-applications.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/cleanup-1128.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/closing-asks.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/company-caps.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/content-library.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/gmail-oauth-setup.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/gofractional-review.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/guided-mode.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/hiring-posts.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/in-person-sources.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/interview-judge.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/intro-reconciliation.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/linux-supervision.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/m7-ui-review.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/marketplace-apply.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/mcp-setup.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/next-gen-ui-spec.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/outbound-encoding.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/outreach-approval.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/pantheon-adapter.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/park-resume.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/portunus-secrets.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/public-job-search.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/research-gate.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/scam-log.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/scam-screen.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/session-health.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/suada-signals.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    },
+    {
+      "page": "site/t3-integration.html",
+      "why": "An old address. It sends the reader on to the new page and has no content of its own."
+    }
+  ]
+}
