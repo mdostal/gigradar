@@ -1,0 +1,1806 @@
+{
+  "kind": "supplementary-interaction-probes",
+  "notAnAriadneScore": true,
+  "rows": [
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "-ua-view-transition-group-anim-root",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-usecase-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-feature-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-in",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-out",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 200
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "-ua-view-transition-group-anim-usecase-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-feature-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-root",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-in",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-out",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "running",
+              "duration": 140
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "-ua-view-transition-group-anim-usecase-panel",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-feature-panel",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-root",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-in",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-out",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "finished",
+              "duration": 250
+            },
+            {
+              "name": "vt-in",
+              "state": "finished",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            },
+            {
+              "name": "vt-in",
+              "state": "finished",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "-ua-view-transition-group-anim-root",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-feature-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-usecase-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-in",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-out",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "finished",
+              "duration": 140
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": []
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 200
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 150
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "-ua-view-transition-group-anim-feature-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-usecase-panel",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-group-anim-root",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-in",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-view-transition-fade-out",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "-ua-mix-blend-mode-plus-lighter",
+              "state": "running",
+              "duration": 250
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "vt-in",
+              "state": "running",
+              "duration": 260
+            },
+            {
+              "name": "vt-out",
+              "state": "running",
+              "duration": 140
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "opacity",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "transform",
+              "state": "running",
+              "duration": 600
+            },
+            {
+              "name": "sweep",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "blip",
+              "state": "running",
+              "duration": 4000
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            },
+            {
+              "name": "flow",
+              "state": "running",
+              "duration": 1600
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "action": "Select second demo tab",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": []
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43904/",
+        "title": "gigradar: open-source radar for fractional and contract work",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Radar for fractional & contract work.",
+          "One engine, three kinds of search.",
+          "One radar, every step of the search.",
+          "A small pipeline you can read end to end.",
+          "You stay in control of what gets sent.",
+          "Running in about a minute.",
+          "Shipped since the last release.",
+          "Free and open. Fork it, extend it."
+        ],
+        "dialogs": [],
+        "focus": "<button class=\"tab\" role=\"tab\" id=\"t-uc-fulltime\" aria-controls=\"p-uc-fulltime\" aria-selected=\"true\" tabindex=\"0\"><span class=\"ix\" aria-hidden=\"true\">B</span>Full-Time &amp; Major Boards</button>"
+      },
+      "errors": []
+    }
+  ]
+}

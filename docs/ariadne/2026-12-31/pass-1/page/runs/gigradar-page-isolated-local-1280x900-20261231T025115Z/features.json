@@ -1,0 +1,39 @@
+{
+  "featuresVersion": 1,
+  "snapshotId": "gigradar-page-isolated-local-1280x900-20261231T025115Z",
+  "graphHash": "cf37c5bd96273e0bd208f9913c225f28f063ca029b5232ed5f779c317b46ddb8",
+  "derivedAt": "2026-12-31T02:51:18.847Z",
+  "features": [
+    {
+      "id": "/|use cases",
+      "name": "Use cases",
+      "routePrefix": "/",
+      "navLabel": "Use cases",
+      "states": [
+        "99052b45b6949405"
+      ],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 1,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/docs|docs",
+      "name": "Docs",
+      "routePrefix": "/docs",
+      "navLabel": "Docs",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    }
+  ],
+  "unassigned": []
+}

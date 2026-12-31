@@ -1,0 +1,51 @@
+crawl set gigradar-app-isolated-local-set-20261231T025032Z: 390x844 390x844, 1280x900 1280x900
+snapshot gigradar-app-isolated-local-390x844-20261231T025032Z
+robots http://127.0.0.1:43914: robots.txt answered 404: allow all
+  + state 6d5f9b0a7a7d1f7d d0 / (31 controls)
+explore 6d5f9b0a7a7d1f7d d0 / (1 states, 1 queued, 4s, wall 4s, paused 0s)
+  depth cap 0: not expanding
+  sent: 35 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET 127.0.0.1:43914/_next/static/media/:id 8
+    GET 127.0.0.1:43914/ 3
+    GET 127.0.0.1:43914/_next/static/chunks/app-pages-internals.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/error.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/global-error.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/layout.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/page.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/main-app.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/webpack.js 3
+    GET 127.0.0.1:43914/_next/static/css/app/layout.css 3
+  refused: 6 this session (requests, sockets, frames; by why, method, host and path):
+    write: POST 127.0.0.1:43914/ 2
+    write: POST 127.0.0.1:43914/__nextjs_original-stack-frames 2
+    ws closed (not the crawler's page): WS 127.0.0.1:43914/_next/webpack-hmr 2
+suggest: 0 suggestions (0 new this session); suggester 0.2 ms: rules 0.2 ms, betweenness 0 passes 0.0 ms
+  captures: 1 state: 0 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: complete; 1 states, 1 edges -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z
+graph: /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/graph.json, /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/graph.sqlite (complete)
+snapshot gigradar-app-isolated-local-1280x900-20261231T025038Z
+robots http://127.0.0.1:43914: robots.txt answered 404: allow all
+  + state 6d5f9b0a7a7d1f7d d0 / (31 controls)
+explore 6d5f9b0a7a7d1f7d d0 / (1 states, 1 queued, 2s, wall 2s, paused 0s)
+  depth cap 0: not expanding
+  sent: 35 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET 127.0.0.1:43914/_next/static/media/:id 8
+    GET 127.0.0.1:43914/ 3
+    GET 127.0.0.1:43914/_next/static/chunks/app-pages-internals.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/error.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/global-error.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/layout.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/app/page.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/main-app.js 3
+    GET 127.0.0.1:43914/_next/static/chunks/webpack.js 3
+    GET 127.0.0.1:43914/_next/static/css/app/layout.css 3
+  refused: 6 this session (requests, sockets, frames; by why, method, host and path):
+    write: POST 127.0.0.1:43914/ 2
+    write: POST 127.0.0.1:43914/__nextjs_original-stack-frames 2
+    ws closed (not the crawler's page): WS 127.0.0.1:43914/_next/webpack-hmr 2
+suggest: 0 suggestions (0 new this session); suggester 0.0 ms: rules 0.0 ms, betweenness 0 passes 0.0 ms
+  captures: 1 state: 0 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: complete; 1 states, 1 edges -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z
+graph: /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/graph.json, /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/graph.sqlite (complete)
+crawl set gigradar-app-isolated-local-set-20261231T025032Z: complete (390x844 complete, 1280x900 complete) -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-1/app/runs/sets/gigradar-app-isolated-local-set-20261231T025032Z/set.json
+set: gigradar-app-isolated-local-set-20261231T025032Z (complete)

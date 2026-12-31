@@ -1,0 +1,277 @@
+{
+  "schema": 1,
+  "kind": "ariadne-quality-findings",
+  "rules_version": "1.1.0",
+  "run": "gigradar-app-isolated-local-390x844-20261231T025032Z",
+  "target": "gigradar-app",
+  "member": {
+    "name": "390x844",
+    "width": 390,
+    "height": 844
+  },
+  "signed_in": false,
+  "facts": "stored+live",
+  "findings": [
+    {
+      "id": "q-95ee6f7bed35",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "contrast-review",
+      "class": "judge-confirms",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 362,
+          "y": 2,
+          "width": 104,
+          "height": 44
+        },
+        {
+          "x": 468,
+          "y": 2,
+          "width": 55,
+          "height": 44
+        },
+        {
+          "x": 525,
+          "y": 2,
+          "width": 65,
+          "height": 44
+        }
+      ],
+      "tiles": [
+        0,
+        0,
+        0
+      ],
+      "controls": [],
+      "evidence": "axe could not settle the contrast of 3 text elements (text over an image, a gradient or another element)"
+    },
+    {
+      "id": "q-59760c6c433a",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 263,
+          "y": 54,
+          "width": 111,
+          "height": 28
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "button|Assistants (1)|0"
+      ],
+      "evidence": "button \"Assistants (1)\" 111x28 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-4941ee4d330c",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 16,
+          "y": 54,
+          "width": 99,
+          "height": 28
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "button|Cardea Dossier|0"
+      ],
+      "evidence": "button \"Cardea Dossier\" 99x28 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-268cc4aa5cb6",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 283,
+          "y": 11,
+          "width": 91,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "button|Keyboard shortcuts|0"
+      ],
+      "evidence": "button \"Keyboard shortcuts\" 91x26 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-6fd080742731",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 232,
+          "y": 54,
+          "width": 138,
+          "height": 28
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Apply queue: 0/3 today · graduated|0"
+      ],
+      "evidence": "link \"Apply queue: 0/3 today · graduated\" 138x28 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-f997b9912602",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 16,
+          "y": 965,
+          "width": 116,
+          "height": 34
+        }
+      ],
+      "tiles": [
+        1
+      ],
+      "controls": [
+        "link|Open Settings|0"
+      ],
+      "evidence": "link \"Open Settings\" 116x34 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-256caac81303",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 123,
+          "y": 54,
+          "width": 101,
+          "height": 28
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Retainers clear|0"
+      ],
+      "evidence": "link \"Retainers clear\" 101x28 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-5f92e7ae2665",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 301,
+          "y": 934,
+          "width": 51,
+          "height": 18
+        }
+      ],
+      "tiles": [
+        1
+      ],
+      "controls": [
+        "link|Settings|1"
+      ],
+      "evidence": "inline link \"Settings\" 51x18 px, under the 24 px inline link minimum for touch"
+    },
+    {
+      "id": "q-591752417566",
+      "state": "6d5f9b0a7a7d1f7d",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 59,
+          "y": 186,
+          "width": 73,
+          "height": 18
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|setup guide|0"
+      ],
+      "evidence": "inline link \"setup guide\" 73x18 px, under the 24 px inline link minimum for touch"
+    }
+  ],
+  "undecided": {
+    "dead-end": {
+      "coverage": 1
+    }
+  },
+  "excluded": [
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "clipped-text",
+      "reason": "inner-scroller"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "clipped-text",
+      "reason": "inner-scroller"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "overlap",
+      "reason": "clipped"
+    },
+    {
+      "state": "6d5f9b0a7a7d1f7d",
+      "check": "overlap",
+      "reason": "no-visible-box"
+    }
+  ]
+}

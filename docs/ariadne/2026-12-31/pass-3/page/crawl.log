@@ -1,0 +1,37 @@
+crawl set gigradar-page-isolated-local-set-20261231T030937Z: 390x844 390x844, 1280x900 1280x900
+snapshot gigradar-page-isolated-local-390x844-20261231T030937Z
+robots http://127.0.0.1:43904: robots.txt answered 404: allow all
+  + state 99052b45b6949405 d0 / (59 controls)
+explore 99052b45b6949405 d0 / (1 states, 1 queued, 2s, wall 2s, paused 0s)
+  depth cap 0: not expanding
+  sent: 24 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET 127.0.0.1:43904/assets/fonts/:id 9
+    GET 127.0.0.1:43904/ 3
+    GET 127.0.0.1:43904/assets/brand.css 3
+    GET 127.0.0.1:43904/assets/motion-kit.css 3
+    GET 127.0.0.1:43904/assets/motion-kit.js 3
+    GET 127.0.0.1:43904/assets/motion.js 3
+  refused: 0 this session (requests, sockets, frames; by why, method, host and path):
+suggest: 0 suggestions (0 new this session); suggester 0.2 ms: rules 0.2 ms, betweenness 0 passes 0.0 ms
+  captures: 1 state: 0 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: complete; 1 states, 17 edges -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z
+graph: /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/graph.json, /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/graph.sqlite (complete)
+snapshot gigradar-page-isolated-local-1280x900-20261231T030940Z
+robots http://127.0.0.1:43904: robots.txt answered 404: allow all
+  + state 99052b45b6949405 d0 / (59 controls)
+explore 99052b45b6949405 d0 / (1 states, 1 queued, 2s, wall 2s, paused 0s)
+  depth cap 0: not expanding
+  sent: 24 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET 127.0.0.1:43904/assets/fonts/:id 9
+    GET 127.0.0.1:43904/ 3
+    GET 127.0.0.1:43904/assets/brand.css 3
+    GET 127.0.0.1:43904/assets/motion-kit.css 3
+    GET 127.0.0.1:43904/assets/motion-kit.js 3
+    GET 127.0.0.1:43904/assets/motion.js 3
+  refused: 0 this session (requests, sockets, frames; by why, method, host and path):
+suggest: 0 suggestions (0 new this session); suggester 0.1 ms: rules 0.1 ms, betweenness 0 passes 0.0 ms
+  captures: 1 state: 0 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: complete; 1 states, 17 edges -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z
+graph: /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/graph.json, /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/graph.sqlite (complete)
+crawl set gigradar-page-isolated-local-set-20261231T030937Z: complete (390x844 complete, 1280x900 complete) -> /Users/dostal/multica_workspaces_dragon/pantheon-5b09125b12b4/pant-4655-e61b980de446/workdir/gigradar/docs/ariadne/2026-12-31/pass-3/page/runs/sets/gigradar-page-isolated-local-set-20261231T030937Z/set.json
+set: gigradar-page-isolated-local-set-20261231T030937Z (complete)

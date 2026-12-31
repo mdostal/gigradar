@@ -1,0 +1,931 @@
+{
+  "kind": "supplementary-browser-probes",
+  "notAnAriadneScore": true,
+  "source": "heimdall PR #196; adapted",
+  "rows": [
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 220,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(240, 244, 242)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 13,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 14,
+          "height": 16
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Other Avenues"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Profile"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Settings"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 0.01,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(240, 244, 242)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 13,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 14,
+          "height": 16
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Other Avenues"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Profile"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Settings"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 220,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(10, 19, 16)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 13,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 14,
+          "height": 16
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Other Avenues"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Profile"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Settings"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 0.01,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(10, 19, 16)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 390,
+      "viewport": 390,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 13,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 14,
+          "height": 16
+        }
+      ],
+      "overflow": [
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Other Avenues"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Profile"
+        },
+        {
+          "tag": "A",
+          "cls": "flex min-h-9 shrink-0 max-sm:min-h-11 items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium transition-colors motion-reduce:transition-none sm:px-2.5 sm:text-sm text-brand-text-dim hover:bg-brand-bg-elevated hover:text-brand-text",
+          "text": "Settings"
+        }
+      ],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 220,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(240, 244, 242)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "setup guide",
+          "width": 73,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Settings",
+          "width": 51,
+          "height": 18
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 0.01,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(240, 244, 242)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "setup guide",
+          "width": 73,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Settings",
+          "width": 51,
+          "height": 18
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 220,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 140,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(10, 19, 16)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "setup guide",
+          "width": 73,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Settings",
+          "width": 51,
+          "height": 18
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "status": 200,
+      "url": "http://127.0.0.1:43914/",
+      "before": [
+        {
+          "name": "page-enter",
+          "state": "finished",
+          "duration": 0.01,
+          "iterations": 1
+        }
+      ],
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "background-color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "color",
+              "state": "running",
+              "duration": 0.01,
+              "iterations": 1
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01,
+              "iterations": 1
+            }
+          ]
+        }
+      ],
+      "title": "gigradar",
+      "background": "rgb(10, 19, 16)",
+      "htmlTheme": "signal-deck",
+      "images": [],
+      "scrollWidth": 1280,
+      "viewport": 1280,
+      "headings": [
+        "Today"
+      ],
+      "smallControls": [
+        {
+          "tag": "A",
+          "text": "setup guide",
+          "width": 73,
+          "height": 18
+        },
+        {
+          "tag": "A",
+          "text": "Settings",
+          "width": 51,
+          "height": 18
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        },
+        {
+          "tag": "INPUT",
+          "text": "",
+          "width": 16,
+          "height": 16
+        }
+      ],
+      "overflow": [],
+      "focusVisible": true,
+      "errors": []
+    }
+  ]
+}

@@ -9,7 +9,7 @@ export function CodeFreshnessBanner() {
       role="status"
       className="group mb-3 rounded-md border border-theme-warn-border bg-amber-500/10 px-3 py-1.5 text-sm text-theme-text"
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-6 max-sm:min-h-11 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
         <span aria-hidden="true">▲</span>
         <span className="font-medium">Gig Radar processes are out of step</span>
         <span className="text-xs text-theme-text-dim">

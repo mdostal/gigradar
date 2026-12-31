@@ -1,0 +1,1360 @@
+{
+  "artifacts": [
+    {
+      "path": "README.md",
+      "sha256": "20dd5245e657a47b6a2554ab92599e7a22212c46d4db427b6d4ca784ce35bfdb"
+    },
+    {
+      "path": "development-error-recheck.json",
+      "sha256": "614588f2ed19effb410d86d42b4b2b586159a666b8e4baf858ed03a65c47c2e5"
+    },
+    {
+      "path": "interactions/app/1280-dark.png",
+      "sha256": "3286770751156e87030d1554ce5330064b92dc620d5ac4050dbc312116526fad"
+    },
+    {
+      "path": "interactions/app/1280-light.png",
+      "sha256": "8cad247216bacc34b2664cda83895be1a78256d9fba368e1df3c3e83c6f3b1f5"
+    },
+    {
+      "path": "interactions/app/390-dark.png",
+      "sha256": "4bb897df7035984d552cce9a163aa0b3a01dd9ee946c29631f5273c4aad4b6e7"
+    },
+    {
+      "path": "interactions/app/390-light.png",
+      "sha256": "df2164c2a41c67b9542414ea1f0d0c9e433de6df0ff6c8d62773d07f004ae0db"
+    },
+    {
+      "path": "interactions/app/results.json",
+      "sha256": "24ef0718fede4abf42f9dda08f3d15f3e7679e5d04bfa1f3edf148a997813e5f"
+    },
+    {
+      "path": "interactions/page/1280-dark.png",
+      "sha256": "1c1c97a1ce1586615c08a77db6b3d33e079508583aebaa14dfd013f5881a9453"
+    },
+    {
+      "path": "interactions/page/1280-light.png",
+      "sha256": "c09f668b32ebc52dd6067962425a7b1c5a957881cd94e7d83aea7d253b826ef4"
+    },
+    {
+      "path": "interactions/page/390-dark.png",
+      "sha256": "1097555fd42b494d77777d54dd10a3a29effb14f9681eee0259d4b4b9aea50d3"
+    },
+    {
+      "path": "interactions/page/390-light.png",
+      "sha256": "464aba618586e544f662e7d5bd946cf6ab5e269518d24016f21fb65dfdde78d7"
+    },
+    {
+      "path": "interactions/page/results.json",
+      "sha256": "b676e689e6edbab92788df62636d71384fe0c80525233e56340fe3e8895c1da2"
+    },
+    {
+      "path": "pass-1/app/1280-dark-viewport.png",
+      "sha256": "60433657efb384296f8929c2da64e2e0e80caabd0eea2c19422c0e34eacac847"
+    },
+    {
+      "path": "pass-1/app/1280-dark.png",
+      "sha256": "70361f79444fbb672271d78d6bf1d15f6d39b4b88d45592bb0d30fd6c23c6a5b"
+    },
+    {
+      "path": "pass-1/app/1280-light-viewport.png",
+      "sha256": "eeee952c39c3f0494513c5bb52ad370a195e880be9838047eb21706c9e45fd45"
+    },
+    {
+      "path": "pass-1/app/1280-light.png",
+      "sha256": "6c1a16ed3e144534096f43203439fb84bf9f6470ec358036f1eca67a437b8ac8"
+    },
+    {
+      "path": "pass-1/app/390-dark-viewport.png",
+      "sha256": "2f001f915e100cbfa1f25b516475588ff15b1174c79c1d0bd18e42a4adccfaa0"
+    },
+    {
+      "path": "pass-1/app/390-dark.png",
+      "sha256": "a4807aee1d2cc25835fb9cbde2acf0d6aec84b39b17f4073ce25a8c5f8042e6d"
+    },
+    {
+      "path": "pass-1/app/390-light-viewport.png",
+      "sha256": "eb99acd7dc3c2d892cc4605ab9b9bee2abd92cd8730b5916935acfd724aa7028"
+    },
+    {
+      "path": "pass-1/app/390-light.png",
+      "sha256": "2da9841450cd63ebc56d109bdd31a1b5d257dd30cfdc3b4c88b8bd17f21b5d18"
+    },
+    {
+      "path": "pass-1/app/browser-probes.json",
+      "sha256": "97008b26072a18ee98af69b5b258321a2854e5fa3e8448e2af755b7e700b7154"
+    },
+    {
+      "path": "pass-1/app/browser.log",
+      "sha256": "f1ee3c87dfe130cc482c625f55c15b3d835477078acf4b230e1266bd0d00f5a3"
+    },
+    {
+      "path": "pass-1/app/config.json",
+      "sha256": "58e1736b71ada94acd844daa82559491727bfe7d03a1de8d122712667d122a9f"
+    },
+    {
+      "path": "pass-1/app/crawl.log",
+      "sha256": "2e0ed3a93c6fc651577684a6dca9431e3412d54fb8e604b583f523faf97a763b"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-1280x900-20261231T025038Z-check.log",
+      "sha256": "05b22fb5069537a6a86d5108e83d9d6ad10187107fdf922a7abebc7aac79b667"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-1280x900-20261231T025038Z-contrast.log",
+      "sha256": "be4906963f5e1c3d8bb73b03014b38c900516487c17f4e5c808ea0e3dafe5f4d"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-1280x900-20261231T025038Z-digest.log",
+      "sha256": "6668681a824be378f105dae358fefce4b13210d3a828e229f69f5d4763df9b65"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-390x844-20261231T025032Z-check.log",
+      "sha256": "c65fd9280b4163bc5ed64a3b2025d37f73a0324aa6ffa81aa3ede27bee23eceb"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-390x844-20261231T025032Z-contrast.log",
+      "sha256": "1cedc16d40768a87a51b9623172eb190807772129964fd44ed02b918b2f72303"
+    },
+    {
+      "path": "pass-1/app/gigradar-app-isolated-local-390x844-20261231T025032Z-digest.log",
+      "sha256": "b6ac67e0175380529707539d6d7e2ac45f136d0ebaf1dea8ac324c800811eeb4"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/contrast.json",
+      "sha256": "fb50717bdcf2edc4ba8ec57d6046f578e0da4c406da54e34dc78c8a0826eab1d"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/features.json",
+      "sha256": "3303acf5d35f4cbbaf7b7c7be8a15d6ff8f2a7e71e38c0e8642b066a7ba050f8"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/findings.json",
+      "sha256": "979e05632ae34c08a391083282449c2243bd5921fdfe2376458f35137ec3c9a2"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/graph.json",
+      "sha256": "c71f112da0caa12c6d0afd2e684501d0326012b747cc6c0c1366f6ffe3b9877c"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/measures.json",
+      "sha256": "100001b0248415659a36626b649f2f4fdd0207fa103dce7c9dd703a281649139"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/quality-facts.json",
+      "sha256": "b3e14688c650604d160ecd249315ae8866e6ddbf35e9c9ba38477bf5a0666751"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/robots.json",
+      "sha256": "c002b3e49b2c5217fc0d82a33d0a7d1dd7f0eba9ef57f4b19b12fc3104adf2f0"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/screens/6d5f9b0a7a7d1f7d.webp",
+      "sha256": "993c8df9a2d6b8592d4f4ab0ebf9aa6e42519affdbdded2f24f0afac16bb4591"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-1280x900-20261231T025038Z/suggestions.json",
+      "sha256": "e0988d2318cc099ddcf9d2b5c3ea87059a790c2633b390f26aa41a60148af4e1"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/contrast.json",
+      "sha256": "9b1bf8101ce696c7badce398b30b42545e0d50b9d24417197da9f9637fea64c0"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/features.json",
+      "sha256": "64df77ba06c7e6954810ce0f9fba858b492711fd46db5590e0f833a7b2ee3bb3"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/findings.json",
+      "sha256": "f838d6739e34f1d8a9c7c8c5488c035532aa1fca2b5ccacb4a42876ac10d0b08"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/graph.json",
+      "sha256": "3f176133f56f5b622ce99122995df1b29e95a0619fdfc95ba94ab52da89bb347"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/measures.json",
+      "sha256": "f9f2f1dd5cea8733ba9f49e94cf50903d80b912ab4c50cba3d643d36d1fa7651"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/quality-facts.json",
+      "sha256": "29dbdbc5e77d19457ab6152a7dbbb05f4f1e07b3ac322d4f60e3973399acecdf"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/robots.json",
+      "sha256": "1c3d72c322b4bf3695410f1b194d78c3f8d14cb2c0a24fce34b2916bac3a7119"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/screens/6d5f9b0a7a7d1f7d.webp",
+      "sha256": "d67f12e04f8cec9f0a0465900ab6b071753413a4b965ff691b29bfb8917c65fc"
+    },
+    {
+      "path": "pass-1/app/runs/gigradar-app-isolated-local-390x844-20261231T025032Z/suggestions.json",
+      "sha256": "3aadfd973d6c98c7593e8b817575cbad15fdf538af8a9c0590d8d3488e08935d"
+    },
+    {
+      "path": "pass-1/app/runs/sets/gigradar-app-isolated-local-set-20261231T025032Z/set.json",
+      "sha256": "4fc1dee2fdab34d9252b3e6cd79c84d7958df7489a3a7cfb38e221021b973d2e"
+    },
+    {
+      "path": "pass-1/page/1280-dark-viewport.png",
+      "sha256": "7617809edaf2a78d2d17878203d07ca68b39b610438342a3b7e3b7cff4f6fa33"
+    },
+    {
+      "path": "pass-1/page/1280-dark.png",
+      "sha256": "1d15ce67101ffaec273bf2ccdf533b1a383ff6c924c6aa7a73fa285e3ec0cde6"
+    },
+    {
+      "path": "pass-1/page/1280-light-viewport.png",
+      "sha256": "ec6727502d7ff2a17452fe83f6b3abacd9a4ec7c766b49e5317a31d64cbe9c31"
+    },
+    {
+      "path": "pass-1/page/1280-light.png",
+      "sha256": "4ae7b55cba5251a1af202dcc56e7ac2a37aa50aa70f31fd15ddf56d5e5b869df"
+    },
+    {
+      "path": "pass-1/page/390-dark-viewport.png",
+      "sha256": "036237abbb0739751630f7db850e0d7ce936f3be467f77dc598d82ab673657bb"
+    },
+    {
+      "path": "pass-1/page/390-dark.png",
+      "sha256": "5e817958c00f28b60dc2691fecbf061886ed04b9f5d9c7d8250ffb2c47ed2f66"
+    },
+    {
+      "path": "pass-1/page/390-light-viewport.png",
+      "sha256": "03c853adf75cc65098cb08d6f30308816c778fb826cf24da9bcc24862bdfb044"
+    },
+    {
+      "path": "pass-1/page/390-light.png",
+      "sha256": "0e1ca36ca8a0eefbceb53aecc129dcff8851643d274218fbd4cb8c02e6976bb9"
+    },
+    {
+      "path": "pass-1/page/browser-probes.json",
+      "sha256": "3b04e72fff2526f08faa37126abe6d66e1d57e3a38d8d886962ecad2f3b5b5aa"
+    },
+    {
+      "path": "pass-1/page/browser.log",
+      "sha256": "b9d95b049a6a4c78ce84f9b05e187a4e8f3f88aaeaf0184bac13a443764ffb45"
+    },
+    {
+      "path": "pass-1/page/config.json",
+      "sha256": "aed9d80c99ef30bf93269b0b5b55e0a32c923ff41a3858e9b6f7948aa30af873"
+    },
+    {
+      "path": "pass-1/page/crawl.log",
+      "sha256": "4202712c4035e91062f48cac93ce8b93dc512e65af53d415290e521f5b8eb078"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-1280x900-20261231T025115Z-check.log",
+      "sha256": "f847c5532592beb3ea4c67969bac5fce417196f9e6705cf7fd33c00e9b229b52"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-1280x900-20261231T025115Z-contrast.log",
+      "sha256": "6fd624c760fc1cdd37bf233ff308686cece66ee68a78926a3fed37a187dd4c18"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-1280x900-20261231T025115Z-digest.log",
+      "sha256": "2dce72a79dd567807d2cbe19398b9e1cbb4253d09dbd6f65ca9c6d6b8776026e"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-390x844-20261231T025112Z-check.log",
+      "sha256": "112662c845015f42c4bb189ed81c646e564959c8995be9ed2f1615b5533c771c"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-390x844-20261231T025112Z-contrast.log",
+      "sha256": "d90aa2990000c80c8138308959734d531c0d7dddb6f646e3dfca15c7d9b72f19"
+    },
+    {
+      "path": "pass-1/page/gigradar-page-isolated-local-390x844-20261231T025112Z-digest.log",
+      "sha256": "055ea2fd591558e026e716782cee87c83d8ce41a43e583c45687e2e28447c9f8"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/contrast.json",
+      "sha256": "d8e2e0efc08f891379de0428b155b7f1d81596feaa9a43d987c39c124f9f721e"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/features.json",
+      "sha256": "df376f9532aac70b2d949d26faeb03d2fd089348fdafbccb7d76f9fc94367ff7"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/findings.json",
+      "sha256": "52d3994ea84285814f9ceb3b25b04402bba78f52f4fe085a5bb821e6e41f8508"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/graph.json",
+      "sha256": "cf37c5bd96273e0bd208f9913c225f28f063ca029b5232ed5f779c317b46ddb8"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/measures.json",
+      "sha256": "d9742fcd3b95e7e2a4d0f109c1db4a2292d08e70b9b396c18ecd5c90d0e6adf9"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/quality-facts.json",
+      "sha256": "32248087da835fca7accc1623311842b087b050f6f66e266fb046defe3cb3351"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/robots.json",
+      "sha256": "663b360ceb81bba1974c8b49934d0685b0b58235b23972854cbe294f096f8ec8"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/screens/99052b45b6949405.webp",
+      "sha256": "466bdb63cc5409580dd44a67001926ce58e19f51d8269bebb6226e7e653ef0cb"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-1280x900-20261231T025115Z/suggestions.json",
+      "sha256": "f948fb5ceb61e3391e086e235ab6c20c1101cfd8d18ecb5d2c4cf3ab1a74f01a"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/contrast.json",
+      "sha256": "6f1828dfb8ff8c83de6275b9715c569b8185364ba93526603dae042203c595c3"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/features.json",
+      "sha256": "f9721db8909ab5310af00cf44e401f7d37097fee462bc86eb013e3e3a44e231a"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/findings.json",
+      "sha256": "521c8835837156c6078545536f221311a132853c8c6371edcae7acdc1a85fcc2"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/graph.json",
+      "sha256": "b508ec354043d5c17caa1fb91e9caed46ee805ea1c071cf3af8b9756cdca244c"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/measures.json",
+      "sha256": "dfda1733ea97f33bdbb7d08abc2d9dd34daabed6d732577e17145bcfbb1cfea1"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/quality-facts.json",
+      "sha256": "0f5b0b3775241c6666832f0e294cc2988e8f652ed5cc459d70557f2c9735fc24"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/robots.json",
+      "sha256": "9983ca03fcbe3e5fdec83de655d6b9f457c5808d7dfcd0c2698383ec42318cbf"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/screens/99052b45b6949405.webp",
+      "sha256": "276db34e2b54defd84009551dbf8a5c929f0433f94d01b240e1995af8eb93ae3"
+    },
+    {
+      "path": "pass-1/page/runs/gigradar-page-isolated-local-390x844-20261231T025112Z/suggestions.json",
+      "sha256": "48108f4ec1eb4ffeb6e2ffac752523433d856b626bd0e13f7cc2e1b8df7694d5"
+    },
+    {
+      "path": "pass-1/page/runs/sets/gigradar-page-isolated-local-set-20261231T025112Z/set.json",
+      "sha256": "825571db53036878e821b6e69d8c84518f95540bfa1149aaa28444dc83b9f3ed"
+    },
+    {
+      "path": "pass-2/app/1280-dark-viewport.png",
+      "sha256": "2369349dfab8213f62cdae98eaff437d866e3162b02fb34b22a9204f85fe6203"
+    },
+    {
+      "path": "pass-2/app/1280-dark.png",
+      "sha256": "2369349dfab8213f62cdae98eaff437d866e3162b02fb34b22a9204f85fe6203"
+    },
+    {
+      "path": "pass-2/app/1280-light-viewport.png",
+      "sha256": "46467655d90e22aa3ce480e00996e8910a579514aaa7716d3f1a406206ea4981"
+    },
+    {
+      "path": "pass-2/app/1280-light.png",
+      "sha256": "46467655d90e22aa3ce480e00996e8910a579514aaa7716d3f1a406206ea4981"
+    },
+    {
+      "path": "pass-2/app/390-dark-viewport.png",
+      "sha256": "488683427d9e6a901b1686427deabf2c735e3189f651113bd8b364e9d346f0e5"
+    },
+    {
+      "path": "pass-2/app/390-dark.png",
+      "sha256": "908726d43356a34ba589d7eb0a7107a4333930705ac3c098f028cf464eb9e7e9"
+    },
+    {
+      "path": "pass-2/app/390-light-viewport.png",
+      "sha256": "522bd7117e8618643e5dd5a6d2067ceb228fec9dd12d73eb637dab2e655800b5"
+    },
+    {
+      "path": "pass-2/app/390-light.png",
+      "sha256": "eb7f63b6cd500dd0e45fba511cfa3c72964789eb1b0c68026faeb3b0449fce5b"
+    },
+    {
+      "path": "pass-2/app/browser-probes.json",
+      "sha256": "82b41425293521bbcde07bb8b74d53dbf45006868f640eac7367f0c6fb2d2b8b"
+    },
+    {
+      "path": "pass-2/app/browser.log",
+      "sha256": "ae0aa6a61c68f630b1c2cb35a7cb89d4a3286220918d709baa6a69246a501d50"
+    },
+    {
+      "path": "pass-2/app/config.json",
+      "sha256": "7a33c5304cebb753b457164172732da88cbb50e3e6ffe6695c0c98eed7ddde01"
+    },
+    {
+      "path": "pass-2/app/crawl.log",
+      "sha256": "0cc976144c3795a6b8c7257f9c2340251f9f3967e5d6b8fc979619824f4ab5e2"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-1280x900-20261231T030117Z-check.log",
+      "sha256": "529ba7131779a3d1c9dacc44f6cbde37856ea51413d6551fe290deaa67f20b0f"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-1280x900-20261231T030117Z-contrast.log",
+      "sha256": "ef13741607b4e0232bec935d8a51b4dc49c93ea3720340278d06feca65a326cf"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-1280x900-20261231T030117Z-digest.log",
+      "sha256": "ca679a1bce946c31420e5e83a665f66858763b08238c0f1c63f844e51ad20ab5"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-390x844-20261231T030111Z-check.log",
+      "sha256": "a3dd83e05f4fca2768db73ae0cfe0df10430d1473fa5928167e743d1e9b8b102"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-390x844-20261231T030111Z-contrast.log",
+      "sha256": "de563a5f5bcbd81cffbf01878472988bfe5241694f4e5e02e99edb2a362caf82"
+    },
+    {
+      "path": "pass-2/app/gigradar-app-isolated-local-390x844-20261231T030111Z-digest.log",
+      "sha256": "9f773b5db9d4d1fb5a277e4485e558b880a635a30897cf0c46b7498a679e53cf"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/contrast.json",
+      "sha256": "725c2c37c4259d75558c916a3094755b36717bd34b5560b3eec8cc718aa0ae52"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/features.json",
+      "sha256": "a37572e51b10f3cde94fdf7a125ee5dfb465863d232e6fc00f0ead5134d0b48f"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/findings.json",
+      "sha256": "9d3c0851bd108cd1ab0c8d7c2eeb34f4aa0a41fd0758763876b36e22805b4b3b"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/graph.json",
+      "sha256": "e9803418b3d2e737a557f65122f49900a936743cf73a598b1116b2dd5c3e6c1e"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/measures.json",
+      "sha256": "e7943d2c22d31bdcbdbf9d65231f2dec0811239da143c29c52c6ed7d48de79ce"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/quality-facts.json",
+      "sha256": "ef7f8a6e70a0a1153f0117be8d92bd5f87e30b88807a6dba751dd6db6a0fd395"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/robots.json",
+      "sha256": "caf86b9a35391da6eaceb488558c0a9d96b607abc2aceaf4cc2ce0b2ff694ac8"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/screens/6d5f9b0a7a7d1f7d.webp",
+      "sha256": "675a852c2bf99b56993a09e142ede4f120d42c5070ed83cb59c879cb0d4091e4"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-1280x900-20261231T030117Z/suggestions.json",
+      "sha256": "1d2e244d8fbfb580faa671e44476765e63ca7a15df42289e33b71d17cc29874a"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/contrast.json",
+      "sha256": "f1cefc388150718403d18c1b73482b93e1d55f8278b346eefcc5e5d34674f680"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/features.json",
+      "sha256": "746008caa044b3a7796d562524faaa8490502e59b6d3dbf329fe7779f235c93e"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/findings.json",
+      "sha256": "d2c94c560db27fba386e9cc255f55a15e41d803de1d6b792f5f398e04d56ddbf"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/graph.json",
+      "sha256": "37efd4d0443376d59f989bc4ab51782d154cff5429016f36dbeaf79fbd69d59a"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/measures.json",
+      "sha256": "dea21d74f919488aa1ee84d8a3e227b5616f435c07bfbd8ff2aa02f706c63f18"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/quality-facts.json",
+      "sha256": "0cc654d87b374850fd578cd5187bb5c0c05112e53816f80b76fbcd9ed9429066"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/robots.json",
+      "sha256": "620c56c6b531ecc44a2ae2064f08277bc02bcb775d436b5155e388e72fc51edf"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/screens/6d5f9b0a7a7d1f7d.webp",
+      "sha256": "219863ac7658d5157cff26a5bc384e76485b082c7f0360c3a4bf291895dfe143"
+    },
+    {
+      "path": "pass-2/app/runs/gigradar-app-isolated-local-390x844-20261231T030111Z/suggestions.json",
+      "sha256": "81504eae5e38f042106cfb9642e98768ff0b25020c44e24390c47aa7b1355715"
+    },
+    {
+      "path": "pass-2/app/runs/sets/gigradar-app-isolated-local-set-20261231T030111Z/set.json",
+      "sha256": "6f73f99dc8c54ca2a96ed321b0afb1d2a096335b62f2d64e9c8ac2ebe5219962"
+    },
+    {
+      "path": "pass-2/page/1280-dark-viewport.png",
+      "sha256": "104475e0398ed7669ef31d0b7816e5758b7a86a8f8ff72cb023f678c7bd75bd5"
+    },
+    {
+      "path": "pass-2/page/1280-dark.png",
+      "sha256": "45fe0869c4db07054cdf8df594641991f97b769e0a861d5ec83fb5ab2a31f933"
+    },
+    {
+      "path": "pass-2/page/1280-light-viewport.png",
+      "sha256": "0221130d46f48e7d560a7548196138804a5b56a0ea3af1608be41c9355a7be9a"
+    },
+    {
+      "path": "pass-2/page/1280-light.png",
+      "sha256": "7de9c638722bb225e97aafc47ee9d85ca37d7d9512cb19a5d98ebd5227e86424"
+    },
+    {
+      "path": "pass-2/page/390-dark-viewport.png",
+      "sha256": "f6e11e0c74b58b88853790a8313ddc71372df08bccadddb7603f1da37247dcb1"
+    },
+    {
+      "path": "pass-2/page/390-dark.png",
+      "sha256": "890993630391c89ec14dc10ed03c3f92e3a62f3bedc8ffb4e29d09cf04a18b57"
+    },
+    {
+      "path": "pass-2/page/390-light-viewport.png",
+      "sha256": "49769441d111bd6c58726fe87c5548ef531e95624f7f86c1c5976701426cbfb7"
+    },
+    {
+      "path": "pass-2/page/390-light.png",
+      "sha256": "b1b149da49d4840c5bac855f7ed9eb11450f1c9ae2f415d82c894f8b7906bd8b"
+    },
+    {
+      "path": "pass-2/page/browser-probes.json",
+      "sha256": "8c580c2116f7ae95120e9aea6085046ce74b7c4f5d25e8838db55275a30274bc"
+    },
+    {
+      "path": "pass-2/page/browser.log",
+      "sha256": "b9d95b049a6a4c78ce84f9b05e187a4e8f3f88aaeaf0184bac13a443764ffb45"
+    },
+    {
+      "path": "pass-2/page/config.json",
+      "sha256": "e453bcdd407f7050704d39453309053721835638231d7ac19e5b9271c88c53af"
+    },
+    {
+      "path": "pass-2/page/crawl.log",
+      "sha256": "069dc794a361285b0ba1fb8a338bb95329f9b92681efa30c3f6e6f8c1dbbcd34"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-1280x900-20261231T030155Z-check.log",
+      "sha256": "44ff866adcac099cfbd216186386b406f503a95435215daa4b2aaa9221b3004d"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-1280x900-20261231T030155Z-contrast.log",
+      "sha256": "9ea999acf34f03de8d069afb391c60d96d993f0e12b9128abe2e4198e0c6bc96"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-1280x900-20261231T030155Z-digest.log",
+      "sha256": "d584a10478967379aa5a84682d97e9721df7359cd51a978561e157f07570fc91"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-390x844-20261231T030151Z-check.log",
+      "sha256": "38a251dd97efee3a1655cbfbf130227abe0fe9a42b99c628a39c7b7605eec629"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-390x844-20261231T030151Z-contrast.log",
+      "sha256": "51b1bfb536286a83e2e862003d9b2d4c0b7fe679385b1e970a8b463332011dfb"
+    },
+    {
+      "path": "pass-2/page/gigradar-page-isolated-local-390x844-20261231T030151Z-digest.log",
+      "sha256": "f6344b880e36988540590efea539feb1b853d0d05a32f315ac6e66143d11b850"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/contrast.json",
+      "sha256": "13d190974fab641d4d174889086f73603746145d9a83fb6f571ba261f034d832"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/features.json",
+      "sha256": "d7065222d47d1dff1e7839a03118afecb631d9e842b6c7cc47ef07909bdb0639"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/findings.json",
+      "sha256": "3bd470e74f602be519ea52ce41ed90bfe48f0072d20801c09897b3faab111304"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/graph.json",
+      "sha256": "50357a93bf97170f91eee03ea13176411e2cfbd64c3eb8eeedc8ec525b644cd9"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/measures.json",
+      "sha256": "9207740a10399c8e7d47a5c8cdd7363718bd715e079bbde08738dda98e29c752"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/quality-facts.json",
+      "sha256": "add773ac9320b20ebdef3e6f47f99a1f6f4bd6c4dfc3e09792d51d8e9b4dfe31"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/robots.json",
+      "sha256": "8aa720e9d86b6383f07fdc349985a74cedeb85a83008959cb2121e305c4e53b7"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/screens/99052b45b6949405.webp",
+      "sha256": "8936af2f2b720d07d3cc0bf17981c2b10023078e289a1bb0ef3cf07aeb1dca37"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-1280x900-20261231T030155Z/suggestions.json",
+      "sha256": "fb6da1bd9f39bd6e211b01aaf810faf611b8a63842d3a190ab9d3025bc9a7259"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/contrast.json",
+      "sha256": "13f71f32683ff68848fac4c89af9495126cf5741a252632460d4e9b5ce2ea731"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/features.json",
+      "sha256": "97b3a5bab38a6a8d917391100241461c2cc2f1f4fa778547d61fa6f88023435f"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/findings.json",
+      "sha256": "df82e8819348391f84ae237f96836c52acc6c962391c017cf3d3b409c1f4b838"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/graph.json",
+      "sha256": "e64ef5b96237037ed43c6e6854bc790afcc47fcf976364e427e4f16da45a37f5"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/measures.json",
+      "sha256": "6eef29ed737e59fc8d70b822704616dbc4b22ddefc6c44b6520abfba26ba8d57"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/quality-facts.json",
+      "sha256": "efdfd65c3fb5fb1673d7959d05e36aae9e8143874b1369b84eb36be9dfdf1c77"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/robots.json",
+      "sha256": "57ee88aa92373005391591e462607b8c76e4efed620affd13750de430983f4df"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/screens/99052b45b6949405.webp",
+      "sha256": "dfa02b268028fccfc0d10ddfe3dd7f035ec377687cd2a0a861f60719358c96fd"
+    },
+    {
+      "path": "pass-2/page/runs/gigradar-page-isolated-local-390x844-20261231T030151Z/suggestions.json",
+      "sha256": "d829c752f7817350cb5b99946cc228739c7c636318893d6721149f1d2d628df0"
+    },
+    {
+      "path": "pass-2/page/runs/sets/gigradar-page-isolated-local-set-20261231T030151Z/set.json",
+      "sha256": "a182552ebd11f4771b0f97cb08190fc153d19f3c0245bd3f6e031f69ef618716"
+    },
+    {
+      "path": "pass-3/app/1280-dark-viewport.png",
+      "sha256": "0376f21af42e252ce67ffd963b332fdb8c9abd2984f775a19110b896fb6cce1e"
+    },
+    {
+      "path": "pass-3/app/1280-dark.png",
+      "sha256": "0376f21af42e252ce67ffd963b332fdb8c9abd2984f775a19110b896fb6cce1e"
+    },
+    {
+      "path": "pass-3/app/1280-light-viewport.png",
+      "sha256": "ba8cae0265ef2042d72c4c83e16e0e2daf7f8e8d0af17b20807ab83c977f9451"
+    },
+    {
+      "path": "pass-3/app/1280-light.png",
+      "sha256": "ba8cae0265ef2042d72c4c83e16e0e2daf7f8e8d0af17b20807ab83c977f9451"
+    },
+    {
+      "path": "pass-3/app/390-dark-viewport.png",
+      "sha256": "e183f102cefa19702373440e16362a6cb88883e94bf4f9948d31a4b1e02260f5"
+    },
+    {
+      "path": "pass-3/app/390-dark.png",
+      "sha256": "70b000e408474bef5abcf59db7330b2d140ad2555d1fcf52b7489156e687fa16"
+    },
+    {
+      "path": "pass-3/app/390-light-viewport.png",
+      "sha256": "1bc778810c59f55a3338a1f9a4d2d1bf8717215a6407c4968a71324ae0ef87cf"
+    },
+    {
+      "path": "pass-3/app/390-light.png",
+      "sha256": "82f1606a4506a36ac5a8ac519d262a90b86148f87253c61ae17e0fab69e09144"
+    },
+    {
+      "path": "pass-3/app/browser-probes.json",
+      "sha256": "ce914646bc96ab98c48522cb721b6f16f3d0fb12c9c205601980689d72c84ff6"
+    },
+    {
+      "path": "pass-3/app/browser.log",
+      "sha256": "f1ee3c87dfe130cc482c625f55c15b3d835477078acf4b230e1266bd0d00f5a3"
+    },
+    {
+      "path": "pass-3/app/config.json",
+      "sha256": "7deecf1e02d8a915cc30599eb5860f90c6deea16af79eb1b6b9fac27ed876bbf"
+    },
+    {
+      "path": "pass-3/app/crawl.log",
+      "sha256": "266f42220c8d136f14e40a991b93d022ec7e26d03a6ff146e6a955f978c6fb26"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-1280x900-20261231T031340Z-check.log",
+      "sha256": "0d6bfb828702671bd437272fb3c71a4187ab121ea38a5747a30ec3d1cf9e45aa"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-1280x900-20261231T031340Z-contrast.log",
+      "sha256": "ae3d4cf9c63c1e58885feb0315c7b8ca010623203c8cd8a68c519959c8a961ec"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-1280x900-20261231T031340Z-digest.log",
+      "sha256": "10b39f44fb010927e0d673e0c100bdba1d48e38b2ec43d19b95e6ebafc36970e"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-390x844-20261231T031333Z-check.log",
+      "sha256": "a54e7ee73ad66d73a96d7756846bbbfb244425e3a1e4b85373353c308e6dcf98"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-390x844-20261231T031333Z-contrast.log",
+      "sha256": "8596c6398550091e1f2748f8107f885f8b1b5c3bfbb28eafe9dc0058f283caf5"
+    },
+    {
+      "path": "pass-3/app/gigradar-app-isolated-local-390x844-20261231T031333Z-digest.log",
+      "sha256": "0fa2b9b9f150ff30c5d6b75116c50e5db56b8fa735e299ba0b16afa87cc65b3a"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/contrast.json",
+      "sha256": "7588e91147036324bdbde32b7869946928a6bb8ca4effa30ee10363c2de7e13e"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/features.json",
+      "sha256": "fc628cb1d43f66a9884cf59dcb2c9a27ab0af714e8bdf53775593030d3a6a64b"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/findings.json",
+      "sha256": "11d560397ed9138a589e6b814d1963d805cac37229a30872fec21f4cb3699acd"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/graph.json",
+      "sha256": "b1235e41db4693a825a24a40c7ebeef61417abcb8471ead4192633636908da58"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/measures.json",
+      "sha256": "c597ff7471ce03841b796b719dec53cc0d75d3ad8081aee8dc7d9a4427bcb395"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/quality-facts.json",
+      "sha256": "ea7e841a46d3505c44cfb6394e6712b6b4b60202e18d382cc79133cb3fb62900"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/robots.json",
+      "sha256": "5345ff50f169eb51ac4213c9c39e34556160dcee542786e270e6f895cd8c7102"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/screens/f65e8fcc27409495.webp",
+      "sha256": "cf754685799209bdf5aeed82acf88791df4015beadb35af0bf00df25c23e6815"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-1280x900-20261231T031340Z/suggestions.json",
+      "sha256": "503a977dd4c07b43feb882fd3b2395276c35be24a7180bedb376ef7385c741c1"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/contrast.json",
+      "sha256": "8e1cdb29947c3972f782d33c44b13b1d0d653d9171ce2c9e28b1123ce9c2f72b"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/features.json",
+      "sha256": "1d7ee6e08809b3856dd33c7070f071ade8bd8ede9bae9628465a267905e2108c"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/findings.json",
+      "sha256": "0ec99e9cb65a5bee8292a1f935ecad56edacfd0d58f8df255d67930b25a5290d"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/graph.json",
+      "sha256": "a59483991b178ff12d31404072fdc019ce649d8ae93fd960413a0b7c9c2d7d59"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/measures.json",
+      "sha256": "d69bcb82730dee3e1caabe078dc4944801e9e514888a49600b763d895acdacfa"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/quality-facts.json",
+      "sha256": "a0a9b67b574dce59d75d8c9c1cdd3907b37fd3c2778a0fde810f20dea8d62527"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/robots.json",
+      "sha256": "b9e1f1873a2de58ccbb5f84f9d143d49ed977db1d51604b59236549b48a12e46"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/screens/f65e8fcc27409495.webp",
+      "sha256": "2d2e69ce6f3e662af95ab1f0b649fc65b82122b43245fd2ef8da54a26012d6ac"
+    },
+    {
+      "path": "pass-3/app/runs/gigradar-app-isolated-local-390x844-20261231T031333Z/suggestions.json",
+      "sha256": "57022d2e688884f491451d5ca5a1af62c509abeb0557e1cccdc50f5ec8e76d1c"
+    },
+    {
+      "path": "pass-3/app/runs/sets/gigradar-app-isolated-local-set-20261231T031333Z/set.json",
+      "sha256": "628c7a0394322d9daacb8cf3fa42cf1ab5fc7f8ad2589a0fdafba36dd4ebda65"
+    },
+    {
+      "path": "pass-3/page/1280-dark-viewport.png",
+      "sha256": "104475e0398ed7669ef31d0b7816e5758b7a86a8f8ff72cb023f678c7bd75bd5"
+    },
+    {
+      "path": "pass-3/page/1280-dark.png",
+      "sha256": "45fe0869c4db07054cdf8df594641991f97b769e0a861d5ec83fb5ab2a31f933"
+    },
+    {
+      "path": "pass-3/page/1280-light-viewport.png",
+      "sha256": "0221130d46f48e7d560a7548196138804a5b56a0ea3af1608be41c9355a7be9a"
+    },
+    {
+      "path": "pass-3/page/1280-light.png",
+      "sha256": "7de9c638722bb225e97aafc47ee9d85ca37d7d9512cb19a5d98ebd5227e86424"
+    },
+    {
+      "path": "pass-3/page/390-dark-viewport.png",
+      "sha256": "f6e11e0c74b58b88853790a8313ddc71372df08bccadddb7603f1da37247dcb1"
+    },
+    {
+      "path": "pass-3/page/390-dark.png",
+      "sha256": "4e658964cac041ee6813c02f5724821c840e371cb0257246b661eb588954cadf"
+    },
+    {
+      "path": "pass-3/page/390-light-viewport.png",
+      "sha256": "d8611d4db93e0b4a87c5dd50e2c28ab44f176c33762dedd63f0e2cd1b188ad08"
+    },
+    {
+      "path": "pass-3/page/390-light.png",
+      "sha256": "87dae8f5ec381ac507132137bfa179af62767368304995e539d8c61ba9147260"
+    },
+    {
+      "path": "pass-3/page/browser-probes.json",
+      "sha256": "4fa3932c5bb895067a80bb02517169d685a7bc5b40116504137d205fdd895b00"
+    },
+    {
+      "path": "pass-3/page/browser.log",
+      "sha256": "b9d95b049a6a4c78ce84f9b05e187a4e8f3f88aaeaf0184bac13a443764ffb45"
+    },
+    {
+      "path": "pass-3/page/config.json",
+      "sha256": "005b41a0f3183683e2aff4e5b8fb1f12f0b77bd4e70bb9275b6f4fad66333d88"
+    },
+    {
+      "path": "pass-3/page/crawl.log",
+      "sha256": "5c5323f97451ec161b63f3024d2f06b11d353f0e475cef829fcb2b7c85ffad46"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-1280x900-20261231T030940Z-check.log",
+      "sha256": "7e7b678801ce88b0be4abddcd7846d420a1db1c93ec693a08a359c1a4d0ea0c9"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-1280x900-20261231T030940Z-contrast.log",
+      "sha256": "24683e89f6acb64b8629be840b9d2bc4a14e4f094dd5e503b66673f57f2ce286"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-1280x900-20261231T030940Z-digest.log",
+      "sha256": "563a0d779bd329b49c91265e5445118857d18ef46b61b236da24f2ab12a4c702"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-390x844-20261231T030937Z-check.log",
+      "sha256": "696c857338a32fbedb616a92592df572f8c98e7f354555629077630cc11ef9e3"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-390x844-20261231T030937Z-contrast.log",
+      "sha256": "40516ab950beef4ead43ff5435e89ddcdb3a4956fe4434f3162c21af335a674b"
+    },
+    {
+      "path": "pass-3/page/gigradar-page-isolated-local-390x844-20261231T030937Z-digest.log",
+      "sha256": "cc422576434516e76c6c472f26b681c10a1de26df50a939cfa5689c686e0029a"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/contrast.json",
+      "sha256": "3267d3ada2408ec6baca6eb416bc3277a9b512496a2c01604ed502adfc38ad3a"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/features.json",
+      "sha256": "61d8e289c0334b86cbc675267a5c3bf08aaeaa1138810bef93958a24b7c3c11c"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/findings.json",
+      "sha256": "9f024ba08e3fd1afba089d0e130a349117cf5245499df137fb872f1498f1f669"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/graph.json",
+      "sha256": "2c42deb6089e06cd02cae67ccb2018814d7d6436c0859e75921891f2d62355d8"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/measures.json",
+      "sha256": "8ba08a1bee7e64085ed0fa1d85a3e1aaca14418866dc6ee4041aaaab5ed3957a"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/quality-facts.json",
+      "sha256": "d7e0b77400730def89c645b03d9fea38f4b7e198ef4a67af1364df6c74f7634d"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/robots.json",
+      "sha256": "7a406b088e145abeae0fd3ef9bea7cf46ad586cacc788b6e603c647d43f7e4dc"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/screens/99052b45b6949405.webp",
+      "sha256": "8936af2f2b720d07d3cc0bf17981c2b10023078e289a1bb0ef3cf07aeb1dca37"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-1280x900-20261231T030940Z/suggestions.json",
+      "sha256": "76a05406092636ccf262a9ff1eb97bcb8ca3a3a6cf9c620f29f3f09b6104490a"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/contrast.json",
+      "sha256": "2bf09674e66a93970626bf936175b559258512dc86e9401b0d0da3052b5304ec"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/features.json",
+      "sha256": "16eedd8ed0290a53961c40fe73d762dc9543ec3c61f3846782287726fbb99ae3"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/findings.json",
+      "sha256": "7a2f37932167d0ebe24c8038ee8d688809d37436aae1f8016df6e26166876614"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/graph.json",
+      "sha256": "56e77c8d57d59632e09fee7d4338095b1f4c47c1a10e5db902fd5e19c175d5b6"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/measures.json",
+      "sha256": "20177d0bb81cdf3016b701a37e6aa1181fd227a60b04ef0368f929c0bb90bdec"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/quality-facts.json",
+      "sha256": "6f3de2658fd570eb8c1fce8104a5667ca2aff18b016475c859597a4bcba71afb"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/robots.json",
+      "sha256": "5b704e743119ae6809c0ef0d0939d9f1e8b9604eb81bd9c4e2bb680553175f99"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/screens/99052b45b6949405.webp",
+      "sha256": "d69322a3a4f21b608f3e8de47314cb798ac056a76d966311eaae74b59a0ec2ca"
+    },
+    {
+      "path": "pass-3/page/runs/gigradar-page-isolated-local-390x844-20261231T030937Z/suggestions.json",
+      "sha256": "a4e707269519bea5ae75d16a8890c537d5e96eec688f0720adf1324dde3148ed"
+    },
+    {
+      "path": "pass-3/page/runs/sets/gigradar-page-isolated-local-set-20261231T030937Z/set.json",
+      "sha256": "3a8f88d0e570eb6e10e13d59549eb1b5f19941b148bfeba8c2ba4550c90d5e98"
+    },
+    {
+      "path": "polish-review.md",
+      "sha256": "e69b59b3ca61a9728a682c2b9cfb3848592b651f125ee4dc072547cb03a03035"
+    },
+    {
+      "path": "provenance.json",
+      "sha256": "84e03c5dc6bc460375d0dc5f705df4b4b6a3598aa777e157e8d07acc3ec20505"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/1280-dark-viewport.png",
+      "sha256": "7fa1ea9b982334d1589c118fd19b1e834997920e2dc15b76ba6c734cc7ecca7f"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/1280-dark.png",
+      "sha256": "7fa1ea9b982334d1589c118fd19b1e834997920e2dc15b76ba6c734cc7ecca7f"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/1280-light-viewport.png",
+      "sha256": "9675c999ee5ba904cd5a5a6bb299839e3f34b6203a5b81e8fac0cb9f15827fab"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/1280-light.png",
+      "sha256": "9675c999ee5ba904cd5a5a6bb299839e3f34b6203a5b81e8fac0cb9f15827fab"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/390-dark-viewport.png",
+      "sha256": "e183f102cefa19702373440e16362a6cb88883e94bf4f9948d31a4b1e02260f5"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/390-dark.png",
+      "sha256": "70b000e408474bef5abcf59db7330b2d140ad2555d1fcf52b7489156e687fa16"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/390-light-viewport.png",
+      "sha256": "1bc778810c59f55a3338a1f9a4d2d1bf8717215a6407c4968a71324ae0ef87cf"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/390-light.png",
+      "sha256": "82f1606a4506a36ac5a8ac519d262a90b86148f87253c61ae17e0fab69e09144"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/browser-probes.json",
+      "sha256": "bf78f0f7d5e994343a365067a1a79313aa5706901de5491099ba037f977f546a"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/browser.log",
+      "sha256": "ae0aa6a61c68f630b1c2cb35a7cb89d4a3286220918d709baa6a69246a501d50"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/config.json",
+      "sha256": "7deecf1e02d8a915cc30599eb5860f90c6deea16af79eb1b6b9fac27ed876bbf"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/crawl.log",
+      "sha256": "bfd9840927eea1283e0874ba6e0e9bc2ab3b97fc7acdc425d6cd6d2dcc6bb192"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-1280x900-20261231T031202Z-check.log",
+      "sha256": "fd8e8bf28db00e839609038b4d01672eb8fb998ee086c3ec182968970f6aab46"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-1280x900-20261231T031202Z-contrast.log",
+      "sha256": "822a7cdbacf34b15a1531464510de40487bc394b64ecfbc5b8fb1ad3a094ba02"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-1280x900-20261231T031202Z-digest.log",
+      "sha256": "cd2f1ee7ac0e84bf4622dff85d443b28ff9a21fd10f8a179a4caefc9fa69dd1c"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-390x844-20261231T031156Z-check.log",
+      "sha256": "3ecedcf71685012bd1ce1c7648d3d51a5419d07cc06b2aeab597abb92836c7b0"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-390x844-20261231T031156Z-contrast.log",
+      "sha256": "c0a81fe1a139d4dd50a4094454608c27e7f03c23f9fb8d8b47d72634a2f399cb"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/gigradar-app-isolated-local-390x844-20261231T031156Z-digest.log",
+      "sha256": "cb34186ee379e4f0f748b735268c302a67140063e2151738c6de749ce1b932f2"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/contrast.json",
+      "sha256": "f59dcdc9673b31dc88b6759e9ab328f3d34b0a344a78367dab7ea8e8e3c8254a"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/features.json",
+      "sha256": "b6121236d1b84df330623ea105d9e33fc6d1ada11184734cc29f9d24679b4824"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/findings.json",
+      "sha256": "297230efa8a60c7904b2312ad80fe05ebae5e3bce31d911fd6a0a729af93b772"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/graph.json",
+      "sha256": "e1fbc0f2b0fcc374482e8c6b06a61fde8e9d9af6ab71ea21d257b7a0f30ad6ec"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/measures.json",
+      "sha256": "f1838bbce488c65fce37400a52cb58525894d20fa72dd5a1c538f82aaff0343c"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/quality-facts.json",
+      "sha256": "601197071d6adc9bd337c61fd77007b65934e295db3dde94e46aeb1ba6fb296f"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/robots.json",
+      "sha256": "4eee564a208195f036edb02a6b2d0f671f02899c86424c60f99ca685c0fb6bbb"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/screens/f65e8fcc27409495.webp",
+      "sha256": "baf122b9d072555ee6b8cec8734ab39d0e30e5aaf9c1adbfb3468c7e1cbf9eab"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T031202Z/suggestions.json",
+      "sha256": "c65f468cf23006407e6ca884b316ec859bed2db72551c1bdd0493a0f6ee9aa6a"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/contrast.json",
+      "sha256": "ace96482e176a531593a48d09cc717dd538d9fa63579ae9265186ce0244141aa"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/features.json",
+      "sha256": "f468450bf65fcff578e30088f9786a64a58948b8fa6a5342c1653c07fa359367"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/findings.json",
+      "sha256": "299e323acd581f12563337324d59423f85956d2491f2f8c085832c4eedf718b2"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/graph.json",
+      "sha256": "e00b76c295e66c1632bde85579a79d058a2658b6b9a5c81e740479e789d5e134"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/measures.json",
+      "sha256": "9cf74d369d844446ac586613e9f87c4fd9ab934ea636f7889942736c9b9c9082"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/quality-facts.json",
+      "sha256": "21e7846d385c9baf4b7fe16986cc183773b6f154253b0f41b0dd7ed341caa2f8"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/robots.json",
+      "sha256": "b8e1306fc08c4d4929dd2aa20bf51ee16f62b7639c61d5887405db7044d654f2"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/screens/f65e8fcc27409495.webp",
+      "sha256": "2d2e69ce6f3e662af95ab1f0b649fc65b82122b43245fd2ef8da54a26012d6ac"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T031156Z/suggestions.json",
+      "sha256": "569d1de0185b280983c5678e18861d42f0b7f7122c2cfa02e9688c89984a6985"
+    },
+    {
+      "path": "review-followups/app-before-desktop-warning-target/runs/sets/gigradar-app-isolated-local-set-20261231T031156Z/set.json",
+      "sha256": "cf47c3f15645e0762a36a66e6ff62a6710fda667b87e0f3b92876cf159e00aa4"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/1280-dark-viewport.png",
+      "sha256": "ba5e6ba98b052a792f8c3ee96be5c84c7a3d555ba381f736c83e50fd97fe35f2"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/1280-dark.png",
+      "sha256": "ba5e6ba98b052a792f8c3ee96be5c84c7a3d555ba381f736c83e50fd97fe35f2"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/1280-light-viewport.png",
+      "sha256": "d8079ff936e13a25468fa7463d542b023bc9643f670ef8833eb31ae24b9159e8"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/1280-light.png",
+      "sha256": "d8079ff936e13a25468fa7463d542b023bc9643f670ef8833eb31ae24b9159e8"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/390-dark-viewport.png",
+      "sha256": "9a5a695b5de7bb3c90356bb47da8dea7e727987fc548113d8cc3cf544a5e868b"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/390-dark.png",
+      "sha256": "fb55493499315cba8b896f450ff3434828f3266a894c7880ca11b33520cc800e"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/390-light-viewport.png",
+      "sha256": "4907b389817278cbc473da261bb7d2a61019d25abc7a7786c3901e5a4d6bd969"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/390-light.png",
+      "sha256": "550961b4636189caa909f2e1b9ecf80aaf35efa441ff0d3d180ab723057a6c9c"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/browser-probes.json",
+      "sha256": "62c83ccc03829eb44f4bc352d4c4d12aabacbd3c1d32585aef74c74df226e5ec"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/browser.log",
+      "sha256": "ae0aa6a61c68f630b1c2cb35a7cb89d4a3286220918d709baa6a69246a501d50"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/config.json",
+      "sha256": "7deecf1e02d8a915cc30599eb5860f90c6deea16af79eb1b6b9fac27ed876bbf"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/crawl.log",
+      "sha256": "a52ffb169de91c881c758a43346d17f69935d507ae6a49879beb616912741462"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-1280x900-20261231T030810Z-check.log",
+      "sha256": "a8b5df3817e6cd4e13ff9e8d755dcc1a0776aebd00a1a71f8ca7781b526bdd7e"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-1280x900-20261231T030810Z-contrast.log",
+      "sha256": "b5289e8dd74dbc2e690725276b5a441103759dbb85baf0f3a1cd1e05dfaf2f48"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-1280x900-20261231T030810Z-digest.log",
+      "sha256": "4c0e161df4c2725bd2e1994b118bf08449248070302ceea7caa2fa0175dad38f"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-390x844-20261231T030804Z-check.log",
+      "sha256": "9985deee7657c83c45048370f77b0b9bb3eea89c124c32c991a8b9c06e4c8532"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-390x844-20261231T030804Z-contrast.log",
+      "sha256": "d1a0ab2f47480c8f221e9d3e16b3fa996bfd8ea9f1d46661b432e01da3fee2a0"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/gigradar-app-isolated-local-390x844-20261231T030804Z-digest.log",
+      "sha256": "9ab87445d4f40992bd8c409703dd5e3d05681399504a7f9617acf7de6855ddb2"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/contrast.json",
+      "sha256": "2bf42625ec2f6c5096c16a415a1c7a043b85cbe963430c041f6133ed2ca93570"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/features.json",
+      "sha256": "719560b66070224b07caec2590e7e0a0e25f906eaa2e14c8fc47c3557c242dae"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/findings.json",
+      "sha256": "c7368c99cc9307022ea1a61af8c416c37cdd47c96aa7351425a8307d8ee6dc88"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/graph.json",
+      "sha256": "7e140c1c65cfb623ceff9b556859f4c2ccabddeae6503fb0f39db451e41bb284"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/measures.json",
+      "sha256": "b6cf8faa31698ecd28ecc1d18f5870d0f7c60ae36e3a662dd4a078e1f77f6698"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/quality-facts.json",
+      "sha256": "36af917fd0586f30cb73215cc95bfcb3862c0ed02ba51a3c0e7fc4cd7f5ddcd5"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/robots.json",
+      "sha256": "b41c2b8dbf2d4a2567712c253b133bb1c55aa9332c624aae73b894ccca046809"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/screens/6d5f9b0a7a7d1f7d.webp",
+      "sha256": "44a25c27da34b4a28eaf4494023eefc8120460048800cfad713029e21150296f"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-1280x900-20261231T030810Z/suggestions.json",
+      "sha256": "601ffb830bf03d46505cb78d306b2e7a18aa8a405ad2c547a07b1c04657b882e"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/contrast.json",
+      "sha256": "8eb4e216608967f8bbd5ac45943622c08fa794fd04fc25bd48b884d20762a7a4"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/features.json",
+      "sha256": "c70166fba6e208b4d3684964f3f2bb2956ac7bfde4c724d3879d217611c09acc"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/findings.json",
+      "sha256": "7db7aaf4fe96769a93928d3dcd63e70c4bf031adf03ad916add176656915c5d4"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/graph.json",
+      "sha256": "910238c6e90a9dbafb0933dbb3bad12686f735e44177a88a16acbd5b41cc8eb2"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/measures.json",
+      "sha256": "3fb6e53e203e45d46db49b3e98ae2690228627867ebcb6a87d1ce24cd7405701"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/quality-facts.json",
+      "sha256": "c38cc70cb5e1bdfc76c7f07f9529c72be5169be6a3fbc474f26ea25f35efe108"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/robots.json",
+      "sha256": "a6b50a9d41227215c2c0f087e8e00fc3ee1215227239a3f1a5a283e135e694d9"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/screens/f65e8fcc27409495.webp",
+      "sha256": "f199280b23f87d382ed0a9958bb822e8848b865dde70bc7c82dc3c4ad8575a1d"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/gigradar-app-isolated-local-390x844-20261231T030804Z/suggestions.json",
+      "sha256": "f17724e5164c1c1ffe69b12e5292d8812fbbdad6732bee7a87b0f4d4003443e4"
+    },
+    {
+      "path": "review-followups/app-before-warning-target/runs/sets/gigradar-app-isolated-local-set-20261231T030804Z/set.json",
+      "sha256": "5c03dd007705b6a22c9d44d275b5a1c4881713d3ae3988ee2fcd92d4f1434411"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/app/1280-dark.png",
+      "sha256": "90c97f4cf3fcd4b4ec89a38ed01e84d6cc330a5ea753da60f9edd78b32451455"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/app/1280-light.png",
+      "sha256": "ee5cc6a1f65be5863039f298007945f7946774c725bbfa62ea72b1b6ac0b4ba5"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/app/390-dark.png",
+      "sha256": "367b209d7cda02df9253b9e7f3082471dfbfe2ae2fed5e44b1bc3a75a70aa901"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/app/390-light.png",
+      "sha256": "75e1255f1bf4436d4c498071160e034bc395419c784cd1924c07c1d8dcdd526d"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/app/results.json",
+      "sha256": "67f0645485a26ff741abafd8d2de9792db8213b991d771890d3407a4d3eaf2b2"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/page/1280-dark.png",
+      "sha256": "1c1c97a1ce1586615c08a77db6b3d33e079508583aebaa14dfd013f5881a9453"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/page/1280-light.png",
+      "sha256": "c09f668b32ebc52dd6067962425a7b1c5a957881cd94e7d83aea7d253b826ef4"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/page/390-dark.png",
+      "sha256": "1097555fd42b494d77777d54dd10a3a29effb14f9681eee0259d4b4b9aea50d3"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/page/390-light.png",
+      "sha256": "464aba618586e544f662e7d5bd946cf6ab5e269518d24016f21fb65dfdde78d7"
+    },
+    {
+      "path": "review-followups/interactions-before-final-link-sizing/page/results.json",
+      "sha256": "bc84350b14003ace9e308deb5fddc42a806f8ea9c27a802c5b5ed6458248e27d"
+    },
+    {
+      "path": "review-followups/interactions-before-last-target-fix/1280-dark.png",
+      "sha256": "3622918fdfc0acf25b523bb6b6cebf0851a6f171db9262e9943137fa6df1644e"
+    },
+    {
+      "path": "review-followups/interactions-before-last-target-fix/1280-light.png",
+      "sha256": "942e3e7891bc6b2ce48b8fcf8a9c77fecee01fbc03857eac922a4cfcc36c3ba6"
+    },
+    {
+      "path": "review-followups/interactions-before-last-target-fix/390-dark.png",
+      "sha256": "427626056cae23d101d2cc9aef7946c0f47915d97d7c3851a686d901f53cc235"
+    },
+    {
+      "path": "review-followups/interactions-before-last-target-fix/390-light.png",
+      "sha256": "792fed47eb92bb8c1d5041dd87db00546b83cfcc593754224eb16dc3bb414fe9"
+    },
+    {
+      "path": "review-followups/interactions-before-last-target-fix/results.json",
+      "sha256": "60384657845b771774592db2a5141774520bd321eaa9547ea43bd2423615f695"
+    },
+    {
+      "path": "tools/consus-fixture.ts",
+      "sha256": "1527192d3ec90a84aeea4495b55dc3aabf7af2d87c8107e4c928e2c20043b541"
+    },
+    {
+      "path": "tools/gigradar-errors.mjs",
+      "sha256": "983846ed8ea7d55ed0327b3e95c3fec4a98f56ef64c606d5952b8f72f1a19e18"
+    },
+    {
+      "path": "tools/interactions.mjs",
+      "sha256": "72cc799a27c5271bb9ba456d0899d9f463a5b35ab2c0f09a90112b805d2f0a57"
+    },
+    {
+      "path": "tools/package.json",
+      "sha256": "1239d4d885dcad42201a27ed9324f8f0f760b78700d8db9ced39a511cffe7eae"
+    },
+    {
+      "path": "tools/probe.mjs",
+      "sha256": "2e97002fa4fd5b52565d390237603d8a414c889885e1d465fd9b041fe742dffb"
+    },
+    {
+      "path": "tools/report.py",
+      "sha256": "d65de26727928472815bdbcdb9bdfdc007f8b57e19bebbaae61150341a2780de"
+    },
+    {
+      "path": "tools/rolodex-fixture.ts",
+      "sha256": "9c3943764a13ca093a876effc5de6c00fd9a7c061151f5003bcdefc80d214336"
+    },
+    {
+      "path": "tools/run-ariadne.py",
+      "sha256": "7662f6f8b07c346018e6c4f3d7ce617d4cad722ecff14acacb797123a9ecc05c"
+    },
+    {
+      "path": "tools/run-pass.py",
+      "sha256": "09149d4a0e6e99485ee974255b1742aafe3affd9af1f3e9e560d462e587d0c39"
+    },
+    {
+      "path": "tools/servers.py",
+      "sha256": "d6c929e8f4a8e044d2a31206505c939fb26e80662fe2638a6e2a83d2b0e6aedc"
+    },
+    {
+      "path": "tools/targets.json",
+      "sha256": "afca5cd22d86eeafffcba48c949127aae8328d4e797f31b78e43096aa3fe317f"
+    },
+    {
+      "path": "tools/validate.py",
+      "sha256": "807612ca085c54dd6b20564711e8ff4cb7685d89debc4b5435b665be4584a287"
+    },
+    {
+      "path": "validation.json",
+      "sha256": "ac12fa3961709d80a796735db7bc4e5b1f15571a8a709a27d9cf90d2e33b6c4e"
+    },
+    {
+      "path": "visual-review.md",
+      "sha256": "2f9c99da73f3f6cf11dfd5943f2a93de8c8dc683995ef7c1ff6fd68aeabb9501"
+    }
+  ]
+}

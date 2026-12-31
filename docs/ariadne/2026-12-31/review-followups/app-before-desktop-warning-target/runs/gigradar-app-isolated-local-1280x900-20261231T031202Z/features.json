@@ -1,0 +1,123 @@
+{
+  "featuresVersion": 1,
+  "snapshotId": "gigradar-app-isolated-local-1280x900-20261231T031202Z",
+  "graphHash": "e1fbc0f2b0fcc374482e8c6b06a61fde8e9d9af6ab71ea21d257b7a0f30ad6ec",
+  "derivedAt": "2026-12-31T03:12:06.297Z",
+  "features": [
+    {
+      "id": "/|today",
+      "name": "Today",
+      "routePrefix": "/",
+      "navLabel": "Today",
+      "states": [
+        "f65e8fcc27409495"
+      ],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 1,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/inbox|inbox",
+      "name": "Inbox",
+      "routePrefix": "/inbox",
+      "navLabel": "Inbox",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/pipeline|pipeline",
+      "name": "Pipeline",
+      "routePrefix": "/pipeline",
+      "navLabel": "Pipeline",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/engagements|engagements",
+      "name": "Engagements",
+      "routePrefix": "/engagements",
+      "navLabel": "Engagements",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/in-person|in person",
+      "name": "In person",
+      "routePrefix": "/in-person",
+      "navLabel": "In person",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/avenues|other avenues",
+      "name": "Other Avenues",
+      "routePrefix": "/avenues",
+      "navLabel": "Other Avenues",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/profile|profile",
+      "name": "Profile",
+      "routePrefix": "/profile",
+      "navLabel": "Profile",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    },
+    {
+      "id": "/settings|settings",
+      "name": "Settings",
+      "routePrefix": "/settings",
+      "navLabel": "Settings",
+      "states": [],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 0,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    }
+  ],
+  "unassigned": []
+}

@@ -1,0 +1,56 @@
+crawl set gigradar-page-pant4655-signed-out-set-20261231T020049Z: desktop 1440x900, mobile 390x844
+snapshot gigradar-page-pant4655-signed-out-desktop-20261231T020049Z
+robots https://mdostal.github.io: robots.txt answered 404: allow all
+  + state 6010bdc74e416d40 d0 /gigradar (51 controls)
+explore 6010bdc74e416d40 d0 /gigradar (1 states, 1 queued, 3s, wall 3s, paused 0s)
+  + state 5068e6dfc6bc43c5 d1 /gigradar (51 controls)
+  + state 1389b918a66aa8b0 d1 /gigradar (51 controls)
+  + state 9bb69f58c54a8ac9 d1 /gigradar (51 controls)
+explore 5068e6dfc6bc43c5 d1 /gigradar (4 states, 3 queued, 19s, wall 19s, paused 0s)
+  depth cap 1: not expanding
+explore 1389b918a66aa8b0 d1 /gigradar (4 states, 2 queued, 22s, wall 22s, paused 0s)
+  depth cap 1: not expanding
+explore 9bb69f58c54a8ac9 d1 /gigradar (4 states, 1 queued, 25s, wall 25s, paused 0s)
+  depth cap 1: not expanding
+  sent: 72 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET mdostal.github.io/gigradar/assets/fonts/:id 27
+    GET mdostal.github.io/gigradar/ 9
+    GET mdostal.github.io/gigradar/assets/brand.css 9
+    GET mdostal.github.io/gigradar/assets/motion-kit.css 9
+    GET mdostal.github.io/gigradar/assets/motion-kit.js 9
+    GET mdostal.github.io/gigradar/assets/motion.js 9
+  refused: 0 this session (requests, sockets, frames; by why, method, host and path):
+suggest: 0 suggestions (0 new this session); suggester 0.6 ms: rules 0.6 ms, betweenness 0 passes 0.0 ms
+  captures: 4 states: 0 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: budget-exhausted (caps hit: 1 new states skipped, 6 actions capped); 4 states, 84 edges -> <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z
+graph: <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/graph.json, <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/graph.sqlite (budget-exhausted)
+snapshot gigradar-page-pant4655-signed-out-mobile-20261231T020118Z
+robots https://mdostal.github.io: robots.txt answered 404: allow all
+  + state 6010bdc74e416d40 d0 /gigradar (51 controls)
+explore 6010bdc74e416d40 d0 /gigradar (1 states, 1 queued, 2s, wall 2s, paused 0s)
+  ! no screenshot for 5068e6dfc6bc43c5: a masked element or its document changed during the capture
+  + state 5068e6dfc6bc43c5 d1 /gigradar (51 controls)
+  ! no screenshot for 1389b918a66aa8b0: a masked element or its document changed during the capture
+  + state 1389b918a66aa8b0 d1 /gigradar (51 controls)
+  ! no screenshot for 9bb69f58c54a8ac9: a masked element or its document changed during the capture
+  + state 9bb69f58c54a8ac9 d1 /gigradar (51 controls)
+explore 5068e6dfc6bc43c5 d1 /gigradar (4 states, 3 queued, 17s, wall 17s, paused 0s)
+  depth cap 1: not expanding
+explore 1389b918a66aa8b0 d1 /gigradar (4 states, 2 queued, 20s, wall 20s, paused 0s)
+  depth cap 1: not expanding
+explore 9bb69f58c54a8ac9 d1 /gigradar (4 states, 1 queued, 22s, wall 22s, paused 0s)
+  depth cap 1: not expanding
+  sent: 72 requests let out of the browser, 0 not GET/HEAD/OPTIONS (by method, host and path; ids as :id, no query):
+    GET mdostal.github.io/gigradar/assets/fonts/:id 27
+    GET mdostal.github.io/gigradar/ 9
+    GET mdostal.github.io/gigradar/assets/brand.css 9
+    GET mdostal.github.io/gigradar/assets/motion-kit.css 9
+    GET mdostal.github.io/gigradar/assets/motion-kit.js 9
+    GET mdostal.github.io/gigradar/assets/motion.js 9
+  refused: 0 this session (requests, sockets, frames; by why, method, host and path):
+suggest: 0 suggestions (0 new this session); suggester 0.2 ms: rules 0.2 ms, betweenness 0 passes 0.0 ms
+  captures: 4 states: 3 without an image, 0 with a viewport-height image only; 0 page timeouts; paused 0 s this session
+done: budget-exhausted (caps hit: 1 new states skipped, 6 actions capped); 4 states, 84 edges -> <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z
+graph: <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/graph.json, <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/graph.sqlite (budget-exhausted)
+crawl set gigradar-page-pant4655-signed-out-set-20261231T020049Z: complete (desktop budget-exhausted, mobile budget-exhausted) -> <workdir>/evidence/gigradar/runs/sets/gigradar-page-pant4655-signed-out-set-20261231T020049Z/set.json
+set: gigradar-page-pant4655-signed-out-set-20261231T020049Z (complete)

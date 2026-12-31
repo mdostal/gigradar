@@ -1,0 +1,1152 @@
+{
+  "schema": 1,
+  "kind": "ariadne-quality-findings",
+  "rules_version": "1.1.0",
+  "run": "gigradar-page-isolated-local-390x844-20261231T025112Z",
+  "target": "gigradar-page",
+  "member": {
+    "name": "390x844",
+    "width": 390,
+    "height": 844
+  },
+  "signed_in": false,
+  "facts": "stored+live",
+  "findings": [
+    {
+      "id": "q-b31924d77f84",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "clipped-text",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 718,
+          "width": 15,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "text cut off below at 20,718 (15x26 px)"
+    },
+    {
+      "id": "q-2727a24678b2",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "clipped-text",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 204,
+          "y": 718,
+          "width": 15,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "text cut off below at 204,718 (15x26 px)"
+    },
+    {
+      "id": "q-b771d9af29de",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "clipped-text",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 219,
+          "y": 718,
+          "width": 15,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "text cut off below at 219,718 (15x26 px)"
+    },
+    {
+      "id": "q-22a10484e754",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "clipped-text",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 234,
+          "y": 718,
+          "width": 15,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "text cut off below at 234,718 (15x26 px)"
+    },
+    {
+      "id": "q-d3f3dc8ab67d",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "clipped-text",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 35,
+          "y": 718,
+          "width": 15,
+          "height": 26
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "text cut off below at 35,718 (15x26 px)"
+    },
+    {
+      "id": "q-b48330d853c9",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "contrast-review",
+      "class": "judge-confirms",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 408,
+          "y": 58,
+          "width": 97,
+          "height": 40
+        },
+        {
+          "x": 511,
+          "y": 58,
+          "width": 61,
+          "height": 40
+        },
+        {
+          "x": 578,
+          "y": 58,
+          "width": 75,
+          "height": 40
+        },
+        {
+          "x": 20,
+          "y": 149,
+          "width": 350,
+          "height": 12
+        },
+        {
+          "x": 20,
+          "y": 175,
+          "width": 350,
+          "height": 132
+        },
+        {
+          "x": 20,
+          "y": 327,
+          "width": 350,
+          "height": 213
+        },
+        {
+          "x": 20,
+          "y": 572,
+          "width": 350,
+          "height": 48
+        },
+        {
+          "x": 20,
+          "y": 632,
+          "width": 350,
+          "height": 48
+        },
+        {
+          "x": 20,
+          "y": 694,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 20,
+          "y": 720,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 35,
+          "y": 694,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 35,
+          "y": 720,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 20,
+          "y": 748,
+          "width": 166,
+          "height": 21
+        },
+        {
+          "x": 204,
+          "y": 694,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 204,
+          "y": 720,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 219,
+          "y": 694,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 219,
+          "y": 720,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 234,
+          "y": 720,
+          "width": 15,
+          "height": 26
+        },
+        {
+          "x": 204,
+          "y": 748,
+          "width": 166,
+          "height": 21
+        },
+        {
+          "x": 20,
+          "y": 787,
+          "width": 166,
+          "height": 26
+        },
+        {
+          "x": 20,
+          "y": 815,
+          "width": 166,
+          "height": 21
+        },
+        {
+          "x": 204,
+          "y": 787,
+          "width": 166,
+          "height": 26
+        },
+        {
+          "x": 204,
+          "y": 815,
+          "width": 166,
+          "height": 21
+        },
+        {
+          "x": 59,
+          "y": 894,
+          "width": 115,
+          "height": 12
+        },
+        {
+          "x": 268,
+          "y": 894,
+          "width": 79,
+          "height": 12
+        },
+        {
+          "x": 52,
+          "y": 1117,
+          "width": 43,
+          "height": 21
+        },
+        {
+          "x": 105,
+          "y": 1119,
+          "width": 233,
+          "height": 18
+        },
+        {
+          "x": 105,
+          "y": 1142,
+          "width": 233,
+          "height": 35
+        },
+        {
+          "x": 52,
+          "y": 1215,
+          "width": 64,
+          "height": 21
+        },
+        {
+          "x": 126,
+          "y": 1207,
+          "width": 212,
+          "height": 36
+        },
+        {
+          "x": 126,
+          "y": 1247,
+          "width": 212,
+          "height": 35
+        },
+        {
+          "x": 52,
+          "y": 1312,
+          "width": 43,
+          "height": 21
+        },
+        {
+          "x": 105,
+          "y": 1314,
+          "width": 233,
+          "height": 18
+        },
+        {
+          "x": 105,
+          "y": 1337,
+          "width": 233,
+          "height": 17
+        },
+        {
+          "x": 43,
+          "y": 1393,
+          "width": 56,
+          "height": 28
+        },
+        {
+          "x": 105,
+          "y": 1393,
+          "width": 56,
+          "height": 28
+        },
+        {
+          "x": 167,
+          "y": 1393,
+          "width": 63,
+          "height": 28
+        },
+        {
+          "x": 236,
+          "y": 1393,
+          "width": 70,
+          "height": 28
+        },
+        {
+          "x": 43,
+          "y": 1427,
+          "width": 99,
+          "height": 28
+        },
+        {
+          "x": 226,
+          "y": 1964,
+          "width": 235,
+          "height": 48
+        },
+        {
+          "x": 465,
+          "y": 1964,
+          "width": 333,
+          "height": 48
+        },
+        {
+          "x": 480,
+          "y": 1983,
+          "width": 20,
+          "height": 11
+        },
+        {
+          "x": 313,
+          "y": 3191,
+          "width": 162,
+          "height": 48
+        },
+        {
+          "x": 479,
+          "y": 3191,
+          "width": 203,
+          "height": 48
+        },
+        {
+          "x": 494,
+          "y": 3209,
+          "width": 20,
+          "height": 11
+        },
+        {
+          "x": 686,
+          "y": 3191,
+          "width": 164,
+          "height": 48
+        },
+        {
+          "x": 701,
+          "y": 3209,
+          "width": 20,
+          "height": 11
+        },
+        {
+          "x": 854,
+          "y": 3191,
+          "width": 151,
+          "height": 48
+        },
+        {
+          "x": 869,
+          "y": 3209,
+          "width": 20,
+          "height": 11
+        },
+        {
+          "x": 1009,
+          "y": 3191,
+          "width": 143,
+          "height": 48
+        },
+        {
+          "x": 1024,
+          "y": 3209,
+          "width": 20,
+          "height": 11
+        },
+        {
+          "x": 1156,
+          "y": 3191,
+          "width": 193,
+          "height": 48
+        },
+        {
+          "x": 1171,
+          "y": 3209,
+          "width": 20,
+          "height": 11
+        }
+      ],
+      "tiles": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        2,
+        2,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3,
+        3
+      ],
+      "controls": [],
+      "evidence": "axe could not settle the contrast of 53 text elements (text over an image, a gradient or another element)"
+    },
+    {
+      "id": "q-790e638bb430",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 330,
+          "y": 10,
+          "width": 40,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "button|Switch between light and dark theme|0"
+      ],
+      "evidence": "button \"Switch between light and dark theme\" 40x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-c7f501ff1b57",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 153,
+          "y": 10046,
+          "width": 78,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Architecture|0"
+      ],
+      "evidence": "link \"Architecture\" 78x22 px, under 24 px"
+    },
+    {
+      "id": "q-833615a95a8f",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 10046,
+          "width": 66,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Changelog|0"
+      ],
+      "evidence": "link \"Changelog\" 66x22 px, under 24 px"
+    },
+    {
+      "id": "q-c6b174f2a33b",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 511,
+          "y": 58,
+          "width": 61,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Docs|0"
+      ],
+      "evidence": "link \"Docs\" 61x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-506371765f38",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 104,
+          "y": 10046,
+          "width": 31,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Docs|1"
+      ],
+      "evidence": "link \"Docs\" 31x22 px, under 24 px"
+    },
+    {
+      "id": "q-f06517a3447d",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 104,
+          "y": 7788,
+          "width": 167,
+          "height": 18
+        }
+      ],
+      "tiles": [
+        9
+      ],
+      "controls": [
+        "link|Download the macOS app|0"
+      ],
+      "evidence": "inline link \"Download the macOS app\" 167x18 px, under the 24 px inline link minimum for touch"
+    },
+    {
+      "id": "q-980c152af65d",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 120,
+          "y": 58,
+          "width": 86,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Features|0"
+      ],
+      "evidence": "link \"Features\" 86x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-456101e78b3b",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 195,
+          "y": 10087,
+          "width": 85,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Firefly Events|0"
+      ],
+      "evidence": "link \"Firefly Events\" 85x22 px, under 24 px"
+    },
+    {
+      "id": "q-fecb098dc7fb",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 578,
+          "y": 58,
+          "width": 75,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|GitHub|0"
+      ],
+      "evidence": "link \"GitHub\" 75x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-07fca3b56db8",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 212,
+          "y": 58,
+          "width": 113,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|How it works|0"
+      ],
+      "evidence": "link \"How it works\" 113x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-77d6c20f6ce1",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 324,
+          "y": 10046,
+          "width": 42,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Issues|0"
+      ],
+      "evidence": "link \"Issues\" 42x22 px, under 24 px"
+    },
+    {
+      "id": "q-2ae04e937b92",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 10087,
+          "width": 73,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|MIT license|0"
+      ],
+      "evidence": "link \"MIT license\" 73x22 px, under 24 px"
+    },
+    {
+      "id": "q-cec821da4575",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 225,
+          "y": 10014,
+          "width": 94,
+          "height": 18
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Mathew Dostal|0"
+      ],
+      "evidence": "inline link \"Mathew Dostal\" 94x18 px, under the 24 px inline link minimum for touch"
+    },
+    {
+      "id": "q-9a53212b3552",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 111,
+          "y": 10087,
+          "width": 66,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|More tools|0"
+      ],
+      "evidence": "link \"More tools\" 66x22 px, under 24 px"
+    },
+    {
+      "id": "q-6197361fbb74",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 408,
+          "y": 58,
+          "width": 97,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Quickstart|0"
+      ],
+      "evidence": "link \"Quickstart\" 97x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-b9e35baad981",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 9005,
+          "width": 168,
+          "height": 20
+        }
+      ],
+      "tiles": [
+        10
+      ],
+      "controls": [
+        "link|Read the full changelog|0"
+      ],
+      "evidence": "link \"Read the full changelog\" 168x20 px, under 24 px"
+    },
+    {
+      "id": "q-6e73dcf0c298",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "major",
+      "boxes": [
+        {
+          "x": 249,
+          "y": 10046,
+          "width": 57,
+          "height": 22
+        }
+      ],
+      "tiles": [
+        11
+      ],
+      "controls": [
+        "link|Releases|0"
+      ],
+      "evidence": "link \"Releases\" 57x22 px, under 24 px"
+    },
+    {
+      "id": "q-9d53a44f90ec",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 331,
+          "y": 58,
+          "width": 71,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Safety|0"
+      ],
+      "evidence": "link \"Safety\" 71x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-b86baa6495b0",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 58,
+          "width": 94,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|Use cases|0"
+      ],
+      "evidence": "link \"Use cases\" 94x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-06bdfa88cd49",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 20,
+          "y": 16,
+          "width": 114,
+          "height": 28
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [
+        "link|gigradar home|0"
+      ],
+      "evidence": "link \"gigradar home\" 114x28 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-47093b776b2e",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 196,
+          "y": 7950,
+          "width": 167,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        9
+      ],
+      "controls": [
+        "tab|Claude Code|0"
+      ],
+      "evidence": "tab \"Claude Code\" 167x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-d8c6c69422f5",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 27,
+          "y": 7992,
+          "width": 167,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        9
+      ],
+      "controls": [
+        "tab|Claude Desktop|0"
+      ],
+      "evidence": "tab \"Claude Desktop\" 167x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-f7650b980beb",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 27,
+          "y": 7950,
+          "width": 167,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        9
+      ],
+      "controls": [
+        "tab|From source|0"
+      ],
+      "evidence": "tab \"From source\" 167x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-3a758ae684db",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "target-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 196,
+          "y": 7992,
+          "width": 167,
+          "height": 40
+        }
+      ],
+      "tiles": [
+        9
+      ],
+      "controls": [
+        "tab|T3 Code|0"
+      ],
+      "evidence": "tab \"T3 Code\" 167x40 px, under the 44 px touch target"
+    },
+    {
+      "id": "q-51afb2300eb3",
+      "state": "99052b45b6949405",
+      "path": "/",
+      "check": "text-size",
+      "class": "decisive",
+      "severity": "minor",
+      "boxes": [],
+      "tiles": [],
+      "controls": [],
+      "evidence": "text under 0.75 rem (12 px): 11 px on 19 elements"
+    }
+  ],
+  "undecided": {
+    "dead-end": {
+      "coverage": 1
+    }
+  },
+  "excluded": [
+    {
+      "state": "99052b45b6949405",
+      "check": "clipped-text",
+      "reason": "inner-scroller"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "clipped-text",
+      "reason": "inner-scroller"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "clipped-text",
+      "reason": "inner-scroller"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "clipped"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "clipped"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "clipped"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    },
+    {
+      "state": "99052b45b6949405",
+      "check": "edge-overflow",
+      "reason": "no-visible-box"
+    }
+  ]
+}

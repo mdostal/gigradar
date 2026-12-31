@@ -1,0 +1,28 @@
+{
+  "featuresVersion": 1,
+  "snapshotId": "gigradar-page-pant4655-signed-out-mobile-20261231T020118Z",
+  "graphHash": "eaa66a5c013a3912bf34718f0df2e33ac9750fc3b2265498e0611f12e1ea7095",
+  "derivedAt": "2026-12-31T02:01:44.068Z",
+  "features": [
+    {
+      "id": "/gigradar|features",
+      "name": "Features",
+      "routePrefix": "/gigradar",
+      "navLabel": "Features",
+      "states": [
+        "6010bdc74e416d40",
+        "5068e6dfc6bc43c5",
+        "1389b918a66aa8b0",
+        "9bb69f58c54a8ac9"
+      ],
+      "flows": [],
+      "coverage": {
+        "complete": 0,
+        "partial": 4,
+        "unexplored": 0,
+        "ratio": 0
+      }
+    }
+  ],
+  "unassigned": []
+}

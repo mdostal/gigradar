@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "kind": "ariadne-quality-findings",
+  "rules_version": "1.1.0",
+  "run": "gigradar-app-isolated-local-1280x900-20261231T031340Z",
+  "target": "gigradar-app",
+  "member": {
+    "name": "1280x900",
+    "width": 1280,
+    "height": 900
+  },
+  "signed_in": false,
+  "facts": "stored+live",
+  "findings": [
+    {
+      "id": "q-490cdf3b89db",
+      "state": "f65e8fcc27409495",
+      "path": "/",
+      "check": "contrast-review",
+      "class": "judge-confirms",
+      "severity": "minor",
+      "boxes": [
+        {
+          "x": 93,
+          "y": 110,
+          "width": 14,
+          "height": 20
+        }
+      ],
+      "tiles": [
+        0
+      ],
+      "controls": [],
+      "evidence": "axe could not settle the contrast of 1 text element (text over an image, a gradient or another element)"
+    }
+  ],
+  "undecided": {
+    "dead-end": {
+      "coverage": 1
+    }
+  },
+  "excluded": []
+}

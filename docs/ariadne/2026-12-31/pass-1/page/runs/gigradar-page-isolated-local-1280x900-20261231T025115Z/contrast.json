@@ -1,0 +1,462 @@
+{
+  "contrastVersion": 2,
+  "snapshotId": "gigradar-page-isolated-local-1280x900-20261231T025115Z",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "rules": [
+    "color-contrast"
+  ],
+  "startedAt": "2026-12-31T02:51:19.405Z",
+  "finishedAt": "2026-12-31T02:51:22.860Z",
+  "skipped": {
+    "no-entry-url": 0,
+    "off-origin": 0,
+    "excluded-route": 0,
+    "robots": 0,
+    "blocked": 0
+  },
+  "blockedRequests": 0,
+  "states": {
+    "99052b45b6949405": {
+      "light": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 45,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T02:51:19.405Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1280,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#f5f8f6",
+              "share": 0.9312,
+              "chroma": 0.004
+            },
+            {
+              "hex": "#0e1c17",
+              "share": 0.0204,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#cedad5",
+              "share": 0.0159,
+              "chroma": 0.015
+            },
+            {
+              "hex": "#12668c",
+              "share": 0.0109,
+              "chroma": 0.096
+            }
+          ],
+          "actions": [
+            {
+              "name": "gigradar home",
+              "tag": "a",
+              "box": {
+                "x": 104,
+                "y": 18,
+                "width": 114,
+                "height": 28
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.63,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Use cases",
+              "tag": "a",
+              "box": {
+                "x": 541,
+                "y": 13,
+                "width": 88,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.87,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Features",
+              "tag": "a",
+              "box": {
+                "x": 633,
+                "y": 13,
+                "width": 80,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.87,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How it works",
+              "tag": "a",
+              "box": {
+                "x": 717,
+                "y": 13,
+                "width": 107,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.87,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Safety",
+              "tag": "a",
+              "box": {
+                "x": 828,
+                "y": 13,
+                "width": 65,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.87,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Quickstart",
+              "tag": "a",
+              "box": {
+                "x": 897,
+                "y": 13,
+                "width": 91,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.86,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Docs",
+              "tag": "a",
+              "box": {
+                "x": 991,
+                "y": 13,
+                "width": 55,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.89,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "GitHub",
+              "tag": "a",
+              "box": {
+                "x": 1051,
+                "y": 13,
+                "width": 69,
+                "height": 38
+              },
+              "fill": "#f4f7f5",
+              "fillShare": 0.86,
+              "surround": "#f4f7f5",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Switch between light and dark theme",
+              "tag": "button",
+              "box": {
+                "x": 1136,
+                "y": 12,
+                "width": 40,
+                "height": 40
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.91,
+              "surround": "#f4f7f5",
+              "ratio": 1.08,
+              "apca": 0
+            },
+            {
+              "name": "Set it up in 60 seconds",
+              "tag": "a",
+              "box": {
+                "x": 104,
+                "y": 591,
+                "width": 225,
+                "height": 48
+              },
+              "fill": "#12668c",
+              "fillShare": 0.9,
+              "surround": "#ecf2f2",
+              "ratio": 5.61,
+              "apca": 72.7
+            },
+            {
+              "name": "Star on GitHub",
+              "tag": "a",
+              "box": {
+                "x": 341,
+                "y": 591,
+                "width": 170,
+                "height": 48
+              },
+              "fill": "#ffffff",
+              "fillShare": 0.89,
+              "surround": "#f4f7f5",
+              "ratio": 1.08,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 11
+        },
+        "uiLawsError": null
+      },
+      "dark": {
+        "status": "ok",
+        "skip": null,
+        "match": "exact",
+        "failures": 0,
+        "needsReview": 45,
+        "nodes": [],
+        "error": null,
+        "checkedAt": "2026-12-31T02:51:21.163Z",
+        "uiLaws": {
+          "viewport": {
+            "width": 1280,
+            "height": 900
+          },
+          "colours": [
+            {
+              "hex": "#0a1410",
+              "share": 0.9254,
+              "chroma": 0.017
+            },
+            {
+              "hex": "#e6ece7",
+              "share": 0.0206,
+              "chroma": 0.009
+            },
+            {
+              "hex": "#162624",
+              "share": 0.0169,
+              "chroma": 0.022
+            },
+            {
+              "hex": "#5bb6e6",
+              "share": 0.0109,
+              "chroma": 0.111
+            },
+            {
+              "hex": "#264a56",
+              "share": 0.0069,
+              "chroma": 0.046
+            },
+            {
+              "hex": "#a9bdb0",
+              "share": 0.0051,
+              "chroma": 0.029
+            }
+          ],
+          "actions": [
+            {
+              "name": "gigradar home",
+              "tag": "a",
+              "box": {
+                "x": 104,
+                "y": 18,
+                "width": 114,
+                "height": 28
+              },
+              "fill": "#091410",
+              "fillShare": 0.64,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Use cases",
+              "tag": "a",
+              "box": {
+                "x": 541,
+                "y": 13,
+                "width": 88,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.87,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Features",
+              "tag": "a",
+              "box": {
+                "x": 633,
+                "y": 13,
+                "width": 80,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.87,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "How it works",
+              "tag": "a",
+              "box": {
+                "x": 717,
+                "y": 13,
+                "width": 107,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.88,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Safety",
+              "tag": "a",
+              "box": {
+                "x": 828,
+                "y": 13,
+                "width": 65,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.88,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Quickstart",
+              "tag": "a",
+              "box": {
+                "x": 897,
+                "y": 13,
+                "width": 91,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.86,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Docs",
+              "tag": "a",
+              "box": {
+                "x": 991,
+                "y": 13,
+                "width": 55,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.89,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "GitHub",
+              "tag": "a",
+              "box": {
+                "x": 1051,
+                "y": 13,
+                "width": 69,
+                "height": 38
+              },
+              "fill": "#091410",
+              "fillShare": 0.87,
+              "surround": "#091410",
+              "ratio": 1,
+              "apca": 0
+            },
+            {
+              "name": "Switch between light and dark theme",
+              "tag": "button",
+              "box": {
+                "x": 1136,
+                "y": 12,
+                "width": 40,
+                "height": 40
+              },
+              "fill": "#121e19",
+              "fillShare": 0.89,
+              "surround": "#091410",
+              "ratio": 1.09,
+              "apca": 0
+            },
+            {
+              "name": "Set it up in 60 seconds",
+              "tag": "a",
+              "box": {
+                "x": 104,
+                "y": 591,
+                "width": 225,
+                "height": 48
+              },
+              "fill": "#5bb6e6",
+              "fillShare": 0.9,
+              "surround": "#0b1715",
+              "ratio": 8.09,
+              "apca": -56.9
+            },
+            {
+              "name": "Star on GitHub",
+              "tag": "a",
+              "box": {
+                "x": 341,
+                "y": 591,
+                "width": 170,
+                "height": 48
+              },
+              "fill": "#121e19",
+              "fillShare": 0.88,
+              "surround": "#0a1310",
+              "ratio": 1.1,
+              "apca": 0
+            }
+          ],
+          "actionsSeen": 11
+        },
+        "uiLawsError": null
+      }
+    }
+  },
+  "coverage": {
+    "states": 1,
+    "themes": {
+      "light": {
+        "audited": 1,
+        "failures": 0
+      },
+      "dark": {
+        "audited": 1,
+        "failures": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,1763 @@
+{
+  "scoresVersion": 1,
+  "snapshotId": "gigradar-page-pant4655-signed-out-mobile-20261231T020118Z",
+  "crawlSet": "gigradar-page-pant4655-signed-out-set-20261231T020049Z",
+  "viewportClass": "mobile",
+  "graphHash": "eaa66a5c013a3912bf34718f0df2e33ac9750fc3b2265498e0611f12e1ea7095",
+  "measureConfigHash": "8ff9afde5986b430af95c09a87feaf8c8acb43a78b7ee3e16c8939d626711c12",
+  "measureConfig": {
+    "measureConfigVersion": 1,
+    "target": "gigradar-page-pant4655",
+    "sourcePath": null,
+    "flows": [],
+    "presets": {},
+    "presetFor": {
+      "desktop": "none",
+      "tablet": "none",
+      "mobile": "none",
+      "custom": "none"
+    },
+    "levelsK": 3
+  },
+  "measureVersion": "measure@2",
+  "registryVersion": 5,
+  "measuredAt": "2026-12-31T02:02:00.104Z",
+  "states": {
+    "6010bdc74e416d40": {
+      "route": "/gigradar",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "coverage": "partial",
+      "leaves": {
+        "items.controls": {
+          "fold": {
+            "value": 9,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 41,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.actions": {
+          "fold": {
+            "value": 1,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 15,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.inputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.links": {
+          "fold": {
+            "value": 8,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 26,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.navigation": {
+          "fold": {
+            "value": 4,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 13,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.requiredInputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.riskyActions": {
+          "fold": {
+            "value": 1,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 20,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.hiddenControls": {
+          "page": {
+            "value": 10,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.headings": {
+          "page": {
+            "value": 7,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textLength": {
+          "page": {
+            "value": 5369,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textDensity": {
+          "page": {
+            "value": 15.548527972291243,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.openDialogs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.choiceCostSec": {
+          "fold": {
+            "value": 0.505754247590989,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0.6713853938223009,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.landmarks": {
+          "fold": {
+            "value": 4,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 12,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.clusters": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 10,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.headingsPerSection": {
+          "page": {
+            "value": 0.5833333333333334,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.listTableGroups": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.maxGroupSize": {
+          "fold": {
+            "value": 7,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 9,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "levels.minSteps": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "levels.discoveryDepth": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.outDegree": {
+          "whole": {
+            "value": 3,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.inDegree": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.deadEnd": {
+          "whole": {
+            "value": null,
+            "status": "n/a",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.betweenness": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        }
+      }
+    },
+    "5068e6dfc6bc43c5": {
+      "route": "/gigradar",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "coverage": "partial",
+      "leaves": {
+        "items.controls": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 41,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.actions": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 15,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.inputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.links": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 26,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.navigation": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 13,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.requiredInputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.riskyActions": {
+          "fold": {
+            "value": 1,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 20,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.hiddenControls": {
+          "page": {
+            "value": 10,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.headings": {
+          "page": {
+            "value": 7,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textLength": {
+          "page": {
+            "value": 5326,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textDensity": {
+          "page": {
+            "value": 15.354632624702335,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.openDialogs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.choiceCostSec": {
+          "fold": {
+            "value": 0.4,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0.6713853938223009,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.landmarks": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 12,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.clusters": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 11,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.headingsPerSection": {
+          "page": {
+            "value": 0.5833333333333334,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.listTableGroups": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.maxGroupSize": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 9,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "levels.minSteps": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "levels.discoveryDepth": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.outDegree": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.inDegree": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.deadEnd": {
+          "whole": {
+            "value": null,
+            "status": "n/a",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.betweenness": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        }
+      }
+    },
+    "1389b918a66aa8b0": {
+      "route": "/gigradar",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "coverage": "partial",
+      "leaves": {
+        "items.controls": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 41,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.actions": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 15,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.inputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.links": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 26,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.navigation": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 13,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.requiredInputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.riskyActions": {
+          "fold": {
+            "value": 1,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 20,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.hiddenControls": {
+          "page": {
+            "value": 10,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.headings": {
+          "page": {
+            "value": 7,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textLength": {
+          "page": {
+            "value": 5228,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textDensity": {
+          "page": {
+            "value": 15.259110079827211,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.openDialogs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.choiceCostSec": {
+          "fold": {
+            "value": 0.4,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0.6713853938223009,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.landmarks": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 12,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.clusters": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 11,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.headingsPerSection": {
+          "page": {
+            "value": 0.5833333333333334,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.listTableGroups": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.maxGroupSize": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 9,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "levels.minSteps": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "levels.discoveryDepth": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.outDegree": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.inDegree": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.deadEnd": {
+          "whole": {
+            "value": null,
+            "status": "n/a",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.betweenness": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        }
+      }
+    },
+    "9bb69f58c54a8ac9": {
+      "route": "/gigradar",
+      "title": "gigradar: open-source radar for fractional and contract work",
+      "coverage": "partial",
+      "leaves": {
+        "items.controls": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 41,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.actions": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 15,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.inputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.links": {
+          "fold": {
+            "value": 3,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 26,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.navigation": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 13,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.requiredInputs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.riskyActions": {
+          "fold": {
+            "value": 1,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 20,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.hiddenControls": {
+          "page": {
+            "value": 10,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.headings": {
+          "page": {
+            "value": 7,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textLength": {
+          "page": {
+            "value": 5195,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.textDensity": {
+          "page": {
+            "value": 15.25831938203072,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.openDialogs": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "items.choiceCostSec": {
+          "fold": {
+            "value": 0.4,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0.6713853938223009,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.landmarks": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 12,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.clusters": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 11,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.headingsPerSection": {
+          "page": {
+            "value": 0.5833333333333334,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.listTableGroups": {
+          "fold": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 0,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "groupings.maxGroupSize": {
+          "fold": {
+            "value": 2,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          },
+          "page": {
+            "value": 9,
+            "status": "ok",
+            "coverage": null,
+            "error": null
+          }
+        },
+        "levels.minSteps": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "levels.discoveryDepth": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.outDegree": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.inDegree": {
+          "whole": {
+            "value": 1,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.deadEnd": {
+          "whole": {
+            "value": null,
+            "status": "n/a",
+            "coverage": "partial",
+            "error": null
+          }
+        },
+        "connectivity.betweenness": {
+          "whole": {
+            "value": 0,
+            "status": "ok",
+            "coverage": "partial",
+            "error": null
+          }
+        }
+      }
+    }
+  },
+  "flows": {
+    "auto:5068e6dfc6bc43c5": {
+      "id": "auto:5068e6dfc6bc43c5",
+      "name": "Reach gigradar: open-source radar for fractional and contract work",
+      "kind": "auto",
+      "status": "resolved",
+      "path": {
+        "flowId": "auto:5068e6dfc6bc43c5",
+        "steps": [
+          {
+            "from": "6010bdc74e416d40",
+            "to": "5068e6dfc6bc43c5",
+            "action": {
+              "type": "click",
+              "controlKey": "tab|02 Explainable gate|0",
+              "value": null
+            },
+            "control": {
+              "key": "tab|02 Explainable gate|0",
+              "role": "tab",
+              "name": "02 Explainable gate",
+              "tag": "button",
+              "selector": {
+                "role": "tab",
+                "name": "02 Explainable gate",
+                "nth": 0,
+                "testId": null,
+                "css": "#t-gate"
+              },
+              "box": {
+                "x": 133,
+                "y": 1879,
+                "width": 176,
+                "height": 48
+              },
+              "visibility": "folded",
+              "disabled": false,
+              "inDialog": false,
+              "href": null,
+              "risk": null,
+              "riskReason": null,
+              "required": null,
+              "groupId": null,
+              "landmark": 4,
+              "navLandmark": null
+            },
+            "blocked": false,
+            "segment": 0
+          }
+        ],
+        "seams": [],
+        "viewport": {
+          "name": "mobile",
+          "width": 390,
+          "height": 844,
+          "class": "mobile",
+          "isMobile": true,
+          "hasTouch": true
+        }
+      },
+      "fewestHops": 1,
+      "leaves": {
+        "path.steps": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.clicks": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.typing": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.selects": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.scrolls": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.screens": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.branches": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.seconds": {
+          "value": 4.34630871514347,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.fewestHops": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        }
+      },
+      "timings": {
+        "A": {
+          "seconds": 4.34630871514347,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 1.35,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.6713853938223009,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 2,
+              "step": 0,
+              "note": "scroll 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.3249233213211684,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": null
+            }
+          ],
+          "engine": "A",
+          "version": "klm@1"
+        },
+        "B": {
+          "seconds": 2.051,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 0.55,
+              "step": 0,
+              "note": "Look"
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.671,
+              "step": 0,
+              "note": "Think; choice time"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 1 of 2 viewports"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 2 of 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.49,
+              "step": 0,
+              "note": "Touch"
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": "Wait; system response"
+            }
+          ],
+          "engine": "B",
+          "version": "cogulator@e1fd3ff"
+        }
+      }
+    },
+    "auto:1389b918a66aa8b0": {
+      "id": "auto:1389b918a66aa8b0",
+      "name": "Reach gigradar: open-source radar for fractional and contract work",
+      "kind": "auto",
+      "status": "resolved",
+      "path": {
+        "flowId": "auto:1389b918a66aa8b0",
+        "steps": [
+          {
+            "from": "6010bdc74e416d40",
+            "to": "1389b918a66aa8b0",
+            "action": {
+              "type": "click",
+              "controlKey": "tab|04 Pipeline & outcomes|0",
+              "value": null
+            },
+            "control": {
+              "key": "tab|04 Pipeline & outcomes|0",
+              "role": "tab",
+              "name": "04 Pipeline & outcomes",
+              "tag": "button",
+              "selector": {
+                "role": "tab",
+                "name": "04 Pipeline & outcomes",
+                "nth": 0,
+                "testId": null,
+                "css": "#t-track"
+              },
+              "box": {
+                "x": 479,
+                "y": 1879,
+                "width": 203,
+                "height": 48
+              },
+              "visibility": "folded",
+              "disabled": false,
+              "inDialog": false,
+              "href": null,
+              "risk": null,
+              "riskReason": null,
+              "required": null,
+              "groupId": null,
+              "landmark": 4,
+              "navLandmark": null
+            },
+            "blocked": false,
+            "segment": 0
+          }
+        ],
+        "seams": [],
+        "viewport": {
+          "name": "mobile",
+          "width": 390,
+          "height": 844,
+          "class": "mobile",
+          "isMobile": true,
+          "hasTouch": true
+        }
+      },
+      "fewestHops": 1,
+      "leaves": {
+        "path.steps": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.clicks": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.typing": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.selects": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.scrolls": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.screens": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.branches": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.seconds": {
+          "value": 4.479951499585337,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.fewestHops": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        }
+      },
+      "timings": {
+        "A": {
+          "seconds": 4.479951499585337,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 1.35,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.6713853938223009,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 2,
+              "step": 0,
+              "note": "scroll 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.4585661057630356,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": null
+            }
+          ],
+          "engine": "A",
+          "version": "klm@1"
+        },
+        "B": {
+          "seconds": 2.051,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 0.55,
+              "step": 0,
+              "note": "Look"
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.671,
+              "step": 0,
+              "note": "Think; choice time"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 1 of 2 viewports"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 2 of 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.49,
+              "step": 0,
+              "note": "Touch"
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": "Wait; system response"
+            }
+          ],
+          "engine": "B",
+          "version": "cogulator@e1fd3ff"
+        }
+      }
+    },
+    "auto:9bb69f58c54a8ac9": {
+      "id": "auto:9bb69f58c54a8ac9",
+      "name": "Reach gigradar: open-source radar for fractional and contract work",
+      "kind": "auto",
+      "status": "resolved",
+      "path": {
+        "flowId": "auto:9bb69f58c54a8ac9",
+        "steps": [
+          {
+            "from": "6010bdc74e416d40",
+            "to": "9bb69f58c54a8ac9",
+            "action": {
+              "type": "click",
+              "controlKey": "tab|05 Interview prep|0",
+              "value": null
+            },
+            "control": {
+              "key": "tab|05 Interview prep|0",
+              "role": "tab",
+              "name": "05 Interview prep",
+              "tag": "button",
+              "selector": {
+                "role": "tab",
+                "name": "05 Interview prep",
+                "nth": 0,
+                "testId": null,
+                "css": "#t-interview"
+              },
+              "box": {
+                "x": 686,
+                "y": 1879,
+                "width": 164,
+                "height": 48
+              },
+              "visibility": "folded",
+              "disabled": false,
+              "inDialog": false,
+              "href": null,
+              "risk": null,
+              "riskReason": null,
+              "required": null,
+              "groupId": null,
+              "landmark": 4,
+              "navLandmark": null
+            },
+            "blocked": false,
+            "segment": 0
+          }
+        ],
+        "seams": [],
+        "viewport": {
+          "name": "mobile",
+          "width": 390,
+          "height": 844,
+          "class": "mobile",
+          "isMobile": true,
+          "hasTouch": true
+        }
+      },
+      "fewestHops": 1,
+      "leaves": {
+        "path.steps": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.clicks": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.typing": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.selects": {
+          "value": 0,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.scrolls": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.screens": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.branches": {
+          "value": 2,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.seconds": {
+          "value": 4.507124110395266,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        },
+        "path.fewestHops": {
+          "value": 1,
+          "status": "ok",
+          "coverage": "partial",
+          "error": null
+        }
+      },
+      "timings": {
+        "A": {
+          "seconds": 4.507124110395266,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 1.35,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.6713853938223009,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 2,
+              "step": 0,
+              "note": "scroll 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.48573871657296463,
+              "step": 0,
+              "note": null
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": null
+            }
+          ],
+          "engine": "A",
+          "version": "klm@1"
+        },
+        "B": {
+          "seconds": 2.051,
+          "operators": [
+            {
+              "op": "M",
+              "seconds": 0.55,
+              "step": 0,
+              "note": "Look"
+            },
+            {
+              "op": "CHOICE",
+              "seconds": 0.671,
+              "step": 0,
+              "note": "Think; choice time"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 1 of 2 viewports"
+            },
+            {
+              "op": "SCROLL",
+              "seconds": 0.17,
+              "step": 0,
+              "note": "Swipe; scroll 2 of 2 viewports"
+            },
+            {
+              "op": "TAP",
+              "seconds": 0.49,
+              "step": 0,
+              "note": "Touch"
+            },
+            {
+              "op": "R",
+              "seconds": 0,
+              "step": 0,
+              "note": "Wait; system response"
+            }
+          ],
+          "engine": "B",
+          "version": "cogulator@e1fd3ff"
+        }
+      }
+    }
+  },
+  "app": {
+    "leaves": {
+      "levels.shareAtLevelK": {
+        "value": 0,
+        "status": "ok",
+        "coverage": "partial",
+        "error": null
+      },
+      "connectivity.compactness": {
+        "value": 0.25,
+        "status": "ok",
+        "coverage": "partial",
+        "error": null
+      },
+      "connectivity.stratum": {
+        "value": 0.375,
+        "status": "ok",
+        "coverage": "partial",
+        "error": null
+      }
+    },
+    "completenessByFeature": {
+      "/gigradar|features": {
+        "complete": 0,
+        "partial": 4,
+        "unexplored": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,102 @@
+[
+  {
+    "path": "config.json",
+    "sha256": "b2387a8ec2078dbd6adea4a07338f61581651286c6731699c820e9d3d064f333"
+  },
+  {
+    "path": "crawl.log",
+    "sha256": "d58bf27ab554970e422ce2d867425838c1ec9e2953aaaa5a9e33c941451a5adb"
+  },
+  {
+    "path": "gigradar-page-pant4655-signed-out-desktop-20261231T020049Z-contrast.log",
+    "sha256": "82673fdd07bf240c1b0fe6054eff04d02ea344c72afbc903cd2b67ccff1d520d"
+  },
+  {
+    "path": "gigradar-page-pant4655-signed-out-desktop-20261231T020049Z-measure.log",
+    "sha256": "5b1e811629aaf5e970c05389ef6be5df1478df0e193de6c53c8485342d3d1226"
+  },
+  {
+    "path": "gigradar-page-pant4655-signed-out-mobile-20261231T020118Z-contrast.log",
+    "sha256": "2d39d3db1c8431a052689f0f245c21d1357e77e1216ee9e79089f191dab1d3ee"
+  },
+  {
+    "path": "gigradar-page-pant4655-signed-out-mobile-20261231T020118Z-measure.log",
+    "sha256": "54210b7fc459bc7d751866cfbeb1065e24d1f797362c9c5425e9cfb850b68ad4"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/contrast.json",
+    "sha256": "83066d5d6e6310a58ef6b7bd51bea1bc75ee5408c230440183defabc6b67db61"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/features.json",
+    "sha256": "0f426b68dab27d6ea0b4d0a467bba59175902d14d31f1f2d88fbd8599d7b5426"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/graph.json",
+    "sha256": "cccc6bac01e489ea7a94401d9c97fc549c3bddc3eff9cf6062901d0d1eab8e1a"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/quality-facts.json",
+    "sha256": "c33b0a1edd70e34830cb6c496ca1fa74cd23559a314e116e0403be56d61c03c1"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/robots.json",
+    "sha256": "4d52431cfbd90056f8d37d61805b686dca76334838df7f2220a3ec2411af094f"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/scores.json",
+    "sha256": "d728d2cd7a8d994ab16b7ba11c7f4d7a790e034e8c71782718124c032290635f"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/screens/1389b918a66aa8b0.webp",
+    "sha256": "dae92f97473bf6cc7331561defb5ca8149a489bfedd0cf2365979f7e74cb6264"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/screens/5068e6dfc6bc43c5.webp",
+    "sha256": "16ac0dcd70938805196706e58b3af1858c5c0bb1b042885bfa5e587804fd2cbf"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/screens/6010bdc74e416d40.webp",
+    "sha256": "d85cf6140c1aaa8612e8899e8764da30171536a6f473f83dd14b075aecc38e81"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/screens/9bb69f58c54a8ac9.webp",
+    "sha256": "aa4bf52623de523b443ac327fde40c50d7da7d11377dff911096bc4b39b5f1de"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-desktop-20261231T020049Z/suggestions.json",
+    "sha256": "fca73d5952013a22c1270105b1796f4bc914e1a29394642af3b85a9ef134a805"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/contrast.json",
+    "sha256": "783df271942ce2cc514a6177724ce764e08bad3f550562d4d85176060f931ac3"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/features.json",
+    "sha256": "8dbcaafe7f5cbd8f9dcbfb97a3d98622e744bc5d2646d3db47b22cf6872c54f9"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/graph.json",
+    "sha256": "eaa66a5c013a3912bf34718f0df2e33ac9750fc3b2265498e0611f12e1ea7095"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/quality-facts.json",
+    "sha256": "ca3079aae15872381958452fe427ff251faf06be723af8cad3bea4a7c3516c9f"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/robots.json",
+    "sha256": "201111782d27f4b411a72faa0c65f803ae6cc7723061e3cb55b288686dd49dba"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/scores.json",
+    "sha256": "f0728a74e19301bd7e7aea49cdbbf90e212ac8550274a992c09223aaee31f21f"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/screens/6010bdc74e416d40.webp",
+    "sha256": "8d2ae43c7a22b207789ca5803aab9e362c99253309dcb5ef5a9584957e777120"
+  },
+  {
+    "path": "runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/suggestions.json",
+    "sha256": "21f929658c18318d810e2fa0837eceab71022079754f2b9e00543e2824aa8349"
+  }
+]

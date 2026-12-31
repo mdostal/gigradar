@@ -1,0 +1,14 @@
+theme light: 4 states
+robots https://mdostal.github.io: robots.txt answered 404: allow all
+  light 6010bdc74e416d40 /gigradar: ok 0 failing, 55 to review
+  light 5068e6dfc6bc43c5 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+  light 1389b918a66aa8b0 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+  light 9bb69f58c54a8ac9 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+theme dark: 4 states
+robots https://mdostal.github.io: robots.txt answered 404: allow all
+  dark 6010bdc74e416d40 /gigradar: ok 0 failing, 55 to review
+  dark 5068e6dfc6bc43c5 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+  dark 1389b918a66aa8b0 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+  dark 9bb69f58c54a8ac9 /gigradar: skipped (no entry URL: a click reached this state, and clicks are never replayed)
+contrast: <workdir>/evidence/gigradar/runs/gigradar-page-pant4655-signed-out-mobile-20261231T020118Z/contrast.json (complete; states skipped: 3 no-entry-url; requests blocked: 0)
+contrast: light: 0 failing elements on 1 of 4 states (3 not audited); dark: 0 failing elements on 1 of 4 states (3 not audited)

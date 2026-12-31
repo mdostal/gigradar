@@ -1,0 +1,720 @@
+{
+  "kind": "supplementary-interaction-probes",
+  "notAnAriadneScore": true,
+  "rows": [
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"false\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistant"
+      },
+      "errors": [
+        "Invalid or unexpected token"
+      ]
+    },
+    {
+      "width": 390,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 390,
+        "viewport": 390,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "no-preference",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "light",
+      "reducedMotion": "reduce",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "no-preference",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 140
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 220
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"false\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistant"
+      },
+      "errors": [
+        "Invalid or unexpected token"
+      ]
+    },
+    {
+      "width": 1280,
+      "colorScheme": "dark",
+      "reducedMotion": "reduce",
+      "action": "Open assistants dock",
+      "samples": [
+        {
+          "afterWaitMs": 0,
+          "animations": [
+            {
+              "name": "border-bottom-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-left-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-right-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "border-top-color",
+              "state": "running",
+              "duration": 0.01
+            },
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 80,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        },
+        {
+          "afterWaitMs": 350,
+          "animations": [
+            {
+              "name": "page-enter",
+              "state": "finished",
+              "duration": 0.01
+            }
+          ]
+        }
+      ],
+      "state": {
+        "url": "http://127.0.0.1:43914/",
+        "title": "gigradar",
+        "scrollWidth": 1280,
+        "viewport": 1280,
+        "headings": [
+          "Today",
+          "Needs you",
+          "Ready to send",
+          "Gigs",
+          "Sending safety",
+          "Application analytics",
+          "Apply profile (optional)",
+          "Submit policy",
+          "Plugins & Assistants",
+          "Keyboard shortcuts"
+        ],
+        "dialogs": [],
+        "focus": "<button type=\"button\" aria-expanded=\"true\" aria-controls=\"gigradar-assistants-dock\" class=\"inline-flex shrink-0 items-center gap-1.5 rounded border border-theme-surface-border-strong bg-theme-surface-raised min-h-7 px-2.5 py-0.5 font-medium text-theme-text hover:border-theme-accent\"><span class=\"inline-block h-2 w-2 rounded-full bg-theme-status-connected\" aria-hidden=\"true\"></span><span>Assistants"
+      },
+      "errors": []
+    }
+  ]
+}

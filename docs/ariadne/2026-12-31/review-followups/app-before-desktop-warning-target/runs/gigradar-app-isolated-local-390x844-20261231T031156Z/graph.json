@@ -1,0 +1,1264 @@
+{
+  "snapshot": {
+    "id": "gigradar-app-isolated-local-390x844-20261231T031156Z",
+    "schemaVersion": 2,
+    "target": "gigradar-app",
+    "startUrl": "http://127.0.0.1:43914/",
+    "appVersion": null,
+    "role": "isolated-local",
+    "usedStorageState": false,
+    "viewport": {
+      "name": "390x844",
+      "width": 390,
+      "height": 844,
+      "class": "custom"
+    },
+    "crawlSet": "gigradar-app-isolated-local-set-20261231T031156Z",
+    "mode": "bounded",
+    "theme": "default",
+    "configHash": "c6c64df6abe9a1b73081eec829e60443d07f8bcca0569ccfdcccdad8b8ade673",
+    "measureConfigHash": null,
+    "exemplar": null,
+    "robots": {
+      "fetched": true,
+      "status": 404,
+      "optOut": false,
+      "optOutReason": null,
+      "crawlDelaySec": null,
+      "disallowedHits": 0
+    },
+    "startedAt": "2026-12-31T03:11:56.608Z",
+    "finishedAt": "2026-12-31T03:12:02.213Z",
+    "status": "complete",
+    "stopReason": null,
+    "ariadneVersion": "0.3.1",
+    "budget": {
+      "maxStates": 1,
+      "maxDepth": 0,
+      "timeLimitSec": 60,
+      "perRouteCap": 8,
+      "maxActionsPerState": 60,
+      "maxSelectOptions": 3,
+      "replayChainLimit": 10,
+      "hardMaxStates": 5000
+    },
+    "stats": {
+      "actionsPerformed": 0,
+      "actionsFailed": 0,
+      "replays": 0,
+      "unreachableStates": 0,
+      "blockedRequests": 6,
+      "nearDuplicateMerges": 0,
+      "budgetSkips": 0,
+      "elapsedSec": 6,
+      "screenshotSec": 0.279508,
+      "auditSec": 0.093669,
+      "styleSec": 0.0027,
+      "checkpointSec": 0.001942
+    }
+  },
+  "states": [
+    {
+      "id": "f65e8fcc27409495",
+      "url": "http://127.0.0.1:43914/",
+      "route": "/",
+      "title": "gigradar",
+      "headings": [
+        "Today",
+        "Needs you",
+        "Ready to send",
+        "Gigs",
+        "Sending safety"
+      ],
+      "dialogs": [],
+      "selectedTabs": [],
+      "depth": 0,
+      "entryUrl": "http://127.0.0.1:43914/",
+      "parent": null,
+      "via": null,
+      "textLength": 1209,
+      "wordCount": 204,
+      "sectionCount": 11,
+      "pageHeight": 1261,
+      "controls": [
+        {
+          "key": "link|Today|0",
+          "role": "link",
+          "name": "Today",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Today",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 16,
+            "y": 2,
+            "width": 51,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Inbox|0",
+          "role": "link",
+          "name": "Inbox",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Inbox",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 69,
+            "y": 2,
+            "width": 51,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/inbox",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Pipeline|0",
+          "role": "link",
+          "name": "Pipeline",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Pipeline",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(3)"
+          },
+          "box": {
+            "x": 122,
+            "y": 2,
+            "width": 64,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/pipeline",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Engagements|0",
+          "role": "link",
+          "name": "Engagements",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Engagements",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(4)"
+          },
+          "box": {
+            "x": 188,
+            "y": 2,
+            "width": 97,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/engagements",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|In person|0",
+          "role": "link",
+          "name": "In person",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "In person",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(5)"
+          },
+          "box": {
+            "x": 287,
+            "y": 2,
+            "width": 73,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/in-person",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Other Avenues|0",
+          "role": "link",
+          "name": "Other Avenues",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Other Avenues",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(6)"
+          },
+          "box": {
+            "x": 362,
+            "y": 2,
+            "width": 104,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/avenues",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Profile|0",
+          "role": "link",
+          "name": "Profile",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Profile",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(7)"
+          },
+          "box": {
+            "x": 468,
+            "y": 2,
+            "width": 55,
+            "height": 44
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/profile",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "link|Settings|0",
+          "role": "link",
+          "name": "Settings",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Settings",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > div > a:nth-of-type(8)"
+          },
+          "box": {
+            "x": 525,
+            "y": 2,
+            "width": 65,
+            "height": 44
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/settings",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "button|Keyboard shortcuts|0",
+          "role": "button",
+          "name": "Keyboard shortcuts",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Keyboard shortcuts",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > header > nav > button"
+          },
+          "box": {
+            "x": 283,
+            "y": 2,
+            "width": 91,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 1,
+          "navLandmark": 1
+        },
+        {
+          "key": "button|Cardea Dossier|0",
+          "role": "button",
+          "name": "Cardea Dossier",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Cardea Dossier",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > div:nth-of-type(1) > div > div > button"
+          },
+          "box": {
+            "x": 162,
+            "y": 54,
+            "width": 99,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 2,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Retainers clear|0",
+          "role": "link",
+          "name": "Retainers clear",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Retainers clear",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > div:nth-of-type(1) > div > div > a:nth-of-type(1)"
+          },
+          "box": {
+            "x": 270,
+            "y": 54,
+            "width": 101,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/engagements?filter=alerts",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 2,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Apply queue: 0/3 today · graduated|0",
+          "role": "link",
+          "name": "Apply queue: 0/3 today · graduated",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Apply queue: 0/3 today · graduated",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > div:nth-of-type(1) > div > div > a:nth-of-type(2)"
+          },
+          "box": {
+            "x": 16,
+            "y": 54,
+            "width": 138,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/apply",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 2,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Assistants (1)|0",
+          "role": "button",
+          "name": "Assistants (1)",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Assistants (1)",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > div:nth-of-type(1) > div > button"
+          },
+          "box": {
+            "x": 263,
+            "y": 54,
+            "width": 111,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 2,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Gig Radar processes are out of step 1 issue · how to fix|0",
+          "role": "button",
+          "name": "Gig Radar processes are out of step 1 issue · how to fix",
+          "tag": "summary",
+          "selector": {
+            "role": "button",
+            "name": "Gig Radar processes are out of step 1 issue · how to fix",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > div:nth-of-type(2) > div > div:nth-of-type(1) > details > summary"
+          },
+          "box": {
+            "x": 29,
+            "y": 124,
+            "width": 332,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": null,
+          "navLandmark": null
+        },
+        {
+          "key": "link|setup guide|0",
+          "role": "link",
+          "name": "setup guide",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "setup guide",
+            "nth": 0,
+            "testId": null,
+            "css": "div:nth-of-type(2) > div > div:nth-of-type(2) > main > header > div > p > a"
+          },
+          "box": {
+            "x": 59,
+            "y": 283,
+            "width": 73,
+            "height": 44
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "https://github.com/mdostal/gigradar/blob/main/docs/mcp-setup.md",
+          "risk": "outbound",
+          "riskReason": "link leaves the app (https://github.com)",
+          "required": null,
+          "groupId": null,
+          "landmark": 3,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Needs you 0 All clear|0",
+          "role": "link",
+          "name": "Needs you 0 All clear",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Needs you 0 All clear",
+            "nth": 0,
+            "testId": null,
+            "css": "div > div:nth-of-type(2) > main > header > nav > ul > li:nth-of-type(1) > a"
+          },
+          "box": {
+            "x": 16,
+            "y": 383,
+            "width": 173,
+            "height": 80
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/#needs-you",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": "list:1",
+          "landmark": 4,
+          "navLandmark": 4
+        },
+        {
+          "key": "link|Ready to send 0 approved drafts|0",
+          "role": "link",
+          "name": "Ready to send 0 approved drafts",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Ready to send 0 approved drafts",
+            "nth": 0,
+            "testId": null,
+            "css": "div > div:nth-of-type(2) > main > header > nav > ul > li:nth-of-type(2) > a"
+          },
+          "box": {
+            "x": 201,
+            "y": 383,
+            "width": 173,
+            "height": 80
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/#approved-drafts",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": "list:1",
+          "landmark": 4,
+          "navLandmark": 4
+        },
+        {
+          "key": "link|Open gigs 0 0 green in view|0",
+          "role": "link",
+          "name": "Open gigs 0 0 green in view",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Open gigs 0 0 green in view",
+            "nth": 0,
+            "testId": null,
+            "css": "div > div:nth-of-type(2) > main > header > nav > ul > li:nth-of-type(3) > a"
+          },
+          "box": {
+            "x": 16,
+            "y": 475,
+            "width": 173,
+            "height": 80
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/#gigs",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": "list:1",
+          "landmark": 4,
+          "navLandmark": 4
+        },
+        {
+          "key": "link|Settings Sources, logins, LLM key, Gmail|0",
+          "role": "link",
+          "name": "Settings Sources, logins, LLM key, Gmail",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Settings Sources, logins, LLM key, Gmail",
+            "nth": 0,
+            "testId": null,
+            "css": "div > div:nth-of-type(2) > main > header > nav > ul > li:nth-of-type(4) > a"
+          },
+          "box": {
+            "x": 201,
+            "y": 475,
+            "width": 173,
+            "height": 80
+          },
+          "visibility": "visible",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/settings",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": "list:1",
+          "landmark": 4,
+          "navLandmark": 4
+        },
+        {
+          "key": "link|Settings|1",
+          "role": "link",
+          "name": "Settings",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Settings",
+            "nth": 1,
+            "testId": null,
+            "css": "#setup > div > div > p > a"
+          },
+          "box": {
+            "x": 301,
+            "y": 1055,
+            "width": 51,
+            "height": 44
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/settings",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "link|Open Settings|0",
+          "role": "link",
+          "name": "Open Settings",
+          "tag": "a",
+          "selector": {
+            "role": "link",
+            "name": "Open Settings",
+            "nth": 0,
+            "testId": null,
+            "css": "#setup > div > a"
+          },
+          "box": {
+            "x": 16,
+            "y": 1111,
+            "width": 116,
+            "height": 44
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": "http://127.0.0.1:43914/settings",
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 8,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Automation and kill switch graduated · cap 3 · kill switch off|0",
+          "role": "button",
+          "name": "Automation and kill switch graduated · cap 3 · kill switch off",
+          "tag": "summary",
+          "selector": {
+            "role": "button",
+            "name": "Automation and kill switch graduated · cap 3 · kill switch off",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > summary"
+          },
+          "box": {
+            "x": 17,
+            "y": 1168,
+            "width": 356,
+            "height": 76
+          },
+          "visibility": "folded",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "spinbutton|Minimum applications per ranked group|0",
+          "role": "spinbutton",
+          "name": "Minimum applications per ranked group",
+          "tag": "input",
+          "selector": {
+            "role": "spinbutton",
+            "name": "Minimum applications per ranked group",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(1) > label > input"
+          },
+          "box": {
+            "x": 50,
+            "y": 1337,
+            "width": 290,
+            "height": 34
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "checkbox|Configure apply profile|0",
+          "role": "checkbox",
+          "name": "Configure apply profile",
+          "tag": "input",
+          "selector": {
+            "role": "checkbox",
+            "name": "Configure apply profile",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(2) > div > label > input"
+          },
+          "box": {
+            "x": 206,
+            "y": 1449,
+            "width": 13,
+            "height": 16
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "destructive",
+          "riskReason": "button name matches action pattern /apply/",
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "combobox|Default submit mode Manual On approval Graduated rules Auto|0",
+          "role": "combobox",
+          "name": "Default submit mode Manual On approval Graduated rules Auto",
+          "tag": "select",
+          "selector": {
+            "role": "combobox",
+            "name": "Default submit mode Manual On approval Graduated rules Auto",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(1) > label:nth-of-type(1) > select"
+          },
+          "box": {
+            "x": 50,
+            "y": 1699,
+            "width": 290,
+            "height": 34
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "destructive",
+          "riskReason": "button name matches action pattern /submit/",
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "spinbutton|Daily application cap Applies to Auto and On approval. Leave blank for the default of 3.|0",
+          "role": "spinbutton",
+          "name": "Daily application cap Applies to Auto and On approval. Leave blank for the default of 3.",
+          "tag": "input",
+          "selector": {
+            "role": "spinbutton",
+            "name": "Daily application cap Applies to Auto and On approval. Leave blank for the default of 3.",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(1) > label:nth-of-type(2) > input"
+          },
+          "box": {
+            "x": 50,
+            "y": 1765,
+            "width": 290,
+            "height": 34
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "checkbox|Dry run (evaluate without sending)|0",
+          "role": "checkbox",
+          "name": "Dry run (evaluate without sending)",
+          "tag": "input",
+          "selector": {
+            "role": "checkbox",
+            "name": "Dry run (evaluate without sending)",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(1) > label:nth-of-type(3) > input"
+          },
+          "box": {
+            "x": 50,
+            "y": 1853,
+            "width": 16,
+            "height": 16
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Add override|0",
+          "role": "button",
+          "name": "Add override",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Add override",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(1) > button"
+          },
+          "box": {
+            "x": 50,
+            "y": 1951,
+            "width": 106,
+            "height": 34
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "checkbox|Kill switch (stop all automatic submissions)|0",
+          "role": "checkbox",
+          "name": "Kill switch (stop all automatic submissions)",
+          "tag": "input",
+          "selector": {
+            "role": "checkbox",
+            "name": "Kill switch (stop all automatic submissions)",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(2) > label > input"
+          },
+          "box": {
+            "x": 63,
+            "y": 2162,
+            "width": 14,
+            "height": 16
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": false,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "button|+ Add rule|0",
+          "role": "button",
+          "name": "+ Add rule",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "+ Add rule",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > section:nth-of-type(3) > div:nth-of-type(3) > button"
+          },
+          "box": {
+            "x": 50,
+            "y": 2215,
+            "width": 57,
+            "height": 24
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": null,
+          "riskReason": null,
+          "required": null,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Save config|0",
+          "role": "button",
+          "name": "Save config",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Save config",
+            "nth": 0,
+            "testId": null,
+            "css": "#sending-safety-controls > div > form > div > button"
+          },
+          "box": {
+            "x": 33,
+            "y": 2280,
+            "width": 107,
+            "height": 38
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "form-submit",
+          "riskReason": "submit control inside a form",
+          "required": null,
+          "groupId": null,
+          "landmark": 9,
+          "navLandmark": null
+        },
+        {
+          "key": "button|Close|0",
+          "role": "button",
+          "name": "Close",
+          "tag": "button",
+          "selector": {
+            "role": "button",
+            "name": "Close",
+            "nth": 0,
+            "testId": null,
+            "css": "html > body > div:nth-of-type(2) > dialog > form > button"
+          },
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 0,
+            "height": 0
+          },
+          "visibility": "hidden",
+          "disabled": false,
+          "inDialog": false,
+          "href": null,
+          "risk": "form-submit",
+          "riskReason": "submit control inside a form",
+          "required": null,
+          "groupId": null,
+          "landmark": null,
+          "navLandmark": null
+        }
+      ],
+      "discoveredAt": "2026-12-31T03:12:00.203Z",
+      "explored": true,
+      "actionsCapped": 0,
+      "depthCapped": true,
+      "screenshot": {
+        "path": "screens/f65e8fcc27409495.webp",
+        "kind": "full-page",
+        "format": "webp",
+        "width": 390,
+        "height": 1261,
+        "scrollX": 0,
+        "scrollY": 0
+      },
+      "landmarks": [
+        {
+          "role": "banner",
+          "name": null,
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 48
+          }
+        },
+        {
+          "role": "navigation",
+          "name": "Primary navigation",
+          "box": {
+            "x": 0,
+            "y": 0,
+            "width": 390,
+            "height": 47
+          }
+        },
+        {
+          "role": "region",
+          "name": "Now and Today command strip",
+          "box": {
+            "x": 0,
+            "y": 48,
+            "width": 390,
+            "height": 57
+          }
+        },
+        {
+          "role": "main",
+          "name": null,
+          "box": {
+            "x": 0,
+            "y": 187,
+            "width": 390,
+            "height": 1074
+          }
+        },
+        {
+          "role": "navigation",
+          "name": "Today at a glance",
+          "box": {
+            "x": 16,
+            "y": 383,
+            "width": 358,
+            "height": 172
+          }
+        },
+        {
+          "role": "region",
+          "name": "Needs you",
+          "box": {
+            "x": 16,
+            "y": 595,
+            "width": 358,
+            "height": 64
+          }
+        },
+        {
+          "role": "region",
+          "name": "Ready to send",
+          "box": {
+            "x": 16,
+            "y": 699,
+            "width": 358,
+            "height": 160
+          }
+        },
+        {
+          "role": "region",
+          "name": "Gigs",
+          "box": {
+            "x": 16,
+            "y": 899,
+            "width": 358,
+            "height": 68
+          }
+        },
+        {
+          "role": "region",
+          "name": "Sending safety",
+          "box": {
+            "x": 16,
+            "y": 1007,
+            "width": 358,
+            "height": 238
+          }
+        },
+        {
+          "role": "region",
+          "name": "Automation and kill switch",
+          "box": {
+            "x": 16,
+            "y": 1167,
+            "width": 358,
+            "height": 78
+          }
+        }
+      ],
+      "stepMarkers": {
+        "ariaCurrentStep": false,
+        "text": null,
+        "current": null,
+        "total": null,
+        "progressbar": false,
+        "stepList": false
+      },
+      "styles": {
+        "sampled": 140,
+        "fontSizes": {
+          "13px": 8,
+          "12px": 26,
+          "14px": 28,
+          "30px": 1,
+          "24px": 3,
+          "20px": 4,
+          "18px": 4,
+          "16px": 2
+        },
+        "fontFamilies": {
+          "\"IBM Plex Sans Variable\", ui-sans-serif, sans-serif": 62,
+          "\"IBM Plex Mono\", ui-monospace, \"SF Mono\", \"Cascadia Mono\", Menlo, Consolas, monospace": 5,
+          "\"Oxanium Variable\", ui-sans-serif, sans-serif": 9
+        },
+        "textColors": {
+          "rgb(14, 28, 23)": 34,
+          "rgb(76, 100, 89)": 38,
+          "rgb(6, 95, 70)": 1,
+          "rgb(153, 27, 27)": 2,
+          "rgb(255, 255, 255)": 1
+        },
+        "spacing": {
+          "16px": 31,
+          "12px": 51,
+          "-4px": 2,
+          "24px": 7,
+          "4px": 42,
+          "2px": 10,
+          "8px": 46,
+          "6px": 41,
+          "10px": 2,
+          "20px": 3,
+          "40px": 2
+        }
+      },
+      "contrastSamples": [
+        {
+          "fg": "rgb(76, 100, 89)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 500,
+          "box": {
+            "x": 362,
+            "y": 2,
+            "width": 104,
+            "height": 44
+          },
+          "controlKey": "link|Other Avenues|0"
+        },
+        {
+          "fg": "rgb(76, 100, 89)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 500,
+          "box": {
+            "x": 468,
+            "y": 2,
+            "width": 55,
+            "height": 44
+          },
+          "controlKey": "link|Profile|0"
+        },
+        {
+          "fg": "rgb(76, 100, 89)",
+          "bg": "",
+          "fontSizePx": 13,
+          "fontWeight": 500,
+          "box": {
+            "x": 525,
+            "y": 2,
+            "width": 65,
+            "height": 44
+          },
+          "controlKey": "link|Settings|0"
+        },
+        {
+          "fg": "rgb(14, 28, 23)",
+          "bg": "",
+          "fontSizePx": 14,
+          "fontWeight": 400,
+          "box": {
+            "x": 29,
+            "y": 136,
+            "width": 14,
+            "height": 20
+          },
+          "controlKey": "button|Gig Radar processes are out of step 1 issue · how to fix|0"
+        }
+      ],
+      "audits": {
+        "engines": {
+          "axe": {
+            "engine": "axe",
+            "version": "4.14.1",
+            "sec": 0.093669,
+            "violations": [],
+            "rawPath": null,
+            "error": null
+          },
+          "ibm": null
+        },
+        "contrast": {
+          "wcag2Failures": 0,
+          "apcaFailures": 0,
+          "failing": []
+        }
+      }
+    }
+  ],
+  "edges": [
+    {
+      "from": "f65e8fcc27409495",
+      "to": null,
+      "action": {
+        "type": "click",
+        "controlKey": "link|setup guide|0",
+        "value": "https://github.com/mdostal/gigradar/blob/main/docs/mcp-setup.md"
+      },
+      "label": "click link \"setup guide\"",
+      "activated": false,
+      "risk": "outbound",
+      "targetUrl": "https://github.com/mdostal/gigradar/blob/main/docs/mcp-setup.md",
+      "note": "link leaves the app (https://github.com)"
+    }
+  ]
+}
