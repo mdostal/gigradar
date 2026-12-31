@@ -34,6 +34,10 @@ const probe = z.discriminatedUnion("kind", [
     keyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
     /** Where a person gets the key, in plain words. */
     keyHelp: z.string().min(1),
+    /** Where a person creates an account, for a hosted service. */
+    signUp: z.url({ protocol: /^https$/ }).optional(),
+    /** The partner's tools GigRadar calls. Without all of them the key is not good enough to be "connected". */
+    tools: z.array(z.string().min(1)).min(1).optional(),
     /** Commands whose presence means the app is installed, though not running. */
     programs: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).max(4).optional(),
   }),

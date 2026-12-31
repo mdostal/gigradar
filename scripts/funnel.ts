@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { loadConfig } from "../src/lib/config/load.js";
 import { contactHistory } from "../src/lib/outreach/history-read.js";
 import { getDb } from "../src/lib/store/db.js";
 import { getGig } from "../src/lib/store/gigs.js";
 import { cardea } from "../src/lib/funnel/cardea.js";
-import { defaultRegistry, endpoint, toolNames } from "../src/lib/funnel/dealframe.js";
+import { FunnelProblem } from "../src/lib/funnel/adapter.js";
+import { dealframeClient, defaultRegistry } from "../src/lib/funnel/dealframe.js";
+import { partnerAccess } from "../src/lib/plugins/manager.js";
 import { outreach, type Approve } from "../src/lib/funnel/workflow.js";
 
 function required(key: string) {
@@ -26,7 +26,7 @@ const confirm: Approve = async review => {
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
     const code = randomBytes(3).toString("hex");
-    const action = review.action === "enrich" ? "send to DealFrame for enrichment" : "save contacts and dispatch to Cardea";
+    const action = review.action === "enrich" ? "send this company to DealFrame and spend up to the actions listed under cost" : "save contacts and dispatch to Cardea";
     return await terminal.question(`Enter ${code} to ${action}, anything else cancels: `) === code;
   } finally {
     terminal.close();
@@ -42,22 +42,11 @@ async function main() {
   }
   const channel = cardea(new URL(required("CARDEA_DISPATCH_URL")), new URL(required("CARDEA_OUTCOMES_URL")),
     required("CARDEA_API_KEY"));
-  const tools = toolNames.parse(JSON.parse(required("DEALFRAME_TOOLS")));
-  const client = new Client({ name: "gigradar", version: "1.0.0" });
-  const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
-    requestInit: { headers: { Authorization: `Bearer ${required("DEALFRAME_API_KEY")}` }, redirect: "error" },
-  });
-  let connected = false;
+  const access = partnerAccess("plugin.funnel.dealframe");
+  if (!access) throw new FunnelProblem("DealFrame has no key yet. Add it in Settings, Plugins.");
+  const client = dealframeClient(access.url, access.key);
   try {
-    const registry = defaultRegistry({
-      async callTool(...args) {
-        if (!connected) {
-          await client.connect(transport);
-          connected = true;
-        }
-        return client.callTool(...args);
-      },
-    }, tools);
+    const registry = defaultRegistry(client);
     const historyOf = command === "sync" ? undefined : contactHistory(loadConfig());
     const workflow = outreach(getDb(), registry, "dealframe", channel, historyOf);
     if (command === "sync") {
@@ -75,8 +64,8 @@ async function main() {
   }
 }
 
-main().catch(() => {
-  // Provider errors can contain credentials or prospect data.
-  console.error("Funnel failed. Check configuration, target and ledger before retrying.");
+main().catch((e: unknown) => {
+  // Provider errors can contain credentials or prospect data; a FunnelProblem is our own words.
+  console.error(e instanceof FunnelProblem ? e.message : "Funnel failed. Check configuration, target and ledger before retrying.");
   process.exitCode = 1;
 });

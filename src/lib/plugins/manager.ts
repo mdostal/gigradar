@@ -64,6 +64,10 @@ export interface PluginState {
   setup: string[];
   /** For a partner reached with a key: where to get it, and whether one is saved. Never the key. */
   key: { help: string; saved: boolean } | null;
+  /** A service on the web: nothing is installed, so it has no version to compare. */
+  hosted: boolean;
+  /** Where to create an account with a hosted partner. */
+  signUp: string | null;
 }
 
 const CLI_TIMEOUT_MS = 5000;
@@ -164,6 +168,21 @@ function joinUrl(base: string, path: string): string {
   return trimmed.endsWith(path) ? trimmed : `${trimmed}${path}`;
 }
 
+/** Where a hosted partner is and its saved key, for the code that uses it, or null without a key. The page and the feature read the same two. */
+export function partnerAccess(id: string, readConfig: () => Record<string, unknown> = peekRawConfig): { url: string; key: string } | null {
+  const entry = pluginManifest().plugins.find((p) => p.id === id);
+  if (entry?.probe.kind !== "mcp") return null;
+  let raw: Record<string, unknown> = {};
+  try {
+    raw = readConfig();
+  } catch {
+    // No config yet: the default address and variable apply.
+  }
+  const url = pluginBaseUrl(entry, raw, process.env);
+  const key = readPartnerKey(keyVariable(record(record(raw.plugins)[id]).token, entry.probe.keyEnv));
+  return url && key ? { url: joinUrl(url, entry.probe.path), key } : null;
+}
+
 function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
   return {
     id: entry.id,
@@ -182,6 +201,8 @@ function base(entry: PluginManifestEntry, enabled: boolean): PluginState {
     pinCommand: pinCommand(entry),
     setup: entry.setup,
     key: null,
+    hosted: entry.probe.kind === "mcp" && !entry.probe.localName,
+    signUp: entry.probe.kind === "mcp" ? entry.probe.signUp ?? null : null,
   };
 }
 
@@ -230,6 +251,10 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
   if (version && entry.compatible && !satisfies(version, entry.compatible)) return mismatch(known, version);
   if (answer.tools.length === 0) {
     return { ...known, status: "error", detail: `${name} accepted the key but lets GigRadar use nothing yet. Allow it there, then press Check again.` };
+  }
+  const missing = (probe.tools ?? []).filter((tool) => !answer.tools.includes(tool));
+  if (missing.length > 0) {
+    return { ...known, status: "error", detail: `${name} accepted the key, but does not offer everything GigRadar uses (missing: ${missing.join(", ")}). Check what the key may do in ${name}, or update GigRadar.` };
   }
   return { ...known, status: "connected", detail: `${name} accepted the key and offers GigRadar ${answer.tools.length} ${answer.tools.length === 1 ? "tool" : "tools"}.` };
 }

@@ -69,7 +69,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
+      {!plugin.hosted && <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
         <div>
           <dt className="text-xs text-theme-text-dim">Pinned</dt>
           <dd className="font-theme-mono text-theme-text">{plugin.pinned ?? "n/a"}</dd>
@@ -86,7 +86,7 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <dt className="text-xs text-theme-text-dim">Address checked</dt>
           <dd className="truncate font-theme-mono text-theme-text">{plugin.endpoint ?? "n/a"}</dd>
         </div>
-      </dl>
+      </dl>}
 
       <p className={`text-sm ${loud || plugin.status === "error" ? "font-medium text-theme-err-fg" : "text-theme-text"}`}>{plugin.detail}</p>
 
@@ -95,6 +95,15 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
           <a className="font-medium text-theme-info-fg underline" href={download} target="_blank" rel="noreferrer">
             Get {plugin.name} {plugin.pinned}
           </a>
+        </p>
+      )}
+
+      {plugin.signUp && plugin.enabled && !plugin.key?.saved && (
+        <p className="text-sm">
+          <a className="font-medium text-theme-info-fg underline" href={plugin.signUp} target="_blank" rel="noreferrer">
+            Create a {plugin.name} account
+          </a>{" "}
+          <span className="text-theme-text-dim">or sign in if you have one.</span>
         </p>
       )}
 
