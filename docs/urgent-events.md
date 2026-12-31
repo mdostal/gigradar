@@ -54,8 +54,8 @@ does not count.
 
 ## Handing an alert to Cardea
 
-Delivery runs after each event Cardea posts and every minute in the
-scheduler (`npm run scheduler`); `send_urgent_alerts` runs it by hand.
+Delivery runs every minute in the scheduler (`npm run scheduler`), so a
+new alert goes out within a minute; `send_urgent_alerts` runs it by hand.
 Each due alert is posted once:
 
 ```

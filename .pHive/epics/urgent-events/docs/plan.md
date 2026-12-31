@@ -9,8 +9,8 @@ offer, a duplicate, and Cardea unreachable (stays pending, shows here).
 - Decisions: `src/lib/urgent/decide.ts` (rules in `rules.ts`), log table
   `urgent_alerts`, hooked into `src/lib/cardea/ingest.ts` after an event is
   taken. `src/lib/cardea/` itself still makes no network call.
-- Delivery: `src/lib/urgent/deliver.ts`, run from the event route and the
-  scheduler every minute.
+- Delivery: `src/lib/urgent/deliver.ts`, run by the scheduler every
+  minute (the event route stays a one-line, owner-pinned handler).
 - Surfaces: Issues page panel, MCP `list_urgent_alerts`,
   `report_account_problem`, `report_blocked_run`, `clear_blocked_run`,
   `send_urgent_alerts`.

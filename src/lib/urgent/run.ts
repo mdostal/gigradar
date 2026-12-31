@@ -1,6 +1,6 @@
 /**
- * Runs urgent-alert delivery for the owner (PANT-4904): after each Cardea
- * event, and every minute from the scheduler so held alerts (the owner's
+ * Runs urgent-alert delivery for the owner (PANT-4904): every minute from
+ * the scheduler, so new alerts go out within a minute and held ones (the owner's
  * hours, a run blocked long enough) go out on time. Settings come from the
  * raw config: the send token stays a reference until deliver.ts reads it.
  */
