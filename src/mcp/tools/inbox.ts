@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { dashboardBaseUrl } from "../../lib/local-address.js";
 import { safeInboxText as safe, inboxThread, readInboxDraft, saveInboxDraft, triageInboxItem } from "../../lib/store/inbox-actions.js";
 import { listUnifiedInbox, type StoredInboxThread } from "../../lib/store/unified-inbox.js";
 import { listCursorSchema, listLimitSchema, paginateList, READ_ONLY, runTool, WRITE_IDEMPOTENT } from "../tool-kit.js";
@@ -22,8 +23,9 @@ function linked(t: StoredInboxThread) {
 }
 
 function review(threadId: number, body: string) {
-  const port = Number(process.env.GIGRADAR_PORT || process.env.PORT) || 3000;
-  return { body: safe(body), status: "awaiting-owner", reviewUrl: "http://127.0.0.1:" + port + "/inbox-replies/" + threadId };
+  const reviewPath = `/inbox-replies/${threadId}`;
+  const base = dashboardBaseUrl();
+  return { body: safe(body), status: "awaiting-owner", reviewPath, reviewUrl: base ? base + reviewPath : null };
 }
 
 export function registerInboxTools(server: McpServer) {

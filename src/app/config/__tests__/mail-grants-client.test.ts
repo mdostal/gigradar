@@ -24,7 +24,7 @@ const box = (sourceId: string, fields: Partial<MailboxStatus> = {}): MailboxStat
 const render = (mailboxes: MailboxStatus[], grants: MailSetup["grants"]) =>
   renderToStaticMarkup(createElement(MailClient, { setup: {
     coverage: { mailboxes, connected: mailboxes.length, applications: 0, outcomesUnread: false, unreadAddresses: [] },
-    redirectUri: "http://127.0.0.1:3000/api/oauth/gmail/callback", port: "3000", gmailClientSaved: true,
+    redirectUri: "http://127.0.0.1:3000/api/oauth/gmail/callback", gmailClientSaved: true,
     filing: { mailboxes: {}, moves: [], moved: 0 }, grants,
   } }));
 

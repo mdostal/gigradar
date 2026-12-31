@@ -1,5 +1,5 @@
 // Which Gmail scopes a mailbox asks Google for (#295, #490).
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALENDAR_READONLY_SCOPE, GMAIL_COMPOSE_SCOPE, GMAIL_DEFAULT_SCOPES, GMAIL_MODIFY_SCOPE, GMAIL_PROVIDER, GMAIL_READONLY_SCOPE, GMAIL_SEND_SCOPE,
   gmailProviderFor, gmailScopesFor, missingGmailScopes, movesMail, scopeLabel,
@@ -10,6 +10,9 @@ const source = (settings: Record<string, unknown>) => ({ id: "invented-gmail", e
 const DEFAULT = `${GMAIL_READONLY_SCOPE} ${GMAIL_COMPOSE_SCOPE} ${CALENDAR_READONLY_SCOPE}`;
 
 describe("gmailProviderFor", () => {
+  beforeEach(() => vi.stubEnv("PORT", "41234")); // the port the dashboard would be listening on
+  afterEach(() => vi.unstubAllEnvs());
+
   it("asks for read, drafts and calendar unless the mailbox files receipts for real", () => {
     expect(GMAIL_PROVIDER.scope).toBe(DEFAULT);
     expect(gmailProviderFor(undefined)).toBe(GMAIL_PROVIDER);

@@ -64,6 +64,10 @@ const make = (name: string) => { const made = path.join(folder, name); fs.mkdirS
 process.env.XDG_DATA_HOME = make("data");
 process.env.XDG_CONFIG_HOME = make("config");
 
+// PANT-4783: nor may a test list itself among the programs of this computer
+// that have a local name, or read which ones run.
+process.env.LOCAL_NAMES_DIR = make("names");
+
 // PANT-2010: no test run may pop a real OS notification (notify-send /
 // osascript) on the machine running it. src/lib/notify/desktop.ts honours
 // this; tests of the sending path itself unset it for their own duration.

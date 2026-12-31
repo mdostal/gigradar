@@ -87,7 +87,7 @@ Legend for **Decision**:
 | Resume ingestion (`extractProfileFromResumeAction`, `resume-store.ts`) | Upload a resume, extract the profile | **Yes**: attachments give the agent a file path | **Tool** `ingest_resume(path)`, `list_resumes`, `remove_resume`. The path comes from T3's attachment. |
 | `/config` Sources: enable or disable, settings, add from preset, custom LLM source test | Pairs editor, test extraction | Partly | **Tools** `list_sources` (raw settings, `env:` refs shown as literal strings), `set_source_enabled`, `add_source`, `test_custom_source` (network, so not read-only). |
 | `/config` Sources: **Capture login**, embedded capture, Google capture | Opens a real, non-fingerprinted Chrome on the host for the human to log in | **No**. T3's browser is a different profile and isn't the anti-bot-safe Chrome that `real-chrome.ts` exists for. | **Fallback** ("Connections" section). Tools report state only: `get_source_health` (needs login, session age, last error). |
-| `/config` Sources: **Gmail OAuth** | OAuth redirect to `127.0.0.1` callback | No | **Fallback** (Connections). |
+| `/config` Sources: **Gmail OAuth** | OAuth redirect to a `127.0.0.1` callback | No | **Fallback** (Connections). |
 | `/config` Schedule | Cron string plus timezone | **Yes**, through the thread | **Thread** via `save_config_section("schedule")`. |
 | `/config` Automation: apply-profile, auto-draft, notify on green | Toggles | **Yes**, through the thread | **Thread**, except auto-fire (next row). |
 | `/config` Automation: **submit policy, auto-fire rules and kill switch** | Decides when an application is really sent | Yes, through the thread | **Tools** `get_submit_policy`, `set_submit_policy`, `engage_kill_switch`, `submit_application`, `check_submit`. *(Original decision, superseded:)* No MCP tool may arm auto-fire or edit its rules. The one write allowed over MCP is `engage_kill_switch` (turns auto-fire **off**), because it only ever makes things safer. Reading the current state is fine (`get_status_summary`). |
@@ -467,7 +467,8 @@ PR of their own.
 
 ## The minimal local fallback page
 
-One page (`src/app/page.tsx`, at `/`), `npm run start` on `127.0.0.1`,
+One page (`src/app/page.tsx`, at `/`), `npm run start` at
+`http://gigradar.localhost` ("The local address" in `ARCHITECTURE.md`),
 works offline with no T3:
 
 - **Connections**: Capture login per source, Gmail connect and disconnect,

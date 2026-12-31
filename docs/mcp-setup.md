@@ -38,7 +38,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `list_unified_inbox` | read-only | Urgency-ranked compact page across email and portals. Filter by source, category or status and pass nextCursor as cursor. |
 | `get_inbox_thread` | read-only | Read excerpts and the pending draft by numeric id. |
 | `triage_inbox_item` | write, idempotent | Set status and snoozedUntil, link gigKey, applicationId (gig key) or personId, or shortlist a project invite with shortlist=true. |
-| `draft_inbox_reply` | write, idempotent | Save body by thread id. Open reviewUrl on the local dashboard (adjust port if needed). The owner copies and opens the verified thread, then pastes and sends manually. IMAP references require manual lookup. |
+| `draft_inbox_reply` | write, idempotent | Save body by thread id. Open reviewUrl, which has the running dashboard's address (reviewPath alone when it is not running). The owner copies and opens the verified thread, then pastes and sends manually. IMAP references require manual lookup. |
 | `list_inbox_mail` | read-only | What the mail sweep found: application outcomes read from mail (each with its `gigKey`, or `match: "unmatched"`; receipts labelled `receipt`; newsletters never labelled interview or assessment) and recruiter leads, newest first. No mail link or mailbox address. |
 | `get_metrics` | read-only | The metrics rollups: status and outcome counts, the draft funnel, daily discovered and submitted series, and assessment invites by kind and policy verdict. |
 | `list_content` | read-only | List applicant library metadata. |
@@ -453,7 +453,7 @@ checkout. It adds four project actions:
 | Action | Runs | Notes |
 | --- | --- | --- |
 | Setup | `npm ci` | Runs when T3 creates a worktree, and finishes before the agent starts, so `npm run mcp` has its dependencies. |
-| Local page | `npm run dev` | Opens `http://127.0.0.1:3000` in T3's browser on desktop. Stops when the thread settles. |
+| Local page | `npm run dev` | Opens `http://gigradar.localhost` in T3's browser on desktop. On Linux without port 80 allowed, open the address the command prints instead (`http://gigradar.localhost:47080`). Stops when the thread settles. |
 | Test | `npm test` | |
 | Typecheck | `npm run typecheck` | |
 

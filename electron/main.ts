@@ -22,7 +22,7 @@ import { app, BrowserWindow, dialog } from "electron";
 import { type ChildProcess, spawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { probeOnce, resolvePort, ServerReadyTimeoutError, waitForServerReady } from "./server-ready.ts";
+import { waitForReadyLine } from "./server-ready.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -34,7 +34,7 @@ let win: BrowserWindow | null = null;
  * gets its own process group — `npm run start` itself spawns `next start`
  * as a further child, and signaling only the `npm` pid does not reliably
  * propagate to that grandchild. Signaling the negative pid targets the
- * whole group, so nothing is left squatting on our chosen port for the
+ * whole group, so no server is left running for the
  * next launch. Safe to call multiple times (window-all-closed AND before-quit
  * both call this) and safe to call after the child already exited. */
 function killChild(): void {
@@ -55,40 +55,6 @@ function showFatalDialog(title: string, message: string): void {
 }
 
 async function main(): Promise<void> {
-  // Prefer DEFAULT_PORT (or a GIGRADAR_PORT override) -- see resolvePort()'s
-  // own doc comment -- but fall back to any OS-assigned free port rather
-  // than refusing to start when that preferred port is already held by an
-  // unrelated local process. A fallback means Gmail OAuth's registered
-  // redirect URI (docs/gmail-oauth-setup.md) won't match this session.
-  const { port, usedFallback, preferredPort } = await resolvePort();
-  const serverUrl = `http://127.0.0.1:${port}`;
-
-  if (usedFallback) {
-    console.warn(
-      `gigradar: preferred port ${preferredPort} is already in use by another process on this ` +
-        `machine -- using ${port} instead so gigradar can still start. If you use Gmail Connect, ` +
-        `its OAuth redirect URI won't match this session; set GIGRADAR_PORT to a port you control ` +
-        `and update your Google OAuth client's redirect URI to match (see docs/gmail-oauth-setup.md).`,
-    );
-  }
-
-  // Pre-flight: if something is already answering on our freshly-chosen
-  // port before we've spawned anything of our own, another process grabbed
-  // it in the brief window between findFreePort() releasing it and us
-  // getting here (or a previous gigradar session left something running).
-  // Fail fast with an actionable dialog instead of spawning a second
-  // `next start` doomed to fail with EADDRINUSE.
-  if (await probeOnce(serverUrl, 500)) {
-    showFatalDialog(
-      "gigradar — port already in use",
-      `Port ${port} became unavailable right after gigradar chose it (e.g. a concurrent ` +
-        `process grabbed it, or a previous gigradar Electron session that didn't shut down ` +
-        `cleanly).\n\nRelaunch "npm run electron" to try again.`,
-    );
-    app.quit();
-    return;
-  }
-
   // runner-registry-and-sidecar-lifecycle epic: killChild() below already
   // handles GRACEFUL Electron quits (process group SIGTERM); this env var
   // pair covers the case killChild() structurally cannot -- an external
@@ -97,7 +63,7 @@ async function main(): Promise<void> {
   // NODE_OPTIONS=--require, same mechanism the Tauri sidecar uses in
   // src-tauri/src/lib.rs) polls GIGRADAR_PARENT_PID and self-exits once
   // it's gone -- `npm run start` inherits both env vars down to the real
-  // `next start` node process the same way it already inherits PORT.
+  // `next start` node process the same way it inherits the rest of this environment.
   const parentLivenessGuard = path.join(REPO_ROOT, "scripts", "parent-liveness-guard.cjs");
   child = spawn("npm", ["run", "start"], {
     cwd: REPO_ROOT,
@@ -105,14 +71,13 @@ async function main(): Promise<void> {
       ...process.env,
       NODE_OPTIONS: `--experimental-sqlite --require ${parentLivenessGuard}`,
       GIGRADAR_PARENT_PID: String(process.pid),
-      PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],
     detached: true,
   });
 
   // Keep a bounded tail of stderr so a startup failure's dialog can show
-  // something actionable (e.g. the real EADDRINUSE/stack trace) instead of
+  // something actionable (e.g. the real stack trace) instead of
   // a bare "it didn't start" message. Also mirrored to this process's own
   // stdout/stderr so `npm run electron`'s terminal shows the server's
   // normal logs, same as running `npm run start` directly would.
@@ -129,34 +94,16 @@ async function main(): Promise<void> {
     });
   });
 
+  let direct: string;
   try {
-    // Whichever settles first wins: the server actually becoming ready, or
-    // the child dying before it ever did (e.g. a real EADDRINUSE that
-    // slipped past the pre-flight check's race window, or any other
-    // startup crash) — never wait out the full timeout for a child that's
-    // already dead.
-    await Promise.race([waitForServerReady(serverUrl, { intervalMs: 300, timeoutMs: 30_000 }), childExitedEarly]);
+    // Whichever settles first wins: the server printing its address, or the
+    // child ending before it did, so a dead child never costs the full wait.
+    // The server picks its own port, so there is no port to clash over here.
+    if (!child.stdout) throw new Error("gigradar's server has no output to read its address from.");
+    direct = await Promise.race([waitForReadyLine(child.stdout), childExitedEarly]);
   } catch (err) {
-    const isPortConflict = /EADDRINUSE/.test(stderrTail);
-    const isTimeout = err instanceof ServerReadyTimeoutError;
     const detail = stderrTail ? `\n\n${stderrTail}` : "";
-
-    if (isPortConflict) {
-      showFatalDialog(
-        "gigradar — port already in use",
-        `Port ${port} became unavailable after gigradar chose it. Relaunch "npm run electron" ` +
-          `to try again.${detail}`,
-      );
-    } else if (isTimeout) {
-      showFatalDialog(
-        "gigradar — failed to start",
-        `gigradar's server did not respond at ${serverUrl} within 30 seconds. It may have ` +
-          `failed to start.${detail}`,
-      );
-    } else {
-      showFatalDialog("gigradar — failed to start", `${err instanceof Error ? err.message : String(err)}${detail}`);
-    }
-
+    showFatalDialog("gigradar — failed to start", `${err instanceof Error ? err.message : String(err)}${detail}`);
     killChild();
     app.quit();
     return;
@@ -170,7 +117,7 @@ async function main(): Promise<void> {
   win.on("closed", () => {
     win = null;
   });
-  await win.loadURL(serverUrl);
+  await win.loadURL(direct);
 }
 
 app.whenReady().then(main);
@@ -179,8 +126,8 @@ app.whenReady().then(main);
 // macOS fires before-quit without necessarily firing window-all-closed
 // first, and vice versa closing the last window doesn't always mean the
 // app is quitting on every platform. Both call killChild() (idempotent) so
-// the spawned `next start` process is never left orphaned on its chosen
-// port regardless of which shutdown path the user takes.
+// the spawned `next start` process is never left orphaned
+// regardless of which shutdown path the user takes.
 app.on("window-all-closed", () => {
   killChild();
   app.quit();

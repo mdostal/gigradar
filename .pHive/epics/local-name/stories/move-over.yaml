@@ -1,0 +1,11 @@
+id: move-over
+epic: local-name
+title: Installs on a fixed port move over by themselves
+status: complete
+depends_on: [server]
+acceptance_criteria:
+  - An install with data and no saved name answers its old port (3000, or GIGRADAR_DASHBOARD_PORT under systemd) with a redirect to the new address, path and query kept, for 30 days.
+  - A new install never opens an old port. An old port held by another program is left alone.
+  - A Google client registered with the old address still completes sign-in, during and after the 30 days.
+verification:
+  - Upgrade test from a fixed-port data directory; expiry test with a set clock; sign-in test after expiry.

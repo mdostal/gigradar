@@ -42,32 +42,31 @@ personal use.
 ## 3. Create the OAuth client
 
 **APIs & Services → Credentials → Create Credentials → OAuth client ID.**
-Application type: **Web application**.
+Application type: **Desktop app**.
 
-Under **Authorized redirect URIs**, add EXACTLY:
+This type needs no redirect URI, so it keeps working while the system picks
+GigRadar's port. Google documents a loopback address with any port for it. It
+does not say whether the path GigRadar uses (`/api/oauth/gmail/callback`) is
+accepted; if Google answers `redirect_uri_mismatch`, use a Web application
+client as below.
 
-```
-http://127.0.0.1:3000/api/oauth/gmail/callback
-```
+**You already have a Web application client.** Google accepts only the exact
+address you registered for that type.
 
-gigradar prefers port 3000 across every runtime mode (browser, Electron, the
-packaged `.app`) specifically so this registered redirect URI keeps working
-across launches without you needing to touch it again.
+- An install that used port 3000 keeps signing in through
+  `http://127.0.0.1:3000/api/oauth/gmail/callback`. Nothing to change in
+  Google. GigRadar opens that port only for the sign-in and closes it after.
+- If another program has port 3000, or for a new install, fix the port and
+  register it. In your data directory's `.env`:
 
-**If port 3000 is already used by something else on your machine** (another
-local app or service), gigradar still starts — it falls back to a random
-free port instead of refusing to launch — but that fallback port won't match
-what you registered above, so Gmail Connect won't work for that session. Fix
-it by picking a port you control and setting it explicitly:
+  ```
+  GIGRADAR_PORT=3900
+  ```
 
-```
-GIGRADAR_PORT=3900
-```
+  Restart, then add `http://127.0.0.1:3900/api/oauth/gmail/callback` under
+  **Authorized redirect URIs**. Pick any port nothing else on your computer uses.
 
-(in your shell environment, or your data directory's `.env`) and using that
-same port in step 3 above (`http://127.0.0.1:3900/api/oauth/gmail/callback`)
-instead of 3000. As long as `GIGRADAR_PORT` stays free and set the same way
-every time you launch gigradar, this only needs doing once.
+The exact address for your install is shown in Settings > Gmail.
 
 Save, then copy the **Client ID** and **Client secret** Google shows you.
 
@@ -310,9 +309,9 @@ kill switch stops connected sends in every mode.
 
 ### Optional Gmail sending
 
-Add the second redirect URI shown for your mailbox in the Gmail section of the local page
-to your Google OAuth client. On the default port it is
-`http://127.0.0.1:3000/api/oauth/gmail-send/callback`. Add
+With a Web application client, add the second redirect URI shown for your
+mailbox in the Gmail section of the local page to that client (it ends in
+`/api/oauth/gmail-send/callback`). A Desktop app client needs none. Add
 `https://www.googleapis.com/auth/gmail.send` and
 `https://www.googleapis.com/auth/userinfo.email` to the OAuth consent
 configuration. Choose **Enable scheduling sends** and select the same Google
