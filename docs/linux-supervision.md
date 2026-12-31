@@ -77,7 +77,9 @@ is allowed (see "The local address" in `ARCHITECTURE.md`).
 - **Sharing the name list with your desktop apps.** Units and desktop apps of
   one user share `/run/user/<uid>/local-names`. That folder exists only while
   the user is signed in, unless `loginctl enable-linger <user>` is on. Turn it
-  on, or set the same `LOCAL_NAMES_DIR` for both.
+  on, or set the same `LOCAL_NAMES_DIR` for both. A dashboard that is running
+  when the folder goes away keeps its direct address and gets its name back at
+  the next start.
 - **A front door started by the dashboard's unit stops with the unit.** The
   next app that starts brings one up again; the direct address works meanwhile.
 

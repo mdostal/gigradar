@@ -21,3 +21,13 @@ export function runningDashboard(): DashboardAddress | null {
 export function dashboardBaseUrl(asked?: string | null): string | undefined {
   return (asked?.trim() || runningDashboard()?.url)?.replace(/\/+$/, "");
 }
+
+/**
+ * The same for a link that is kept, in a calendar entry or an email: only an
+ * address that still works after a restart, so never the direct one, whose
+ * port changes.
+ */
+export function lastingBaseUrl(asked?: string | null): string | undefined {
+  const running = runningDashboard();
+  return (asked?.trim() || (running?.named ? running.url : undefined))?.replace(/\/+$/, "");
+}

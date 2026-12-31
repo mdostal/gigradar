@@ -69,7 +69,12 @@ export function fixedPort(args, env, dataDir) {
   return toPort(env.GIGRADAR_PORT) ?? toPort(fromFile) ?? toPort(env.PORT);
 }
 
-/** @param {string} dataDir @param {Env} env */
+/**
+ * An install from before local names has data. One whose scan or MCP server ran
+ * before its first dashboard looks the same; it only gets a redirect it does
+ * not need.
+ * @param {string} dataDir @param {Env} env
+ */
 function hasData(dataDir, env) {
   const db = env.GIGRADAR_DB_PATH?.trim();
   return ["config.json", "gigs.db", "profiles"].some((name) => fs.existsSync(path.join(dataDir, name))) || !!(db && fs.existsSync(db));
@@ -184,6 +189,9 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
     dir = registryDir(env);
     entry = await takeName(saved?.name, { url: direct, version }, dir);
     name = entry.name;
+    if (name !== APP_NAME && name !== saved?.name) {
+      log(`gigradar: the name ${saved?.name ?? APP_NAME} is in use by another running app, so this one is ${name}.`);
+    }
     if (frontDoor) await startFrontDoor(dir, env);
   } catch (e) {
     log(`gigradar: no local name (${e instanceof Error ? e.message : e}). GigRadar still works at its direct address.`);
@@ -202,7 +210,7 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
     writeState(dataDir, {
       schema: 1,
       name: latest?.name ?? name ?? undefined,
-      runs: [...liveRuns(latest?.runs), { name, id, dir, url: direct, pid: process.pid }],
+      runs: [...liveRuns(latest?.runs), { name, id, dir, url: direct, pid: process.pid, started: Date.now() }],
       oldAddress,
       signInPort,
     });

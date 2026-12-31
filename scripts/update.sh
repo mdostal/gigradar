@@ -59,11 +59,11 @@ runs_here() {
   [ "$cwd" = "$HERE" ]
 }
 
-# Stops this checkout's web server: the one it recorded, and one from before
+# Stops this checkout's web servers: those it recorded, and one from before
 # the system picked the port, which sits on 3000.
 stop_web_server() {
   local pid
-  for pid in $(node server/address.mjs pid 2>/dev/null || true) \
+  for pid in $(node server/address.mjs pids 2>/dev/null || true) \
     $(lsof -ti "tcp:3000" -sTCP:LISTEN 2>/dev/null || true); do
     kill -0 "$pid" 2>/dev/null || continue
     if ! runs_here "$pid"; then

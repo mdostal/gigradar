@@ -903,7 +903,9 @@ error (only Node's expected one-time `ExperimentalWarning`).
 Host that is not one of its own names. This is deliberate: there is no auth
 layer, so anyone who could reach the page could read pipeline data and edit
 config. There is no option to listen on the network. To use GigRadar from
-another device, go through T3's remote access or an SSH tunnel.
+another device, go through T3's remote access or an SSH tunnel. A tunnel must
+use the same port on both ends (`ssh -L 4000:127.0.0.1:4000`), because the
+Host check refuses another one; `GIGRADAR_PORT` keeps that port fixed.
 
 ### The local address
 

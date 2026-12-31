@@ -19,7 +19,8 @@ export const STATE_FILE = "local-address.json";
 
 /**
  * One server of this install. `name` is null when no name could be taken.
- * @typedef {{ name: string | null, id: string | null, dir: string, url: string, pid: number }} Run
+ * `started` is when it wrote this, in milliseconds.
+ * @typedef {{ name: string | null, id: string | null, dir: string, url: string, pid: number, started?: number }} Run
  * @typedef {{ schema: 1, name?: string, runs?: Run[], oldAddress?: { port: number, until: string } | null, signInPort?: number | null }} AddressState
  * @typedef {{ url: string, direct: string, named: boolean, name: string | null, pid: number }} DashboardAddress
  */
@@ -68,10 +69,16 @@ export function writeState(dataDir, state) {
 /** @param {Run} run */
 function liveRun(run) {
   if (!run || !pidAlive(run.pid)) return null;
-  if (!run.name) return { url: run.url, direct: run.url, named: false, name: null, pid: run.pid };
+  // Written before the computer started: another program has this pid now.
+  if (run.started && run.started < Date.now() - os.uptime() * 1000 - 60_000) return null;
+  const unnamed = { url: run.url, direct: run.url, named: false, name: null, pid: run.pid };
+  if (!run.name) return unnamed;
   const entry = readEntry(run.name, { dir: run.dir });
+  // Linux clears the names folder at logout while the server may keep running.
+  // It has lost its name then, and still answers at its direct address.
+  if (!entry) return unnamed;
   // Another id means another program has the name now, and this pid was reused.
-  if (!entry || entry.id !== run.id) return null;
+  if (entry.id !== run.id) return null;
   return { ...addressFor(entry, { dir: run.dir }), name: run.name, pid: run.pid };
 }
 
@@ -100,11 +107,13 @@ export function liveRuns(runs) {
   return Array.isArray(runs) ? runs.filter((run) => liveRun(run)) : [];
 }
 
-// `node server/address.mjs [url|direct|pid]`: for shell scripts. Exits 1 when
-// no dashboard of this install is running.
+// `node server/address.mjs [url|direct|pid|pids]`: for shell scripts. `pids` is
+// every running server of this install, one a line; the others are about the
+// latest. Exits 1 when no dashboard of this install is running.
 if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const address = dashboardAddress();
   const field = process.argv[2] ?? "url";
-  if (!address || !["url", "direct", "pid"].includes(field)) process.exit(1);
-  console.log(address[/** @type {"url" | "direct" | "pid"} */ (field)]);
+  if (!address || !["url", "direct", "pid", "pids"].includes(field)) process.exit(1);
+  if (field === "pids") console.log(liveRuns(readState(installDataDir())?.runs).map((run) => run.pid).join("\n"));
+  else console.log(address[/** @type {"url" | "direct" | "pid"} */ (field)]);
 }

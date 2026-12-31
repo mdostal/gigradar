@@ -422,6 +422,28 @@ describe("the lookup other programs use", () => {
     expect(installDataDir({ XDG_DATA_HOME: "/x" })).toBe(path.join("/x", "gigradar"));
   });
 
+  it("still finds a running server after the names folder was cleared, as at logout", async () => {
+    const app = await start();
+    fs.rmSync(path.join(root, "names"), { recursive: true });
+    expect(dashboardAddress(env)).toMatchObject({ url: app.direct, direct: app.direct, named: false, pid: process.pid });
+  });
+
+  it("ignores a server from before the computer started", async () => {
+    await start();
+    fs.rmSync(path.join(root, "names"), { recursive: true });
+    const dir = installDataDir(env);
+    const state = readState(dir)!;
+    writeState(dir, { ...state, runs: [{ ...state.runs![0], started: 1 }] });
+    expect(dashboardAddress(env)).toBeNull();
+  });
+
+  it("says so when the name is in use and another one is taken", async () => {
+    await start();
+    log.length = 0;
+    await start({ env: install("two") });
+    expect(log.join("\n")).toContain("the name gigradar is in use by another running app, so this one is gigradar-2");
+  });
+
   it("ignores a server whose process is gone or whose name another program took", async () => {
     const app = await start();
     const dir = installDataDir(env);

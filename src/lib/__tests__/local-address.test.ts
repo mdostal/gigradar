@@ -6,10 +6,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { installDataDir, writeState } from "../../../server/address.mjs";
+import { installDataDir, readState, writeState } from "../../../server/address.mjs";
 import { register } from "../../../vendor/local-names/registry.mjs";
 import { startSidecarHealthCheck } from "../../scheduler/sidecar-health.js";
-import { dashboardBaseUrl, runningDashboard } from "../local-address.js";
+import { dashboardBaseUrl, lastingBaseUrl, runningDashboard } from "../local-address.js";
 import { probeDashboard } from "../status/dashboard-health.js";
 
 let root: string;
@@ -52,6 +52,16 @@ it("links to the running dashboard, unless the caller names an address", async (
   expect(runningDashboard()).toMatchObject({ direct: url, name: "gigradar" });
   expect(dashboardBaseUrl()).toBe(runningDashboard()!.url);
   expect(dashboardBaseUrl("http://gigradar-2.localhost/")).toBe("http://gigradar-2.localhost");
+});
+
+it("puts only an address that outlives a restart in calendar entries and emails", async () => {
+  await runDashboard();
+  expect(lastingBaseUrl("https://gigs.example/")).toBe("https://gigs.example");
+  const dir = installDataDir();
+  const state = readState(dir)!;
+  fs.rmSync(path.join(root, "names"), { recursive: true });
+  expect(dashboardBaseUrl()).toBe(state.runs![0].url);
+  expect(lastingBaseUrl()).toBeUndefined();
 });
 
 it("gives no address when no dashboard is running", () => {
