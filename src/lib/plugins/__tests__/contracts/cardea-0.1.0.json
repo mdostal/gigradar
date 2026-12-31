@@ -1,0 +1,207 @@
+{
+  "plugin": "plugin.cardea",
+  "release": "0.1.0",
+  "basis": "Read from Cardea's source at tag v0.1.0 (a2b5ab6). All values are invented.",
+  "read": [
+    "apps/receptionist/src/http/routes/health.ts",
+    "apps/receptionist/src/operations/ops/talk.ts",
+    "apps/receptionist/src/control/untrusted.ts",
+    "apps/receptionist/src/control/api/errors.ts",
+    "apps/receptionist/src/control/approvals/gate.ts"
+  ],
+  "calls": {
+    "health": {
+      "method": "GET",
+      "path": "/health",
+      "authorization": null,
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "status": "ok",
+            "service": "cardea",
+            "version": "0.1.0"
+          }
+        }
+      ]
+    },
+    "talk.start": {
+      "method": "POST",
+      "path": "/api/v1/operations/talk.start",
+      "authorization": "Bearer example-operator-token",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "slug"
+        ],
+        "properties": {
+          "slug": {
+            "type": "string",
+            "minLength": 1
+          },
+          "caller_label": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "data": {
+              "session_id": "talk-example"
+            },
+            "untrusted": {
+              "opening_line": {
+                "text": "Shall we begin?",
+                "source": "assistant",
+                "truncated": false
+              }
+            }
+          }
+        }
+      ],
+      "refusals": {
+        "unauthorized": {
+          "status": 401,
+          "body": {
+            "error": {
+              "code": "unauthorized",
+              "message": "unauthorized"
+            }
+          }
+        },
+        "forbidden": {
+          "status": 403,
+          "body": {
+            "error": {
+              "code": "forbidden",
+              "message": "forbidden"
+            }
+          }
+        },
+        "rate_limited": {
+          "status": 429,
+          "body": {
+            "error": {
+              "code": "rate_limited",
+              "message": "rate limited"
+            }
+          }
+        },
+        "pending_approval": {
+          "status": 202,
+          "body": {
+            "data": {
+              "pending_approval": {
+                "id": "approval-example",
+                "summary": "Example",
+                "expires_at": "2026-01-01T00:00:00Z"
+              }
+            },
+            "untrusted": {}
+          }
+        }
+      }
+    },
+    "talk.say": {
+      "method": "POST",
+      "path": "/api/v1/operations/talk.say",
+      "authorization": "Bearer example-operator-token",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id",
+          "text"
+        ],
+        "properties": {
+          "session_id": {
+            "const": "talk-example"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          }
+        }
+      },
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "data": {
+              "session_id": "talk-example",
+              "outcome": null
+            },
+            "untrusted": {
+              "replies[0]": {
+                "text": "Go on.",
+                "source": "assistant",
+                "truncated": false
+              },
+              "replies[1]": {
+                "text": "What comes next?",
+                "source": "assistant",
+                "truncated": false
+              }
+            }
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "data": {
+              "session_id": "talk-example",
+              "outcome": {
+                "kind": "ended",
+                "why": "completed"
+              }
+            },
+            "untrusted": {
+              "replies[0]": {
+                "text": "Well done.",
+                "source": "assistant",
+                "truncated": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "talk.end": {
+      "method": "POST",
+      "path": "/api/v1/operations/talk.end",
+      "authorization": "Bearer example-operator-token",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "session_id"
+        ],
+        "properties": {
+          "session_id": {
+            "const": "talk-example"
+          }
+        }
+      },
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "data": {
+              "session_id": "talk-example",
+              "outcome": {
+                "kind": "ended",
+                "why": "completed"
+              }
+            },
+            "untrusted": {}
+          }
+        }
+      ]
+    }
+  }
+}

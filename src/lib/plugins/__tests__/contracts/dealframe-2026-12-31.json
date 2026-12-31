@@ -1,0 +1,308 @@
+{
+  "plugin": "plugin.funnel.dealframe",
+  "release": "2026-12-31",
+  "basis": "DealFrame is hosted and has no release number, so this carries the date its public tool page was read. Arguments come from that page. The form of the answers is not documented and has not been compared with a real account.",
+  "read": [
+    "https://app.dealframe.ai/docs/mcp-tools"
+  ],
+  "calls": {},
+  "mcp": {
+    "path": "/functions/v1/mcp-server",
+    "authorization": "Bearer df_live_example",
+    "tools": {
+      "get_action_balance": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "list_icps": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "list_accounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "stage": {
+            "type": "string"
+          },
+          "search": {
+            "type": "string"
+          }
+        }
+      },
+      "create_account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "employee_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "annual_revenue": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_fields": {
+            "type": "object"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "priority_tier": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "address": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": "string"
+          },
+          "lead_source": {
+            "type": "string"
+          }
+        }
+      },
+      "update_account": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "website": {
+            "type": "string"
+          },
+          "employee_count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "annual_revenue": {
+            "type": "number"
+          },
+          "description": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_fields": {
+            "type": "object"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "priority_tier": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          }
+        }
+      },
+      "pull_icp_contacts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "account_id"
+        ],
+        "properties": {
+          "account_id": {
+            "type": "string"
+          },
+          "icp_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "enrich": {
+            "enum": [
+              "none",
+              "email",
+              "email_phone"
+            ]
+          }
+        }
+      },
+      "list_contacts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "decision_maker": {
+            "type": "boolean"
+          }
+        }
+      },
+      "create_contact": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "account_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "department": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "linkedin_url": {
+            "type": "string"
+          },
+          "influence_level": {
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "decision_maker": {
+            "type": "boolean"
+          },
+          "primary_target": {
+            "type": "boolean"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "relationship_context": {
+            "type": "string"
+          },
+          "custom_fields": {
+            "type": "object"
+          }
+        }
+      },
+      "list_connections": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "per_page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "account_id": {
+            "type": "string"
+          }
+        }
+      },
+      "generate_nurture_sequence_ai": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "contact_id",
+          "objective"
+        ],
+        "properties": {
+          "contact_id": {
+            "type": "string"
+          },
+          "objective": {
+            "type": "string"
+          }
+        }
+      },
+      "get_nurture_sequence": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
