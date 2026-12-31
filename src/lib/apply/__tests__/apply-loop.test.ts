@@ -979,10 +979,10 @@ describe("answerNeeded", () => {
     ]);
   });
 
-  it("keeps an owner's answer and resolves the question when Sosia refuses graph evidence", () => {
+  it.each([NOW, null])("keeps an owner's answer when Sosia refuses graph evidence with switchedAt %s", (switchedAt) => {
     upsertCareerNode({ kind: "skill", name: "Kubernetes" }, { db });
     const item = raise("How many years of Kubernetes experience do you have?");
-    applySosiaSwitch({ mode: "own", switchedAt: NOW, wayBackUntil: null }, { db });
+    applySosiaSwitch({ mode: "own", switchedAt, wayBackUntil: null }, { db });
     const answered = answerNeeded(item.id, { answer: "Four years running Kubernetes in production." }, { db, now: NOW });
     expect(answered.saved.savedBy).toBe("owner");
     expect(listApplicantAnswers({ db })).toContainEqual(answered.saved);

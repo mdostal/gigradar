@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runDailyEpisodeIntake } from "../../../scheduler/episodes.js";
-import { addCareerEvidence, upsertCareerNode } from "../../store/career-graph.js";
+import { addCareerEvidence, linkCareerNodes, supersedeCareerNode, upsertCareerNode } from "../../store/career-graph.js";
 import { recordCorpusSources } from "../../store/corpus-sources.js";
 import { getEvaluation } from "../../store/interview-evaluations.js";
 import { openIsolatedDb } from "../../store/db.js";
@@ -69,15 +69,15 @@ describe("the career tables while Sosia owns them", () => {
     expect(() => db.exec("DELETE FROM episodes; DELETE FROM corpus_sources")).not.toThrow();
   });
 
-  it("names a refusal as CareerTablesReadOnlyError, and nothing else", () => {
-    applySosiaSwitch(own, { db });
+  it.each([SINCE, null])("names a refusal with switchedAt %s as CareerTablesReadOnlyError, and nothing else", (switchedAt) => {
+    applySosiaSwitch({ ...own, switchedAt }, { db });
     let caught: unknown;
     try {
       db.prepare("INSERT INTO career_edges DEFAULT VALUES").run();
     } catch (error) {
       caught = error;
     }
-    expect(readOnlyRefusal(caught)).toMatchObject({ name: "CareerTablesReadOnlyError", table: "career_edges", operation: "insert", since: SINCE });
+    expect(readOnlyRefusal(caught)).toMatchObject({ name: "CareerTablesReadOnlyError", table: "career_edges", operation: "insert", since: switchedAt ?? "the switch" });
     expect(readOnlyRefusal(new Error("no such table: gigs"))).toBeNull();
     expect(readOnlyRefusal("text")).toBeNull();
   });
@@ -158,6 +158,28 @@ describe("after the way back (PANT-4258)", () => {
     await checkSosiaSwitch(config, { db, now: AFTER, ask: async () => ({ ...own, wayBackUntil: null }) });
     expect(readSosiaSwitch({ db })?.emptiedAt).toBeUndefined();
     expect([count("career_nodes"), count("career_evidence"), count("episodes")]).toEqual([1, 1, 1]);
+  });
+
+  it.each(["nodes", "edges"])("empties superseded career %s and restores all guards", (kind) => {
+    records();
+    const old = upsertCareerNode({ kind: "role", name: "Staff Potter" }, { db });
+    const { node } = supersedeCareerNode(old.id, { kind: "role", name: "Principal Potter" }, { db });
+    if (kind === "edges") {
+      const first = linkCareerNodes({ fromId: old.id, toId: node.id, relation: "related_to" }, { db });
+      const second = linkCareerNodes({ fromId: node.id, toId: old.id, relation: "related_to" }, { db });
+      db.prepare("UPDATE career_edges SET supersedes_id = ? WHERE id = ?").run(first.id, second.id);
+    }
+    applySosiaSwitch(own, { db });
+    expect(emptyCareerTables({ db, now: AFTER })).toEqual({ emptiedAt: AFTER.toISOString(), keptEpisodes: 1 });
+    for (const table of SOSIA_OWNED_TABLES) expect(count(table)).toBe(0);
+    expect([count("episodes"), count("corpus_sources")]).toEqual([1, 1]);
+    expect(triggers()).toBe(SOSIA_OWNED_TABLES.length * 3);
+    for (const table of SOSIA_OWNED_TABLES) {
+      for (const operation of ["update", "delete"]) {
+        expect(db.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(`sosia_owns_${table}_${operation}`))
+          .toMatchObject({ sql: expect.stringContaining(`refused this ${operation} on ${table}`) });
+      }
+    }
   });
 
   it("empties every table Sosia owns once the way back is over, and keeps the tables and the triggers", async () => {
@@ -313,6 +335,27 @@ describe("the daily recording intake", () => {
     episodes: { git: { repos: [{ path: "/work/robot-arm" }], authors: ["avery@example.test"] } },
     sosia: config,
   };
+
+  it("retries intake the same day after a switch cleanup failure", async () => {
+    upsertCareerNode({ kind: "role", name: "Studio Potter" }, { db });
+    applySosiaSwitch(own, { db });
+    db.exec("CREATE TRIGGER fail_cleanup BEFORE DELETE ON career_nodes BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END");
+    let runs = 0;
+    const runFn: typeof import("../../episodes/intake.js").runEpisodeIntake = async (_config, opts) => {
+      expect(opts?.skipConsolidation).toBe(true);
+      runs++;
+      return {};
+    };
+    const options = { config: intakeConfig, timezone: "UTC", db, runFn, now: "2026-03-17T08:00:00Z", askSosia: async () => own };
+    await expect(runDailyEpisodeIntake(options)).rejects.toThrow("cleanup failed");
+    expect(runs).toBe(0);
+    expect(readSosiaSwitch({ db })?.emptiedAt).toBeUndefined();
+    expect(() => db.exec("UPDATE career_nodes SET name = 'Changed'")).toThrow("refused this update");
+    db.exec("DROP TRIGGER fail_cleanup");
+    expect(await runDailyEpisodeIntake(options)).toEqual({ day: "2026-03-17" });
+    expect(runs).toBe(1);
+    expect(await runDailyEpisodeIntake(options)).toBeUndefined();
+  });
 
   it("collects daily without consolidation while own, and resumes consolidation in mirror", async () => {
     const skips: Array<boolean | undefined> = [];

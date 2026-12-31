@@ -28,10 +28,11 @@ export async function runDailyEpisodeIntake(options: DailyEpisodeIntakeOptions):
   if (!circleback && !git) return undefined;
   const now = new Date(intake.now ?? Date.now());
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(now);
-  if (!claimEpisodeIntakeDay(day, { db: intake.db, now: now.toISOString() })) return undefined;
-  // Sosia is asked once a day, here; a switch GigRadar already saw holds when it cannot be.
+  // Check before claiming the day so a failed cleanup leaves intake eligible to retry.
+  // A switch GigRadar already saw holds when Sosia cannot be asked.
   const state = config.sosia?.enabled
     ? (await checkSosiaSwitch(config.sosia, { db: intake.db, now, ask: askSosia })).state
     : readSosiaSwitch({ db: intake.db });
+  if (!claimEpisodeIntakeDay(day, { db: intake.db, now: now.toISOString() })) return undefined;
   return { day, ...(await (runFn ?? runEpisodeIntake)(config, { ...intake, now: now.toISOString(), skipConsolidation: state?.mode === "own" })) };
 }

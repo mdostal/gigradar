@@ -81,7 +81,7 @@ export class CareerTablesReadOnlyError extends Error {
 
 const refusal = (table: string, operation: string, since: string) =>
   `GigRadar refused this ${operation} on ${table}: Sosia owns the career records since ${since}, so they are read-only here. Say it in Sosia instead.`;
-const REFUSAL = /GigRadar refused this (insert|update|delete) on (\w+): Sosia owns the career records since (\S+?), so/;
+const REFUSAL = /GigRadar refused this (insert|update|delete) on (\w+): Sosia owns the career records since ([^,]+?), so/;
 
 /** The refusal a trigger raised, as a named error; null for any other error. */
 export function readOnlyRefusal(error: unknown): CareerTablesReadOnlyError | null {
@@ -182,7 +182,7 @@ const EMPTY_ORDER: readonly SosiaOwnedTable[] = [
 /**
  * Empties every table Sosia owns, once, after the way back has ended
  * (Sosia's own answer, `wayBackUntil` passed). The tables stay, and so do
- * the refusing triggers: the delete trigger is lifted for this one
+ * the refusing triggers: update and delete triggers are lifted for this one
  * transaction and put back. All episodes and corpus sources stay;
  * `keptEpisodes` counts every retained episode. Does nothing, and
  * returns null, unless Sosia owns, the way back is over and the tables were
@@ -200,10 +200,16 @@ export function emptyCareerTables(opts: DbOption & { now?: Date } = {}): { empti
   const tables = EMPTY_ORDER.filter(exists);
   const keptEpisodes = exists("episodes") ? (db.prepare("SELECT count(*) AS n FROM episodes").get() as { n: number }).n : 0;
   withTransaction(db, () => {
-    for (const table of tables) db.exec(`DROP TRIGGER IF EXISTS ${triggerName(table, "delete")}`);
+    // Deleting superseded rows also updates their replacements via ON DELETE SET NULL.
+    const lifted = ["update", "delete"] as const;
+    for (const table of tables) {
+      for (const operation of lifted) db.exec(`DROP TRIGGER IF EXISTS ${triggerName(table, operation)}`);
+    }
     for (const table of tables) db.exec(`DELETE FROM ${table}`);
     for (const table of tables) {
-      db.exec(`CREATE TRIGGER ${triggerName(table, "delete")} BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, ${sqlText(refusal(table, "delete", since))}); END`);
+      for (const operation of lifted) {
+        db.exec(`CREATE TRIGGER ${triggerName(table, operation)} BEFORE ${operation.toUpperCase()} ON ${table} BEGIN SELECT RAISE(ABORT, ${sqlText(refusal(table, operation, since))}); END`);
+      }
     }
     db.prepare("UPDATE sosia_switch SET emptied_at = ? WHERE id = 1").run(emptiedAt);
   });
