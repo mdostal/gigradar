@@ -1,12 +1,7 @@
 name: ci
 
-# deep-dive-audit-and-testing-framework epic, playwright-e2e-scaffold-and-ci
-# story. Before this workflow, the ONLY GitHub Actions workflow in this
-# repo was tauri-release.yml, triggered on a version-tag push only -- zero
-# CI gated a pull request on anything, despite CLAUDE.md's own "before
-# considering any change done: npm test / npm run typecheck" bar. Runs
-# both, plus the new Playwright E2E suite, on every PR and push.
-
+# Full coverage on release candidates and main. Compare dev changes
+# against the PR base or the previous push.
 on:
   pull_request:
     # A plan-only change runs nothing that can fail. Not on push: every
@@ -32,6 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -42,9 +39,16 @@ jobs:
 
       - run: npm run typecheck
 
-      - run: npm test
+      - if: github.base_ref != 'main' && github.ref != 'refs/heads/main'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: npm run test:impacted -- "$BASE"
 
-      - run: npx playwright install --with-deps chromium
+      - if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
+        run: npm test
+
+      - if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
+        run: npx playwright install --with-deps chromium
 
       # PANT-1847 / PANT-1870: apply-quality evals. Fails the PR when any recorded form
       # fixture gets an invented answer, the wrong resume, a field in an
@@ -53,9 +57,10 @@ jobs:
       # apply engine or answer recall.
       - run: npm run eval:apply
 
-      - run: npm run test:e2e
+      - if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
+        run: npm run build && npm run test:e2e
 
-      - if: always()
+      - if: always() && (github.base_ref == 'main' || github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report

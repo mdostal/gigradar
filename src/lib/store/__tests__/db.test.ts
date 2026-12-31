@@ -32,6 +32,17 @@ afterEach(() => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
+it("disables synchronous writes for file fixtures and migrated connections", () => {
+  const fixture = new DatabaseSync(dbPath);
+  try {
+    expect(fixture.prepare("PRAGMA synchronous").get()).toMatchObject({ synchronous: 0 });
+  } finally {
+    fixture.close();
+  }
+  const db = getDb({ path: dbPath });
+  expect(db.prepare("PRAGMA synchronous").get()).toMatchObject({ synchronous: 0 });
+});
+
 /**
  * Hand-builds a pre-existing DB with the OLD (pre-'submitting') schema —
  * mirrors exactly what a real user's DB file looked like before this
