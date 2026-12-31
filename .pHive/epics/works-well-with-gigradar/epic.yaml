@@ -5,7 +5,7 @@ status: in_progress
 plan: docs/PANT-4914.md
 stories:
   - { id: sosia-in-catalogue, slice: 1, status: in_review }
-  - { id: dealframe-connects, slice: 2, status: pending }
+  - { id: dealframe-connects, slice: 2, status: in_review }
   - { id: one-click-connect, slice: 3, status: pending }
   - { id: local-names, slice: 4, status: pending }
   - { id: partner-contract-tests, slice: 5, status: pending }

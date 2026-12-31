@@ -70,6 +70,16 @@ describe("Settings → Plugins page", () => {
     expect(html).not.toContain("invented-key-123");
   });
 
+  it("offers DealFrame with a sign-up link and a key field, and no version to compare", async () => {
+    const html = await render();
+    const card = html.slice(html.indexOf('data-plugin="plugin.funnel.dealframe"')).split('data-plugin="plugin.funnel.hubspot"')[0]!;
+    expect(card).toContain('data-status="needs-key"');
+    expect(card).toContain("Create a DealFrame account");
+    expect(card).toContain('href="https://app.dealframe.ai/?signup=1"');
+    expect(card).toContain("Key from DealFrame");
+    expect(card).not.toContain("Pinned");
+  });
+
   it("shows a mismatch loudly with the pin command", async () => {
     state.cli = { portunus: "portunus 0.12.0" };
     const html = await render();

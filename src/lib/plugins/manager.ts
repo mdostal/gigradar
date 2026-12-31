@@ -168,7 +168,7 @@ function joinUrl(base: string, path: string): string {
   return trimmed.endsWith(path) ? trimmed : `${trimmed}${path}`;
 }
 
-/** Where a hosted partner is and its saved key, for the code that uses it, or null without a key. The page and the feature read the same two. */
+/** Where a hosted partner is and its saved key, for the code that uses it, or null when it is switched off or has no key. The page and the feature read the same two. */
 export function partnerAccess(id: string, readConfig: () => Record<string, unknown> = peekRawConfig): { url: string; key: string } | null {
   const entry = pluginManifest().plugins.find((p) => p.id === id);
   if (entry?.probe.kind !== "mcp") return null;
@@ -178,6 +178,7 @@ export function partnerAccess(id: string, readConfig: () => Record<string, unkno
   } catch {
     // No config yet: the default address and variable apply.
   }
+  if (!pluginEnabled(id, raw)) return null;
   const url = pluginBaseUrl(entry, raw, process.env);
   const key = readPartnerKey(keyVariable(record(record(raw.plugins)[id]).token, entry.probe.keyEnv));
   return url && key ? { url: joinUrl(url, entry.probe.path), key } : null;

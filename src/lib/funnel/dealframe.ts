@@ -194,6 +194,10 @@ export function dealframe(client: DealframeClient): FunnelAdapter {
 
     async upsertCompany(company) {
       let account = await findAccount(company.domain, company.name);
+      if (!account && (await all("list_accounts", { search: company.name }))
+        .some((row) => !str(row.website) && str(row.name)?.toLowerCase() === company.name.toLowerCase())) {
+        throw new FunnelProblem(`DealFrame already has a company called "${company.name}" without a website. Add its website there, so GigRadar can tell whether it is the same one.`);
+      }
       account ??= one("create_account", await call("create_account", { name: company.name, website: `https://${company.domain}` }));
       accounts.set(company.opportunityId, account.id);
       accounts.set(company.domain, account.id);

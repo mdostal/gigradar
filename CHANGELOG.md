@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **DealFrame connects from Settings → Plugins (PANT-4914).** A sign-up link,
+  setup steps, a key field and a check that runs no tool. The outreach CLI
+  uses the same key, finds DealFrame's tools by itself and shows your balance
+  and DealFrame's prices before anything is spent. It uses a company or person
+  already in DealFrame instead of adding it again. `DEALFRAME_TOOLS` is no
+  longer read. Not yet tried with a live account.
 - **Sosia in Settings → Plugins (PANT-4914).** The page now offers Sosia:
   where to get it, plain setup steps, a field for its key and a check.
   "Connected" means Sosia accepted the key and listed its tools; the check

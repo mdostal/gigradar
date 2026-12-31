@@ -6145,7 +6145,7 @@ and JSON copies under `<data dir>/episodes/circleback/`), never in this repo.
 
 Settings → Plugins (`src/app/settings/plugins/`) lists every companion tool
 GigRadar can use: Portunus (sign-in sessions), Mnemosyne, Cardea,
-Rolodex, Sosia (career record) and the funnel slots (DealFrame built in; HubSpot and Lavender
+Rolodex, Sosia (career record) and the funnel slots (DealFrame, hosted, with a key; HubSpot and Lavender
 planned, with no adapter yet). Each card shows the role, an official or
 community badge, the pinned and installed versions, the tested range, a
 live status and the setup steps. This is separate from the Assistants Dock

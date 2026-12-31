@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { programPresent } from "../local-app.js";
-import { checkPlugin, startupWarnings, type PluginProbes } from "../manager.js";
+import { checkPlugin, partnerAccess, startupWarnings, type PluginProbes } from "../manager.js";
 import { pluginManifest } from "../manifest.js";
 import type { McpAnswer } from "../mcp-probe.js";
 import { keyProblem, keyVariable } from "../partner-key.js";
@@ -90,5 +90,38 @@ describe("a partner reached with a key (PANT-4914)", () => {
   it("finds a program on the PATH without running it", () => {
     expect(programPresent(["nothing-by-this-name"], { PATH: "/nonexistent" })).toBe(false);
     expect(programPresent([process.execPath.split("/").pop()!], { PATH: process.execPath.replace(/\/[^/]+$/, "") })).toBe(true);
+  });
+});
+
+describe("a hosted partner, DealFrame (PANT-4914)", () => {
+  const dealframe = pluginManifest().plugins.find((p) => p.id === "plugin.funnel.dealframe")!;
+  const tools = dealframe.probe.kind === "mcp" ? dealframe.probe.tools! : [];
+  const look = (p: PluginProbes) => checkPlugin(dealframe, {}, { env: {}, probes: p });
+
+  it("asks for a key and says where to sign up, then connects without a version", async () => {
+    const without = probes({ readKey: () => undefined });
+    expect(await look(without)).toMatchObject({ status: "needs-key", hosted: true, signUp: expect.stringMatching(/^https:/) });
+    expect(without.mcp).not.toHaveBeenCalled();
+    const p = probes({ mcp: async () => ({ outcome: "tools", version: null, tools: [...tools, "another"] }) });
+    expect((await look(p)).status).toBe("connected");
+    expect(p.mcp).toHaveBeenCalledWith("https://api.dealframe.ai/functions/v1/mcp-server", KEY);
+  });
+
+  it("is not connected when the key cannot use everything GigRadar needs", async () => {
+    const state = await look(probes({ mcp: async () => ({ outcome: "tools", version: null, tools: tools.slice(1) }) }));
+    expect(state).toMatchObject({ status: "error", detail: expect.stringContaining(tools[0]!) });
+  });
+
+  it("gives the feature the same address and key as the page, and nothing when off or without a key", () => {
+    const id = "plugin.funnel.dealframe";
+    process.env.INVENTED_DF_KEY = KEY;
+    try {
+      const plugin = { token: "env:INVENTED_DF_KEY", url: "http://127.0.0.1:5999" };
+      expect(partnerAccess(id, () => ({ plugins: { [id]: plugin } }))).toEqual({ url: "http://127.0.0.1:5999/functions/v1/mcp-server", key: KEY });
+      expect(partnerAccess(id, () => ({ plugins: { [id]: { ...plugin, enabled: false } } }))).toBeNull();
+      expect(partnerAccess(id, () => ({ plugins: { [id]: { token: "env:INVENTED_MISSING" } } }))).toBeNull();
+    } finally {
+      delete process.env.INVENTED_DF_KEY;
+    }
   });
 });

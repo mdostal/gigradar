@@ -43,7 +43,7 @@ async function main() {
   const channel = cardea(new URL(required("CARDEA_DISPATCH_URL")), new URL(required("CARDEA_OUTCOMES_URL")),
     required("CARDEA_API_KEY"));
   const access = partnerAccess("plugin.funnel.dealframe");
-  if (!access) throw new FunnelProblem("DealFrame has no key yet. Add it in Settings, Plugins.");
+  if (!access) throw new FunnelProblem("DealFrame is not connected. Add its key, or switch it on, in Settings, Plugins.");
   const client = dealframeClient(access.url, access.key);
   try {
     const registry = defaultRegistry(client);
