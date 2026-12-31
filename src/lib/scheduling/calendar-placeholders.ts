@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { hasNewsletterFooter, isAutomatedSender, senderDisplayName } from "../inbox/automated-sender.js";
+import { directUrl } from "../plugins/local-app.js";
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import type { Config } from "../types.js";
@@ -1273,7 +1274,8 @@ export async function handPlaceholderToCardea(
   if (!existing) throw new Error(`Calendar placeholder not found: ${id}`);
 
   const event = recordCardeaEvent(existing, "gigradar.calendar_placeholder.handoff", { db, now });
-  const cardeaUrl = (opts.cardeaApiUrl ?? process.env.CARDEA_API_URL)?.trim();
+  const cardeaAddress = (opts.cardeaApiUrl ?? process.env.CARDEA_API_URL)?.trim();
+  const cardeaUrl = cardeaAddress && (directUrl(cardeaAddress) ?? cardeaAddress);
 
   if (cardeaUrl) {
     const doFetch = opts.fetchImpl ?? fetch;

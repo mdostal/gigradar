@@ -902,9 +902,10 @@ export interface Config {
    * id such as `plugin.portunus`. Omitted, or a plugin missing here, means
    * on: nothing changes for an install before this field existed. `url` is
    * a plain service address that overrides the manifest's env var and
-   * default; never a secret. See `src/lib/plugins/manager.ts`.
+   * default; never a secret. `token` (PANT-4914) is an "env:VAR" reference
+   * to the partner's key, never the key. See `src/lib/plugins/manager.ts`.
    */
-  plugins?: Record<string, { enabled?: boolean; url?: string }>;
+  plugins?: Record<string, { enabled?: boolean; url?: string; token?: string }>;
   /**
    * Practice lessons (PANT-4336): "Practise this" on a handed-over gap or a
    * round's preparation asks Kuebiko for a carried session on that topic and

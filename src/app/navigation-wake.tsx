@@ -4,8 +4,14 @@ import { useEffect, useReducer } from "react";
 
 const EVERY_MS = 250;
 const FOR_MS = 10_000;
+const WAKE_EVENT = "gigradar:wake";
 
-/** Calls `wake` every quarter second for ten seconds after each click or submit on `target`. Returns the clean-up. */
+/** For an update no click started, such as an answer that was polled for: call it next to `router.refresh()`. */
+export function wakeRouter(): void {
+  document.dispatchEvent(new Event(WAKE_EVENT));
+}
+
+/** Calls `wake` every quarter second for ten seconds after each click, submit or `wakeRouter()` on `target`. Returns the clean-up. */
 export function wakeAfterActions(target: EventTarget, wake: () => void): () => void {
   let timer: ReturnType<typeof setInterval> | undefined;
   let until = 0;
@@ -20,12 +26,10 @@ export function wakeAfterActions(target: EventTarget, wake: () => void): () => v
       if (Date.now() >= until) stop();
     }, EVERY_MS);
   };
-  target.addEventListener("click", start, { capture: true });
-  target.addEventListener("submit", start, { capture: true });
+  for (const type of ["click", "submit", WAKE_EVENT]) target.addEventListener(type, start, { capture: true });
   return () => {
     stop();
-    target.removeEventListener("click", start, { capture: true });
-    target.removeEventListener("submit", start, { capture: true });
+    for (const type of ["click", "submit", WAKE_EVENT]) target.removeEventListener(type, start, { capture: true });
   };
 }
 

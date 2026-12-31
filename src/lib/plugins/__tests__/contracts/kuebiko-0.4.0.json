@@ -1,0 +1,135 @@
+{
+  "plugin": "plugin.kuebiko",
+  "release": "0.4.0",
+  "basis": "Read from Kuebiko's source at tag v0.4.0. All values are invented.",
+  "read": [
+    "apps/kuebiko/src/server.ts",
+    "apps/kuebiko/src/api.ts",
+    "apps/kuebiko/src/service.ts",
+    "packages/core/src/sessions/types.ts"
+  ],
+  "calls": {
+    "health": {
+      "method": "GET",
+      "path": "/health",
+      "authorization": null,
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "status": "ok",
+            "service": "kuebiko",
+            "version": "0.4.0",
+            "model": {}
+          }
+        }
+      ]
+    },
+    "sessions.start": {
+      "method": "POST",
+      "path": "/api/v1/sessions",
+      "authorization": null,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "purpose",
+          "concepts",
+          "carrier"
+        ],
+        "properties": {
+          "purpose": {
+            "enum": [
+              "diagnose",
+              "teach",
+              "quiz",
+              "review",
+              "remediation",
+              "explain_back"
+            ]
+          },
+          "concepts": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "carrier": {
+            "const": "external"
+          }
+        }
+      },
+      "answers": [
+        {
+          "status": 201,
+          "body": {
+            "sessionId": "session-example",
+            "turn": {
+              "sessionId": "session-example",
+              "kind": "explanation",
+              "message": "Example",
+              "conceptId": "concept-example",
+              "promptId": null
+            },
+            "carrier": "external"
+          }
+        }
+      ],
+      "refusals": {
+        "not_found": {
+          "status": 404,
+          "body": {
+            "error": {
+              "code": "not_found",
+              "message": "No concept with id or name \"Example topic\"."
+            }
+          }
+        },
+        "carrier_busy": {
+          "status": 409,
+          "body": {
+            "error": {
+              "code": "carrier_busy",
+              "message": "Another session is already carried by a conversation engine."
+            }
+          }
+        },
+        "no_learner": {
+          "status": 409,
+          "body": {
+            "error": {
+              "code": "no_learner",
+              "message": "This learner has no graph yet; import a source first."
+            }
+          }
+        }
+      }
+    },
+    "sessions.end": {
+      "method": "POST",
+      "path": "/api/v1/sessions/session-example/end",
+      "authorization": null,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "sessionId": "session-example",
+            "startedAt": "2026-01-01T00:00:00Z",
+            "endedAt": "2026-01-01T00:10:00Z",
+            "responses": [],
+            "notes": ""
+          }
+        }
+      ]
+    }
+  }
+}

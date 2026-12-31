@@ -1,0 +1,12 @@
+id: works-well-with-gigradar
+title: GigRadar offers its partners (Sosia, DealFrame, Cardea, Kuebiko)
+ticket: PANT-4914
+status: in_progress
+plan: docs/PANT-4914.md
+stories:
+  - { id: sosia-in-catalogue, slice: 1, status: in_review }
+  - { id: dealframe-connects, slice: 2, status: in_review }
+  - { id: one-click-connect, slice: 3, status: in_review }
+  - { id: local-names, slice: 4, status: in_review }
+  - { id: partner-contract-tests, slice: 5, status: in_review }
+  - { id: works-well-page, slice: 6, status: pending }

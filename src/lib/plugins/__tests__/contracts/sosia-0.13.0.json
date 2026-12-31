@@ -1,0 +1,201 @@
+{
+  "plugin": "plugin.sosia",
+  "release": "0.13.0",
+  "basis": "Read from Sosia's source at tag v0.13.0 (be05aad), and used by GigRadar against that release on 2026-12-31. All values are invented.",
+  "read": [
+    "src/app/connections.ts",
+    "src/app/server.ts",
+    "src/mcp.ts"
+  ],
+  "calls": {
+    "asks": {
+      "method": "POST",
+      "path": "/connect/asks",
+      "authorization": null,
+      "appId": "example-install",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "from",
+          "asks"
+        ],
+        "properties": {
+          "from": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "const": "example-install"
+              },
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]*$"
+              },
+              "version": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 50
+              }
+            }
+          },
+          "asks": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "scope"
+              ],
+              "properties": {
+                "scope": {
+                  "enum": [
+                    "twin.find",
+                    "twin.open",
+                    "twin.prove",
+                    "twin.status",
+                    "twin.words"
+                  ]
+                },
+                "why": {
+                  "type": "string",
+                  "maxLength": 500
+                }
+              }
+            }
+          }
+        }
+      },
+      "answers": [
+        {
+          "status": 202,
+          "body": {
+            "ask_id": "ask-example",
+            "poll_token": "example-poll-token"
+          }
+        }
+      ],
+      "refusals": {
+        "code_required": {
+          "status": 403,
+          "body": {
+            "error": "code_required"
+          }
+        },
+        "busy": {
+          "status": 429,
+          "body": {
+            "error": "busy"
+          }
+        }
+      }
+    },
+    "asks.collect": {
+      "method": "GET",
+      "path": "/connect/asks/ask-example",
+      "authorization": "Bearer example-poll-token",
+      "appId": "example-install",
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "status": "pending"
+          }
+        },
+        {
+          "status": 200,
+          "body": {
+            "status": "granted",
+            "key": "example-connection-key",
+            "scopes": [
+              "twin.prove"
+            ]
+          }
+        }
+      ],
+      "refusals": {
+        "denied": {
+          "status": 200,
+          "body": {
+            "status": "denied"
+          }
+        },
+        "not_found": {
+          "status": 404,
+          "body": {
+            "error": "not_found"
+          }
+        }
+      }
+    },
+    "check": {
+      "method": "GET",
+      "path": "/connect/check",
+      "authorization": "Bearer example-connection-key",
+      "appId": "example-install",
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "scopes": [
+              "twin.prove"
+            ],
+            "paused": false
+          }
+        }
+      ],
+      "refusals": {
+        "paused": {
+          "status": 200,
+          "body": {
+            "scopes": [
+              "twin.prove"
+            ],
+            "paused": true
+          }
+        },
+        "not_connected": {
+          "status": 401,
+          "body": {
+            "error": "not_connected"
+          }
+        }
+      }
+    },
+    "end": {
+      "method": "POST",
+      "path": "/connect/end",
+      "authorization": "Bearer example-connection-key",
+      "appId": "example-install",
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [],
+        "properties": {}
+      },
+      "answers": [
+        {
+          "status": 200,
+          "body": {
+            "ended": true
+          }
+        }
+      ]
+    }
+  },
+  "mcp": {
+    "path": "/mcp",
+    "authorization": "Bearer example-neighbour-token",
+    "tools": {
+      "twin_prove": {}
+    }
+  }
+}

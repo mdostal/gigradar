@@ -51,7 +51,7 @@
       "probe": {
         "kind": "http",
         "urlEnv": "CARDEA_API_URL",
-        "defaultUrl": "http://127.0.0.1:8752",
+        "defaultUrl": "http://cardea.localhost",
         "path": "/health",
         "versionCli": { "command": "cardea", "args": ["--version"] }
       },
@@ -59,7 +59,45 @@
       "setup": [
         "Install the pinned release with the command below. It checks the release signature.",
         "Run `cardea setup` to make your receptionist, then `cardea start`.",
-        "Press Check again."
+        "Press Check again. If GigRadar does not find it, save the address `cardea start` prints (usually http://127.0.0.1:8752) under Address to check: Cardea 0.1.0 does not list itself among the running apps yet."
+      ]
+    },
+    {
+      "id": "plugin.sosia",
+      "name": "Sosia",
+      "role": "Career record: what you have done, with the proof behind each skill",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/sosia",
+      "compatible": ">=0.13.0 <0.14.0",
+      "pinned": "0.13.0",
+      "probe": {
+        "kind": "mcp",
+        "localName": "sosia",
+        "urlEnv": "SOSIA_URL",
+        "path": "/mcp",
+        "keyEnv": "SOSIA_NEIGHBOUR_TOKEN",
+        "connect": {
+          "env": "SOSIA_CONNECTION",
+          "where": "open Settings, then Neighbours, then \"Connect other programs\"",
+          "asks": [
+            {
+              "scope": "twin.prove",
+              "why": "See which of the skills a gig asks for you can prove"
+            }
+          ]
+        },
+        "keyHelp": "In Sosia, open Settings, then Neighbours. Add GigRadar, tick what it may read, and copy the token. Sosia shows it once.",
+        "programs": [
+          "sosia",
+          "sosia-desktop"
+        ]
+      },
+      "install": "https://github.com/mdostal/sosia/releases/tag/v{pinned}",
+      "setup": [
+        "Download Sosia for your computer from the page above and open it. It is not signed, so your computer warns you the first time; Sosia's install guide shows how to go on.",
+        "Go through Sosia's first start. GigRadar finds Sosia by itself while it is open.",
+        "Press Connect here, then say yes in Sosia: open Settings, then Neighbours, then \"Connect other programs\".",
+        "If Sosia runs on another computer, enter its https address here. Then, in Sosia, open Settings, then Neighbours, add GigRadar, tick \"What can be proven\", and paste the token here."
       ]
     },
     {
@@ -73,14 +111,14 @@
       "probe": {
         "kind": "http",
         "urlEnv": "KUEBIKO_URL",
-        "defaultUrl": "http://127.0.0.1:8762",
+        "defaultUrl": "http://kuebiko.localhost",
         "path": "/health",
         "versionCli": { "command": "kuebiko", "args": ["version"] }
       },
       "install": "git clone https://github.com/mdostal/kuebiko && cd kuebiko && KUEBIKO_INSTALL_DIR=\"$HOME/.local/share/kuebiko\" scripts/install --tag v{pinned}",
       "setup": [
         "Install the pinned version with the command below (Kuebiko's own installer, docs/install.md; it needs Node 24 and a KUEBIKO_HOME outside the install folder).",
-        "Start it with `kuebiko start` (port 8762). From another machine, set its address here and list GigRadar's host in KUEBIKO_PROXY_HOSTS.",
+        "Start it with `kuebiko start`. If GigRadar does not find it, save its address (usually http://127.0.0.1:8762) under Address to check: Kuebiko 0.4.0 does not list itself among the running apps yet. From another machine, set its address here and list GigRadar's host in KUEBIKO_PROXY_HOSTS.",
         "Press Check again. To start lessons from GigRadar, also set `practice` in Settings (docs/PANT-4336.md)."
       ]
     },
@@ -103,13 +141,37 @@
     {
       "id": "plugin.funnel.dealframe",
       "name": "DealFrame",
-      "role": "CRM and outreach funnel adapter (hosted)",
+      "role": "Ideal customer and the right people: who to talk to at a company, with a first email draft",
       "origin": "community",
       "homepage": "https://dealframe.ai",
-      "probe": { "kind": "builtin", "module": "src/lib/funnel/dealframe.ts" },
+      "probe": {
+        "kind": "mcp",
+        "defaultUrl": "https://api.dealframe.ai",
+        "path": "/functions/v1/mcp-server",
+        "keyEnv": "DEALFRAME_API_KEY",
+        "keyHelp": "In DealFrame, open Settings, then API / MCP, and press Create key. DealFrame shows the key once. The check lists DealFrame's tools and reads your balance. Both are free.",
+        "signUp": "https://app.dealframe.ai/?signup=1",
+        "testCall": "get_action_balance",
+        "tools": [
+          "get_action_balance",
+          "list_icps",
+          "list_accounts",
+          "create_account",
+          "update_account",
+          "pull_icp_contacts",
+          "list_contacts",
+          "create_contact",
+          "list_connections",
+          "generate_nurture_sequence_ai",
+          "get_nurture_sequence"
+        ]
+      },
       "setup": [
-        "The adapter ships with GigRadar and talks to DealFrame's hosted MCP server, so there is nothing to install or pin.",
-        "Approved batches go to Cardea through the funnel workflow (src/lib/funnel/workflow.ts)."
+        "Create a DealFrame account, or sign in, with the link above. DealFrame asks you to confirm your email address.",
+        "In DealFrame, set up at least one ideal customer profile. It decides which people are found.",
+        "Open Settings, then API / MCP, and press Create key. Choose Full access; a read-only key connects but cannot add a company or find people. Set a daily action cap to limit what the key can spend.",
+        "Copy the key, paste it here and press Connect.",
+        "Some DealFrame steps spend actions from your balance. GigRadar shows your balance and DealFrame's prices, and asks, before it runs any of them."
       ]
     },
     {
