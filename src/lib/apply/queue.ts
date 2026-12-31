@@ -45,6 +45,7 @@ import {
   type StoredApplyQueueItem,
   type StoredGig,
 } from "../store/index.js";
+import { boardName } from "../notify/names.js";
 import { persistIssue } from "../notify/issues.js";
 import { listPlatformLimitObservations, type PlatformLimitObservation } from "../store/platform-limits.js";
 import { CONFIG_SCHEMA_VERSION } from "../config/schema.js";
@@ -310,6 +311,7 @@ export function closePlatformUntilReset(
       message: `${platform} said its limit was reached (observation ${hit.id}). Nothing is applied there until ${hit.resetAt}. ` +
         `If the notice was misread, clear the observation with clear_platform_limit and lift the hold.`,
       context: { observationId: hit.id, platform, window: hit.window, value: hit.value, foundAt: hit.foundAt, resetAt: hit.resetAt },
+      notify: { kind: "problem", title: `${boardName(platform, "One board")}: its application limit is reached, so applying there waits`, body: "" },
     }, { db, now });
     return waiting;
   });

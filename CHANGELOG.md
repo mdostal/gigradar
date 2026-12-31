@@ -49,6 +49,19 @@ All notable changes to this project are documented in this file.
   path sends. `CONFIG_SCHEMA_VERSION` is 8: remove `cardea` from
   `config.json` before going back to an older build. See
   `docs/cardea-events.md`.
+- **Notifications worth reading (PANT-4782).** A popup now appears only for
+  something you must do or want to know now: a reply from a person, an
+  interview booked, moved or cancelled, a call about to start, an application
+  that needs your answer, a board that signed you out, or a source that has
+  failed for a day. Everything else is one daily summary, sent only when it
+  holds something. A failing source retries by itself and is reported once
+  until it works again. Every issue is still on the Issues page. **Settings >
+  Notifications** sets each kind to on, summary only or off, quiet hours, a
+  daily maximum and the summary time. Two behaviours change without any
+  setting: failures and summaries no longer pop up, and a status sync summary
+  no longer reaches `notify.webhookUrl`. `CONFIG_SCHEMA_VERSION` is 11. The
+  config schema is strict: before going back to an older build, remove every
+  key under `notify` except `webhookUrl` from `config.json`.
 - **Round type, interview date and queue time on learning gaps
   (PANT-4335).** A `gap` item from `list_learning_signals` now carries
   optional `roundType`, `interviewedAt` and `queuedAt` in its `detail`, and

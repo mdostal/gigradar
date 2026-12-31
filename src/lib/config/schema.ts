@@ -7,6 +7,7 @@ import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
 import { ASSESSMENT_KINDS } from "../assessments/kinds.js";
 import { BROKER_REF_PATTERN, PORTUNUS_REF } from "./secret-fields.js";
 import { ROLE_FAMILIES } from "../apply/role-families.js";
+import { NOTIFICATION_KINDS, NOTIFICATION_MODES } from "../notify/policy.js";
 import { workdaySettingsProblem } from "../sources/workday-settings.js";
 // zod schema for `Config` (src/lib/types.ts) — the source of truth this file
 // mirrors field-for-field. Keep the two in sync by hand; there's no
@@ -28,7 +29,9 @@ import { isValidTimeZone } from "../apply/zoned-time.js";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 10;
+export const CONFIG_SCHEMA_VERSION = 11;
+
+const ClockTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use a 24-hour time such as 09:00");
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -888,6 +891,14 @@ export const ConfigObjectSchema = z.object({
         .string()
         .regex(/^env:[A-Za-z_][A-Za-z0-9_]*$/, "Store a reference such as env:GIGRADAR_WEBHOOK_URL, never the URL")
         .optional(),
+      // What may interrupt the person (PANT-4782): see src/lib/notify/policy.ts.
+      kinds: z.partialRecord(z.enum(NOTIFICATION_KINDS), z.enum(NOTIFICATION_MODES)).optional(),
+      quietHours: z.object({ enabled: z.boolean(), start: ClockTimeSchema, end: ClockTimeSchema }).strict().optional(),
+      callsInQuietHours: z.boolean().optional(),
+      maxPerDay: z.number().int().min(0).max(50).optional(),
+      summaryTime: ClockTimeSchema.optional(),
+      sourceDownAfterHours: z.number().int().min(1).max(336).optional(),
+      callLeadMinutes: z.number().int().min(1).max(240).optional(),
     })
     .optional(),
   // Career Growth (PANT-2180): see types.ts's CareerGrowthConfig.

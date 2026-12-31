@@ -1,4 +1,6 @@
+import { sendDesktopNotification } from "../notify/desktop.js";
 import { listIssues, raiseIssue, resolveIssue } from "../notify/issues.js";
+import { tickNotifications } from "../notify/tick.js";
 import { getLastScanCycle } from "../store/scan-cycles.js";
 import { probeDashboard } from "./dashboard-health.js";
 
@@ -33,6 +35,8 @@ async function check() {
     dashboard === "down" ? "The local dashboard health check failed." : null);
   await reportOutage("watchdog:sweep", "Sweep overdue",
     outage && t3 ? `Scheduled T3 sweep: ${outage}` : outage);
+  // The scheduler normally sends notifications. When it is what stopped, this still does.
+  await tickNotifications({ backup: true, send: (n) => sendDesktopNotification(n, { waitForClick: false }) });
 }
 
 check().catch((error: unknown) => {

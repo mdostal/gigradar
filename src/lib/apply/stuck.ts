@@ -2,7 +2,8 @@ import { postingClosed, transition, workFor } from "../store/stuck-work.js";
 // The evidence is authoritative. Issues are notifications, never work state.
 import { getDb, withTransaction } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
-import { listIssues, persistIssue, resolveIssue, type StoredIssue } from "../notify/issues.js";
+import { listIssues, persistIssue, resolveIssue, type RaiseIssueInput, type StoredIssue } from "../notify/issues.js";
+import { applicationNameFor, needsAnswerNotice } from "../notify/application.js";
 import { BLOCKED_REASONS, OWNER_MESSAGES, type BlockedReason } from "./blockers.js";
 import type { ApplyConfig } from "../types.js";
 import { signInAsksOwner, signInReportFor } from "./signed-out.js";
@@ -158,6 +159,24 @@ export function listStuckApplications(now: Clock, cfg: Settings = {}, opts: DbOp
   return detect(now, cfg, opts).items;
 }
 
+/** What the owner is told when an application is stuck. Reasons without a line here are gigradar's own trouble: they go in the daily summary. */
+const OWNER_STEPS: Partial<Record<StuckItem["reason"], string>> = {
+  captcha: "It stopped at a check that only a person can pass.",
+  "sign-in": "The site asks you to sign in before it can go on.",
+  verification: "The site sent you a code or a link to confirm.",
+  assessment: "The site asks for an assessment. Decide whether to take it.",
+  other: "It is blocked and cannot go on without you.",
+  "needs-answer": "It asks something only you can answer.",
+  "needs-human": "It stopped at a step only you can do.",
+};
+
+function withNotice(item: StuckItem, db: DbOption["db"]): RaiseIssueInput {
+  const step = OWNER_STEPS[item.reason];
+  return { ...issueFor(item), ...(step ? { notify: needsAnswerNotice(item.gigKey, applicationNameFor(item.gigKey, { db }), step, {
+    db, ...(item.source === "report" ? { stuckSince: item.episodeStartedAt } : {}),
+  }) } : {}) };
+}
+
 function issueFor(item: StuckItem) {
   return {
     dedupeKey: `stuck:${item.gigKey}:${item.episodeStartedAt}`,
@@ -181,7 +200,9 @@ export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings; rep
         const reason = closed ? "posting-closed" : "unattended";
         transition(item, { via: "sweep", state: "abandoned", reason }, stamp);
         persistIssue({ source: "apply", severity: "warning", title: "Application automatically abandoned",
-          dedupeKey: "auto:" + issueFor(item).dedupeKey, message: item.gigKey + " (" + reason + ")" }, stamp);
+          dedupeKey: "auto:" + issueFor(item).dedupeKey, message: item.gigKey + " (" + reason + ")",
+          notify: { kind: "problem", page: "/apply", action: "Open applications to finish", body: "",
+            title: `Given up on ${applicationNameFor(item.gigKey, { db })}: ${closed ? "the posting closed" : "it waited too long"}` } }, stamp);
         return false;
       }
       if (work?.lease_until && work.lease_until <= stamp.now) {
@@ -208,7 +229,7 @@ export function sweepStuck(now: Clock, opts: DbOption & { config?: Settings; rep
         const reportId = signInReportFor(item.gigKey, item.since, { db });
         if (reportId && !signInAsksOwner(reportId, { db })) continue;
       }
-      if (persistIssue(issue, stamp).inserted) raised++;
+      if (persistIssue(withNotice(item, db), stamp).inserted) raised++;
     }
     if (malformed) persistIssue({
       source: "apply", severity: "warning", title: "Invalid application evidence",
@@ -262,7 +283,7 @@ export function changeWork(gigKey: string, episodeId: string, move: Parameters<t
     if (move.via === "resume" && old?.lease_until && old.lease_until <= now)
       transition(item, { via: "sweep", state: "stuck", reason: "lease-lapsed" }, { db, now });
     const work = transition(item, move, { db, now, minutes: cfg.apply?.stuckLeaseMinutes });
-    if (work.state === "stuck") persistIssue(issueFor(item), { db, now });
+    if (work.state === "stuck") persistIssue(withNotice(item, db), { db, now });
     return { item, work };
   });
 }

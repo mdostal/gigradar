@@ -154,3 +154,52 @@ describe("GIGRADAR_DISABLE_NOTIFICATIONS (PANT-2010)", () => {
     expect(desktopNotificationsDisabled()).toBe(true);
   });
 });
+
+describe("sendDesktopNotification: the one action (PANT-4782)", () => {
+  const n = { title: "LinkedIn signed you out", body: "Sign in again.", action: { label: "Sign in", url: "http://127.0.0.1:3000/issues?source=linkedin" } };
+  /** Answers each command: an error message, or its output. */
+  const answer = (outputs: Record<string, string | Error>) => execFileMock.mockImplementation((cmd: string, args: string[], _o: unknown, cb: (e: Error | null, out: string) => void) => {
+    const out = outputs[cmd + (args[0]?.startsWith("--action") ? " --action" : "")] ?? "";
+    cb(out instanceof Error ? out : null, out instanceof Error ? "" : out);
+  });
+  const calls = () => execFileMock.mock.calls.map(([cmd, args]) => [cmd, ...(args as string[])]);
+
+  it("Linux: the button opens the page; dismissing it opens nothing", async () => {
+    setPlatform("linux");
+    answer({ "notify-send --action": "open\n" });
+    await sendDesktopNotification(n);
+    expect(calls()).toEqual([
+      ["notify-send", "--action=default=Sign in", "--action=open=Sign in", n.title, n.body],
+      ["xdg-open", n.action.url],
+    ]);
+    execFileMock.mockReset();
+    answer({});
+    await sendDesktopNotification(n);
+    expect(calls()).toHaveLength(1);
+  });
+
+  it("Linux without button support: a plain popup that names the action", async () => {
+    setPlatform("linux");
+    answer({ "notify-send --action": new Error("Unknown option --action") });
+    await sendDesktopNotification(n);
+    expect(calls()[1]).toEqual(["notify-send", n.title, "Sign in again. In gigradar: Sign in."]);
+  });
+
+  it("Linux, from a process that ends at once: a plain popup, nothing left waiting for a click", async () => {
+    setPlatform("linux");
+    answer({});
+    await sendDesktopNotification(n, { waitForClick: false });
+    expect(calls()).toEqual([["notify-send", n.title, "Sign in again. In gigradar: Sign in."]]);
+  });
+
+  it("macOS: a click opens the page with terminal-notifier; without it the text names the action", async () => {
+    setPlatform("darwin");
+    answer({});
+    await sendDesktopNotification(n);
+    expect(calls()).toEqual([["terminal-notifier", "-title", n.title, "-message", "Sign in again. In gigradar: Sign in.", "-open", n.action.url]]);
+    execFileMock.mockReset();
+    answer({ "terminal-notifier": new Error("ENOENT") });
+    await sendDesktopNotification(n);
+    expect(calls()[1]).toEqual(["osascript", "-e", 'display notification "Sign in again. In gigradar: Sign in." with title "LinkedIn signed you out"']);
+  });
+});

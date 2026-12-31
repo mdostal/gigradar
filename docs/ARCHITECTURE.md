@@ -3272,7 +3272,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 9 adds `twoForToday` (PANT-4817). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 9 adds `twoForToday` (PANT-4817). Version 10 adds `urgentAlerts` (PANT-4904). Version 11 adds the `notify` delivery settings (PANT-4782). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -5279,7 +5279,8 @@ owner work also clears the alert. The next sweep reconciles open error issues
 by `stuck:<gigKey>:<episodeStartedAt>`. Browser blocker reports and T3 handoffs
 trigger a sweep immediately. The scheduler sweeps every five minutes even
 when discovery is off. Read-only MCP views merge current evidence with saved
-issues without creating alerts. Only fixed messages reach desktop notifications.
+issues without creating alerts. A stuck application is a `needs-answer`
+notification when only the owner can continue it, see [Notifications](#notifications-srclibnotify-pant-4782).
 
 ### Guided mode (`src/lib/apply/guided/`, PANT-3920)
 
@@ -6523,6 +6524,57 @@ check. `evaluateAutoFire()`'s content sanity check refuses a draft holding such
 an uncited negative or an unfilled placeholder (`hasUnresolvedPlaceholder()`:
 `[Company Name]`, `{{name}}`, `TBD`) in the cover or any answer.
 
+### Notifications (`src/lib/notify/`, PANT-4782)
+
+Writing something down and interrupting the person are separate.
+
+- **Recording.** `raiseIssue()`/`persistIssue()` always store the issue for the
+  Issues page and record a row in `notification_events`; `notify: false`
+  records none. They never send a popup. `recordNotificationEvent()` records
+  something that is not an issue. An event's `key` names one happening, so the
+  same key is told once: again after `repeatAfterDays`, when its issue was
+  settled before it could be told, or when the caller says it happened
+  `again` (an application that was tried again and stopped again; resolving
+  its issue is not enough).
+- **Delivery.** `deliverNotifications()` (`deliver.ts`) is the only caller of
+  `sendDesktopNotification()`. `tickNotifications()` (`tick.ts`) runs it for
+  every active search profile and puts the profile's name before the title of
+  any but the owner's. The scheduler ticks every minute. The dashboard process
+  (`src/instrumentation.ts`) and the watchdog are backups: they deliver only
+  when no scheduler has ticked for 5 minutes, and never with desktop
+  notifications disabled. Delivery also finds replies from people (unified inbox) and calls about to start
+  (interview rounds). An event is claimed before it is sent, so a crash loses
+  a popup rather than repeating it. Events whose issue was resolved, whose
+  thread was handled or whose time passed are dropped.
+- **Kinds** (`policy.ts`, `NOTIFICATION_KINDS`). Each is `on` (popup),
+  `summary` or `off`. On by default: `call-soon`, `interview`, `reply`,
+  `needs-answer`, `signed-out`, `source-down`. Summary: `follow-up`,
+  `problem` (every issue that names no other kind) and `activity`. Off:
+  `new-match` (`notifyOnGreenMatch: true` still turns its popup on) and
+  `browser-waiting`. A new raise site picks a kind; only something the person
+  must do, or wants to know now, may use one that is on.
+- **Limits.** Quiet hours (22:00-08:00 in the owner's time zone; calls may
+  pass) and `notify.maxPerDay` (6; calls are exempt) move an event to the
+  daily summary. The summary goes out once a day at `notify.summaryTime`
+  (09:00), and only when it holds something. It leaves 2 minutes later, so
+  jobs due at that same minute are in it.
+- **Outages** (`outages.ts`, table `source_outages`). A failed scan, status
+  sync or mailbox read is counted, not reported. It is told once, after it has
+  failed for `notify.sourceDownAfterHours` (24). A sign-in page is told as
+  `signed-out` once a second attempt at least 30 minutes later also meets it.
+  Any success ends the outage, resolves its issue and allows the next one to
+  be told. The issue has one button: sign in, reconnect, or check again. A
+  source that is disabled is never reported.
+- **Text.** Title says what happened, body why it matters, and one action
+  opens a dashboard page. `plainText()` strips URLs and HTTP codes, and
+  `boardName()` gives a board's real name. On Linux the popup has a button; on
+  macOS a click works when `terminal-notifier` is installed. Elsewhere the
+  text names the action. **Settings > Notifications** has every control and
+  lists recent notifications with links.
+
+`src/scheduler/__tests__/notification-replay.test.ts` replays a week of source
+failures and empty syncs and expects no popup.
+
 `GIGRADAR_DISABLE_NOTIFICATIONS=1` (or `true`) turns off native desktop
 notifications (`src/lib/notify/desktop.ts`) for the process. `vitest.setup.ts`
 sets it for every test run; headless hosts such as a T3 plugin session set it
@@ -6532,7 +6584,9 @@ The optional webhook sink (`Config.notify.webhookUrl`, see "Secrets" above)
 ignores that flag: every genuinely new (post-dedupe) `error` issue from
 `raiseIssue()`/`persistIssue()` POSTs JSON `{title, kind}` (`kind` from
 `context.kind`, or null) and nothing else, no message, context values or
-third-party text. Warnings and deduped repeats send nothing. The POST has a
+third-party text. Warnings and deduped repeats send nothing; a status sync
+summary is a warning, and a failing source reaches the webhook as its one
+outage issue. The POST has a
 5-second timeout; a failure, timeout or unset env var never breaks issue
 raising. Omit `notify` and the sink is inert.
 

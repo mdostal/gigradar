@@ -8,6 +8,7 @@ const sendDesktopNotificationMock = vi.fn(async (_n: { title: string; body: stri
 vi.mock("../desktop.js", () => ({ sendDesktopNotification: (n: { title: string; body: string }) => sendDesktopNotificationMock(n) }));
 
 import { closeDb, getDb } from "../../store/db.js";
+import { listNotificationEvents } from "../events.js";
 import { listIssues, raiseIssue, resolveIssue, resolveIssuesForSource } from "../issues.js";
 
 let tmpDir: string;
@@ -25,7 +26,7 @@ afterEach(() => {
 });
 
 describe("raiseIssue", () => {
-  it("persists a real row and returns its id, firing exactly one desktop notification", async () => {
+  it("persists a real row and returns its id; it records one event and never sends a popup", async () => {
     const id = await raiseIssue(
       { severity: "warning", source: "runRadar:gofractional", title: "Source fetch failed", message: "timeout" },
       { db, now: "2026-01-01T00:00:00.000Z" },
@@ -44,7 +45,8 @@ describe("raiseIssue", () => {
       raisedAt: "2026-01-01T00:00:00.000Z",
       resolvedAt: null,
     });
-    expect(sendDesktopNotificationMock).toHaveBeenCalledTimes(1);
+    expect(listNotificationEvents({ db })).toMatchObject([{ kind: "problem", outcome: "pending" }]);
+    expect(sendDesktopNotificationMock).not.toHaveBeenCalled();
   });
 
   it("persists context as real JSON, round-tripped correctly", async () => {
@@ -65,7 +67,7 @@ describe("raiseIssue", () => {
     });
   });
 
-  it("dedupes on (source, title) against an already-OPEN issue -- no new row, no new notification, returns the existing id", async () => {
+  it("dedupes on (source, title) against an already-OPEN issue -- no new row, no new event, returns the existing id", async () => {
     const first = await raiseIssue(
       { severity: "warning", source: "runRadar:gofractional", title: "Source fetch failed", message: "timeout 1" },
       { db, now: "2026-01-01T00:00:00.000Z" },
@@ -77,7 +79,7 @@ describe("raiseIssue", () => {
 
     expect(second).toBe(first);
     expect(listIssues({}, { db })).toHaveLength(1);
-    expect(sendDesktopNotificationMock).toHaveBeenCalledTimes(1); // not fired again
+    expect(listNotificationEvents({ db })).toHaveLength(1);
     // The original row is untouched -- second raise's message/timestamp never overwrote it.
     expect(listIssues({}, { db })[0]?.message).toBe("timeout 1");
     expect(listIssues({}, { db })[0]?.raisedAt).toBe("2026-01-01T00:00:00.000Z");
@@ -97,7 +99,25 @@ describe("raiseIssue", () => {
 
     expect(second).not.toBe(first);
     expect(listIssues({}, { db })).toHaveLength(2);
-    expect(sendDesktopNotificationMock).toHaveBeenCalledTimes(2);
+    expect(sendDesktopNotificationMock).not.toHaveBeenCalled();
+  });
+
+  it("the same fault raised, resolved and raised again within the hour is told once", async () => {
+    for (const minute of ["00", "15", "30"]) {
+      const id = await raiseIssue(
+        { severity: "error", source: "scheduler", title: "Scan cycle failed", message: "database is locked" },
+        { db, now: `2026-01-01T00:${minute}:00.000Z` },
+      );
+      resolveIssue(id, { db, now: `2026-01-01T00:${minute}:30.000Z` });
+    }
+    expect(listIssues({}, { db })).toHaveLength(3);
+    expect(listNotificationEvents({ db })).toHaveLength(1);
+  });
+
+  it("notify: false stores the issue and records no event", async () => {
+    await raiseIssue({ severity: "warning", source: "a", title: "X", message: "m", notify: false }, { db });
+    expect(listIssues({}, { db })).toHaveLength(1);
+    expect(listNotificationEvents({ db })).toEqual([]);
   });
 
   it("different (source, title) pairs are never deduped against each other", async () => {
@@ -209,5 +229,5 @@ it("upgrades an existing issues table and confines keyed dedupe to open rows", a
   expect(await raiseIssue({ ...input, dedupeKey: "two" }, { db })).not.toBe(first);
   resolveIssue(first, { db });
   expect(await raiseIssue({ ...input, dedupeKey: "one" }, { db })).not.toBe(first);
-  expect(sendDesktopNotificationMock).toHaveBeenCalledTimes(4);
+  expect(sendDesktopNotificationMock).not.toHaveBeenCalled();
 });

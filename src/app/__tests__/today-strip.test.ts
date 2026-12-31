@@ -59,8 +59,8 @@ describe("nextCall()", () => {
     expect(nextCall({ now: NOW })).toMatchObject({ label: "Dana (at 11am, unconfirmed)", confirmed: false, source: "placeholder" });
 
     insertInterviewRound(application("1"), { type: "recruiter", source: "calendar", startsAt: "2026-12-18T15:00:00Z", timeZone: "America/Chicago" });
-    expect(nextCall({ now: NOW })).toEqual({
-      label: "Example Robotics, recruiter (Fri, Dec 18, 2026, 9:00 AM CST)", startsAt: "2026-12-18T15:00:00.000Z", confirmed: true, source: "interview-round",
+    expect(nextCall({ now: NOW })).toMatchObject({
+      who: "Example Robotics", label: "Example Robotics, recruiter (Fri, Dec 18, 2026, 9:00 AM CST)", startsAt: "2026-12-18T15:00:00.000Z", confirmed: true, source: "interview-round",
     });
 
     await confirmCalendarPlaceholder(guess, { now: NOW });

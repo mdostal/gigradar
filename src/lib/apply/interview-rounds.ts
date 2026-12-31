@@ -8,7 +8,10 @@
 // the inbox recorder in the store calls into it. The debrief, which writes
 // to answer memory, is in round-debrief.ts for the same reason.
 import { agreedNextByGig, type AgreedNext } from "../cardea/agreed.js";
+import { ownerTimeZone } from "../config/owner-zone.js";
 import type { ParsedInvite } from "../inbox/interview-invite.js";
+import { applicationNameFor } from "../notify/application.js";
+import { recordNotificationEvent } from "../notify/events.js";
 import { listApplicationLedger, setApplicationStage } from "../store/applications.js";
 import { currentStage, type ApplicationStage, type StageChange, type StageSource } from "../store/application-stages.js";
 import { getDb, withTransaction } from "../store/db.js";
@@ -161,6 +164,34 @@ export interface InviteMeta {
   followStage?: boolean;
 }
 
+const INVITE_FRESH_MS = 48 * 3_600_000;
+
+/**
+ * Records what the owner wants to hear about an interview (PANT-4782): only
+ * a change that arrived by mail or through a booking, that is about the
+ * future, and that is recent. What the owner enters themselves is not news.
+ */
+function noticeInvite(round: StoredInterviewRound, change: "new" | "moved" | "cancelled" | "back on", meta: InviteMeta, { db, now }: { db: NonNullable<DbOption["db"]>; now: string }): void {
+  if (!meta.evidence?.startsWith("mail:") && !meta.evidence?.startsWith("scheduling:")) return;
+  if (round.startsAt ? round.startsAt <= now : Date.parse(meta.at ?? now) < Date.parse(now) - INVITE_FRESH_MS) return;
+  const name = applicationNameFor(round.gigKey, { db });
+  const when = round.startsAt ? new Intl.DateTimeFormat("en-GB", {
+    timeZone: ownerTimeZone(), weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date(round.startsAt)) : null;
+  const [title, body] = {
+    new: [`Interview: ${name}`, when ? `It is on ${when}. Check that you are free and prepare.` : "They want to talk. No time is set yet."],
+    moved: [`Interview moved: ${name}`, `The new time is ${when}. Check that you are free.`],
+    cancelled: [`Interview cancelled: ${name}`, when ? `${when} is free again.` : "It will not take place."],
+    "back on": [`Interview is on again: ${name}`, when ? `It is on ${when}. Check that you are free.` : "No time is set yet."],
+  }[change] as [string, string];
+  recordNotificationEvent({
+    // One mail is told once, even when an old mail is read again.
+    key: `interview:${round.id}:${meta.evidence.startsWith("mail:") ? meta.evidence : `${change}:${round.startsAt}`}`,
+    kind: "interview", title, body, subject: name, page: `/gigs/${encodeURIComponent(round.gigKey)}/interview`, action: "Open the interview",
+    ...(change !== "cancelled" && round.startsAt ? { expiresAt: round.startsAt } : {}),
+  }, { db, now });
+}
+
 /**
  * Creates or updates the round an invite is about. The same invite (same
  * UID) updates its round: a moved time, new attendees, a new link, a
@@ -193,6 +224,7 @@ export function ingestInvite(gigKey: string, invite: ParsedInvite, meta: InviteM
         type: invite.type, source: meta.source, startsAt: invite.startsAt, endsAt: invite.endsAt, timeZone: invite.timeZone,
         people: invite.people, link: invite.link, externalUid: invite.uid, evidence: meta.evidence ?? null,
       }, { db, now });
+      noticeInvite(round, "new", meta, { db, now });
       return { round, created: true, stage: follow ? followStage(round, roundMeta, { db, now }) : null };
     }
 
@@ -212,6 +244,9 @@ export function ingestInvite(gigKey: string, invite: ParsedInvite, meta: InviteM
       fields.outcome = null; // the same event sent again: it is back on
     }
     const round = updateInterviewRound(existing.id, fields, { db, now });
+    const change = fields.outcome === "cancelled" ? "cancelled" as const : fields.outcome === null ? "back on" as const
+      : round.startsAt && round.startsAt !== existing.startsAt ? (existing.startsAt ? "moved" as const : "new" as const) : undefined;
+    if (change) noticeInvite(change === "cancelled" ? existing : round, change, meta, { db, now });
     return { round, created: false, stage: follow ? followStage(round, roundMeta, { db, now }) : null };
   });
 }

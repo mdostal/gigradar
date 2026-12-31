@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { closeDb, getDb } from "../../store/index.js";
 import { listIssues, raiseIssue } from "../../notify/issues.js";
 import { reportBrowserApply } from "../browser-report.js";
+import { deliverNotifications } from "../../notify/deliver.js";
 import { changeWork, currentIssues, listStuckApplications, sweepStuck } from "../stuck.js";
 
 vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn() }));
@@ -96,4 +97,50 @@ it("skips malformed records with one warning and sweeps idempotently", () => {
   expect(sweepStuck(now)).toEqual({ raised: 1, resolved: 0 });
   expect(sweepStuck(now)).toEqual({ raised: 0, resolved: 0 });
   expect(listIssues().map(i => i.severity)).toEqual(["error", "warning"]);
+});
+
+describe("each new stop is told once (PANT-4782)", () => {
+  const at = (clock: string) => `2026-01-01T${clock}:00.000Z`;
+  const say = (clock: string, status: "blocked" | "filled") => reportBrowserApply({
+    reportId: clock, gigKey: "a", platform: "p", observedAt: at(clock), status, ...(status === "blocked" ? { reason: "captcha" } : {}),
+  } as Parameters<typeof reportBrowserApply>[0], { now: at(clock) });
+  const popups = async (clock: string) => {
+    let sent = 0;
+    sweepStuck(at(clock));
+    await deliverNotifications({}, { db: getDb(), now: new Date(at(clock)), timeZone: "UTC", send: async () => { sent++; } });
+    return sent;
+  };
+
+  it("the same check again, after the form had been filled", async () => {
+    say("10:00", "blocked");
+    expect(await popups("10:00")).toBe(1);
+    say("10:30", "filled");
+    expect(await popups("10:31")).toBe(0);
+    say("14:00", "blocked");
+    expect(await popups("14:00")).toBe(1);
+    expect(await popups("14:05")).toBe(0);
+  });
+
+  it.each(["10:20", "10:50"])("the same check again at %s, after the person cleared the first; the agent's lease may have lapsed", async (again) => {
+    say("10:00", "blocked");
+    expect(await popups("10:00")).toBe(1);
+    changeWork("a", at("10:00"), { via: "resume", state: "reopened", holder: "lane" }, {}, at("10:05"));
+    expect(await popups("10:06")).toBe(0);
+    changeWork("a", at("10:00"), { via: "set", state: "owner-cleared" }, {}, at("10:10"));
+    for (const clock of ["10:11", "10:19"]) expect(await popups(clock)).toBe(0);
+    if (again > "10:40") expect(await popups("10:45")).toBe(0);
+    say(again, "blocked");
+    expect(await popups(again)).toBe(1);
+    expect(await popups("10:55")).toBe(0);
+  });
+
+  it("not when the agent only repeats itself, nor when a later run was refused before it began", async () => {
+    say("10:00", "blocked");
+    expect(await popups("10:00")).toBe(1);
+    say("10:30", "blocked");
+    expect(await popups("10:30")).toBe(0);
+    getDb().prepare(`INSERT INTO apply_attempts(gig_key,platform,lane,status,started_at,finished_at,reasons)
+      VALUES ('a','p','loop','blocked',?,?,'["no draft exists for this gig"]')`).run(at("11:00"), at("11:00"));
+    expect(await popups("11:05")).toBe(0);
+  });
 });

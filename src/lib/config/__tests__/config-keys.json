@@ -499,5 +499,18 @@
   "urgentAlerts.send.token",
   "urgentAlerts.send.url",
   "urgentAlerts.timeZone"
+  ],
+  "11": [
+  "notify.kinds",
+  "notify.kinds.*",
+  "notify.quietHours",
+  "notify.quietHours.enabled",
+  "notify.quietHours.start",
+  "notify.quietHours.end",
+  "notify.callsInQuietHours",
+  "notify.maxPerDay",
+  "notify.summaryTime",
+  "notify.sourceDownAfterHours",
+  "notify.callLeadMinutes"
  ]
 }

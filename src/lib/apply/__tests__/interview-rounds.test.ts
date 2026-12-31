@@ -4,6 +4,7 @@ import { recordInboxMessages } from "../../store/inbox-followups.js";
 import { getGig, listInterviewRounds, listStageHistory, recordApplication, recordScan, setApplicationStage } from "../../store/index.js";
 import { at, useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { recallAnswers, rememberAnswer } from "../answer-memory.js";
+import { listNotificationEvents } from "../../notify/events.js";
 import { addRound, ingestInvite, listPipeline, updateRound } from "../interview-rounds.js";
 import { interviewAnswerTopic, recordDebrief } from "../round-debrief.js";
 
@@ -103,6 +104,23 @@ describe("rounds and the application's stage", () => {
 describe("invites", () => {
   const invite = (lines: string[], calendar: string[] = []) => parseCalendarInvite(ics(lines, calendar), { exclude: ["applicant@mail.example"] })!;
   const base = ["UID:evt-1@calendar.example", "SUMMARY:Technical interview: Platform Lead", "ORGANIZER;CN=Priya Raman:mailto:priya@northwind.example"];
+
+  it("tells the person about a new, moved, cancelled and restored interview, once each, and not about what they entered (PANT-4782)", () => {
+    seed();
+    const db = temp.db();
+    const told = () => listNotificationEvents({ db }).map((e) => `${e.kind} ${e.title.split(":")[0]} ${e.page}`).reverse();
+    const page = `/gigs/${encodeURIComponent(KEY)}/interview`;
+    const send = (lines: string[], evidence: string) => ingestInvite(KEY, invite([...base, ...lines]), { source: "calendar", evidence }, { db, now: at(60) });
+    send(["DTSTART:20261210T150000Z"], "mail:m1");
+    send(["DTSTART:20261210T150000Z"], "mail:m1");
+    expect(told()).toEqual([`interview Interview ${page}`]);
+    send(["DTSTART:20261211T150000Z"], "mail:m2");
+    send(["DTSTART:20261211T150000Z", "STATUS:CANCELLED"], "mail:m3");
+    send(["DTSTART:20261211T150000Z"], "mail:m4");
+    expect(told()).toEqual(["Interview", "Interview moved", "Interview cancelled", "Interview is on again"].map((t) => `interview ${t} ${page}`));
+    addRound(OTHER, { type: "technical", startsAt: "2026-12-14T15:00:00.000Z", timeZone: "UTC" }, {}, { db, now: at(60) });
+    expect(told()).toHaveLength(4);
+  });
 
   it("creates the round, then the same invite updates it: moved time, more people, cancelled, back on", () => {
     seed();

@@ -159,6 +159,12 @@ export async function runDailyApply(options: DailyApplyOptions): Promise<void> {
       title: "Daily apply queue summary",
       message: stopped ? `${message} Stopped by ${stopped === "error" ? "an error" : "the kill switch"}.` : message,
       context: { ...summary, ...(isPaced ? { paced: true, slotIndex, runsPerDay: pacing.runsPerDay } : {}), stopped },
+      notify: stopped === "error"
+        ? { kind: "problem", key: "scheduled-apply:error", title: "An apply run stopped on an error", body: "" }
+        : summary.submitted > 0 && {
+          kind: "activity", key: `scheduled-apply:${claimKey}`, page: "/applied", action: "Open applied", body: "",
+          title: `${summary.submitted} ${summary.submitted === 1 ? "application" : "applications"} sent`,
+        },
     }, { db, now: now() });
   }
 }

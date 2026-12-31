@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { runDailyApplicationDue } from "../../../scheduler/application-due.js";
+import { listNotificationEvents } from "../../notify/events.js";
 import { extractDeadlines } from "../../inbox/deadlines.js";
 import { applyApplicationDueRules, listApplicationDue, saveApplicationDeadline } from "../application-due.js";
 import { repairUndatedMailRejections } from "../application-stages.js";
@@ -126,19 +127,20 @@ it("takes a late rejection over scan expiry and preserves explicit withdrawal", 
   expect(listStageHistory({ gigKey }, opts).at(-1)).toMatchObject({ toStage: "withdrawn" });
 });
 
-it("sends one daily summary with upcoming deadlines and quiet applications", async () => {
+it("records one follow-up event with upcoming deadlines and quiet applications", async () => {
   const gigKey = seed("assessment");
   seed("quiet");
   const opts = { db: temp.db() };
   saveApplicationDeadline(gigKey, {
     kind: "assessment", dueAt: "2026-02-12T00:00Z", source: "tracker", observedAt: "2026-02-10T00:00Z", evidence: "board-row",
   }, opts);
-  const notify = vi.fn();
-  await runDailyApplicationDue({}, Date.parse("2026-02-11"), notify, opts);
-  expect(notify).toHaveBeenCalledTimes(1);
-  expect(notify).toHaveBeenCalledWith({
-    title: "GigRadar application follow-ups",
-    body: expect.stringMatching(/1 due within 48 hours or overdue · 1 gone quiet\. Engineer assessment, Engineer quiet/),
+  await runDailyApplicationDue({}, Date.parse("2026-02-11"), opts);
+  await runDailyApplicationDue({}, Date.parse("2026-02-11"), opts);
+  const events = listNotificationEvents(opts).filter((e) => e.kind === "follow-up");
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({
+    title: "Follow-ups: 1 due within 48 hours or overdue, 1 gone quiet",
+    body: expect.stringContaining("Engineer assessment, Engineer quiet"),
   });
 });
 

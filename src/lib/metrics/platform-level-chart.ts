@@ -1,5 +1,5 @@
 import { getPlatform } from "../accounts/platforms.js";
-import { platformLabel } from "./application-dimensions.js";
+import { platformLabel } from "./platform-label.js";
 import type { UnleveledCause } from "../matching/priority-level.js";
 
 interface ChartInput {
