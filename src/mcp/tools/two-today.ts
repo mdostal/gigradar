@@ -11,10 +11,12 @@ import { withTransaction } from "../../lib/store/db.js";
 import { findPersonByHandle, getPerson } from "../../lib/store/people.js";
 import { activeHolds, addHold, EVENT_KINDS, eventsWithoutSource, getEvent, isRealDay, listRequests, listRunnersUp, nowOf, openTwoToday, recordEvents, setOutsideRequests, type TwoRequest } from "../../lib/store/two-today.js";
 import { peopleByProfile } from "../../lib/two-today/check.js";
-import { keepPerson, runDay } from "../../lib/two-today/collect.js";
+import { runDay } from "../../lib/two-today/collect.js";
+import { companyChart, recordCompanyMap, shortChart, type Chart, type ChartNode } from "../../lib/two-today/company-map.js";
 import { signalProviders, twoTodayContext } from "../../lib/two-today/context.js";
 import { agentOf, askDoor, GIVE, giveContacts, givenContacts, MAX_GIVEN_A_DAY, MAX_RESERVE_DAYS, release, report, reserve, RESERVE_DAYS } from "../../lib/two-today/door.js";
 import { addForApplication, readyToSend, recordAccepted, recordLater, recordNo, recordReplied, recordResult, recordSent } from "../../lib/two-today/flow.js";
+import { keepPerson } from "../../lib/two-today/keep-person.js";
 import { results } from "../../lib/two-today/results.js";
 import { weeklyRoom, type TwoContext } from "../../lib/two-today/room.js";
 import { addDays, localDay, morningOf, weekOf } from "../../lib/two-today/working-days.js";
@@ -48,11 +50,32 @@ function present(request: TwoRequest, ctx: TwoContext) {
   };
 }
 
+/** The chart the owner sees on the card, as one list. */
+function presentChart(request: TwoRequest, ctx: TwoContext) {
+  const company = (request.eventId === null ? null : getEvent(request.eventId, ctx)?.company) ?? getPerson(request.personId, ctx)?.company?.name;
+  if (!company) return null;
+  const full = companyChart(company, ctx, { first: request.personId, second: request.secondPersonId, offer: ctx.settings.offers.find((offer) => offer.id === request.offerId) });
+  const chart: Chart = shortChart(full) ?? full;
+  const clean = (text: string) => redactContactDetails(text);
+  const people: unknown[] = [];
+  const add = (nodes: ChartNode[], boss: string | null) => {
+    for (const node of nodes) {
+      people.push({
+        personId: node.person.id, name: clean(node.person.name), role: node.person.role ? clean(node.person.role) : null, contact: node.place,
+        reportsTo: boss, ...(boss && node.guessed ? { reportsToGuessed: true } : {}), marks: node.marks.map((mark) => `${clean(mark.label)}${mark.guessed ? " (guessed)" : ""}`),
+      });
+      add(node.reports, clean(node.person.name));
+    }
+  };
+  add([...chart.roots, ...chart.loose], null);
+  return wrapUntrustedBoardData(full.source ?? "gigradar", { company: full.company, source: full.source, asOf: full.asOf, mapLink: full.mapUrl, total: full.total + full.leftOut, people });
+}
+
 export function registerTwoTodayTools(server: McpServer): void {
   server.registerTool("get_two_today", {
     title: "Two for today",
     description:
-      "Today's one or two people with the event behind each, why them, the second option and the draft; the runners-up and why not; open requests from earlier days; how much room is left this week; and results by event type, role and wording (too few is said as such). Approving a text happens on the dashboard, by the owner.",
+      "Today's one or two people with the event behind each, the chart of who is who at the company, why them, the second option and the draft; the runners-up and why not; open requests from earlier days; how much room is left this week; and results by event type, role and wording (too few is said as such). Approving a text happens on the dashboard, by the owner.",
     inputSchema: { day: day.optional().describe("Another day than today.") },
     annotations: READ_ONLY,
   }, (args) => runTool(() => {
@@ -61,7 +84,7 @@ export function registerTwoTodayTools(server: McpServer): void {
     const shown = args.day ?? today;
     const requests = listRequests({ day: shown }, ctx);
     return {
-      day: shown, today: requests.map((request) => present(request, ctx)),
+      day: shown, today: requests.map((request) => ({ ...present(request, ctx), chart: presentChart(request, ctx) })),
       open: listRequests({ statuses: [...OPEN] }, ctx).filter((request) => request.day !== shown).map((request) => present(request, ctx)),
       runnersUp: listRunnersUp(shown, ctx).slice(0, 25).map((row) => {
         const event = getEvent(row.eventId, ctx);
@@ -98,6 +121,32 @@ export function registerTwoTodayTools(server: McpServer): void {
         return id === null ? [] : [{ personId: id, why: person.why ?? "", author: person.author ?? false, sharedConnection: person.sharedConnection ?? null }];
       }),
     })), ctx) }));
+  }));
+
+  const claimed = z.union([z.boolean(), z.literal("guessed")]).optional();
+  server.registerTool("record_company_map", {
+    title: "Record who is who at a company",
+    description:
+      "Keeps the chart of a company that the owner sees on the Two for today card: who leads, who reports to whom, who owns the problem, who decides and who can introduce the owner. Say `true` only for what the source says and `\"guessed\"` for what you worked out; leave out what you don't know. Replaces the earlier chart of that company, and DealFrame won't replace it. Record it before pick_two_today, so that the right person is picked. Writes to nobody.",
+    inputSchema: {
+      company: line(200), source: line(200).describe("Where this comes from, for example DealFrame."),
+      asOf: day.optional().describe("The day the source shows."),
+      mapLink: z.url({ protocol: /^https$/ }).max(4000).optional().describe("The company's map in DealFrame."),
+      people: z.array(z.object({
+        name: line(200), role: line(200).nullable().optional(), profileLink: link.nullable().optional(),
+        reportsTo: line(4000).nullable().optional().describe("The name or profile link of the person they report to."),
+        reportsToGuessed: z.boolean().optional(), leads: claimed.describe("Leads the company."), ownsProblem: claimed.describe("Owns the problem the owner can help with."), decides: claimed,
+        canIntroduce: z.boolean().optional().describe("Knows the owner well enough to introduce them."),
+        knownThrough: line(200).nullable().optional().describe("Full name of somebody the owner and they both know."),
+      }).strict()).min(1).max(200),
+    },
+    annotations: WRITE_IDEMPOTENT,
+  }, ({ company, source, asOf, mapLink, people }) => runTool(() => {
+    const kept = recordCompanyMap({
+      company, source, byHand: true, asOf: asOf ?? null, mapUrl: mapLink ?? null, leftOut: 0,
+      people: people.map(({ profileLink, ...person }) => ({ ...person, profileUrl: profileLink ?? null })),
+    }, twoTodayContext());
+    return { people: kept.people.map((person) => person.id), notSaved: wrapUntrustedBoardData("agent", kept.notSaved) };
   }));
 
   server.registerTool("pick_two_today", {

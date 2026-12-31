@@ -7,6 +7,8 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { z } from "zod";
 import { FunnelRegistry, plan, type Company, type FunnelAdapter, type Plan } from "./adapter.js";
 
+/** An account's relationship map in DealFrame's own app, as its routes name it (read 2026-12-31; the docs don't). */
+export const mapLink = (accountId: string) => `https://app.dealframe.ai/relationships/${encodeURIComponent(accountId)}`;
 export const endpoint = "https://api.dealframe.ai/functions/v1/mcp-server";
 
 /** Every tool GigRadar may call, with the arguments it uses. DealFrame calls its credits "actions". */
@@ -41,7 +43,7 @@ const id = z.union([z.string().min(1), z.number()]).transform(String);
 const text = z.string().nullish();
 const account = z.object({ id, name: z.string(), website: text });
 const contact = z.object({ id, name: z.string(), title: text, account_id: id.nullish(), email: text, phone: text, linkedin_url: text, decision_maker: z.boolean().nullish() });
-const connection = z.object({ source_contact_id: id, target_contact_id: id, relationship_type: text });
+const connection = z.object({ source_contact_id: id, target_contact_id: id, relationship_type: text, connection_source: text });
 const rate = z.object({ key: z.string(), label: z.string().nullish(), cost: z.number().nonnegative(), unit: text });
 const accountSignal = z.object({
   id, signals: z.array(z.unknown()), signal_citations: z.array(z.string()).nullish(), account: z.object({ id, name: z.string() }).nullish(),

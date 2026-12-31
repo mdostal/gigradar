@@ -4,10 +4,12 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { TwoSettings } from "../config/two-for-today.js";
 import { readRawConfig } from "../config/save.js";
-import { dealframeCalls, endpoint, relationshipMap, type DealFrameClient } from "../funnel/dealframe.js";
+import { dealframeCalls, endpoint, mapLink, type DealFrameClient } from "../funnel/dealframe.js";
 import { isRealDay, type EventKind } from "../store/two-today.js";
 
-export interface ProviderPerson { name: string; role: string | null; profileUrl: string | null; reportsTo: string | null }
+/** `reportsTo` is another person's `ref`, or a name when the provider lists nobody by it. */
+export interface ProviderPerson { ref: string; name: string; role: string | null; profileUrl: string | null; reportsTo: string | null; reportsToGuessed?: boolean; decides?: boolean }
+export interface ProviderCompany { mapUrl: string | null; people: ProviderPerson[] }
 export interface ProviderSignal {
   ref: string; company: string; kind: EventKind; headline: string; quote: string;
   /** Null when the provider does not say it for this one signal. It is then kept, but never picked. */
@@ -17,7 +19,7 @@ export interface SignalProvider {
   id: string; label: string;
   signals(): Promise<ProviderSignal[]>;
   /** Who works there and who reports to whom. */
-  people(company: string): Promise<ProviderPerson[]>;
+  people(company: string): Promise<ProviderCompany>;
 }
 
 const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
@@ -58,6 +60,9 @@ function words(value: unknown): { headline: string; quote: string } | null {
   return { headline: signal, quote: typeof reason === "string" && reason.trim() ? `${signal}\n${reason}` : signal };
 }
 
+/** The docs don't say what a line's source can be. One that sounds worked out rather than known is shown as guessed. */
+const GUESSED = /infer|guess|predict|estimat|suggest|assum|(?<![a-z])(?:ai|auto\w*|llm)(?![a-z])/i;
+
 export function dealframeSignals(client: DealFrameClient): SignalProvider {
   const calls = dealframeCalls(client);
   return {
@@ -78,12 +83,23 @@ export function dealframeSignals(client: DealFrameClient): SignalProvider {
     },
     async people(company) {
       const account = await calls.findAccount({ name: company });
-      if (!account) return [];
+      if (!account) return { mapUrl: null, people: [] };
       const contacts = await calls.contacts(account.id);
-      const map = relationshipMap(contacts, await calls.connections(account.id));
-      return contacts.filter((row) => row.name.trim()).map((row) => ({
-        name: row.name, role: row.title?.trim() || null, profileUrl: row.linkedin_url?.trim() || null, reportsTo: map.find((item) => item.name === row.name)?.reportsTo ?? null,
-      }));
+      const lines = await calls.connections(account.id);
+      const named = contacts.filter((row) => row.name.trim());
+      const ids = new Set(named.map((row) => row.id));
+      return {
+        mapUrl: mapLink(account.id),
+        people: named.map((row) => {
+          const bosses = lines.filter((line) => line.relationship_type === "reports_to" && line.source_contact_id === row.id && ids.has(line.target_contact_id));
+          // Two different bosses: which one is right is not for us to guess.
+          const boss = new Set(bosses.map((line) => line.target_contact_id)).size === 1 ? bosses[0]! : null;
+          return {
+            ref: row.id, name: row.name, role: row.title?.trim() || null, profileUrl: row.linkedin_url?.trim() || null, decides: row.decision_maker === true,
+            reportsTo: boss?.target_contact_id ?? null, reportsToGuessed: GUESSED.test(boss?.connection_source ?? ""),
+          };
+        }),
+      };
     },
   };
 }

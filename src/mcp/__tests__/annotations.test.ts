@@ -164,6 +164,7 @@ const EXPECTED = {
   list_hiring_posts: READ_ONLY,
   get_two_today: READ_ONLY,
   record_events: WRITE_IDEMPOTENT,
+  record_company_map: WRITE_IDEMPOTENT,
   pick_two_today: WRITE_OPEN_WORLD,
   check_two_today_send: READ_ONLY,
   record_two_today_step: WRITE_IDEMPOTENT,

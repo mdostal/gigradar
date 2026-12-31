@@ -65,6 +65,18 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS two_person_names (
     person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE, name TEXT NOT NULL, PRIMARY KEY (person_id, name)
   );
+  -- Who is who at a company. Names and roles stay in people, so erasing a person takes them off the chart too.
+  CREATE TABLE IF NOT EXISTS two_maps (
+    company_key TEXT PRIMARY KEY, company TEXT NOT NULL, map_url TEXT, source TEXT NOT NULL, by_hand INTEGER NOT NULL,
+    as_of TEXT, left_out INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS two_map_people (
+    company_key TEXT NOT NULL REFERENCES two_maps(company_key) ON DELETE CASCADE,
+    person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    boss_id INTEGER REFERENCES people(id) ON DELETE SET NULL, boss_guessed INTEGER NOT NULL DEFAULT 0,
+    leads TEXT, owns TEXT, decides TEXT,  -- 'stated', 'guessed' or NULL
+    introduces INTEGER NOT NULL DEFAULT 0, known_through TEXT, PRIMARY KEY (company_key, person_id)
+  );
   CREATE TABLE IF NOT EXISTS two_provider_actions (
     id INTEGER PRIMARY KEY, day TEXT NOT NULL, provider TEXT NOT NULL, tool TEXT NOT NULL, actions INTEGER NOT NULL, at TEXT NOT NULL
   );
@@ -182,6 +194,55 @@ export function eventsWithoutSource(from: string, opts: DbOption = {}): number {
 export function eventPeople(eventId: number, opts: DbOption = {}): Array<{ personId: number; why: string; author: boolean; sharedConnection: string | null }> {
   return openTwoToday(opts).prepare("SELECT person_id AS personId, why, author, shared_connection AS sharedConnection FROM two_event_people WHERE event_id = ? ORDER BY person_id").all(eventId)
     .map((row) => ({ ...(row as { personId: number; why: string; sharedConnection: string | null }), author: row.author === 1 }));
+}
+
+export type Claim = "stated" | "guessed" | null;
+export interface MapPerson {
+  personId: number; bossId: number | null; bossGuessed: boolean;
+  leads: Claim; owns: Claim; decides: Claim; introduces: boolean; knownThrough: string | null;
+}
+export interface CompanyMap {
+  company: string; mapUrl: string | null; source: string; byHand: boolean;
+  /** The day the source shows, YYYY-MM-DD. */
+  asOf: string | null;
+  /** People the source has beyond what was read. */
+  leftOut: number;
+  updatedAt: string; people: MapPerson[];
+}
+
+const secureLink = (value: string | null) => { const link = webLink(value); return link?.startsWith("https:") ? link : null; };
+
+/** Replaces the chart of a company. A provider never replaces one made by hand; it only adds a missing link to it. */
+export function saveCompanyMap(map: Omit<CompanyMap, "updatedAt">, opts: NowOption = {}): boolean {
+  const db = openTwoToday(opts);
+  const key = companyMemoryKey(map.company);
+  if (!key) throw new Error("A chart needs a company.");
+  const mapUrl = secureLink(map.mapUrl);
+  return withTransaction(db, () => {
+    if (!map.byHand && companyMap(map.company, { db })?.byHand) {
+      db.prepare("UPDATE two_maps SET map_url = COALESCE(map_url, ?) WHERE company_key = ?").run(mapUrl, key);
+      return false;
+    }
+    db.prepare("DELETE FROM two_map_people WHERE company_key = ?").run(key);
+    db.prepare("DELETE FROM two_maps WHERE company_key = ?").run(key);
+    db.prepare("INSERT INTO two_maps (company_key, company, map_url, source, by_hand, as_of, left_out, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(key, oneLine(map.company).slice(0, 200), mapUrl, oneLine(map.source).slice(0, 200), map.byHand ? 1 : 0, map.asOf && isRealDay(map.asOf) ? map.asOf : null, map.leftOut, nowOf(opts));
+    const add = db.prepare("INSERT INTO two_map_people (company_key, person_id, boss_id, boss_guessed, leads, owns, decides, introduces, known_through) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    for (const row of map.people) {
+      add.run(key, row.personId, row.bossId, row.bossGuessed ? 1 : 0, row.leads, row.owns, row.decides, row.introduces ? 1 : 0, row.knownThrough ? oneLine(row.knownThrough).slice(0, 200) : null);
+    }
+    return true;
+  });
+}
+
+export function companyMap(company: string, opts: DbOption = {}): CompanyMap | null {
+  const db = openTwoToday(opts);
+  const key = companyMemoryKey(company);
+  const row = db.prepare("SELECT company, map_url AS mapUrl, source, by_hand AS byHand, as_of AS asOf, left_out AS leftOut, updated_at AS updatedAt FROM two_maps WHERE company_key = ?").get(key) as unknown as Omit<CompanyMap, "people" | "byHand"> & { byHand: number } | undefined;
+  if (!row) return null;
+  const people = db.prepare(`SELECT person_id AS personId, boss_id AS bossId, boss_guessed AS bossGuessed, leads, owns, decides, introduces, known_through AS knownThrough
+    FROM two_map_people WHERE company_key = ? ORDER BY rowid`).all(key) as unknown as Array<Omit<MapPerson, "bossGuessed" | "introduces"> & { bossGuessed: number; introduces: number }>;
+  return { ...row, byHand: row.byHand === 1, people: people.map((item) => ({ ...item, bossGuessed: item.bossGuessed === 1, introduces: item.introduces === 1 })) };
 }
 
 export interface TwoRequest {

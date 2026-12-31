@@ -34,6 +34,8 @@ export interface Candidate {
   /** Second degree on LinkedIn, or context the two share. */
   warm: string | null;
   why: string | null;
+  /** The company's chart says so; a guess does not count here. */
+  owns?: boolean;
 }
 export interface ChosenPerson { personId: number; why: string; roleGroup: string; sharedConnection: string | null; warm: string | null; rank: number }
 
@@ -41,18 +43,19 @@ export interface ChosenPerson { personId: number; why: string; roleGroup: string
 export function choosePeople(candidates: readonly Candidate[], offer: Offer): ChosenPerson[] {
   return candidates.flatMap((person): ChosenPerson[] => {
     const owner = offer.owners.findIndex((role) => person.role !== null && mentions(person.role, role));
-    if (owner === -1 && !person.author) return [];
+    if (owner === -1 && !person.author && !person.owns) return [];
     const parts = [
       ...(person.author ? ["wrote the post"] : []),
+      ...(person.owns ? ["owns this problem, as the chart of the company says"] : []),
       ...(owner >= 0 ? [`is ${person.role}, who usually owns ${offer.label}`] : []),
       ...(person.sharedConnection ? [`you both know ${person.sharedConnection}`] : person.warm ? [person.warm] : []),
       ...(person.why ? [person.why] : []),
     ];
     return [{
       personId: person.personId, sharedConnection: person.sharedConnection, warm: person.warm,
-      roleGroup: owner >= 0 ? offer.owners[owner]! : "wrote the post",
+      roleGroup: owner >= 0 ? offer.owners[owner]! : person.author ? "wrote the post" : person.role ?? "owns the problem",
       why: `${person.name} ${parts.join("; ")}.`.replace(/\.\.$/, "."),
-      rank: (person.author ? 40 : 0) + (owner >= 0 ? 30 - Math.min(owner, 10) * 2 : 0) + (person.sharedConnection ? 8 : person.warm ? 4 : 0),
+      rank: (person.author ? 40 : 0) + (person.owns ? 45 : 0) + (owner >= 0 ? 30 - Math.min(owner, 10) * 2 : 0) + (person.sharedConnection ? 8 : person.warm ? 4 : 0),
     }];
   }).sort((a, b) => b.rank - a.rank || a.personId - b.personId);
 }

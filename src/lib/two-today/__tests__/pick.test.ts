@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getPerson, recordInteraction, setRelationshipContext, upsertPerson } from "../../store/people.js";
 import { addHold, EVENT_KINDS, getEvent, listRequests, listRunnersUp } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
-import { keepPerson } from "../collect.js";
+import { keepPerson } from "../keep-person.js";
 import { connectionNote, VARIANTS } from "../draft.js";
 import { addForApplication, approveRequest, pickToday, recordNo, recordSent, setChannel, skipRequest, useSecondPerson, withdrawApproval } from "../flow.js";
 import { bestOffer, mentions } from "../rank.js";

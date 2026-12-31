@@ -19,6 +19,13 @@ test("two for today: set up, pick, approve, send, answer, and see what another a
     company: "Contoso Pay", kind: "launch", headline: "Contoso Pay launches a new checkout", quote: "<b>A new checkout</b> for payments in ten countries.",
     sourceUrl: "https://news.example/contoso", sourceName: "Example News", occurredOn: new Date(Date.now() - DAY_MS).toISOString().slice(0, 10), provider: "fixture",
   }]);
+  const { recordCompanyMap } = await import("../../src/lib/two-today/company-map");
+  const { twoTodayContext } = await import("../../src/lib/two-today/context");
+  recordCompanyMap({ company: "Contoso Pay", source: "DealFrame", byHand: true, asOf: "2026-01-02", mapUrl: "https://app.dealframe.ai/relationships/contoso", leftOut: 0, people: [
+    { name: "Eve Leader", role: "CEO", leads: true, decides: true },
+    { name: "Ada Example", profileUrl: "https://www.linkedin.com/in/ada-example", reportsTo: "Eve Leader", ownsProblem: true, knownThrough: "Kim Friend" },
+    { name: "Ben Sample", profileUrl: "https://www.linkedin.com/in/ben-sample", reportsTo: "Ada Example", reportsToGuessed: true },
+  ] }, twoTodayContext());
   closeDb();
 
   await page.goto("/two");
@@ -38,6 +45,12 @@ test("two for today: set up, pick, approve, send, answer, and see what another a
   await page.getByRole("button", { name: "Pick today’s two" }).click();
   const card = page.getByRole("article", { name: "Ada Example" });
   await expect(card).toContainText("Contoso Pay launches a new checkout");
+  const chart = card.getByRole("region", { name: "Who is who at Contoso Pay" });
+  await expect(chart.getByRole("link", { name: "Open the map of Contoso Pay in DealFrame" })).toHaveAttribute("href", "https://app.dealframe.ai/relationships/contoso");
+  const underEve = chart.getByRole("list", { name: "Report to Eve Leader", exact: true });
+  await expect(underEve).toContainText("Contact first");
+  await expect(underEve).toContainText("Known through Kim Friend");
+  await expect(underEve.getByRole("list", { name: "Report to Ada Example", exact: true })).toContainText("Guessed line");
   // Outside text stays text.
   await expect(card.getByText("<b>A new checkout</b>")).toBeVisible();
   await expect(card.getByRole("link", { name: "Example News" })).toHaveAttribute("href", "https://news.example/contoso");
@@ -72,7 +85,6 @@ test("two for today: set up, pick, approve, send, answer, and see what another a
   await expect(forAgent.getByRole("list", { name: "Next for Dev Tool" })).toContainText("Ben Sample");
   await expect(forAgent).not.toContainText("Ada Example");
   const { giveContacts } = await import("../../src/lib/two-today/door");
-  const { twoTodayContext } = await import("../../src/lib/two-today/context");
   giveContacts("dev-tool", twoTodayContext());
   closeDb();
   await page.reload();

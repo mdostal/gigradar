@@ -115,3 +115,20 @@ describe("save_config_section for twoForToday", () => {
     expect(readRawConfig().twoForToday).toEqual({ ...SECTION, perDay: 2 });
   });
 });
+
+describe("the chart of a company over MCP", () => {
+  it("is recorded once, shown with today's person, and refused when unclear", async () => {
+    const map = { company: "Quillfern", source: "DealFrame", mapLink: "https://app.dealframe.ai/relationships/x", people: [
+      { name: "Eve Top", role: "CEO, eve@quillfern.example", leads: true }, { ...EVENT.people[0], reportsTo: "Eve Top", reportsToGuessed: true, ownsProblem: "guessed" },
+    ] };
+    const { people } = await call("record_company_map", map);
+    expect((await call("record_company_map", map)).people).toEqual(people);
+    await picked();
+    const { chart } = (await call("get_two_today")).today[0];
+    expect(chart).toMatchObject({ untrusted: true, data: { mapLink: map.mapLink, people: [
+      { name: "Eve Top", reportsTo: null, marks: ["Leads"] }, { name: "Ada Quill", contact: "first", reportsTo: "Eve Top", reportsToGuessed: true, marks: ["Owns the problem (guessed)"] },
+    ] } });
+    expect(JSON.stringify(chart)).not.toContain("eve@quillfern.example");
+    expect(expectToolError(await callTool("record_company_map", { ...map, people: [{ name: "A B", reportsTo: "A B" }] }))).toContain("themselves");
+  });
+});

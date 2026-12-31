@@ -5,7 +5,7 @@ import { recordInteraction, getPerson, getRelationshipContext, listPeople, setRe
 import { withTransaction } from "../store/db.js";
 import { getGig } from "../store/gigs.js";
 import {
-  activeHolds, addHold, datedEvents, eventPeople, getEvent, getRequest, insertRequest, isRealDay, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
+  activeHolds, addHold, companyMap, datedEvents, eventPeople, getEvent, getRequest, insertRequest, isRealDay, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
   type RequestStatus, type RunnerUp, type TwoEvent, type TwoRequest,
 } from "../store/two-today.js";
 import { contactCheck, messages, requireFree, samePerson, wroteSince, type Message } from "./check.js";
@@ -57,14 +57,16 @@ function pastTime(value: string | undefined, ctx: TwoContext, notBefore?: string
 function candidatesFor(event: TwoEvent, ctx: TwoContext): Candidate[] {
   const named = new Map(eventPeople(event.id, ctx).map((person) => [person.personId, person]));
   const company = getCompany({ name: event.company }, ctx);
-  const ids = new Set([...named.keys(), ...(company ? listPeople({ companyId: company.id }, ctx).map((person) => person.id) : [])]);
+  const chart = new Map(companyMap(event.company, ctx)?.people.map((row) => [row.personId, row]));
+  const ids = new Set([...named.keys(), ...chart.keys(), ...(company ? listPeople({ companyId: company.id }, ctx).map((person) => person.id) : [])]);
   return [...ids].flatMap((personId) => {
     const person = getPerson(personId, ctx);
     if (!person) return [];
     const link = getRelationshipContext(personId, ctx);
     const about = named.get(personId);
     return [{
-      personId, name: person.name, role: person.role, author: about?.author ?? false, sharedConnection: about?.sharedConnection ?? null,
+      personId, name: person.name, role: person.role, author: about?.author ?? false, sharedConnection: about?.sharedConnection ?? chart.get(personId)?.knownThrough ?? null,
+      owns: chart.get(personId)?.owns === "stated",
       warm: link.sharedContext ? `you share ${link.sharedContext}` : link.connectionDegree === 2 ? "a connection of somebody you know" : null,
       why: about?.why ?? null,
     }];
@@ -174,11 +176,13 @@ export function useSecondPerson(id: number, ctx: TwoContext): TwoRequest {
     requireFree(request.secondPersonId, { ...ctx, requestId: id });
     const facts = factsOf({ ...request, personId: request.secondPersonId }, ctx);
     const people = request.eventId === null ? [] : eventPeople(request.eventId, ctx);
+    const event = request.eventId === null ? undefined : getEvent(request.eventId, ctx);
+    const known = event && companyMap(event.company, ctx)?.people.find((row) => row.personId === request.secondPersonId)?.knownThrough;
     const role = getPerson(request.secondPersonId, ctx)?.role ?? null;
     const variant = facts ? draftVariant(request) : request.variant;
     return move(id, ["suggested"], {
       personId: request.secondPersonId, personWhy: request.secondWhy ?? "", secondPersonId: request.personId, secondWhy: request.personWhy,
-      sharedConnection: people.find((person) => person.personId === request.secondPersonId)?.sharedConnection ?? null, roleGroup: role, variant,
+      sharedConnection: people.find((person) => person.personId === request.secondPersonId)?.sharedConnection ?? known ?? null, roleGroup: role, variant,
       note: facts ? (request.channel === "direct-message" ? directMessage(facts, ctx.settings.group) : connectionNote(facts, variant as Variant, ctx.settings.noteMaxLength)) : request.note,
     }, ctx);
   });

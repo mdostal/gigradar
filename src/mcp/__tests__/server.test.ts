@@ -302,6 +302,7 @@ describe("createServer: tool registration", () => {
         "record_application",
         "record_board_care_check",
         "record_board_worked",
+        "record_company_map",
         "record_deep_dive_answer",
         "record_employer_limit",
         "record_events",

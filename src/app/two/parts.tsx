@@ -6,9 +6,11 @@ import { getGig } from "@/lib/store/gigs";
 import { getPerson, type StoredPerson } from "@/lib/store/people";
 import { getEvent, type TwoRequest } from "@/lib/store/two-today";
 import { conversation, readyToSend } from "@/lib/two-today/flow";
+import { companyChart } from "@/lib/two-today/company-map";
 import { KIND_WORDS } from "@/lib/two-today/rank";
 import type { TwoContext } from "@/lib/two-today/room";
 import { approveAction, approveWelcomeAction, stepAction } from "./actions";
+import { CompanyChart } from "./company-chart";
 import { CopyText } from "./copy-text";
 
 export const control = "mt-1 block w-full rounded border border-brand-border bg-brand-bg p-2 text-brand-text max-sm:min-h-11 max-sm:text-base";
@@ -25,7 +27,7 @@ const messageBox = "mt-1 whitespace-pre-wrap break-words rounded border border-b
 /** YYYY-MM-DD as "Wed, Jan 7, 2026", without a zone moving it to another day. */
 export const dayWords = (day: string) => new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric", year: "numeric" }).format(new Date(`${day}T12:00:00Z`));
 
-function profileLink(person: StoredPerson | null | undefined): string | null {
+export function profileLink(person: StoredPerson | null | undefined): string | null {
   const handle = person?.handles.find((item) => item.channel === "linkedin")?.handle;
   if (!handle) return null;
   const link = /^https?:\/\//i.test(handle) ? handle : `https://${handle}`;
@@ -37,7 +39,7 @@ function profileLink(person: StoredPerson | null | undefined): string | null {
   }
 }
 
-const Out = ({ href, label, children }: { href: string; label: string; children: ReactNode }) => <a className={link} aria-label={label} href={href} target="_blank" rel="noreferrer">{children}</a>;
+export const Out = ({ href, label, children }: { href: string; label: string; children: ReactNode }) => <a className={link} aria-label={label} href={href} target="_blank" rel="noreferrer">{children}</a>;
 
 /** Which request the page showed, and in what state. A change is refused when it is no longer that one. */
 const Shown = ({ request }: { request: TwoRequest }) => (
@@ -139,9 +141,12 @@ export function FirstCard({ request, ctx }: { request: TwoRequest; ctx: TwoConte
   const second = request.secondPersonId === null ? null : getPerson(request.secondPersonId, ctx);
   const direct = request.channel === "direct-message";
   const title = `person-${request.id}`;
+  const company = (request.eventId === null ? null : getEvent(request.eventId, ctx)?.company) ?? person?.company?.name;
+  const offer = ctx.settings.offers.find((item) => item.id === request.offerId);
   return (
     <article aria-labelledby={title} className={`${card} flex flex-col`}>
       <Name person={person} id={title} />
+      {company && <CompanyChart chart={companyChart(company, ctx, { first: request.personId, second: request.secondPersonId, offer })} />}
       <Reason request={request} ctx={ctx} />
       <dl className="mt-3 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_1fr]">
         <dt className="text-brand-text-dim">Why them</dt><dd>{request.personWhy}</dd>

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HiringPostsSchema } from "../../config/hiring-posts.js";
 import { getPerson } from "../../store/people.js";
-import { datedEvents, eventPeople, eventsWithoutSource, listRequests } from "../../store/two-today.js";
+import { datedEvents, eventPeople, companyMap, eventsWithoutSource, listRequests } from "../../store/two-today.js";
 import { recordHiringPosts } from "../../store/hiring-posts.js";
 import { collectFrom, runDay, runDueTwoToday } from "../collect.js";
 import type { SignalProvider } from "../provider.js";
-import { context, DAY } from "./fixture.js";
+import { context, DAY, event, person } from "./fixture.js";
 
 beforeEach(() => { vi.stubEnv("GIGRADAR_CONFIG", "/nonexistent/config.json"); });
 afterEach(() => { vi.unstubAllEnvs(); });
@@ -16,7 +16,7 @@ const provider = (over: Partial<SignalProvider> = {}): SignalProvider => ({
     { ref: "1", company: "Acme", kind: "funding", headline: "Acme raised money for payments", quote: "On January 6, 2026 Acme raised money for payments", sourceUrl: "https://news.example/a", occurredOn: "2026-01-06" },
     { ref: "2", company: "Beta", kind: "launch", headline: "Beta checkout", quote: "Beta checkout", sourceUrl: null, occurredOn: null },
   ],
-  people: vi.fn(async () => [{ name: "Ana One", role: "CTO", profileUrl: "https://www.linkedin.com/in/ana-one", reportsTo: "Dee Boss" }]),
+  people: vi.fn(async () => ({ mapUrl: "https://maps.example/acme", people: [{ ref: "a", name: "Ana One", role: "CTO", profileUrl: "https://www.linkedin.com/in/ana-one", reportsTo: "Dee Boss" }] })),
   ...over,
 });
 const post = {
@@ -44,6 +44,22 @@ describe("collecting", () => {
     expect(source.people).toHaveBeenCalledTimes(1);
   });
 
+  it("gets the chart of a picked company it has none of, and again only when that is a week old", async () => {
+    const ctx = context();
+    person(ctx, "Ana One", "CTO", "Delta");
+    event(ctx, "Delta");
+    const source = provider({ signals: async () => [] });
+    const run = (now = ctx.now) => runDay({ ...ctx, now }, [(work) => work(source)]);
+    await run();
+    expect(source.people).toHaveBeenCalledWith("Delta");
+    expect(companyMap("Delta", ctx)).toMatchObject({ source: "Fake", asOf: DAY, mapUrl: "https://maps.example/acme" });
+    await run();
+    expect(source.people).toHaveBeenCalledTimes(1);
+    ctx.db.prepare("UPDATE two_maps SET updated_at = '2025-12-20T12:00:00.000Z'").run();
+    await run();
+    expect(source.people).toHaveBeenCalledTimes(2);
+  });
+
   it("goes on when a source fails, and names it", async () => {
     const ctx = context();
     const day = await runDay(ctx, [async () => { throw new Error("Fake did not answer."); }, (work) => work(provider())]);
@@ -54,7 +70,7 @@ describe("collecting", () => {
     const ctx = context();
     const source = provider({
       signals: async () => ["Acme", "Beta"].map((company, i) => ({ ref: `${i}`, company, kind: "funding" as const, headline: `${company} raised money for payments`, quote: `${company} raised money for payments`, sourceUrl: `https://news.example/${i}`, occurredOn: "2026-01-06" })),
-      people: async (company) => { if (company === "Acme") throw new Error("Two companies are called Acme."); return [{ name: "Ben Two", role: "CTO", profileUrl: "https://www.linkedin.com/in/ben-two", reportsTo: null }]; },
+      people: async (company) => { if (company === "Acme") throw new Error("Two companies are called Acme."); return { mapUrl: null, people: [{ ref: "b", name: "Ben Two", role: "CTO", profileUrl: "https://www.linkedin.com/in/ben-two", reportsTo: null }] }; },
     });
     const day = await runDay(ctx, [(work) => work(source)]);
     expect(day.problems).toEqual(["Two companies are called Acme."]);
