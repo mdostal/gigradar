@@ -17,10 +17,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
-import { guardHost } from "../vendor/local-names/app.mjs";
+import { fromTailnet, guardHost } from "../vendor/local-names/app.mjs";
 import { addressFor, hostAllowed, NameTakenError, pickName, register, registryDir, unregister } from "../vendor/local-names/registry.mjs";
 import { APP_NAME, installDataDir, liveRuns, readState, writeState } from "./address.mjs";
 import { browserOpensLocalNames, openOldAddress, portInUse } from "./old-address.mjs";
+import { NOT_OWNER, ownerCheck, TAILNET_MODE } from "./tailnet.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** The port every install used before it had a local name. Only the move-over reads it. */
@@ -93,7 +94,7 @@ function listen(server, port) {
 
 /** Start the shared front door with a clean environment; see front-door.mjs. @param {string} dir @param {Env} env @returns {Promise<void>} */
 function startFrontDoor(dir, env) {
-  const keep = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "LOCAL_NAMES_DIR", "LOCAL_NAMES_PORT", "LOCALAPPDATA", "USERPROFILE", "SystemRoot", "TMPDIR", "TEMP", "TMP"];
+  const keep = ["HOME", "PATH", "USER", "LOGNAME", "XDG_RUNTIME_DIR", "XDG_STATE_HOME", "LOCAL_NAMES_DIR", "LOCAL_NAMES_PORT", "LOCAL_NAMES_TAILNET_HELPER", "LOCALAPPDATA", "USERPROFILE", "SystemRoot", "TMPDIR", "TEMP", "TMP"];
   const clean = Object.fromEntries(keep.flatMap((key) => (env[key] ? [[key, env[key]]] : [])));
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [path.join(ROOT, "server", "front-door.mjs"), dir], {
@@ -110,7 +111,7 @@ async function takeName(saved, app, dir) {
     const first = saved && (await pickName(saved, { dir, max: 1 }).catch(() => null));
     const name = first || (await pickName(APP_NAME, { dir }));
     try {
-      return await register(name, { ...app, id: crypto.randomUUID(), health: "/healthz" }, { dir });
+      return await register(name, { ...app, id: crypto.randomUUID(), health: "/healthz", tailnet: TAILNET_MODE }, { dir });
     } catch (e) {
       // Another program took it between the look and the claim.
       if (!(e instanceof NameTakenError) || attempt >= 5) throw e;
@@ -138,23 +139,46 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
   /** @type {(h: Handlers) => void} */
   let markReady = () => {};
   const ready = new Promise((resolve) => { markReady = resolve; });
+  let dir = "";
+  /** @type {Awaited<ReturnType<typeof takeName>> | null} */
+  let entry = null;
+  // At the tailnet name the helper has checked the front door's proof; this
+  // checks that the person is the one whose data GigRadar holds.
+  const isOwner = ownerCheck({ env, dataDir, dir: () => dir, name: () => name });
+  /** @param {http.IncomingMessage} req */
+  const allowedUser = (req) => {
+    const user = /** @type {{ tailnetUser?: { login: string, name: string } }} */ (/** @type {unknown} */ (req)).tailnetUser;
+    return user ? isOwner(user).catch(() => false) : Promise.resolve(true);
+  };
 
   const server = http.createServer((req, res) => {
-    if (req.url === "/healthz") {
+    const user = /** @type {{ tailnetUser?: unknown }} */ (/** @type {unknown} */ (req)).tailnetUser;
+    if (req.url === "/healthz" && !user) {
       res.writeHead(handlers ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
       res.end(JSON.stringify({ service: APP_NAME, ok: !!handlers }));
       return;
     }
     // Next.js trusts this header over Host, and nothing in front of us sets it.
     delete req.headers["x-forwarded-host"];
-    void ready.then((h) => h.request(req, res));
+    void allowedUser(req).then((ok) => {
+      if (ok) return ready.then((h) => h.request(req, res));
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+      res.end(NOT_OWNER);
+    });
   });
   server.on("upgrade", (req, socket, head) => {
     socket.on("error", () => {});
     delete req.headers["x-forwarded-host"];
-    void ready.then((h) => h.upgrade(req, socket, head));
+    void allowedUser(req).then((ok) => {
+      if (ok) return ready.then((h) => h.upgrade(req, socket, head));
+      socket.end(`HTTP/1.1 403 Forbidden\r\nconnection: close\r\ncontent-type: text/plain; charset=utf-8\r\ncontent-length: ${Buffer.byteLength(NOT_OWNER)}\r\n\r\n${NOT_OWNER}`);
+    });
   });
-  guardHost(server, (/** @type {string | undefined} */ host) => hostAllowed(host, { name, port }));
+  // A request at another Host passes only with the front door's proof for this
+  // app's own entry (section 9). Every other request loses the headers that
+  // say who is asking, so no program on this computer can make them up.
+  guardHost(server, (/** @type {string | undefined} */ host, /** @type {http.IncomingMessage} */ req) =>
+    fromTailnet(req, { dir, tailnet: entry ? TAILNET_MODE : undefined, id: entry?.id }) || hostAllowed(host, { name, port }));
   /** @type {Set<import("node:net").Socket>} */
   const sockets = new Set();
   server.on("connection", (socket) => {
@@ -182,9 +206,6 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
   }
   markReady(handlers);
 
-  let dir = "";
-  /** @type {Awaited<ReturnType<typeof takeName>> | null} */
-  let entry = null;
   try {
     dir = registryDir(env);
     entry = await takeName(saved?.name, { url: direct, version }, dir);

@@ -9,6 +9,7 @@ has_ui: true
 # mdostal/vulcan docs/local-names.md
 local_names:
   name: gigradar
+  tailnet: identity
 
 ship_target:
   kind: github-release

@@ -37,7 +37,8 @@ export function control(command, dir = registryDir()) {
   });
 }
 
-export async function acquire(dir, status, stop) {
+/** `tailnet()` answers the `tailnet` command, next to the state. */
+export async function acquire(dir, status, stop, tailnet) {
   const file = endpoint(dir);
   const server = net.createServer((socket) => {
     socket.on('error', () => {});
@@ -46,7 +47,8 @@ export async function acquire(dir, status, stop) {
       try {
         const state = await status;
         if (state && data.toString() === 'stop') await stop();
-        socket.end(JSON.stringify(state));
+        const more = state && data.toString() === 'tailnet' && (await tailnet?.());
+        socket.end(JSON.stringify(more ? { ...state, tailnet: more } : state));
       } catch {
         socket.destroy();
       }

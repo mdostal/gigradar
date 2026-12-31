@@ -27,6 +27,8 @@ export const FRONT_DOOR_FILE = 'front-door.state.json';
 export const NAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 /** Names the front door keeps for itself. */
 export const RESERVED_NAMES = new Set(['localhost', 'www', 'front-door']);
+/** How an app that opts in to tailnet names knows its user (section 9). */
+export const TAILNET_MODES = ['own-sign-in', 'identity'];
 
 /** An entry younger than this is still starting: a failed health check does not make it stale. */
 export const STALE_AGE_MS = 30_000;
@@ -118,6 +120,17 @@ export function pidAlive(pid) {
     return true;
   } catch (e) {
     return e.code === 'EPERM';
+  }
+}
+
+/** True when this process is alive and ours: another user's holds no name of ours. */
+export function pidIsOurs(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -255,7 +268,7 @@ function writeExclusive(file, body) {
  * app holds; removes a stale entry (see isStale) and takes the name over.
  * Exclusive create, so two apps starting at once cannot both win.
  *
- * entry: { id?, version?, url, pid?, health?, connect? }
+ * entry: { id?, version?, url, pid?, health?, connect?, tailnet? }
  * stale: options for isStale (tests).
  */
 export async function register(name, entry, { dir = registryDir(), stale } = {}) {
@@ -270,8 +283,12 @@ export async function register(name, entry, { dir = registryDir(), stale } = {})
     pid: entry.pid ?? process.pid,
     health: entry.health ?? '/healthz',
     connect: entry.connect ?? null,
+    ...(entry.tailnet ? { tailnet: entry.tailnet } : {}),
     started_at: new Date().toISOString()
   };
+  if (entry.tailnet && !TAILNET_MODES.includes(entry.tailnet)) {
+    throw new Error(`tailnet must be one of ${TAILNET_MODES.join(', ')}, got ${entry.tailnet}`);
+  }
   if (!isLoopbackUrl(record.url)) {
     throw new Error(`url must be a loopback http address, got ${record.url}`);
   }
