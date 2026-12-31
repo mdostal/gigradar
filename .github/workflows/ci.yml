@@ -47,8 +47,8 @@ jobs:
       - if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
         run: npm test
 
-      - if: github.base_ref == 'main' || github.ref == 'refs/heads/main'
-        run: npx playwright install --with-deps chromium
+      # eval:apply below needs the browser on every run, not only for main.
+      - run: npx playwright install --with-deps chromium
 
       # PANT-1847 / PANT-1870: apply-quality evals. Fails the PR when any recorded form
       # fixture gets an invented answer, the wrong resume, a field in an
