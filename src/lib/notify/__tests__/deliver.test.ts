@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import { addRound } from "../../apply/interview-rounds.js";
+import { recordApplication, recordScan } from "../../store/index.js";
+import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
+import { deliverNotifications, type DeliveryConfig } from "../deliver.js";
+import type { DesktopNotification } from "../desktop.js";
+import { listNotificationEvents, recordNotificationEvent } from "../events.js";
+import { persistIssue, resolveIssue } from "../issues.js";
+import { needsAnswerNotice } from "../application.js";
+import type { NotificationKind } from "../policy.js";
+
+const temp = useTempDb("deliver");
+const at = (clock: string, day = 1) => `2026-12-0${day}T${clock}:00.000Z`;
+const tick = (now: string, config: DeliveryConfig = {}, timeZone = "UTC", send = async (_: DesktopNotification) => {}) =>
+  deliverNotifications(config, { db: temp.db(), now: new Date(now), timeZone, send });
+const event = (key: string, kind: NotificationKind, now: string, title = key) => recordNotificationEvent({ key, kind, title, body: "Why." }, { db: temp.db(), now });
+const outcomes = () => Object.fromEntries(listNotificationEvents({ db: temp.db() }).map((e) => [e.title, e.reason ? `${e.outcome}: ${e.reason}` : e.outcome]));
+
+let threads = 0;
+function thread(sender: string, received: string, more: { category?: string; triage?: string } = {}): number {
+  const n = ++threads;
+  return Number(temp.db().prepare(`INSERT INTO unified_inbox_threads
+    (source, account_id, external_thread_id, sender, subject, category, urgency, triage, deep_link, last_message_at, last_inbound_at, first_seen_at, updated_at)
+    VALUES ('mail', 'me', ?, ?, 'Platform Lead', ?, 'normal', ?, 'https://example.test', ?, ?, ?, ?)`)
+    .run(`t${n}`, sender, more.category ?? "direct-message", more.triage ?? "needs-action", received, received, received, received).lastInsertRowid);
+}
+
+describe("delivery (PANT-4782)", () => {
+  it("each popup says what happened, why it matters, and has one action on the right page", async () => {
+    recordNotificationEvent({ ...needsAnswerNotice("board:1", "Platform Lead at Northwind", "It asks for your notice period. Only you know it."), key: "needs" }, { db: temp.db(), now: at("10:00") });
+    expect(await tick(at("10:01"))).toEqual([{
+      title: "Your application needs you: Platform Lead at Northwind", body: "It asks for your notice period. Only you know it.",
+      action: { label: "Finish it", url: "http://127.0.0.1:3000/apply" },
+    }]);
+    expect(await tick(at("10:02"))).toEqual([]);
+  });
+
+  it("several of one kind at once are one popup", async () => {
+    for (const name of ["A", "B", "C", "D"]) event(name, "needs-answer", at("10:00"));
+    expect(await tick(at("10:01"))).toMatchObject([{ title: "4 applications need you", body: "A, B and 2 more. They wait until you answer.", action: { label: "Open applications to finish" } }]);
+  });
+
+  it("on, summary only and off do what they say", async () => {
+    await tick(at("09:30"));
+    event("shown", "problem", at("10:00")); event("later", "reply", at("10:00")); event("never", "interview", at("10:00"));
+    const config: DeliveryConfig = { notify: { kinds: { problem: "on", reply: "summary", interview: "off" } } };
+    expect((await tick(at("10:01"), config)).map((n) => n.title)).toEqual(["shown"]);
+    expect((await tick(at("09:00", 2), config)).map((n) => n.body)).toEqual(["later"]);
+    expect(outcomes()).toEqual({ shown: "popup", later: "summary", never: "off" });
+  });
+
+  it("quiet hours, in the person's own time zone, hold everything but a call", async () => {
+    event("reply at night", "reply", at("04:00")); event("call at night", "call-soon", at("04:00"));
+    expect((await tick(at("04:00"), {}, "America/Chicago")).map((n) => n.title)).toEqual(["call at night"]); // 22:00
+    expect((await tick(at("15:00"), {}, "America/Chicago")).map((n) => n.body)).toEqual(["reply at night"]); // 09:00
+    event("second call", "call-soon", at("04:30", 2));
+    expect(await tick(at("04:30", 2), { notify: { callsInQuietHours: false } }, "America/Chicago")).toEqual([]);
+  });
+
+  it("past the daily maximum popups wait for the summary, the most urgent kinds first; the count starts again the next day", async () => {
+    await tick(at("09:00"));
+    const config: DeliveryConfig = { notify: { maxPerDay: 1 } };
+    event("board", "signed-out", at("10:00")); event("interview", "interview", at("10:00"));
+    expect((await tick(at("10:00"), config)).map((n) => n.title)).toEqual(["interview"]);
+    event("call", "call-soon", at("11:00"));
+    expect((await tick(at("11:00"), config)).map((n) => n.title)).toEqual(["call"]);
+    expect(outcomes()).toMatchObject({ board: "summary: daily-maximum" });
+    event("tomorrow", "reply", at("08:30", 2));
+    expect((await tick(at("08:30", 2), config)).map((n) => n.title)).toEqual(["tomorrow"]);
+  });
+
+  it("the summary is one a day, only when it holds something, and counts repeats in one line", async () => {
+    expect(await tick(at("09:00"))).toEqual([]);
+    for (const n of [1, 2, 3]) event(`same${n}`, "problem", at("10:00"), "Auto-draft failed");
+    event("follow", "follow-up", at("10:00"), "2 follow-ups");
+    expect(await tick(at("12:00"))).toEqual([]);
+    expect(await tick(at("08:59", 2))).toEqual([]);
+    expect(await tick(at("09:00", 2))).toEqual([{
+      title: "Your daily summary", body: "2 follow-ups · Auto-draft failed (3 times)",
+      action: { label: "Read it", url: "http://127.0.0.1:3000/settings/notifications#recent" },
+    }]);
+    expect(await tick(at("09:01", 2))).toEqual([]);
+    expect(await tick(at("09:00", 3))).toEqual([]);
+  });
+
+  it("does not tell what was settled before it could be told", async () => {
+    const { id } = persistIssue({ severity: "warning", source: "x", title: "Broken", message: "m", notify: { kind: "problem", title: "Broken", body: "" } }, { db: temp.db(), now: at("10:00") });
+    await tick(at("10:01"));
+    resolveIssue(id, { db: temp.db(), now: at("11:00") });
+    expect(await tick(at("09:00", 2))).toEqual([]);
+  });
+
+  it("a reply from a person pops up once; history, automated mail and handled threads do not", async () => {
+    thread("Old Friend <old@northwind.example>", at("08:00"));
+    expect(await tick(at("10:00"))).toEqual([]);
+    const id = thread("Dana Reyes <dana@northwind.example>", at("10:05"));
+    thread("Example Board <no-reply@board.example>", at("10:05"));
+    thread("Robin Vale <robin@northwind.example>", at("10:05"), { triage: "done" });
+    thread("Kim Hart <kim@northwind.example>", at("10:05"), { category: "status-update" });
+    expect(await tick(at("10:06"))).toEqual([{
+      title: "Dana Reyes wrote to you", body: "About Platform Lead. They are waiting for your answer.",
+      action: { label: "Open the inbox", url: "http://127.0.0.1:3000/inbox" },
+    }]);
+    expect(await tick(at("10:07"))).toEqual([]);
+    temp.db().prepare("UPDATE unified_inbox_threads SET last_inbound_at = ? WHERE id = ?").run(at("12:00"), id);
+    expect(await tick(at("12:01"))).toHaveLength(1);
+  });
+
+  it("a call pops up once, shortly before it starts, and opens its notes", async () => {
+    const db = temp.db();
+    recordScan([{ sourceId: "b", isFullScan: false, gigs: [{ sourceId: "b", externalId: "1", title: "Platform Lead", company: "Northwind", url: "https://northwind.example/1" }] }], { db });
+    recordApplication({ gigKey: "b:1", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null, submittedAt: at("08:00") }, { db, learnedFrom: "manual" });
+    addRound("b:1", { type: "recruiter", startsAt: at("15:00"), timeZone: "UTC" }, {}, { db, now: at("09:00") });
+    expect(await tick(at("14:30"))).toEqual([]);
+    expect(await tick(at("14:45"))).toMatchObject([{ title: "Northwind: call in 15 minutes", action: { label: "Open interview notes", url: "http://127.0.0.1:3000/gigs/b%3A1/interview" } }]);
+    expect(await tick(at("14:46"))).toEqual([]);
+  });
+
+  it("is claimed before it is sent, so a failed send is never repeated", async () => {
+    event("once", "reply", at("10:00"));
+    await expect(tick(at("10:00"), {}, "UTC", async () => { throw new Error("no display"); })).rejects.toThrow("no display");
+    expect(await tick(at("10:01"))).toEqual([]);
+  });
+});
+
+describe("event keys", () => {
+  it("one happening is recorded once, or again after the days it allows", () => {
+    const opts = (now: string) => ({ db: temp.db(), now });
+    const input = { key: "k", kind: "problem" as const, title: "T", body: "B" };
+    expect(recordNotificationEvent(input, opts(at("10:00")))).toBe(true);
+    expect(recordNotificationEvent(input, opts(at("10:00", 9)))).toBe(false);
+    expect(recordNotificationEvent({ ...input, repeatAfterDays: 9 }, opts(at("09:00", 9)))).toBe(false);
+    expect(recordNotificationEvent({ ...input, repeatAfterDays: 1 }, opts(at("10:00", 2)))).toBe(true);
+  });
+});

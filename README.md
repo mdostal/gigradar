@@ -122,7 +122,7 @@ Each config group is a line of work with its own daily brief (MCP tool `get_dail
 `refreshesPerDay` is 1 to 4. A closing date is used only where the source states one. When a line has fewer than `size` new gigs since yesterday, still-new gigs from the last `carryOverDays` days fill the list, marked with the day they were first seen.
 
 
-The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and attempts a desktop notification.
+The drain uses the existing submit policy and rolling 24-hour platform limits. Policy-blocked items stay queued for a later day. The kill switch takes effect before the next item and is checked again just before submitting. Each run publishes its summary in Issues and in the daily notification summary.
 
 ## Status
 
@@ -133,7 +133,8 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 - **App:** T3 Code threads over the MCP server for the daily loop, plus one local fallback page (connections, issues, automation, the LLM key, approved drafts and a read-only gig list) that runs offline in the browser, in Electron, or as the packaged macOS app with auto-update.
 - **Apply:** assisted-apply drafting with resume management and profile-assist. Whether gigradar submits is your setting (`submitPolicy`: `manual`, `on-approval`, `graduated` or `auto`, with a kill switch, daily cap and dry run). Nothing is submitted automatically until you configure it.
 - **Integrations:** an MCP server (tools covering the dashboard loop, the apply queue and the submit policy, plus Shortlist, Gig detail and Draft review MCP Apps that render in T3 Code threads, [`docs/mcp-setup.md`](docs/mcp-setup.md)), and a Pantheon adapter that can start runs, read the explained shortlist and stage (never submit) drafts ([`docs/pantheon-adapter.md`](docs/pantheon-adapter.md)).
-- **Scheduler:** cron-driven scans with per-source backoff and desktop notifications.
+- **Scheduler:** cron-driven scans with per-source backoff.
+- **Notifications:** a popup only for what you must do or want to know now (a reply, an interview, a call about to start, an application that needs your answer, a board that signed you out), and one daily summary for the rest. Choose per kind, quiet hours and a daily maximum in Settings > Notifications.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). Docs, including the design and process story: [mdostal.github.io/gigradar/docs](https://mdostal.github.io/gigradar/docs/).
 
