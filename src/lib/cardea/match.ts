@@ -23,6 +23,8 @@ const MAX_CANDIDATES = 10;
 const MAX_JOB_LINKS = 5;
 const SAME_CONVERSATION = "same conversation";
 const LINK = "link in the message";
+/** Ends the reason of every match that rests on a link its unknown sender pasted, and of every match drawn from one. */
+export const LINK_ALONE = ", sender not confirmed";
 const LINK_NOT_ENOUGH = "the message links to it, but the sender is not known to speak for the company";
 
 export interface MatchClues {
@@ -55,6 +57,8 @@ export type CardeaMatch = CardeaTarget & (
 export function gigLabel(gig: Pick<StoredGig, "title" | "company">): string {
   return gig.company ? `${gig.title} at ${gig.company}` : gig.title;
 }
+
+export const restsOnLinkAlone = (by: string | null): boolean => by?.endsWith(LINK_ALONE) ?? false;
 
 /** Handles the other side may be on file under, most exact first. */
 export function handlesOf(channel: string, person: MatchClues["person"]): { channel: string; handle: string }[] {
@@ -101,7 +105,7 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   const byKey = new Map(gigs.map((gig) => [gig.key, gig]));
   const applied = gigsWithRecordedApplication(gigs.map((gig) => gig.key), { db });
   const applications = gigs.filter((gig) => applied.has(gig.key));
-  const matched = (gigKey: string, by: string): CardeaMatch => ({ status: "matched", ...known, gigKey, by });
+  const matched = (gigKey: string, by: string, linkAlone = false): CardeaMatch => ({ status: "matched", ...known, gigKey, by: linkAlone ? `${by}${LINK_ALONE}` : by });
   const found = new Candidates();
   const couldBe = (): CardeaMatch => ({ status: "could-be", ...known, candidates: found.list() });
 
@@ -138,12 +142,14 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   for (const q of askedIds.size ? listCardeaQuestions({}, { db }) : []) if (askedIds.has(q.id) && q.answer && !answers.some((a) => a.id === q.id)) answers.push(q);
   const conversationGigs = new Set(earlier.filter((e) => e.status === "applied" && e.gigKey && e.type !== "sender.judged").map((e) => e.gigKey!));
   for (const answer of answers) if (answer.gigKey) conversationGigs.add(answer.gigKey);
+  const settled = answers.at(-1);
   if (conversationGigs.size === 1 && found.size === 0) {
     const only = byKey.get([...conversationGigs][0]!);
     // A conversation known only by a link its sender pasted is no stronger than that link.
     const byLinkAlone = !answers.some((a) => a.gigKey) && earlier.filter((e) => e.status === "applied" && e.gigKey && e.type !== "sender.judged")
-      .every((e) => e.matchedBy === SAME_CONVERSATION || (e.matchedBy === LINK && e.type === "message.received"));
-    if (!only || !mayMove || !byLinkAlone || speaksFor(only)) return matched([...conversationGigs][0]!, SAME_CONVERSATION);
+      .every((e) => restsOnLinkAlone(e.matchedBy)) && !(only && speaksFor(only));
+    if (byLinkAlone && settled?.answer === "none") return { status: "none", ...known, final: true };
+    if (!only || !byLinkAlone || !mayMove) return matched([...conversationGigs][0]!, SAME_CONVERSATION, byLinkAlone);
     found.addGigs([only], LINK_NOT_ENOUGH);
     return couldBe();
   }
@@ -151,7 +157,6 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     found.addGigs([...conversationGigs].flatMap((key) => byKey.get(key) ?? []), "this conversation was linked to it before");
     if (!opts.strictOnly) return couldBe();
   }
-  const settled = answers.at(-1);
   if (settled && !conversationGigs.size && found.size === 0) {
     if (settled.answer === "none") return { status: "none", ...known, final: true };
     return { status: "matched", personId: settled.personId ?? known.personId, companyId: settled.companyId ?? known.companyId, by: "answered before" };
@@ -167,7 +172,8 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     const links = [...linksIn(mail), ...(clues.links ?? [])];
     const hits = onListing(links, gigs);
     if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) {
-      if (!mayMove || speaksFor(hits[0]!)) return matched(hits[0]!.key, LINK);
+      const confirmed = mail.sent || speaksFor(hits[0]!);
+      if (confirmed || !mayMove) return matched(hits[0]!.key, LINK, !confirmed);
       found.addGigs(hits, LINK_NOT_ENOUGH);
     }
     found.addGigs(hits.slice(0, MAX_CANDIDATES), "the message links to it");
@@ -197,15 +203,18 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     (c.domain && (d === c.domain.toLowerCase() || d.endsWith(`.${c.domain.toLowerCase()}`))) || domainNamesCompany(d, c.name)));
   const companyKeys = new Set(companies.map((c) => canonicalCompanyKey(c.name)));
   const reasons = new Map<string, string>();
+  const byLink = new Set<string>();
   // A company's automatic mail that says nothing about an application (a sign-in notice, a receipt) is about the company only.
   const aboutNoJob = outcome === "other" && isAutomatedSender(mail?.sender) && !clues.attendees;
   if (!aboutNoJob) for (const key of personGigs) if (applied.has(key)) reasons.set(key, `${person!.name} is linked to it`);
   if (clues.personKey && !aboutNoJob) {
-    const sure = new Set(gigKeysForCardeaPerson(clues.personKey, { db, except: [LINK, SAME_CONVERSATION] }));
+    const sure = new Set(gigKeysForCardeaPerson(clues.personKey, { db, exceptEnding: LINK_ALONE }));
     for (const key of gigKeysForCardeaPerson(clues.personKey, { db })) {
       const gig = byKey.get(key);
       if (!gig || reasons.has(key)) continue;
-      if (!mayMove || sure.has(key) || speaksFor(gig)) reasons.set(key, "earlier messages with this person were about it");
+      const linkAlone = !sure.has(key) && !speaksFor(gig);
+      if (linkAlone) byLink.add(key);
+      if (!linkAlone || !mayMove) reasons.set(key, "earlier messages with this person were about it");
       else found.addGigs([gig], LINK_NOT_ENOUGH);
     }
   }
@@ -224,7 +233,7 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     const only = byKey.get([...reasons.keys()][0]!)!;
     const otherRole = roles.length > 0 ? !fitsRoles(only)
       : title !== undefined && !sameCompanyRole({ company: company ?? only.company, role: title }, { company: only.company, role: only.title });
-    if (!otherRole) return matched(only.key, reasons.get(only.key)!);
+    if (!otherRole) return matched(only.key, reasons.get(only.key)!, byLink.has(only.key));
     reasons.set(only.key, `${reasons.get(only.key)}, but another role is named`);
   }
   for (const [key, reason] of reasons) found.addGigs([byKey.get(key)!], reason);
@@ -252,6 +261,10 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
     return couldBe();
   }
   if (person) return { status: "matched", ...known, by: "known person" };
+  // Such mail may still be word on an application there that the classifier did not recognise.
+  if (aboutNoJob && companies.length !== 1 && applications.some((gig) => domains.some((d) => domainNamesCompany(d, gig.company)))) {
+    return { status: "none", final: false, unsure: true };
+  }
   if (companies.length === 1) return { status: "matched", companyId: companies[0]!.id, by: "company address" };
   return { status: "none", final: personAnswer?.answer === "none" };
 }

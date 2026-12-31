@@ -22,7 +22,7 @@ import {
   CARDEA_CONTRACT_VERSION, CARDEA_MAX_TEXT, cardeaEventSchema, carriesSignInCode, contractProblems,
   type CardeaAnswer, type CardeaBookingEvent, type CardeaEvent, type CardeaMessageEvent,
 } from "./contract.js";
-import { matchCardeaEvent, targetFromRef, type MatchClues } from "./match.js";
+import { matchCardeaEvent, restsOnLinkAlone, targetFromRef, type MatchClues } from "./match.js";
 import { answeredThreadIsTheirs, conversationKeysOf, reportOf } from "./report.js";
 
 const DAY = 86_400_000;
@@ -188,7 +188,8 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
     let question: CardeaQuestion | undefined = questions[0];
     if (match.status === "none" && match.unsure) facts.unsure = true;
 
-    if (question && match.status === "matched" && gigKey) {
+    // A match that rests on a stranger's link settles nothing: it waits on the open question too.
+    if (question && match.status === "matched" && gigKey && !restsOnLinkAlone(match.by)) {
       // This event names the job the earlier ones could not.
       const target = { gigKey, personId, companyId };
       for (const q of questions) {

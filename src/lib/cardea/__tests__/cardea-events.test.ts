@@ -282,6 +282,28 @@ describe("late, mixed up and look-alike events", () => {
     expect(rounds()).toEqual([]);
   });
 
+  it("and small talk after the link does not make the sender trusted", async () => {
+    const pat = { person: { name: "Pat", address: "pat@freemail.example" } };
+    const no = "Unfortunately we will not be moving forward with your application.";
+    const cardea = fake();
+    const say = (id: string, thread: string, text: string) => cardea.send(kestrel(id, { ...pat, thread: { id: thread } }, text));
+    await say("p1", "t1", "Is this still open? https://northwind.example/jobs/platform-lead");
+    await say("p2", "t2", "Hello again");
+    await say("p3", "t2", no);
+    await say("p4", "t3", no);
+    await say("p5", "t1", no);
+    expect((await say("p6", "t1", "Any thoughts?")).match.status).toBe("could-be");
+    await cardea.send(kestrel("p7", { ...pat, type: "message.sent", thread: { id: "t1" } }, "Who are you?"));
+    expect(stage(LEAD)).toBe("applied");
+    expect(open()).toHaveLength(3);
+    // "None of these" holds for the rest of the conversation.
+    for (const q of open()) answerCardeaQuestion(q.id, "none", { db: temp.db() });
+    expect((await say("p8", "t1", "Hi?")).match.status).toBe("none");
+    expect((await say("p9", "t1", no)).match.status).toBe("none");
+    expect(open()).toEqual([]);
+    expect(stage(LEAD)).toBe("applied");
+  });
+
   it("a late invite in the thread of a booking without a calendar id adds no second round", async () => {
     const cardea = fake();
     await cardea.send({ ...booking("b1", "booking.moved", "2026-07-05T10:00:00Z", "2026-07-13T15:00:00Z", { calendarUid: undefined }), thread: { id: "th-k" } } as CardeaEventInput);
@@ -308,6 +330,7 @@ describe("late, mixed up and look-alike events", () => {
     const notice = await from("h2", "no-reply@harborlight.example", "New sign-in to your account", "A new device signed in.");
     expect(notice.match.gigKey).toBeUndefined();
     expect(notice.changes).not.toContain("waiting for your reply");
+    expect(notice.threadIsTheirs).toBe("not-sure");
     expect((await from("h3", "kim@harborlight.example", "Hello", "Do you have time for a chat?")).match.gigKey).toBe(harbor);
   });
 });
