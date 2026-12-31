@@ -14,7 +14,9 @@ test("two for today: set up, pick, approve, send, answer, and see what another a
   upsertPerson({ name: "Ada Example", role: "CTO", company: { name: "Contoso Pay" }, handles: [
     { channel: "linkedin", handle: "https://www.linkedin.com/in/ada-example" }, { channel: "email", handle: "ada@example.test" },
   ] });
-  upsertPerson({ name: "Ben Sample", role: "VP Engineering", company: { name: "Contoso Pay" }, handles: [{ channel: "linkedin", handle: "https://www.linkedin.com/in/ben-sample" }] });
+  upsertPerson({ name: "Ben Sample", role: "VP Engineering", company: { name: "Contoso Pay" }, handles: [
+    { channel: "linkedin", handle: "https://www.linkedin.com/in/ben-sample" }, { channel: "email", handle: "ben@example.test" },
+  ] });
   recordEvents([{
     company: "Contoso Pay", kind: "launch", headline: "Contoso Pay launches a new checkout", quote: "<b>A new checkout</b> for payments in ten countries.",
     sourceUrl: "https://news.example/contoso", sourceName: "Example News", occurredOn: new Date(Date.now() - DAY_MS).toISOString().slice(0, 10), provider: "fixture",
@@ -84,6 +86,7 @@ test("two for today: set up, pick, approve, send, answer, and see what another a
   await forAgent.getByText(/^People for Dev Tool/).click();
   await expect(forAgent.getByRole("list", { name: "Next for Dev Tool" })).toContainText("Ben Sample");
   await expect(forAgent).not.toContainText("Ada Example");
+  await expect(forAgent).not.toContainText("ben@example.test");
   const { giveContacts } = await import("../../src/lib/two-today/door");
   giveContacts("dev-tool", twoTodayContext());
   closeDb();
