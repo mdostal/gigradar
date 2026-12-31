@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { runDailyEpisodeIntake } from "../../../scheduler/episodes.js";
 import { ConfigObjectSchema } from "../../config/schema.js";
+import { applySosiaSwitch } from "../../sosia/switch.js";
 import { openIsolatedDb } from "../../store/db.js";
 import { listConsolidationProposals, listEpisodes } from "../../store/episodes.js";
 import { consolidationOwner, runEpisodeIntake } from "../intake.js";
@@ -55,6 +56,16 @@ describe("runEpisodeIntake", () => {
     expect(listEpisodes({}, { db }).map((e) => e.source).sort()).toEqual(["circleback", "git"]);
     expect(listConsolidationProposals({ kind: "person" }, { db }).map((p) => p.label)).toEqual([expect.stringContaining("Robin Vale")]);
     expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it("keeps real intake writes without consolidation while Sosia owns", async () => {
+    applySosiaSwitch({ mode: "own", switchedAt: "2026-12-01T00:00:00Z", wayBackUntil: null }, { db });
+    const result = await runEpisodeIntake(config, { db, dataDir: null, fetchFn: fakeApi([]), sleep: async () => {}, gitLog, now: "2026-12-05T00:00:00Z" });
+    expect(result.circleback).toMatchObject({ inserted: 1, errors: [] });
+    expect(result.git).toMatchObject({ inserted: 1, errors: [] });
+    expect(result.consolidation).toBeUndefined();
+    expect(listEpisodes({}, { db })).toHaveLength(2);
+    expect(listConsolidationProposals({}, { db })).toEqual([]);
   });
 
   it("reports an unset key by name, never a value, and still reads git", async () => {

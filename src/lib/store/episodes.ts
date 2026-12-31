@@ -267,6 +267,12 @@ export function setEpisodeCursor(source: string, cursor: string, opts: WriteOpts
     .run(source, cursor, opts.now ?? new Date().toISOString());
 }
 
+/** Whether `localDay`, or a later one, was already claimed for the daily intake. Claims nothing. */
+export function episodeIntakeDayClaimed(localDay: string, opts: DbOption = {}): boolean {
+  const claimed = getEpisodeCursor("_intake_day", opts);
+  return claimed !== null && claimed >= localDay;
+}
+
 /**
  * Claims `localDay` for the scheduler's daily intake run (kept in
  * episode_cursors under a reserved key). False when that day, or a later

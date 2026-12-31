@@ -2,10 +2,9 @@
 // commit summaries are read, then consolidated into the review queue.
 // Nothing is promoted to memory here; the owner reviews the queue. A config
 // with no `episodes` section never runs it. Once Sosia owns the career
-// records (so-25) the episode tables are read-only, so the day is skipped
-// with a note instead of failing on every recording.
+// records, intake continues without consolidation into the career tables.
 import { runEpisodeIntake, type EpisodeIntakeOptions, type EpisodeIntakeResult } from "../lib/episodes/intake.js";
-import { claimEpisodeIntakeDay } from "../lib/store/episodes.js";
+import { claimEpisodeIntakeDay, episodeIntakeDayClaimed } from "../lib/store/episodes.js";
 import { checkSosiaSwitch, readSosiaSwitch } from "../lib/sosia/switch.js";
 import type { Config } from "../lib/types.js";
 
@@ -29,14 +28,13 @@ export async function runDailyEpisodeIntake(options: DailyEpisodeIntakeOptions):
   if (!circleback && !git) return undefined;
   const now = new Date(intake.now ?? Date.now());
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(now);
-  if (!claimEpisodeIntakeDay(day, { db: intake.db, now: now.toISOString() })) return undefined;
-  // Sosia is asked once a day, here; a switch GigRadar already saw holds when it cannot be.
+  // The scheduler comes by every few minutes: Sosia is asked once a day, not each time.
+  if (episodeIntakeDayClaimed(day, { db: intake.db })) return undefined;
+  // Check before claiming the day so a failed cleanup leaves intake eligible to retry.
+  // A switch GigRadar already saw holds when Sosia cannot be asked.
   const state = config.sosia?.enabled
     ? (await checkSosiaSwitch(config.sosia, { db: intake.db, now, ask: askSosia })).state
     : readSosiaSwitch({ db: intake.db });
-  if (state?.mode === "own") {
-    const skipped = `Sosia owns the career records since ${state.switchedAt ?? "the switch"}; GigRadar's episode tables are read-only, so recordings are taken in Sosia`;
-    return { day, circleback: { skipped }, git: { skipped } };
-  }
-  return { day, ...(await (runFn ?? runEpisodeIntake)(config, { ...intake, now: now.toISOString() })) };
+  if (!claimEpisodeIntakeDay(day, { db: intake.db, now: now.toISOString() })) return undefined;
+  return { day, ...(await (runFn ?? runEpisodeIntake)(config, { ...intake, now: now.toISOString(), skipConsolidation: state?.mode === "own" })) };
 }

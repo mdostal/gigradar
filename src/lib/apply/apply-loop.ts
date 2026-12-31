@@ -55,6 +55,7 @@ import { effectivePlatformLimit, nextApplyItem, platformForUrl, recordApplyResul
 import { resolveSubmitMode } from "./submit-policy.js";
 import { profileReuseNotice } from "../accounts/ats.js";
 import { raiseIssue } from "../notify/issues.js";
+import { readOnlyRefusal } from "../sosia/switch.js";
 import { writeBackOwnerAnswer, type CareerIngestReport } from "../career-graph/ingest.js";
 import { careerGraphRequirements } from "../career-graph/requirements.js";
 import { listStuckApplications, stuckMessage, type StuckItem } from "./stuck.js";
@@ -787,7 +788,16 @@ export function answerNeeded(
     // Written back as the owner's own answer, with its stance: only an answer
     // affirming the experience backs a node; a "no" or an answer framed around
     // related work leaves it cross_knowledge or unknown (PANT-2012).
-    const careerGraph = writeBackOwnerAnswer(saved, { db });
+    let careerGraph: CareerIngestReport;
+    try {
+      careerGraph = writeBackOwnerAnswer(saved, { db });
+    } catch (error) {
+      const refusal = readOnlyRefusal(error);
+      if (!refusal) throw error;
+      // All career writes are frozen, so the first attempted write failed.
+      // Keep the owner's answer and resume waiting applications regardless.
+      careerGraph = { nodes: 0, edges: 0, evidence: 0, failures: [{ source: `answer:${saved.topic}`, reason: refusal.message }] };
+    }
     const resolved = resolveNeedsAnswer(id, { answerTopic: saved.topic }, { db, now: opts.now });
     const requeued = requeueAnswered(id, { db, now: opts.now });
     return { item: resolved.item, saved, requeued, careerGraph };

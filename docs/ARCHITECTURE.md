@@ -1606,9 +1606,9 @@ who owns the career records (`sosia switch`); GigRadar follows.
   `Config.sosia` turned off. A Sosia without a `switch` command answers with
   its usage (exit 2), which reads as never switched until own was seen.
 - **Read-only, refused and named.** While Sosia owns, SQLite triggers
-  (`sosia_owns_<table>_<insert|update|delete>`) on the eleven career tables
-  (`SOSIA_OWNED_TABLES`: the graph, episodes, corpus sources, consolidation
-  proposals and the interview's sessions, turns and proposals) abort every
+  (`sosia_owns_<table>_<insert|update|delete>`) on the nine career tables
+  (`SOSIA_OWNED_TABLES`: the graph, consolidation proposals and the
+  interview's sessions, turns and proposals) abort every
   write with "GigRadar refused this <write> on <table>: Sosia owns the career
   records since <date>…". The triggers live in `gigs.db`, so every writer is
   refused, MCP tools and scripts included, and the error goes back to
@@ -1629,9 +1629,19 @@ who owns the career records (`sosia switch`); GigRadar follows.
   with `SosiaOwnsCareerFactsError` before anything is saved; GigRadar's own
   tables are never read for it. The so-07 comparison is skipped, and the
   draft's `sosia.note` says the facts came from Sosia.
-- **The intake skips.** `runDailyEpisodeIntake()` returns a `skipped` note
-  for both sources while the tables are read-only, instead of failing on
-  every recording.
+- **Intake keeps collecting (rt-10).** Episodes and corpus sources remain
+  writable. `runDailyEpisodeIntake()` keeps its once-a-day collection;
+  `runEpisodeIntake()` skips consolidation while Sosia owns. Startup drops
+  the six legacy intake triggers, even when Sosia cannot be reached.
+  Application answers still save and resolve their waiting questions when
+  graph write-back is refused; the result reports the named refusal.
+- **Capability probe.** From the GigRadar checkout, run
+  `npm run --silent sosia:capabilities`. It prints exactly
+  `{"keepsCollecting":true,"version":1}` without opening configuration or
+  either product's data. Sosia should require exit 0 and that versioned
+  response before switching; a missing command in an older checkout exits
+  nonzero and means the capability is not supported. This capability is
+  not consent to switch ownership.
 - **The way back.** When Sosia says mirror again the triggers go. The tables
   are exactly as they were at the switch, because nothing could write to
   them.
@@ -1647,10 +1657,11 @@ who owns the career records (`sosia switch`); GigRadar follows.
   file, never the frozen tables.
 - **Emptied after the way back.** On the first switch check where Sosia
   answers own and `wayBackUntil` has passed, `emptyCareerTables()` empties
-  the eleven tables once, in one transaction, and puts the triggers back.
+  the nine career tables once, in one transaction, and puts the triggers back.
   The tables are never dropped: GigRadar's schema checks would create them
-  again. Episodes that a GigRadar interview evaluation scores are kept, or
-  the evaluation would cascade away. An answer GigRadar only remembers, or a
+  again. Every episode and corpus source is retained, including episodes
+  without an interview evaluation; `keptEpisodes` counts all retained episodes.
+  An answer GigRadar only remembers, or a
   missing `wayBackUntil`, never empties anything. `sosia_switch.emptied_at`
   records it, and from then on a mirror answer is refused (the records are
   in Sosia; GigRadar has nothing to take back).
