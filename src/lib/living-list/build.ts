@@ -41,16 +41,16 @@ function parseMs(iso: string | null | undefined): number | null {
 
 /** Collects open issues that need user attention. */
 function collectIssueRows(db: DatabaseSync): LivingListRow[] {
-  const open = readOr(() => listIssues({ open: true, db }), []);
+  const open = readOr(() => listIssues({ open: true }, { db }), []);
   return open.map((issue) => ({
     id: `issue:${issue.id}`,
-    mergeKey: issue.sourceId ? `issue:${issue.kind}:${issue.sourceId}` : `issue:${issue.id}`,
+    mergeKey: issue.dedupeKey ? `issue:${issue.dedupeKey}` : `issue:${issue.source}:${issue.id}`,
     section: "needs_you",
     source: "issue",
     what: issue.title,
-    whyNow: issue.detail || `${issue.kind} needs attention`,
-    dueAt: issue.createdAt,
-    updatedAt: issue.createdAt,
+    whyNow: issue.message || `${issue.source} needs attention`,
+    dueAt: issue.raisedAt,
+    updatedAt: issue.raisedAt,
     expiresAt: null,
     primaryAction: {
       id: `open-issue-${issue.id}`,

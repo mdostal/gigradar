@@ -21,6 +21,8 @@ import { OpenInT3Link } from "./open-in-t3-link";
 import { HashDetails } from "./fallback/hash-details";
 import { SessionAlerts } from "./session-alerts";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
+import { buildLivingList } from "@/lib/living-list";
+import { LivingList } from "./components/living-list/living-list";
 
 // The minimal local fallback page (PANT-1559, docs/t3-integration.md "The
 // minimal local fallback page"), shown as "Today". Action first (needs you,
@@ -118,6 +120,7 @@ export default async function FallbackPage() {
   const safety = sendingSafety();
   const openIssues = listIssues({ open: true });
   const resolvedIssues = listIssues({ open: false });
+  const livingListSnapshot = buildLivingList();
   const { rows: gigRows, total: gigTotal } = fallbackGigRows(listGigs({ unavailable: false }));
   const approved: ApprovedDraftItem[] = listDrafts({ status: "approved" }).flatMap((draft) => {
     const gig = getGig(draft.gigKey);
@@ -206,6 +209,10 @@ export default async function FallbackPage() {
         <Suspense fallback={null}>
           <SessionAlerts />
         </Suspense>
+
+        <section id="living-list" className="scroll-mt-28">
+          <LivingList initialSnapshot={livingListSnapshot} variant="today" />
+        </section>
 
         <section id="needs-you" aria-labelledby="needs-you-heading" className="scroll-mt-28">
           <h2 id="needs-you-heading" className={sectionHeading}>
