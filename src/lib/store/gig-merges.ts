@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { getDb, withTransaction } from "./db.js";
 import type { DbOption } from "./gigs.js";
-import { ensurePeopleSchema } from "./people.js";
+import { openTwoToday } from "./two-today.js";
 
 type Row = Record<string, SQLInputValue> & { snapshot_rowid: number };
 type Change = { before: Row; after: Row | null };
@@ -30,7 +30,7 @@ const TABLES = [
   "autofire_decisions", "resume_review_suggestions", "adapter_run_results",
   "apply_queue", "apply_attempts", "needs_answer_gigs", "consent_log",
   "person_applications", "company_applications", "interactions", "gig_aliases", "mail_moves", "scheduling_requests",
-  "unified_inbox_threads", "cardea_events", "cardea_questions",
+  "unified_inbox_threads", "cardea_events", "cardea_questions", "two_requests",
 ] as const;
 
 const SNAPSHOT_TABLES = [...TABLES, "apply_cover_letter_settings", "apply_browser_reports"] as const;
@@ -69,7 +69,7 @@ export function listActiveGigMerges(opts: DbOption = {}): { id: number; keepKey:
 export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption = {}): { id: number } {
   if (keepKey === duplicateKey) throw new Error("Choose two different gigs.");
   const db = opts.db ?? getDb();
-  ensurePeopleSchema(db);
+  openTwoToday({ db }); // people and Two for today tables
   return withTransaction(db, () => {
     const active = db.prepare("SELECT id FROM gig_merges WHERE keep_key = ? AND duplicate_key = ? AND undone_at IS NULL")
       .get(keepKey, duplicateKey) as { id: number } | undefined;
@@ -163,7 +163,7 @@ export function mergeGigs(keepKey: string, duplicateKey: string, opts: DbOption 
 /** Restores only rows changed by this merge. Refuse to overwrite later edits. */
 export function undoGigMerge(id: number, opts: DbOption = {}): { id: number } {
   const db = opts.db ?? getDb();
-  ensurePeopleSchema(db);
+  openTwoToday({ db }); // people and Two for today tables
   return withTransaction(db, () => {
     const merge = db.prepare("SELECT * FROM gig_merges WHERE id = ?").get(id) as
       | { keep_key: string; duplicate_key: string; snapshot: string; undone_at: string | null }

@@ -46,8 +46,8 @@ export function checkReading(reading: Reading, text: string): Reading {
   if (made) throw new Error(`the ${made.of} quote "${made.text}" is not in the post; copy it word for word`);
   const has = (of: Reading["quotes"][number]["of"]) => reading.quotes.some((quote) => quote.of === of);
   if (reading.intent === "hiring") {
-    for (const of of ["hire", "role"] as const) {
-      if (!has(of)) throw new Error(`"hiring" needs a quote for the ${of}; without one, read the post as "unclear" or what else it is`);
+    for (const part of ["hire", "role"] as const) {
+      if (!has(part)) throw new Error(`"hiring" needs a quote for the ${part}; without one, read the post as "unclear" or what else it is`);
     }
   }
   return {

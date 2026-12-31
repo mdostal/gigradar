@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Two for today (PANT-4817).** The new page `/two` picks at most two people
+  a day because something just happened at their company: a dated source, the
+  person who owns the problem, a second option and a draft. The card opens
+  with the chart of the company, with guesses marked as guesses. You approve the
+  exact text; nothing here sends. After they accept, a welcome draft comes two
+  working days later, unless they wrote first. It has a weekly limit with a
+  split, one check shared by all senders, results by event, role and wording,
+  and a switch for paid direct messages (off). Other agents of yours can ask
+  for contacts; they get name, role and email address, and those people are
+  then taken.
+  The DealFrame adapter now uses the tools its docs publish, and
+  `npm run dealframe:check` compares them with your key.
+  `CONFIG_SCHEMA_VERSION` is 9: remove `twoForToday` from `config.json`
+  before going back to an older build. See `docs/two-for-today.md`.
 - **Results come back from Cardea (PANT-4785).** Cardea can post messages,
   replies, bookings, calls and judged senders to `/api/cardea/events`. Each
   is matched to its job, person or company and updates the stage, interview

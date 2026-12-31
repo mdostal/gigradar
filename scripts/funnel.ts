@@ -5,9 +5,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { loadConfig } from "../src/lib/config/load.js";
 import { contactHistory } from "../src/lib/outreach/history-read.js";
 import { getDb } from "../src/lib/store/db.js";
+import { twoForTodaySettings } from "../src/lib/config/two-for-today.js";
+import { approvedTarget } from "../src/lib/store/funnel.js";
 import { getGig } from "../src/lib/store/gigs.js";
+import { actionsSpent, reserveActions } from "../src/lib/store/two-today.js";
 import { cardea } from "../src/lib/funnel/cardea.js";
-import { defaultRegistry, endpoint, toolNames } from "../src/lib/funnel/dealframe.js";
+import { plan } from "../src/lib/funnel/adapter.js";
+import { defaultRegistry, endpoint, type SpendGate } from "../src/lib/funnel/dealframe.js";
 import { outreach, type Approve } from "../src/lib/funnel/workflow.js";
 
 function required(key: string) {
@@ -33,6 +37,20 @@ const confirm: Approve = async review => {
   }
 };
 
+/** Shows the price, stays under the owner's daily limit (default 0), and asks before each paid call. */
+const spend = (limit: number): SpendGate => async ({ tool, actions }) => {
+  const day = new Date().toISOString().slice(0, 10); // DealFrame's own cap also counts from midnight UTC.
+  console.log(`${tool} costs ${actions ?? "an unknown number of"} DealFrame credits. Today: ${actionsSpent(day, "dealframe")} of ${limit}.`);
+  if (actions === null || actionsSpent(day, "dealframe") + actions > limit || !process.stdin.isTTY || !process.stdout.isTTY) return false;
+  const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    if (await terminal.question(`Enter ${actions} to spend that, anything else cancels: `) !== String(actions)) return false;
+  } finally {
+    terminal.close();
+  }
+  return reserveActions({ day, provider: "dealframe", tool, actions, limit });
+};
+
 async function main() {
   const [command, id, domain, agent, name, icp] = process.argv.slice(2);
   if (command !== "sync" && (!(command === "gig" || command === "company") || !id || !domain || !agent)) {
@@ -42,23 +60,24 @@ async function main() {
   }
   const channel = cardea(new URL(required("CARDEA_DISPATCH_URL")), new URL(required("CARDEA_OUTCOMES_URL")),
     required("CARDEA_API_KEY"));
-  const tools = toolNames.parse(JSON.parse(required("DEALFRAME_TOOLS")));
+  // The words to send come from the owner; DealFrame only gives the people.
+  const sequence = command === "sync" ? undefined : plan.shape.sequence.parse(JSON.parse(required("FUNNEL_SEQUENCE")));
+  const config = loadConfig();
   const client = new Client({ name: "gigradar", version: "1.0.0" });
   const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
     requestInit: { headers: { Authorization: `Bearer ${required("DEALFRAME_API_KEY")}` }, redirect: "error" },
   });
-  let connected = false;
+  let connecting: Promise<void> | undefined;
+  const connect = () => (connecting ??= client.connect(transport));
   try {
     const registry = defaultRegistry({
-      async callTool(...args) {
-        if (!connected) {
-          await client.connect(transport);
-          connected = true;
-        }
-        return client.callTool(...args);
-      },
-    }, tools);
-    const historyOf = command === "sync" ? undefined : contactHistory(loadConfig());
+      async callTool(...args) { await connect(); return client.callTool(...args); },
+      async listTools(...args) { await connect(); return client.listTools(...args); },
+    }, {
+      targetOf: (opportunityId) => approvedTarget(getDb(), "dealframe", opportunityId),
+      sequence, spend: spend(twoForTodaySettings(config.twoForToday).dealframe.dailyActionLimit),
+    });
+    const historyOf = command === "sync" ? undefined : contactHistory(config);
     const workflow = outreach(getDb(), registry, "dealframe", channel, historyOf);
     if (command === "sync") {
       console.log("Pipeline updates", await workflow.sync());

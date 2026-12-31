@@ -1,5 +1,6 @@
 import { ScamScreenSchema } from "./scam-screen.js";
 import { HiringPostsSchema } from "./hiring-posts.js";
+import { TwoForTodaySchema } from "./two-for-today.js";
 import { APPLICATION_STAGES } from "../store/application-stages.js";
 import { ContentConfigSchema } from "../content/schema.js";
 import { ACCOUNT_SIGN_IN_METHODS } from "../accounts/sign-in.js";
@@ -26,7 +27,7 @@ import { z } from "zod";
  * two builds that know different keys give the same number.
  * config-schema-version.test.ts fails until the number and its key list are raised.
  */
-export const CONFIG_SCHEMA_VERSION = 8;
+export const CONFIG_SCHEMA_VERSION = 9;
 
 const HomeBaseSchema = z.object({
   zip: z.string().regex(/^\d{5}(?:-\d{4})?$/).optional(),
@@ -756,6 +757,7 @@ export const ConfigObjectSchema = z.object({
   researchGate: ResearchGateConfigSchema.optional(),
   scamScreen: ScamScreenSchema.optional(),
   hiringPosts: HiringPostsSchema.optional(),
+  twoForToday: TwoForTodaySchema.optional(),
   scamAlerts: ScamAlertsConfigSchema.optional(),
   appIcon: z.string().optional(),
   // ui-theme-system epic: see types.ts's Config.uiTheme doc comment.
