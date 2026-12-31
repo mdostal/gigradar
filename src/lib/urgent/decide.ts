@@ -8,7 +8,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { formatInZone } from "../apply/zoned-time.js";
 import type { CardeaFacts } from "../cardea/apply.js";
-import type { CardeaEvent } from "../cardea/contract.js";
+import { isOutreachEvent, type CardeaConversationEvent, type CardeaEvent } from "../cardea/contract.js";
 import { CONSUMER_EMAIL_DOMAINS } from "../forensics/counterparty-vet.js";
 import { isAtsMailDomain, senderDomain, trustedSender } from "../inbox/outcomes.js";
 import { listCardeaConversation, type StoredCardeaEvent } from "../store/cardea-events.js";
@@ -66,7 +66,7 @@ function decide(d: Decision, settings: UrgentSettings, { db, now }: { db: Databa
 // ---- Cardea events ------------------------------------------------------------------------------------------------
 
 /** Domains that can speak for one company: not a free mailbox, not an applicant-tracking system. */
-function ownDomains(event: CardeaEvent): string[] {
+function ownDomains(event: CardeaConversationEvent): string[] {
   const addresses = [event.person?.address, ...("booking" in event ? event.booking.people.map((p) => p.email) : [])];
   const own = event.account.toLowerCase();
   return [...new Set(addresses.filter((a): a is string => !!a && a.toLowerCase() !== own).map((a) => senderDomain(a)))]
@@ -74,7 +74,7 @@ function ownDomains(event: CardeaEvent): string[] {
 }
 
 /** Who on file the event is from, in words; undefined for a cold sender. */
-function onFile(event: CardeaEvent, stored: StoredCardeaEvent, db: DatabaseSync): string | undefined {
+function onFile(event: CardeaConversationEvent, stored: StoredCardeaEvent, db: DatabaseSync): string | undefined {
   if (stored.personId !== undefined) return "a person on file";
   if (stored.companyId !== undefined) return "a company on file";
   const domains = ownDomains(event);
@@ -120,7 +120,7 @@ function bookingCandidate(event: Extract<CardeaEvent, { booking: unknown }>, sto
   return { kind: "booking-soon", dedupeKey: `booking:${event.account.toLowerCase()}:${booking.id}:${event.type}:${booking.startsAt}`, text, why: `a call within 48 hours was ${verb}` };
 }
 
-function cardeaCandidate(event: CardeaEvent, stored: StoredCardeaEvent, settings: UrgentSettings, opts: { db: DatabaseSync; now: string }): Candidate | { skip: string; kind?: UrgentKind } | undefined {
+function cardeaCandidate(event: CardeaConversationEvent, stored: StoredCardeaEvent, settings: UrgentSettings, opts: { db: DatabaseSync; now: string }): Candidate | { skip: string; kind?: UrgentKind } | undefined {
   const { db, now } = opts;
   const zone = settings.timeZone;
   const { label, target } = labelOf(stored, db);
@@ -165,7 +165,7 @@ function cardeaCandidate(event: CardeaEvent, stored: StoredCardeaEvent, settings
 export function considerCardeaEvent(event: CardeaEvent, stored: StoredCardeaEvent, settings: UrgentSettings, options: Options = {}): UrgentAlert {
   const opts = { db: options.db ?? getDb(), now: options.now ?? new Date().toISOString() };
   const where = { source: "cardea", sourceRef: stored.eventId, gigKey: stored.gigKey ?? null, sourceUrl: stored.sourceUrl };
-  if (event.type === "message.sent" || event.type === "sender.judged") return decide({ ...where, skip: "not urgent: nothing the owner has to act on" }, settings, opts);
+  if (event.type === "message.sent" || event.type === "sender.judged" || isOutreachEvent(event)) return decide({ ...where, skip: "not urgent: nothing the owner has to act on" }, settings, opts);
   const found = cardeaCandidate(event, stored, settings, opts);
   if (!found) return decide({ ...where, skip: "not urgent" }, settings, opts);
   if ("skip" in found) return decide({ ...where, skip: found.skip, kind: found.kind }, settings, opts);

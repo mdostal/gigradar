@@ -20,8 +20,9 @@ import { applyCardeaEvent, evidenceOf, factsOf, type CardeaFacts } from "./apply
 import { applicationContext, type CardeaSettings } from "./context.js";
 import {
   CARDEA_CONTRACT_VERSION, CARDEA_MAX_TEXT, cardeaEventSchema, carriesSignInCode, contractProblems,
-  type CardeaAnswer, type CardeaBookingEvent, type CardeaEvent, type CardeaMessageEvent,
+  isOutreachEvent, type CardeaAnswer, type CardeaBookingEvent, type CardeaConversationEvent, type CardeaEvent, type CardeaMessageEvent,
 } from "./contract.js";
+import { receiveOutreachOutcome } from "./outreach-outcome.js";
 import { matchCardeaEvent, restsOnLinkAlone, targetFromRef, type MatchClues } from "./match.js";
 import { answeredThreadIsTheirs, conversationKeysOf, reportOf } from "./report.js";
 import { considerCardeaEvent } from "../urgent/decide.js";
@@ -60,7 +61,7 @@ function bookingInvite(event: CardeaBookingEvent): ParsedInvite {
 }
 
 /** What is kept, and the clues to match with. The clues hold the text; what is kept does not. */
-function read(event: CardeaEvent): { facts: CardeaFacts; clues: MatchClues } {
+function read(event: CardeaConversationEvent): { facts: CardeaFacts; clues: MatchClues } {
   const invite = isBooking(event) ? bookingInvite(event) : undefined;
   let person = event.person;
   if (!person && invite?.people.length === 1) person = { name: invite.people[0]!.name, address: invite.people[0]!.email };
@@ -161,6 +162,19 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
   }
   const event = parsed.data;
   if (Date.parse(event.occurredAt) > Date.parse(now) + DAY) return refused(event.eventId, "occurredAt: is more than a day in the future");
+  if (isOutreachEvent(event)) {
+    // LinkedIn outcomes (PANT-4901) name GigRadar's own ids: nothing to match, nothing to ask.
+    const outcome = withTransaction(db, () => receiveOutreachOutcome(event, opts));
+    if ("refused" in outcome) return refused(event.eventId, outcome.refused);
+    if (outcome.taken && options.urgent) {
+      try {
+        considerCardeaEvent(event, outcome.stored, options.urgent, opts); // logged as not urgent
+      } catch (e) {
+        console.error("gigradar urgent: deciding on a Cardea event failed:", e instanceof Error ? e.message : "unknown error");
+      }
+    }
+    return answerFor(outcome.stored, outcome.taken ? "taken" : "already-had", outcome.changes, settings, opts);
+  }
   const messageRef = isMessage(event) ? JSON.stringify([event.channel, event.account.toLowerCase(), event.message.id]) : null;
   if (isMessage(event) && carriesSignInCode(event.message.subject, event.message.text)) {
     return refused(event.eventId, "message.text: carries a sign-in code; those are never handed over and nothing of it was kept");
@@ -251,6 +265,7 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
 const WHAT: Record<CardeaEvent["type"], string> = {
   "message.received": "Message from", "message.sent": "Message to", "booking.made": "Booking with", "booking.moved": "Moved booking with",
   "booking.cancelled": "Cancelled booking with", "call.completed": "Call with", "sender.judged": "Judged sender",
+  "linkedin.accepted": "Accepted your request:", "linkedin.replied": "Answered on LinkedIn:",
 };
 
 /** Kept as unverified: one assistant's judgement is a report, not proof, and never blocks a company by itself. */

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { isValidTimeZone } from "../apply/zoned-time.js";
 
 /** Same major version = compatible. New optional fields and new event types raise the minor. */
-export const CARDEA_CONTRACT_VERSION = "1.0";
+export const CARDEA_CONTRACT_VERSION = "1.1";
 export const CARDEA_MAX_BODY_BYTES = 1_048_576;
 /** Longer text is cut (and marked), not refused. */
 export const CARDEA_MAX_TEXT = 200_000;
@@ -96,6 +96,26 @@ const call = z.object({
 
 const judgement = z.object({ verdict: z.enum(["vendor", "spam", "scam"]), reason: short(1_000).optional() });
 
+/**
+ * What came of a LinkedIn outreach GigRadar drafted and Cardea sent (PANT-4901).
+ * It names GigRadar's own ids: `draftId` is the warm lead (the approved message
+ * for one person about one job), `personId` the person. Nothing else rides
+ * along: no thread, no person and no text of an answer, which stays in Cardea
+ * behind `sourceUrl`. Any other field is refused.
+ */
+const gigradarId = z.number().int().positive();
+const outreach = z.strictObject({ draftId: gigradarId.optional(), personId: gigradarId.optional() })
+  .refine((o) => o.draftId !== undefined || o.personId !== undefined, "needs GigRadar's draftId or personId");
+const outreachEnvelope = {
+  contractVersion: envelope.contractVersion,
+  eventId: id,
+  occurredAt: instant,
+  account: id,
+  channel: envelope.channel.pipe(z.literal("linkedin")),
+  sourceUrl: envelope.sourceUrl,
+  outreach,
+};
+
 export const cardeaEventSchema = z.discriminatedUnion("type", [
   z.object({ ...envelope, type: z.literal("message.received"), person: otherSide, message }),
   z.object({ ...envelope, type: z.literal("message.sent"), person: otherSide, message }),
@@ -104,12 +124,19 @@ export const cardeaEventSchema = z.discriminatedUnion("type", [
   z.object({ ...envelope, type: z.literal("booking.cancelled"), person: person.optional(), booking }),
   z.object({ ...envelope, type: z.literal("call.completed"), person: person.optional(), call }),
   z.object({ ...envelope, type: z.literal("sender.judged"), person: otherSide, judgement }),
+  z.strictObject({ ...outreachEnvelope, type: z.literal("linkedin.accepted") }),
+  z.strictObject({ ...outreachEnvelope, type: z.literal("linkedin.replied") }),
 ]);
 export type CardeaEvent = z.output<typeof cardeaEventSchema>;
 export type CardeaEventInput = z.input<typeof cardeaEventSchema>;
 export type CardeaMessageEvent = Extract<CardeaEvent, { message: unknown }>;
 export type CardeaBookingEvent = Extract<CardeaEvent, { booking: unknown }>;
 export type CardeaCallEvent = Extract<CardeaEvent, { call: unknown }>;
+/** `linkedin.accepted` and `linkedin.replied`: they name GigRadar's ids and carry no conversation. */
+export type CardeaOutreachEvent = Extract<CardeaEvent, { outreach: unknown }>;
+/** Every event that comes with a conversation: a message, a booking, a call or a judgement. */
+export type CardeaConversationEvent = Exclude<CardeaEvent, CardeaOutreachEvent>;
+export const isOutreachEvent = (e: CardeaEvent): e is CardeaOutreachEvent => "outreach" in e;
 
 /** What Cardea asks before it answers someone. Name the job, an event sent before, or the thread and person. */
 export const cardeaContextRequestSchema = z.object({
