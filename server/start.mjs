@@ -18,7 +18,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { guardHost } from "../vendor/local-names/app.mjs";
-import { addressFor, hostAllowed, NameTakenError, pickName, register, registryDir, unregister } from "../vendor/local-names/registry.mjs";
+import { addressFor, hostAllowed, listLive, NameTakenError, pickName, register, registryDir, unregister } from "../vendor/local-names/registry.mjs";
 import { APP_NAME, installDataDir, liveRuns, readState, writeState } from "./address.mjs";
 import { browserOpensLocalNames, openOldAddress, portInUse } from "./old-address.mjs";
 
@@ -104,13 +104,24 @@ function startFrontDoor(dir, env) {
   });
 }
 
-/** Take `saved` when it is free, else the first free gigradar, gigradar-2, ... @param {string | undefined} saved @param {{ url: string, version: string | null }} app @param {string} dir */
+/**
+ * The id to be listed with. An install keeps its own, so an app it is
+ * connected to knows it again after a restart (PANT-4914). A second server of
+ * the same install, next to a running one, gets an id of its own.
+ * @param {string} appId @param {import("./address.mjs").AddressState | null} saved @param {string} dir
+ */
+async function listedId(appId, saved, dir) {
+  const taken = [...(await listLive({ dir })), ...liveRuns(saved?.runs)];
+  return taken.some((other) => other.id === appId) ? crypto.randomUUID() : appId;
+}
+
+/** Take `saved` when it is free, else the first free gigradar, gigradar-2, ... @param {string | undefined} saved @param {{ id: string, url: string, version: string | null }} app @param {string} dir */
 async function takeName(saved, app, dir) {
   for (let attempt = 0; ; attempt++) {
     const first = saved && (await pickName(saved, { dir, max: 1 }).catch(() => null));
     const name = first || (await pickName(APP_NAME, { dir }));
     try {
-      return await register(name, { ...app, id: crypto.randomUUID(), health: "/healthz" }, { dir });
+      return await register(name, { ...app, health: "/healthz" }, { dir });
     } catch (e) {
       // Another program took it between the look and the claim.
       if (!(e instanceof NameTakenError) || attempt >= 5) throw e;
@@ -183,11 +194,12 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
   markReady(handlers);
 
   let dir = "";
+  const appId = typeof saved?.appId === "string" && saved.appId ? saved.appId : crypto.randomUUID();
   /** @type {Awaited<ReturnType<typeof takeName>> | null} */
   let entry = null;
   try {
     dir = registryDir(env);
-    entry = await takeName(saved?.name, { url: direct, version }, dir);
+    entry = await takeName(saved?.name, { id: await listedId(appId, saved, dir), url: direct, version }, dir);
     name = entry.name;
     if (name !== APP_NAME && name !== saved?.name) {
       log(`gigradar: the name ${saved?.name ?? APP_NAME} is in use by another running app, so this one is ${name}.`);
@@ -209,6 +221,7 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
     const latest = readState(dataDir);
     writeState(dataDir, {
       schema: 1,
+      appId,
       name: latest?.name ?? name ?? undefined,
       runs: liveRuns([...(latest?.runs ?? []), { name, id, dir, url: direct, pid: process.pid, started: Date.now() }]),
       oldAddress,

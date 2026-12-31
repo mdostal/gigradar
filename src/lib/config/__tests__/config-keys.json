@@ -452,5 +452,8 @@
   "cardea",
   "cardea.inboundToken",
   "cardea.mustNotSay"
+ ],
+ "9": [
+  "plugins.*.token"
  ]
 }
