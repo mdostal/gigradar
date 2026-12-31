@@ -5,8 +5,6 @@
   "identifier": "com.mdostal.gigradar",
   "build": {
     "frontendDist": "dist-placeholder",
-    "devUrl": "http://127.0.0.1:3000",
-    "beforeDevCommand": "npm run dev",
     "beforeBuildCommand": "npm run build && bash scripts/prepare-tauri-sidecars.sh"
   },
   "app": {
