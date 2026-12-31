@@ -13,7 +13,7 @@ import { spawn } from "node:child_process";
 import { peekRawConfig } from "../config/save.js";
 import { pinCommand, pluginManifest, type PluginManifestEntry } from "./manifest.js";
 import { checkConnection, readConnection, type Connection, type ConnectionCheck } from "./connect.js";
-import { programPresent, runningApp, runningAppById, type LocalApp } from "./local-app.js";
+import { directUrl, localNameOf, programPresent, runningApp, runningAppById, type LocalApp } from "./local-app.js";
 import { listMcpTools, safeForKey, type McpAnswer } from "./mcp-probe.js";
 import { keyVariable, readPartnerKey } from "./partner-key.js";
 import { findVersion, satisfies } from "./semver.js";
@@ -158,15 +158,21 @@ function withoutCredentials(url: string): string {
   }
 }
 
-/** Where an http plugin is probed: the owner's `plugins[id].url`, else the manifest's env var, else its default. */
+/**
+ * Where a plugin is reached: the owner's `plugins[id].url`, else the
+ * manifest's env var, else its default. A name (`http://cardea.localhost`)
+ * becomes the running app's address. A set name no running app holds is used
+ * as it is, since the owner may serve it another way; a default one gives
+ * null, so nothing is sent to whatever else answers on that port.
+ */
 export function pluginBaseUrl(entry: PluginManifestEntry, raw: Record<string, unknown>,
-  env: Record<string, string | undefined>): string | null {
+  env: Record<string, string | undefined>, running?: PluginProbes["running"]): string | null {
   if (entry.probe.kind !== "http" && entry.probe.kind !== "mcp") return null;
   const configured = record(record(raw.plugins)[entry.id]).url;
-  if (typeof configured === "string" && configured.trim()) return configured.trim();
+  if (typeof configured === "string" && configured.trim()) return directUrl(configured.trim(), running) ?? configured.trim();
   const fromEnv = entry.probe.urlEnv ? env[entry.probe.urlEnv]?.trim() : undefined;
-  if (fromEnv && /^https?:\/\//.test(fromEnv)) return fromEnv;
-  return entry.probe.defaultUrl ?? null;
+  if (fromEnv && /^https?:\/\//.test(fromEnv)) return directUrl(fromEnv, running) ?? fromEnv;
+  return entry.probe.defaultUrl ? directUrl(entry.probe.defaultUrl, running) : null;
 }
 
 function joinUrl(base: string, path: string): string {
@@ -254,10 +260,10 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
   raw: Record<string, unknown>, env: Record<string, string | undefined>, probes: PluginProbes, start: PluginState): Promise<PluginState> {
   const { name } = entry;
   // An address the owner set can be another computer, where only a pasted key works.
-  const held = probe.connect && !pluginBaseUrl(entry, raw, env) ? (probes.readConnection ?? readConnection)(probe.connect.env) : null;
+  const held = probe.connect && !pluginBaseUrl(entry, raw, env, probes.running) ? (probes.readConnection ?? readConnection)(probe.connect.env) : null;
   if (probe.connect && held) return await checkConnected(entry, probe.connect, held, probes, { ...start, key: { help: probe.keyHelp, saved: false } });
   const key = (probes.readKey ?? readPartnerKey)(keyVariable(record(record(raw.plugins)[entry.id]).token, probe.keyEnv));
-  const set = pluginBaseUrl(entry, raw, env);
+  const set = pluginBaseUrl(entry, raw, env, probes.running);
   const app = !set && probe.localName ? (probes.running ?? runningApp)(probe.localName) : null;
   const state: PluginState = {
     ...start,
@@ -273,6 +279,8 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
   const endpoint = withoutCredentials(url);
   const listed = app?.version ? findVersion(app.version) : null;
   const found = { ...state, endpoint, installed: listed };
+  const unheld = localNameOf(url);
+  if (unheld) return { ...found, status: "error", detail: `No open app on this computer has the name ${unheld}. Open ${name}, or change the address, then press Check again.` };
   if (!safeForKey(url)) {
     return { ...found, status: "error", detail: `GigRadar does not send a key to ${endpoint}: use an https address, or one on this computer.` };
   }
@@ -341,8 +349,9 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
     }
 
     // http: the service answering is "connected"; its CLI alone is "installed".
-    const url = pluginBaseUrl(entry, raw, env);
+    const url = pluginBaseUrl(entry, raw, env, probes.running);
     const endpoint = url ? withoutCredentials(url) : null;
+    const unlisted = `Start it, then press Check again. If it is running, this version does not tell GigRadar where it is: save its address under "Address to check".`;
     const [health, cli] = await Promise.all([
       url ? probes.http(joinUrl(url, probe.path)) : Promise.resolve<HttpAnswer>({ reached: false }),
       probe.versionCli ? probes.cli(probe.versionCli.command, probe.versionCli.args) : Promise.resolve<CliAnswer>({ ok: false, output: "" }),
@@ -368,10 +377,10 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
       return {
         ...found,
         status: "installed",
-        detail: endpoint ? `Installed, but nothing answers at ${endpoint}. Start it, or set its address.` : "Installed, but no address is set.",
+        detail: endpoint ? `Installed, but nothing answers at ${endpoint}. Start it, or set its address.` : `${entry.name} is installed, but GigRadar did not find it running. ${unlisted}`,
       };
     }
-    return { ...found, detail: endpoint ? `Nothing answers at ${endpoint}.` : "Not found, and no address is set." };
+    return { ...found, detail: endpoint ? `Nothing answers at ${endpoint}.` : `GigRadar did not find ${entry.name} running on this computer. ${unlisted}` };
   } catch (e) {
     return { ...state, status: "error", detail: `The check failed: ${e instanceof Error ? e.message : String(e)}` };
   }

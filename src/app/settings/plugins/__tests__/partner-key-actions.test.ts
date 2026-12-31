@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // in a temp directory and an invented partner.
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const partner = vi.hoisted(() => ({ accepts: "good-key-1", open: true }));
-vi.mock("@/lib/plugins/local-app", () => ({
+vi.mock("@/lib/plugins/local-app", async (original) => ({
+  ...await original<typeof import("@/lib/plugins/local-app")>(),
   programPresent: () => false,
   runningAppById: async () => null,
   runningApp: () => (partner.open ? { url: "http://127.0.0.1:4555", version: "0.13.0" } : null),

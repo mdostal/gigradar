@@ -36,6 +36,30 @@ export function runningApp(name: string): LocalApp | null {
   }
 }
 
+/** The name in `http://<name>.localhost`, with or without the front door's port, else null. */
+export function localNameOf(url: string): string | null {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" ? /^([a-z0-9][a-z0-9-]*)\.localhost$/.exec(u.hostname)?.[1] ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * An `http://<name>.localhost` address as the app's direct one. Many systems
+ * cannot look such a name up outside a browser, and the front door may be off.
+ * Null when no running app holds the name; any other address stays as it is.
+ */
+export function directUrl(url: string, running: (name: string) => LocalApp | null = runningApp): string | null {
+  const name = localNameOf(url);
+  if (!name) return url;
+  const app = running(name);
+  if (!app) return null;
+  const { pathname, search } = new URL(url);
+  return `${app.url.replace(/\/+$/, "")}${pathname === "/" ? "" : pathname}${search}`;
+}
+
 /** The running app with this id, whatever name it got this time. */
 export async function runningAppById(id: string): Promise<LocalApp | null> {
   try {

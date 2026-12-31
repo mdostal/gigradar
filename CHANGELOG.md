@@ -492,6 +492,14 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **Cardea and Kuebiko are found by name, not by port (PANT-4914).** The
+  defaults are now `http://cardea.localhost` and `http://kuebiko.localhost`,
+  looked up in the list of running apps. An address you set still wins, and
+  can be such a name. **If you relied on the old default port:** Cardea 0.1.0
+  and Kuebiko 0.17.1 are not in that list yet, so save their address once in
+  Settings → Plugins (usually `http://127.0.0.1:8752` and
+  `http://127.0.0.1:8762`). Lessons need this too.
+
 - **GigRadar opens at `http://gigradar.localhost`, and the system picks the
   port (PANT-4783).** It follows the shared local-names contract, so it no
   longer needs port 3000 or 3917. The direct address

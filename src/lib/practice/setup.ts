@@ -10,6 +10,7 @@ import { readEnvVar } from "../config/env-store.js";
 import { readRawConfig } from "../config/save.js";
 import { pluginManifest } from "../plugins/manifest.js";
 import { pluginBaseUrl, pluginEnabled } from "../plugins/manager.js";
+import type { LocalApp } from "../plugins/local-app.js";
 import type { Outcome, PracticeSetup } from "./lesson.js";
 
 const KUEBIKO = "plugin.kuebiko";
@@ -29,6 +30,7 @@ export function practiceSetupFrom(
   raw: Record<string, unknown>,
   readVar: (name: string) => string | undefined,
   env: Record<string, string | undefined>,
+  running?: (name: string) => LocalApp | null,
 ): Outcome<PracticeSetup> {
   const practice = record(raw.practice);
   const receptionist = practice.cardeaReceptionist;
@@ -42,10 +44,10 @@ export function practiceSetupFrom(
   const entries = pluginManifest().plugins;
   const kuebikoEntry = entries.find((p) => p.id === KUEBIKO);
   const cardeaEntry = entries.find((p) => p.id === CARDEA);
-  const kuebikoUrl = kuebikoEntry ? pluginBaseUrl(kuebikoEntry, raw, env) : null;
-  const cardeaUrl = cardeaEntry ? pluginBaseUrl(cardeaEntry, raw, env) : null;
-  if (!kuebikoUrl) return { ok: false, reason: "Kuebiko has no address. Set it in Settings → Plugins." };
-  if (!cardeaUrl) return { ok: false, reason: "Cardea has no address. Set it in Settings → Plugins." };
+  const kuebikoUrl = kuebikoEntry ? pluginBaseUrl(kuebikoEntry, raw, env, running) : null;
+  const cardeaUrl = cardeaEntry ? pluginBaseUrl(cardeaEntry, raw, env, running) : null;
+  if (!kuebikoUrl) return { ok: false, reason: "GigRadar did not find Kuebiko running. Start it, or set its address in Settings → Plugins." };
+  if (!cardeaUrl) return { ok: false, reason: "GigRadar did not find Cardea running. Start it, or set its address in Settings → Plugins." };
 
   const varName = /^env:([A-Za-z_][A-Za-z0-9_]*)$/.exec(tokenRef)?.[1];
   if (!varName) return { ok: false, reason: 'practice.cardeaToken must be a reference such as "env:CARDEA_TOKEN".' };

@@ -6165,6 +6165,9 @@ manager reports what is installed and at which version.
   bounded (CLI 5 s, health URL 2 s, no redirects) and never throw. An
   http plugin is probed at `plugins[id].url`, else its env var, else its
   default address; credentials are stripped before an address is shown.
+  Partners default to a name (`http://cardea.localhost`), never a port:
+  `directUrl()` (`local-app.ts`) turns a name into the running app's address,
+  and a default name nobody holds is not contacted at all.
 - **Partners reached with a key (`mcp`, PANT-4914).** `checkPartner()` calls
   a partner `connected` only when it accepts the saved key and answers MCP
   `tools/list` (`mcp-probe.ts`; no tool is called, except one free read-only `testCall`
