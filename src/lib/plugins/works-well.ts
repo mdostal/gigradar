@@ -88,7 +88,7 @@ export function partnerView(plugin: PluginState, entry: PluginManifestEntry, rea
   const usual = entry.probe.kind === "http" ? entry.probe.usualUrl : undefined;
   const address = (detail: string): PartnerView => ready
     ? { label, detail, step: { kind: "address", suggested: usual ?? "" } }
-    : { label, detail: `${detail} Before that, save your profile: GigRadar keeps the address with it.`, step: { kind: "setup-first" } };
+    : { label, detail: `${detail} Before that, finish setup: choose what you are looking for and press Save config.`, step: { kind: "setup-first" } };
 
   switch (plugin.status) {
     case "connected":

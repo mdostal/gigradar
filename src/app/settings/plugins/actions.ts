@@ -48,7 +48,7 @@ function savePluginEntry(raw: Record<string, unknown>, id: string, entry: Plugin
   const saved = saveConfig({ plugins });
   if (saved.ok) return actionOk(null);
   // Before first-run setup there is no config.json, and one without a profile is not valid.
-  return actionErr(new Error(Object.keys(raw).length ? saved.error : "Finish setup first: save your profile on the Config page, then change this."));
+  return actionErr(new Error(Object.keys(raw).length ? saved.error : "Finish setup first: in Settings, choose what you are looking for and press Save config. Then change this."));
 }
 
 export async function setPluginEnabledAction(id: string, enabled: boolean): Promise<ActionResult<null>> {

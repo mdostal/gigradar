@@ -9,7 +9,8 @@ import { checkPlugin, type PluginState } from "@/lib/plugins/manager";
 import { pluginManifest } from "@/lib/plugins/manifest";
 import { PARTNERS, partnerView, type Partner, type PartnerLabel, type PartnerView } from "@/lib/plugins/works-well";
 import { practiceSetup } from "@/lib/practice/setup";
-import { CheckAgainButton, PartnerConnect, PartnerKeyForm, PRIMARY } from "../plugins/plugins-client";
+import { CheckAgainButton, PartnerConnect, PartnerKeyForm } from "../plugins/plugins-client";
+import { PRIMARY } from "../plugins/styles";
 import { AddressStep, CommandStep, EnableStep, LookAgainOnReturn, RecheckStep, SignUpStep } from "./works-well-client";
 
 export const dynamic = "force-dynamic";
@@ -44,7 +45,7 @@ function NextStep({ plugin, view }: { plugin: PluginState; view: PartnerView }) 
     case "recheck": return <RecheckStep name={name} />;
     case "command": return <CommandStep id={id} name={name} command={step.command} after={step.after} suggested={step.suggested} />;
     case "address": return <AddressStep id={id} name={name} suggested={step.suggested} />;
-    case "setup-first": return <Link className={`${PRIMARY} w-fit`} href="/config">Finish setup</Link>;
+    case "setup-first": return <Link className={`${PRIMARY} w-fit`} href="/settings#connections">Finish setup</Link>;
     case "none": return null;
   }
 }

@@ -6,9 +6,7 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { askPluginAction, collectPluginAction, connectPluginAction, disconnectPluginAction, forgetPluginKeyAction, stopAskingAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
 import { wakeRouter } from "@/app/navigation-wake";
-
-export const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
-export const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
+import { BUTTON, INPUT, PRIMARY } from "./styles";
 
 export type Note = { tone: "ok" | "error"; text: string } | null;
 
@@ -90,7 +88,6 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
   );
 }
 
-export const PRIMARY = "rounded-md bg-theme-accent px-3 py-1.5 text-sm font-semibold text-theme-accent-ink disabled:opacity-50";
 const POLL_MS = 2000;
 
 /** One click to connect with a partner on this computer, then a yes in its own window (PANT-4914). */

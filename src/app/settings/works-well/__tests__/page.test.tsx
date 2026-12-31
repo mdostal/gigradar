@@ -19,7 +19,10 @@ vi.mock("@/lib/plugins/manager", async (original) => {
   } }) };
 });
 
+import fs from "node:fs";
 import WorksWellPage from "../page";
+import * as client from "../../plugins/plugins-client";
+import * as ownClient from "../works-well-client";
 
 const render = async () => renderToStaticMarkup(await WorksWellPage());
 beforeEach(() => { state.raw = {}; state.all = false; state.throws = false; });
@@ -39,6 +42,18 @@ describe("Works well with GigRadar", () => {
     expect(html).not.toContain("bg-theme-accent ");
     expect(html).not.toContain("invented-key-123");
     expect(html).toContain("Not ready for lessons yet");
+  });
+
+  // A text exported from a "use client" file is not text in a server page: the button loses its look.
+  it("takes only components from the client files", () => {
+    for (const value of [...Object.values(client), ...Object.values(ownClient)]) expect(typeof value).toBe("function");
+  });
+
+  it("links only to pages that exist", async () => {
+    const source = fs.readFileSync(new URL("../page.tsx", import.meta.url), "utf8");
+    const routes = [...source.matchAll(/href=[{]?["`](\/[^"`#]*)/g)].map((m) => m[1]);
+    expect(routes.length).toBeGreaterThan(2);
+    for (const route of routes) expect(fs.existsSync(new URL(`../../..${route}/page.tsx`, import.meta.url)), route).toBe(true);
   });
 
   it("still renders when every check breaks", async () => {

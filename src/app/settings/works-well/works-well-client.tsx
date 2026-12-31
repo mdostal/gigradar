@@ -5,7 +5,8 @@ import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { wakeRouter } from "@/app/navigation-wake";
 import { connectAddressAction, recheckPluginsAction, setPluginEnabledAction } from "../plugins/actions";
-import { INPUT, NoteLine, PartnerKeyForm, PRIMARY, type Note } from "../plugins/plugins-client";
+import { NoteLine, PartnerKeyForm, type Note } from "../plugins/plugins-client";
+import { INPUT, PRIMARY } from "../plugins/styles";
 
 const LOOK_AGAIN_MS = 5000;
 const QUIET = "w-fit cursor-pointer text-sm text-theme-text-dim underline hover:text-theme-text";
