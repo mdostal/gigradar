@@ -210,7 +210,7 @@ export async function startDashboard({ prepare, args = [], env = process.env, ve
     writeState(dataDir, {
       schema: 1,
       name: latest?.name ?? name ?? undefined,
-      runs: [...liveRuns(latest?.runs), { name, id, dir, url: direct, pid: process.pid, started: Date.now() }],
+      runs: liveRuns([...(latest?.runs ?? []), { name, id, dir, url: direct, pid: process.pid, started: Date.now() }]),
       oldAddress,
       signInPort,
     });

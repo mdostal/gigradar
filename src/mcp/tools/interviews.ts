@@ -179,7 +179,7 @@ export function registerInterviewTools(server: McpServer): void {
     description: "Build the instant-lookup call openers, 1-screen cheatsheet, calendar-ready description text, private Google Calendar URL, private .ics event, and direct links to notes/pre-work for an interview round. Private compensation floors are always stripped.",
     inputSchema: {
       roundId: roundIdSchema,
-      baseUrl: z.string().trim().url().optional().describe("GigRadar's address for the links in the briefing text. Defaults to the running dashboard."),
+      baseUrl: z.string().trim().url().optional().describe("GigRadar's address for the links in the briefing text. Defaults to the running dashboard's local name; without one, links are paths only."),
     },
     annotations: READ_ONLY,
   }, ({ roundId, baseUrl }) => runTool(() => {
@@ -202,7 +202,7 @@ export function registerInterviewTools(server: McpServer): void {
     description: "Email the round's call openers, cheatsheet, and direct links to notes/pre-work strictly to the operator's own linked Gmail mailbox (never to external guests). Requires Gmail sending enabled in /config.",
     inputSchema: {
       roundId: roundIdSchema,
-      baseUrl: z.string().trim().url().optional().describe("GigRadar's address for the links inside the email. Defaults to the running dashboard."),
+      baseUrl: z.string().trim().url().optional().describe("GigRadar's address for the links inside the email. Defaults to the running dashboard's local name; without one, links are paths only."),
       sourceId: z.string().trim().min(1).optional().describe("Optional connected Gmail source id; defaults to the first configured Gmail mailbox."),
     },
     annotations: WRITE,

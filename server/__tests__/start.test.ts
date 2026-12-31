@@ -428,6 +428,25 @@ describe("the lookup other programs use", () => {
     expect(dashboardAddress(env)).toMatchObject({ url: app.direct, direct: app.direct, named: false, pid: process.pid });
   });
 
+  it("keeps a running server when a later one of this install took the freed name", async () => {
+    const first = await start();
+    fs.rmSync(path.join(root, "names"), { recursive: true });
+    const second = await start();
+    expect(second.name).toBe("gigradar");
+    expect(readState(installDataDir(env))!.runs!.map((run) => run.url)).toEqual([first.direct, second.direct]);
+    expect(dashboardAddress(env)).toMatchObject({ direct: second.direct, name: "gigradar" });
+    await second.stop(0);
+    expect(dashboardAddress(env)).toMatchObject({ url: first.direct, name: null });
+  });
+
+  it("trusts the name's own entry over the clock, which may jump", async () => {
+    const app = await start();
+    const dir = installDataDir(env);
+    const state = readState(dir)!;
+    writeState(dir, { ...state, runs: [{ ...state.runs![0], started: 1 }] });
+    expect(dashboardAddress(env)).toMatchObject({ direct: app.direct, name: "gigradar" });
+  });
+
   it("ignores a server from before the computer started", async () => {
     await start();
     fs.rmSync(path.join(root, "names"), { recursive: true });

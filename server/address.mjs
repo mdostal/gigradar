@@ -66,20 +66,26 @@ export function writeState(dataDir, state) {
   fs.renameSync(temp, file);
 }
 
-/** @param {Run} run */
-function liveRun(run) {
+/**
+ * @param {Run} run
+ * @param {Run[]} runs every run of this install, `run` included
+ */
+function liveRun(run, runs) {
   if (!run || !pidAlive(run.pid)) return null;
+  const unnamed = { url: run.url, direct: run.url, named: false, name: null, pid: run.pid };
+  const entry = run.name ? readEntry(run.name, { dir: run.dir }) : null;
+  // Checked first, because it is the only proof that needs no clock.
+  if (run.name && entry && entry.id === run.id) {
+    return { ...addressFor(entry, { dir: run.dir }), name: run.name, pid: run.pid };
+  }
   // Written before the computer started: another program has this pid now.
   if (run.started && run.started < Date.now() - os.uptime() * 1000 - 60_000) return null;
-  const unnamed = { url: run.url, direct: run.url, named: false, name: null, pid: run.pid };
-  if (!run.name) return unnamed;
-  const entry = readEntry(run.name, { dir: run.dir });
   // Linux clears the names folder at logout while the server may keep running.
   // It has lost its name then, and still answers at its direct address.
-  if (!entry) return unnamed;
-  // Another id means another program has the name now, and this pid was reused.
-  if (entry.id !== run.id) return null;
-  return { ...addressFor(entry, { dir: run.dir }), name: run.name, pid: run.pid };
+  // A later server of this install may have taken the free name since.
+  if (!entry || runs.some((other) => other?.id === entry.id)) return unnamed;
+  // Another program has the name now, and this pid was reused.
+  return null;
 }
 
 /**
@@ -92,7 +98,7 @@ export function dashboardAddress(env = process.env) {
   const runs = readState(installDataDir(env))?.runs;
   if (!Array.isArray(runs)) return null;
   for (const run of [...runs].reverse()) {
-    const live = liveRun(run);
+    const live = liveRun(run, runs);
     if (live) return live;
   }
   return null;
@@ -104,7 +110,7 @@ export function dashboardAddress(env = process.env) {
  * @returns {Run[]}
  */
 export function liveRuns(runs) {
-  return Array.isArray(runs) ? runs.filter((run) => liveRun(run)) : [];
+  return Array.isArray(runs) ? runs.filter((run) => liveRun(run, runs)) : [];
 }
 
 // `node server/address.mjs [url|direct|pid|pids]`: for shell scripts. `pids` is
