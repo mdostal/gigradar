@@ -23,6 +23,7 @@ import { z } from "zod";
 
 import { resolveLlmCredential } from "../../lib/config/env-store.js";
 import { HiringPostsSchema } from "../../lib/config/hiring-posts.js";
+import { TwoForTodaySchema } from "../../lib/config/two-for-today.js";
 import { ResumeRulesEditSchema, saveResumeRules } from "../../lib/config/resume-rules.js";
 import { ingestResumeFile, removeStoredResume } from "../../lib/documents/resume-ingest.js";
 import { ROLE_TEMPLATES } from "../../lib/config/role-templates.js";
@@ -104,6 +105,7 @@ export const ConfigSectionEditsSchema = z
     notifyOnGreenMatch: z.boolean().optional(),
     autoPrepOnApply: z.boolean().optional(),
     hiringPosts: HiringPostsSchema.optional(),
+    twoForToday: TwoForTodaySchema.optional(),
     inPerson: InPersonConfigSchema.optional(),
   })
   .strict()
