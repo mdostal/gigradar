@@ -321,6 +321,18 @@ export function recordResult(id: number, result: "call" | "work", input: { at?: 
   return move(id, [request.status], result === "call" ? { callAt: request.callAt ?? at } : { workAt: request.workAt ?? at }, ctx);
 }
 
+/** The owner answered what they wrote, outside GigRadar. Kept as a message, so their card leaves the list of people to answer. */
+export function recordAnswered(id: number, input: { at?: string }, ctx: TwoContext): TwoRequest {
+  const request = mustGet(id, ctx);
+  if (request.status !== "replied") throw new Error("They did not write, so there is nothing to answer.");
+  const at = pastTime(input.at, ctx, request.repliedAt);
+  interaction(request, `answer:${at}`, "outbound-message", "You answered them.", at, ctx);
+  return request;
+}
+
+/** Whether the last word is theirs. */
+export const waitsForAnswer = (request: TwoRequest, ctx: TwoContext): boolean => request.status === "replied" && conversation(request.personId, ctx).at(-1)?.from !== "you";
+
 /** What was written with this person, oldest first, to read before the welcome. */
 export function conversation(personId: number, ctx: TwoContext): Array<{ at: string; from: "them" | "you"; text: string }> {
   const person = getPerson(personId, ctx);

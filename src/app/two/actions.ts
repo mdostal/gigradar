@@ -13,7 +13,7 @@ import { runDay } from "@/lib/two-today/collect";
 import { signalProviders, twoTodayContext } from "@/lib/two-today/context";
 import { pickForAgent } from "@/lib/two-today/door";
 import {
-  addForApplication, approveRequest, approveWelcome, recordAccepted, recordLater, recordNo, recordReplied, recordResult, recordSent,
+  addForApplication, approveRequest, approveWelcome, recordAccepted, recordAnswered, recordLater, recordNo, recordReplied, recordResult, recordSent,
   setChannel, skipRequest, useSecondPerson as moveToSecondPerson, withdrawApproval,
 } from "@/lib/two-today/flow";
 import { weeklyRoom } from "@/lib/two-today/room";
@@ -76,6 +76,7 @@ const STEPS: Record<string, { done: string; write: (id: number, form: FormData) 
   sent: { done: "Noted as sent.", write: (id, form) => recordSent(id, { text: text(form, "text") }, twoTodayContext()) },
   accepted: { done: "Noted. The welcome draft comes when its day is there.", write: (id) => recordAccepted(id, {}, twoTodayContext()) },
   replied: { done: "Noted. Answer what they wrote; no welcome follows.", write: (id) => recordReplied(id, {}, twoTodayContext()) },
+  answered: { done: "Noted: you answered.", write: (id) => recordAnswered(id, {}, twoTodayContext()) },
   later: { done: "Noted. Nobody writes to them until then.", write: (id, form) => recordLater(id, { until: text(form, "until") }, twoTodayContext()) },
   no: { done: "Noted. Nobody writes to them again.", write: (id) => recordNo(id, twoTodayContext()) },
   call: { done: "Noted: you had a call.", write: (id) => recordResult(id, "call", {}, twoTodayContext()) },

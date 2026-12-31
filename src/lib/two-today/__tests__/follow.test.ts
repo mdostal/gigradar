@@ -4,9 +4,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { openIsolatedDb } from "../../store/db.js";
 import { recordInteraction } from "../../store/people.js";
+import { recordPlatformInboxSweep } from "../../store/unified-inbox.js";
 import { addHold, getRequest, setOutsideRequests } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
-import { approveRequest, approveWelcome, followUps, pickToday, readyToSend, recordAccepted, recordLater, recordNo, recordReplied, recordResult, recordSent, withdrawApproval } from "../flow.js";
+import { approveRequest, approveWelcome, followUps, pickToday, readyToSend, recordAccepted, conversation, recordLater, recordNo, recordReplied, recordResult, recordSent, withdrawApproval } from "../flow.js";
 import { results } from "../results.js";
 import { requireRoom, weeklyRoom } from "../room.js";
 import { addWorkingDays, welcomeDueAt } from "../working-days.js";
@@ -199,5 +200,25 @@ describe("results", () => {
     const row = { sent: 1, accepted: 1, answered: 1, calls: 1, work: 0, tooFew: null };
     expect(results(ctx)).toMatchObject({ total: row, byEvent: [{ name: "A launch", ...row }], byRole: [{ name: "CTO", ...row }], byWording: [row] });
     expect(results(context({}, ctx.db)).total.tooFew).toBe("Too few to say (1 of 10).");
+  });
+});
+
+describe("the inbox", () => {
+  const sweep = (ctx: Ctx, sender: string, text: string, sentAt: string) => recordPlatformInboxSweep({ platformId: "linkedin", accountId: "main", now: sentAt, result: {
+    authState: "ok", invites: [], threads: [{ source: "linkedin", externalThreadId: `t-${sender}`, sender, subject: "Hello", category: "direct-message", urgency: "normal", unread: true, deepLink: "https://www.linkedin.com/messaging/thread/1",
+      messages: [{ externalMessageId: `m-${sender}`, sender, sentAt, direction: "inbound", excerpt: text, deepLink: "https://www.linkedin.com/messaging/thread/1" }] }],
+  } as never }, { db: ctx.db });
+
+  it("shows a message read from the inbox in the conversation, in order, and it stops the welcome", () => {
+    const { ctx, personId, id, note } = sent();
+    const later = at(ctx, "2026-01-09T15:00:00.000Z");
+    recordAccepted(id, {}, later);
+    sweep(ctx, "Ana One", "Thanks for the note!", "2026-01-10T15:00:00.000Z");
+    sweep(ctx, "Somebody Else", "Not about this.", "2026-01-10T16:00:00.000Z");
+    expect(conversation(personId, ctx).map(({ from, text }) => ({ from, text }))).toEqual([{ from: "you", text: note }, { from: "them", text: "Thanks for the note!" }]);
+    const due = at(ctx, "2026-01-13T15:00:00.000Z");
+    followUps(due);
+    expect(getRequest(id, due)!.status).toBe("replied");
+    expect(() => approveWelcome(id, { text: "Welcome", conversationRead: true }, due)).toThrow();
   });
 });

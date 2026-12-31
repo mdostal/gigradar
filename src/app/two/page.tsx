@@ -1,0 +1,232 @@
+// Two for today (PANT-4817, docs/two-for-today.md): the people to write to
+// first today, who to write to next, and who is waiting. Every action is a
+// visible button posting a plain form; nothing here sends a message.
+import Link from "next/link";
+import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
+import { utcToZonedTime } from "@/lib/apply/zoned-time";
+import { listApplications } from "@/lib/store/applications";
+import { getGig } from "@/lib/store/gigs";
+import { listPeople } from "@/lib/store/people";
+import { getEvent, listRequests, listRunnersUp } from "@/lib/store/two-today";
+import { twoTodayContext } from "@/lib/two-today/context";
+import { doorContacts } from "@/lib/two-today/door";
+import { waitsForAnswer } from "@/lib/two-today/flow";
+import { results, type ResultRow } from "@/lib/two-today/results";
+import { weeklyRoom, type TwoContext } from "@/lib/two-today/room";
+import { addDays } from "@/lib/two-today/working-days";
+import { addForApplicationAction, agentPickAction, otherSenderAction, pickAction, sayNoAction } from "./actions";
+import { button, card, control, dayWords, FirstCard, heading, NextCard, primary, WaitingRow } from "./parts";
+import { SettingsForm } from "./settings";
+
+export const dynamic = "force-dynamic";
+
+const part = "rounded-lg border border-brand-border bg-brand-bg-elevated";
+const summary = "cursor-pointer p-4 font-medium";
+/** How long somebody who got the last message stays in the waiting list. */
+const SHOW_DAYS = 60;
+
+function Room({ ctx }: { ctx: TwoContext }) {
+  const room = weeklyRoom(ctx);
+  const names = { daily: "Daily two", application: "Applications", held: "Held back" } as const;
+  return (
+    <details className={part}>
+      <summary className={summary}>Requests this week: {room.used} of {room.total} used</summary>
+      <div className="space-y-4 px-4 pb-4 text-sm">
+        <table className="w-full max-w-md text-left">
+          <thead><tr className="text-brand-text-dim"><th className="py-1 font-normal">For</th><th className="font-normal">Share</th><th className="font-normal">Used</th><th className="font-normal">Left</th></tr></thead>
+          <tbody>{(Object.keys(names) as Array<keyof typeof names>).map((key) => (
+            <tr key={key} className="border-t border-brand-border tabular-nums"><th className="py-1 font-normal">{names[key]}</th><td>{room.shares[key].share}</td><td>{room.shares[key].used}</td><td>{room.shares[key].left}</td></tr>
+          ))}</tbody>
+        </table>
+        {room.others.length > 0 && <p>Other senders on this account: {room.others.map((other) => `${other.sender} ${other.requests}`).join(", ")}.</p>}
+        <form action={otherSenderAction} className="flex flex-wrap items-end gap-2">
+          <label>Another sender<input className={control} name="sender" maxLength={120} required /></label>
+          <label>Requests it sent this week<input className={control} type="number" name="requests" min={0} max={500} required /></label>
+          <button className={button}>Count these</button>
+        </form>
+      </div>
+    </details>
+  );
+}
+
+function ForApplication({ ctx }: { ctx: TwoContext }) {
+  const people = listPeople({}, ctx);
+  const applications = listApplications(ctx).flatMap(({ gigKey }) => {
+    const gig = getGig(gigKey, ctx);
+    return gig ? [{ gigKey, label: `${gig.title}${gig.company ? `, ${gig.company}` : ""}` }] : [];
+  });
+  return (
+    <details className={part}>
+      <summary className={summary}>Connect with somebody for an application</summary>
+      <div className="px-4 pb-4 text-sm">
+        {people.length === 0 || applications.length === 0
+          ? <p>{people.length === 0 ? "No people are saved yet." : "No applications are saved yet."}</p>
+          : <form action={addForApplicationAction} className="grid gap-3 sm:grid-cols-2">
+              <label>Person<select className={control} name="personId" required defaultValue=""><option value="" disabled>Choose a person</option>
+                {people.map((person) => <option key={person.id} value={person.id}>{[person.name, person.role, person.company?.name].filter(Boolean).join(", ")}</option>)}</select></label>
+              <label>Application<select className={control} name="gigKey" required defaultValue=""><option value="" disabled>Choose an application</option>
+                {applications.map((item) => <option key={item.gigKey} value={item.gigKey}>{item.label}</option>)}</select></label>
+              <label className="flex items-start gap-2 sm:col-span-2"><input className="mt-1" type="checkbox" name="held" /> Use the requests held back, not the share for applications</label>
+              <div><button className={button}>Add this person</button></div>
+            </form>}
+      </div>
+    </details>
+  );
+}
+
+function Contacts({ ctx }: { ctx: TwoContext }) {
+  return ctx.settings.agents.map((agent) => {
+    const contacts = doorContacts(agent.id, ctx);
+    const picked = contacts.filter((contact) => contact.picked).length;
+    return (
+      <details key={agent.id} className={part}>
+        <summary className={summary}>People for {agent.label}: {picked} picked, {contacts.length - picked} to look at</summary>
+        <div className="px-4 pb-4 text-sm">
+          <p className="text-brand-text-dim">Only for people you pick does {agent.label} get the email address. Each message still needs approval.</p>
+          {contacts.length === 0 ? <p className="mt-2">Nobody you may write to fits it now.</p> : <ul className="mt-3 divide-y divide-brand-border">{contacts.map((contact) => (
+            <li key={contact.personId} className="flex flex-wrap items-start justify-between gap-3 py-3">
+              <div className="min-w-0 flex-1 basis-64">
+                <p className="font-medium">{contact.name}</p>
+                <p className="text-brand-text-dim">{[contact.role, contact.company].filter(Boolean).join(" at ")}</p>
+                <p>{contact.whyTheyFit}</p>
+                <p>{contact.howTheOwnerKnowsThem}</p>
+                {contact.picked && <p className="mt-1">{contact.state !== "free" ? "Picked, but not to be written to now." : contact.email ? "Picked. It can read their email address." : "Picked. No email address is saved."}</p>}
+              </div>
+              <div className="flex gap-2">
+                <form action={agentPickAction}>
+                  <input type="hidden" name="agent" value={agent.id} /><input type="hidden" name="personId" value={contact.personId} /><input type="hidden" name="pick" value={contact.picked ? "no" : "yes"} />
+                  <button className={button} aria-label={`${contact.picked ? "Take back" : "Pick"} ${contact.name} for ${agent.label}`}>{contact.picked ? "Take back" : "Pick"}</button>
+                </form>
+                <form action={sayNoAction}>
+                  <input type="hidden" name="personId" value={contact.personId} />
+                  <button className={button} aria-label={`Nobody may write to ${contact.name}`}>Nobody may write</button>
+                </form>
+              </div>
+            </li>
+          ))}</ul>}
+        </div>
+      </details>
+    );
+  });
+}
+
+function Numbers({ title, rows }: { title: string; rows: ResultRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-xl text-left text-sm">
+        <caption className="pb-1 text-left font-medium">{title}</caption>
+        <thead><tr className="text-brand-text-dim">{["", "Sent", "Accepted", "Answered", "Said no", "Call", "Work"].map((name) => <th key={name} className="py-1 pr-3 font-normal">{name}</th>)}</tr></thead>
+        <tbody>{rows.map((row) => (
+          <tr key={row.name} className="border-t border-brand-border tabular-nums">
+            <th className="py-1 pr-3 font-normal">{row.name}{row.tooFew && <span className="block text-xs text-brand-text-dim">{row.tooFew}</span>}</th>
+            {[row.sent, row.accepted, row.answered, row.saidNo, row.calls, row.work].map((value, i) => <td key={i} className="pr-3 align-top">{value}</td>)}
+          </tr>
+        ))}</tbody>
+      </table>
+    </div>
+  );
+}
+
+export default async function TwoForTodayPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const query = await searchParams;
+  const said = (key: string) => (typeof query[key] === "string" ? query[key] : null);
+  const now = new Date().toISOString();
+  const ctx = twoTodayContext(now);
+  const today = utcToZonedTime(now, ctx.zone).slice(0, 10);
+  const tomorrow = addDays(today, 1);
+  const recent = new Date(Date.parse(now) - SHOW_DAYS * 86_400_000).toISOString();
+
+  const first = listRequests({ statuses: ["suggested", "approved"] }, ctx);
+  const todays = first.filter((request) => request.purpose === "daily" && request.day === today);
+  const others = first.filter((request) => !todays.includes(request));
+  const later = listRequests({ statuses: ["sent", "accepted", "welcome-ready", "welcome-approved", "welcomed", "replied", "later"] }, ctx);
+  const next = later.filter((request) => request.status.startsWith("welcome-") || waitsForAnswer(request, ctx));
+  const waiting = later.filter((request) => !next.includes(request) && (!["welcomed", "replied"].includes(request.status) || request.updatedAt >= recent));
+  const runnersUp = listRunnersUp(today, ctx);
+  const result = results(ctx);
+  const noOffer = ctx.settings.offers.length === 0;
+  const error = said("error");
+  const saved = said("saved");
+
+  return (
+    <>
+      <RenderedProfileMarker />
+      <main className="mx-auto max-w-6xl space-y-8 p-4 text-brand-text sm:p-6">
+        <header className="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h1 className="font-theme-heading text-3xl font-bold tracking-tight">Two for today</h1>
+            <p className="mt-1 max-w-[68ch] text-sm text-brand-text-dim">{dayWords(today)}. People at companies where something just happened that you can help with. You approve each text and send it yourself.</p>
+          </div>
+          {!noOffer && <form action={pickAction}><button className={todays.length === 0 ? primary : button}>{todays.length === 0 ? "Pick today’s two" : "Look again"}</button></form>}
+        </header>
+        {error && <p role="alert" className="rounded border border-brand-red p-3 text-sm text-brand-red">{error}</p>}
+        {saved && <p role="status" className="rounded border border-brand-border bg-brand-bg-elevated p-3 text-sm">{saved}</p>}
+
+        <section aria-label="Two for today">
+          {todays.length > 0
+            ? <div className="grid items-start gap-4 lg:grid-cols-2">{todays.map((request) => <FirstCard key={request.id} request={request} ctx={ctx} />)}</div>
+            : <p className={`${card} text-sm`}>{noOffer
+                ? <>First say what you can help with, under <a className="underline" href="#settings">Settings</a>. Without that, nobody is picked.</>
+                : "Nobody is picked today. When no event is strong enough, this stays empty."}</p>}
+          {runnersUp.length > 0 && (
+            <details className={`${part} mt-4`}>
+              <summary className={summary}>Not picked today ({runnersUp.length})</summary>
+              <ul className="divide-y divide-brand-border px-4 pb-2 text-sm">{runnersUp.map((item) => {
+                const event = getEvent(item.eventId, ctx);
+                return event && <li key={item.eventId} className="py-2">
+                  <p><span className="font-medium">{event.company}</span>: {event.sourceUrl ? <a className="underline" href={event.sourceUrl} target="_blank" rel="noreferrer">{event.headline}</a> : event.headline} <span className="text-brand-text-dim">({event.occurredOn ? dayWords(event.occurredOn) : "no date"}{item.score === null ? "" : `, score ${item.score}`})</span></p>
+                  <p className="text-brand-text-dim">{item.whyNot}</p>
+                </li>;
+              })}</ul>
+            </details>
+          )}
+        </section>
+
+        {others.length > 0 && (
+          <section aria-labelledby="others">
+            <h2 id="others" className={heading}>Still to decide</h2>
+            <p className="text-sm text-brand-text-dim">From an earlier day, or added for an application.</p>
+            <div className="mt-3 grid items-start gap-4 lg:grid-cols-2">{others.map((request) => <FirstCard key={request.id} request={request} ctx={ctx} />)}</div>
+          </section>
+        )}
+
+        {next.length > 0 && (
+          <section aria-labelledby="next">
+            <h2 id="next" className={heading}>Write next</h2>
+            <div className="mt-3 grid items-start gap-4 lg:grid-cols-2">{next.map((request) => <NextCard key={request.id} request={request} ctx={ctx} tomorrow={tomorrow} />)}</div>
+          </section>
+        )}
+
+        {waiting.length > 0 && (
+          <section aria-labelledby="waiting">
+            <h2 id="waiting" className={heading}>Waiting</h2>
+            <ul className="mt-3 space-y-2">{waiting.map((request) => <WaitingRow key={request.id} request={request} ctx={ctx} tomorrow={tomorrow} />)}</ul>
+          </section>
+        )}
+
+        <section aria-label="More" className="space-y-2">
+          <Room ctx={ctx} />
+          <ForApplication ctx={ctx} />
+          <Contacts ctx={ctx} />
+          <details className={part}>
+            <summary className={summary}>What works</summary>
+            <div className="space-y-5 px-4 pb-4">
+              {result.total.sent === 0 ? <p className="text-sm">Nothing was sent yet.</p> : <>
+                <Numbers title="All" rows={[result.total]} />
+                <Numbers title="By event" rows={result.byEvent} />
+                <Numbers title="By role" rows={result.byRole} />
+                <Numbers title="By wording" rows={result.byWording} />
+              </>}
+            </div>
+          </details>
+          <details id="settings" className={`${part} scroll-mt-28`} open={noOffer}>
+            <summary className={summary}>Settings</summary>
+            <div className="px-4 pb-4"><SettingsForm settings={ctx.settings} /></div>
+          </details>
+        </section>
+        <p className="text-sm text-brand-text-dim">People come from what you saved in GigRadar and from DealFrame when it is set up. See also <Link className="underline" href="/in-person">In person</Link>.</p>
+      </main>
+    </>
+  );
+}

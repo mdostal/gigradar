@@ -6,6 +6,7 @@ import {
 } from "../index.js";
 import { buildApplicationSnapshot, getApplicationSnapshot } from "../application-snapshot.js";
 import { getResumeOverride, setResumeOverride } from "../resume-overrides.js";
+import { insertRequest, listRequests } from "../two-today.js";
 import { at, useTempDb } from "./apply-store-helpers.js";
 
 const temp = useTempDb("gig-merges");
@@ -245,4 +246,19 @@ it("keeps existing tracker history when upgrading a database with partial runs t
     lastOk: { id: 5, outcome: "ok" },
     last: { id: 7, outcome: "parse-failed" },
   }]);
+});
+
+it("a Two for today request follows its application to the kept gig, and back on undo", () => {
+  const db = temp.db();
+  const keep = seed("board", "first", "https://jobs.example.test/one");
+  const duplicate = seed("mirror", "second", "https://mirror.example.test/two");
+  // The tables of Two for today exist from its first use only; a merge works before that too.
+  const early = mergeGigs(keep, duplicate, { db });
+  undoGigMerge(early.id, { db });
+  const personId = upsertPerson({ name: "Ada Example" }, { db }).id;
+  insertRequest({ day: "2026-01-08", purpose: "application", gigKey: duplicate, personId, personWhy: "Recruiter", variant: "own words", note: "Hi" }, { db });
+  const { id } = mergeGigs(keep, duplicate, { db });
+  expect(listRequests({}, { db })[0]!.gigKey).toBe(keep);
+  undoGigMerge(id, { db });
+  expect(listRequests({}, { db })[0]!.gigKey).toBe(duplicate);
 });
