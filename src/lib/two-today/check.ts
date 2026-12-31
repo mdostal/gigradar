@@ -5,14 +5,14 @@ import type { DatabaseSync } from "node:sqlite";
 import { knownScam } from "../forensics/screen.js";
 import { companyMemoryKey, getPerson, getRelationshipContext, linkedinProfileHandle, listInteractions, type StoredPerson } from "../store/people.js";
 import type { DbOption } from "../store/gigs.js";
-import { activeHolds, agentPicks, openTwoToday, nowOf } from "../store/two-today.js";
+import { activeHolds, openTwoToday, nowOf } from "../store/two-today.js";
 import { addDays, localDay } from "./working-days.js";
 
 /** A conversation with a message in this many days is open. */
 export const OPEN_CONVERSATION_DAYS = 60;
 
 export const REASON_CODES = [
-  "said-no", "wait", "reserved", "taken", "other-agent", "in-progress", "conversation", "application", "client", "warm-list", "networking", "handed-off", "scam", "connected",
+  "said-no", "wait", "reserved", "taken", "in-progress", "conversation", "application", "client", "warm-list", "networking", "handed-off", "scam", "connected",
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 
@@ -34,7 +34,7 @@ export interface CheckOptions extends DbOption {
   zone?: string;
   /** A request does not stop itself. */
   requestId?: number;
-  /** An agent's own reservation and the owner's pick for it do not stop it. */
+  /** An agent's own reservation, and the people it was given, do not stop it. */
   agentId?: string;
   /** For a request about an application, that application is the reason to write. */
   forApplication?: boolean;
@@ -206,11 +206,8 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
   for (const hold of activeHolds(ids, { db, now })) {
     if (hold.kind === "no") add("said-no", "They said no.", "everyone");
     else if (hold.kind === "wait") add("wait", `They asked to wait until ${hold.until ? dayWords(hold.until) : "they write"}.`, "everyone", hold.until ?? undefined);
-    else if (hold.kind === "taken") { if (hold.holder !== opts.agentId) add("taken", `${hold.holder} already writes to them.`, "everyone"); }
+    else if (hold.kind === "taken") { if (hold.holder !== opts.agentId) add("taken", `${hold.holder} already has them.`, "everyone"); }
     else if (hold.holder !== opts.agentId) add("reserved", `${hold.holder} asked to keep them until ${hold.until ? dayWords(hold.until) : "later"}.`, "everyone", hold.until ?? undefined);
-  }
-  for (const pick of agentPicks(ids, { db })) {
-    if (pick.agentId !== opts.agentId) add("other-agent", `You picked them for ${pick.agentId}.`, "everyone");
   }
 
   const requests = all<{ id: number; status: string; person_id: number; company: string | null; event_company: string | null }>(db, `

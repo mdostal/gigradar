@@ -4,7 +4,6 @@ import { readRawConfig } from "../../lib/config/save.js";
 import { listPeople, upsertPerson } from "../../lib/store/people.js";
 import { approveRequest } from "../../lib/two-today/flow.js";
 import { twoTodayContext } from "../../lib/two-today/context.js";
-import { pickForAgent } from "../../lib/two-today/door.js";
 import { callTool, expectToolError, parseJsonResult, useIsolatedGigradarHome, validConfigDoc, writeHandEditedConfig } from "./mcp-test-helpers.js";
 
 useIsolatedGigradarHome();
@@ -74,12 +73,16 @@ describe("what an agent may not do over MCP", () => {
 describe("the door over MCP", () => {
   const add = () => upsertPerson({ name: "Ben Fern", role: "CTO", company: { name: "Fernco" }, handles: [{ channel: "email", handle: "ben@fernco.example" }, { channel: "linkedin", handle: "https://www.linkedin.com/in/ben-fern" }] }).id;
 
-  it("gives no email address before the owner's pick, and gives it after", async () => {
+  it("gives the email address at once, marks the person as taken, and shows them again on request", async () => {
     const id = add();
-    expect(JSON.stringify(await call("list_contacts_for_agent", { agent: "dev-tool" }))).toMatch(/^(?=.*Ben Fern)(?!.*@).*$/);
-    pickForAgent("dev-tool", id, true, twoTodayContext());
-    expect(JSON.stringify(await call("list_contacts_for_agent", { agent: "dev-tool" }))).toContain("ben@fernco.example");
-    expect(expectToolError(await callTool("list_contacts_for_agent", { agent: "stranger" }))).toContain("No agent");
+    const given = await call("give_contacts", { agent: "dev-tool" });
+    expect(JSON.stringify(given)).toContain("ben@fernco.example");
+    expect((await call("check_contact", { personId: id })).state).toBe("taken");
+    expect(JSON.stringify(await call("give_contacts", { agent: "dev-tool" }))).not.toContain("Ben Fern");
+    expect(JSON.stringify(await call("give_contacts", { agent: "dev-tool", again: true }))).toContain("ben@fernco.example");
+    expect((await call("hold_contact", { personId: id, what: "no", agent: "dev-tool" })).state).toBe("taken");
+    expect(JSON.stringify(await call("give_contacts", { agent: "dev-tool", again: true }))).not.toContain("@");
+    expect(expectToolError(await callTool("give_contacts", { agent: "stranger" }))).toContain("No agent");
   });
 
   it("answers free, hold or taken by id, profile link or email", async () => {

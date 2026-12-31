@@ -3,11 +3,11 @@ import { expect, test } from "@playwright/test";
 test.use({ launchOptions: { args: ["--disable-gpu"] } });
 
 // PANT-4817: the whole way through the screen, from the first settings to the
-// welcome and the pick for another agent. All names are invented.
+// welcome and what another agent is given. All names are invented.
 
 const DAY_MS = 86_400_000;
 
-test("two for today: set up, pick, approve, send, answer, and give an agent one email address", async ({ page, context }) => {
+test("two for today: set up, pick, approve, send, answer, and see what another agent was given", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const { closeDb, upsertPerson } = await import("../../src/lib/store");
   const { recordEvents } = await import("../../src/lib/store/two-today");
@@ -66,9 +66,18 @@ test("two for today: set up, pick, approve, send, answer, and give an agent one 
   await next.getByRole("button", { name: "I answered them" }).click();
   await expect(waiting).toContainText("You answered.");
 
-  // Ada is in an open conversation, so only Ben is a candidate.
-  await page.getByText(/^People for Dev Tool/).click();
-  await expect(page.getByRole("button", { name: "Pick Ada Example for Dev Tool" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Pick Ben Sample for Dev Tool" }).click();
-  await expect(page.getByText("People for Dev Tool: 1 picked")).toBeVisible();
+  // Ada is in an open conversation, so only Ben is a candidate. The agent asks, and Ben is taken.
+  const forAgent = page.locator("details").filter({ hasText: /^People for Dev Tool/ });
+  await forAgent.getByText(/^People for Dev Tool/).click();
+  await expect(forAgent.getByRole("list", { name: "Next for Dev Tool" })).toContainText("Ben Sample");
+  await expect(forAgent).not.toContainText("Ada Example");
+  const { giveContacts } = await import("../../src/lib/two-today/door");
+  const { twoTodayContext } = await import("../../src/lib/two-today/context");
+  giveContacts("dev-tool", twoTodayContext());
+  closeDb();
+  await page.reload();
+  await page.getByText("People for Dev Tool: 1 given").click();
+  await expect(forAgent.getByRole("list", { name: "Given to Dev Tool" })).toContainText("Ben Sample");
+  await forAgent.getByRole("button", { name: "Take back Ben Sample from Dev Tool" }).click();
+  await expect(page.getByText("People for Dev Tool: 0 given")).toBeVisible();
 });

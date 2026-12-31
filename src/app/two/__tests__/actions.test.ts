@@ -15,9 +15,9 @@ import { closeDb, getDb } from "@/lib/store/db";
 import { upsertPerson } from "@/lib/store/people";
 import { listRequests, recordEvents } from "@/lib/store/two-today";
 import { twoTodayContext } from "@/lib/two-today/context";
-import { doorContacts } from "@/lib/two-today/door";
+import { giveContacts, givenContacts, nextContacts } from "@/lib/two-today/door";
 import { pickToday, waitsForAnswer } from "@/lib/two-today/flow";
-import { agentPickAction, approveAction, approveWelcomeAction, saveSettingsAction, stepAction } from "../actions";
+import { approveAction, approveWelcomeAction, saveSettingsAction, stepAction, takeBackAction } from "../actions";
 
 let dir: string;
 beforeEach(() => {
@@ -89,16 +89,18 @@ describe("settings", () => {
     expect(readRawConfig().twoForToday).toBeUndefined();
   });
 
-  it("an agent that is removed loses its picks", async () => {
+  it("the people an agent was given stay taken when it is removed, until they are taken back", async () => {
     const personId = await picked();
     getDb().prepare("DELETE FROM two_requests").run();
-    await agentPickAction(form({ agent: "dev-tool", personId, pick: "yes" }));
-    expect(doorContacts("dev-tool", twoTodayContext())[0]).toMatchObject({ picked: true, email: "ada@example.test" });
+    expect(giveContacts("dev-tool", twoTodayContext()).people).toMatchObject([{ personId, email: "ada@example.test" }]);
     await saveSettingsAction(form({ ...SETTINGS, "agent0.label": "" }));
+    expect(givenContacts("dev-tool", twoTodayContext())).toMatchObject([{ personId }]);
     await saveSettingsAction(form(SETTINGS));
-    const [contact] = doorContacts("dev-tool", twoTodayContext());
-    expect(contact).toMatchObject({ picked: false });
-    expect(contact).not.toHaveProperty("email", "ada@example.test");
+    expect(nextContacts("dev-tool", twoTodayContext())).toEqual([]);
+    await takeBackAction(form({ agent: "dev-tool", personId }));
+    expect(message()).toMatch(/Taken back/);
+    expect(givenContacts("dev-tool", twoTodayContext())).toEqual([]);
+    expect(nextContacts("dev-tool", twoTodayContext())).toMatchObject([{ personId }]);
   });
 });
 

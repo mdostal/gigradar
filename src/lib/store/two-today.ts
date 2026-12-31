@@ -58,10 +58,6 @@ const TABLES = `
     kind TEXT NOT NULL, holder TEXT NOT NULL, until TEXT, created_at TEXT NOT NULL, ended_at TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_two_holds_person ON two_holds(person_id);
-  CREATE TABLE IF NOT EXISTS two_agent_picks (
-    agent_id TEXT NOT NULL, person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-    picked_at TEXT NOT NULL, PRIMARY KEY (agent_id, person_id)
-  );
   CREATE TABLE IF NOT EXISTS two_outside_requests (
     week TEXT NOT NULL, sender TEXT NOT NULL, requests INTEGER NOT NULL, PRIMARY KEY (week, sender)
   );
@@ -290,26 +286,15 @@ export function countReservations(holder: string, opts: NowOption = {}): number 
   return Number(openTwoToday(opts).prepare("SELECT COUNT(*) AS n FROM two_holds WHERE holder = ? AND kind = 'reserved' AND ended_at IS NULL AND until > ?").get(holder, nowOf(opts))!.n);
 }
 
-export function setAgentPick(agentId: string, personId: number, picked: boolean, opts: NowOption = {}): void {
-  const db = openTwoToday(opts);
-  if (picked) db.prepare("INSERT OR IGNORE INTO two_agent_picks (agent_id, person_id, picked_at) VALUES (?, ?, ?)").run(agentId, personId, nowOf(opts));
-  else db.prepare("DELETE FROM two_agent_picks WHERE agent_id = ? AND person_id = ?").run(agentId, personId);
-}
+/** Everybody a sender holds now, or everybody any sender holds. */
+export const heldBy = (kind: HoldKind, holder?: string, opts: NowOption = {}): Hold[] =>
+  openTwoToday(opts).prepare(`SELECT id, person_id AS personId, kind, holder, until, created_at AS createdAt FROM two_holds
+    WHERE kind = ? AND (? IS NULL OR holder = ?) AND ended_at IS NULL AND (until IS NULL OR until > ?) ORDER BY id DESC`)
+    .all(kind, holder ?? null, holder ?? null, nowOf(opts)) as unknown as Hold[];
 
-export const picksOf = (agentId: string, opts: DbOption = {}): number[] =>
-  (openTwoToday(opts).prepare("SELECT person_id AS id FROM two_agent_picks WHERE agent_id = ? ORDER BY person_id").all(agentId) as Array<{ id: number }>).map((row) => row.id);
-
-/** An agent that is no longer set up holds nobody. */
-export function forgetAgentsExcept(agentIds: string[], opts: DbOption = {}): void {
-  const marks = agentIds.map(() => "?").join(", ");
-  openTwoToday(opts).prepare(`DELETE FROM two_agent_picks WHERE agent_id NOT IN (${marks})`).run(...agentIds);
-}
-
-export function agentPicks(personIds: number[], opts: DbOption = {}): Array<{ agentId: string; personId: number }> {
-  if (personIds.length === 0) return [];
-  return openTwoToday(opts).prepare(`SELECT agent_id AS agentId, person_id AS personId FROM two_agent_picks WHERE person_id IN (${personIds.map(() => "?").join(", ")})`)
-    .all(...personIds) as unknown as Array<{ agentId: string; personId: number }>;
-}
+/** Every hold this sender ever had, also those that ended. */
+export const holdHistory = (holder: string, opts: DbOption = {}): Array<{ personId: number; kind: HoldKind; createdAt: string }> =>
+  openTwoToday(opts).prepare("SELECT person_id AS personId, kind, created_at AS createdAt FROM two_holds WHERE holder = ? ORDER BY id").all(holder) as unknown as Array<{ personId: number; kind: HoldKind; createdAt: string }>;
 
 export function setOutsideRequests(week: string, sender: string, requests: number, opts: DbOption = {}): void {
   const name = oneLine(sender).slice(0, 80);

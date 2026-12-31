@@ -1,17 +1,17 @@
 "use server";
 // Server Actions for Two for today (PANT-4817). Each is a plain form target
 // behind a visible button. None sends anything: approving keeps the exact
-// text, and the owner or a sender sends it. The approvals and the picks for
-// other agents live here only, never in an MCP tool.
+// text, and the owner or a sender sends it. The approvals live here only,
+// never in an MCP tool.
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { saveConfig } from "@/lib/config/save";
 import { splitList } from "@/lib/in-person/settings";
 import { enterProfile } from "@/lib/store/profile-context";
-import { addHold, forgetAgentsExcept, setOutsideRequests } from "@/lib/store/two-today";
+import { addHold, setOutsideRequests } from "@/lib/store/two-today";
 import { runDay } from "@/lib/two-today/collect";
 import { signalProviders, twoTodayContext } from "@/lib/two-today/context";
-import { pickForAgent } from "@/lib/two-today/door";
+import { takeBack } from "@/lib/two-today/door";
 import {
   addForApplication, approveRequest, approveWelcome, recordAccepted, recordAnswered, recordLater, recordNo, recordReplied, recordResult, recordSent,
   setChannel, skipRequest, useSecondPerson as moveToSecondPerson, withdrawApproval,
@@ -116,11 +116,10 @@ export async function otherSenderAction(form: FormData): Promise<void> {
   }, "Counted for this week.");
 }
 
-export async function agentPickAction(form: FormData): Promise<void> {
+export async function takeBackAction(form: FormData): Promise<void> {
   enterProfile(await renderedProfile());
-  const picked = text(form, "pick") === "yes";
-  await run(() => { pickForAgent(text(form, "agent"), whole(form, "personId", "Person"), picked, twoTodayContext()); },
-    picked ? "Picked. This agent can now read their email address. Each message still needs approval." : "Taken back. The email address is no longer given.");
+  await run(() => { takeBack(text(form, "agent"), whole(form, "personId", "Person"), twoTodayContext()); },
+    "Taken back, so others may write to them again. That agent has already read what it was given.");
 }
 
 export async function sayNoAction(form: FormData): Promise<void> {
@@ -151,7 +150,5 @@ export async function saveSettingsAction(form: FormData): Promise<void> {
       },
     });
     if (!saved.ok) throw new Error(saved.error);
-    // An agent that is gone loses its picks, so a new one with its name starts empty.
-    forgetAgentsExcept(agents.map((agent) => agent.id), twoTodayContext());
   }, "Settings saved.");
 }

@@ -90,7 +90,7 @@ export function SettingsForm({ settings }: { settings: TwoSettings }) {
 
       <fieldset>
         <legend className="font-medium">Agents that may ask for contacts</legend>
-        <p className="mt-1 text-sm text-brand-text-dim">You pick the people for each agent. Clear a name to remove an agent and its picks.</p>
+        <p className="mt-1 text-sm text-brand-text-dim">When one asks, it gets the name, email address, role and how you know them of people who fit, and they are marked as taken. Clear a name to remove an agent. The people it was given stay taken until you take them back.</p>
         <input type="hidden" name="agentCount" value={agents.length} />
         <div className="mt-3 grid gap-3 lg:grid-cols-2">
           {agents.map((agent, i) => (

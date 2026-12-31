@@ -169,7 +169,7 @@ const EXPECTED = {
   record_two_today_step: WRITE_IDEMPOTENT,
   request_connection_for_application: WRITE,
   record_other_requests: WRITE_IDEMPOTENT,
-  list_contacts_for_agent: READ_ONLY,
+  give_contacts: WRITE,
   check_contact: READ_ONLY,
   hold_contact: WRITE_IDEMPOTENT,
   get_research_dossier: READ_ONLY,

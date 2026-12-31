@@ -60,7 +60,7 @@ describe("approval of the exact text", () => {
     const { id, note } = pickToday(ctx).picked[0]!;
     approveRequest(id, note, ctx);
     addHold({ personId, kind: "taken", holder: "dev-tool" }, ctx);
-    expect(readyToSend(id, ctx)).toMatchObject({ maySend: false, why: "dev-tool already writes to them." });
+    expect(readyToSend(id, ctx)).toMatchObject({ maySend: false, why: "dev-tool already has them." });
   });
 });
 

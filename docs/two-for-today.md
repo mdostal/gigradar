@@ -46,15 +46,17 @@ account counts when it, or you, records its number for the week.
 
 ## Other agents
 
-An agent you add under **Agents that may ask for contacts** sees people who
-suit its product: name, role, company, profile link, how you know them and
-why they fit. You pick who it may write to. Only then does it get the email
-address, and only for the people you picked for it. It never gets phone
-numbers, notes, ratings or message text.
+An agent you add under **Agents that may ask for contacts** writes in its own
+name and is not part of your outreach. When it asks, it gets people who suit
+its product at once: name, email address, role, company, profile link, how
+you know them and why they fit. It never gets phone numbers, notes, ratings
+or message text.
 
-People in an open conversation or who said no are not on the list. Somebody
-you picked who then asks to wait shows as `hold`, without the address. Every
-message still needs your approval in the tool that sends it.
+People in an open conversation, waiting for a date or who said no are left
+out. Everybody given is marked as taken, so your own picks and other agents
+pass them by. An agent gets 5 people at a time and at most 25 a day. The page
+shows who was given to whom and who is next. **Take back** frees somebody
+again, but the agent has already seen the address.
 
 **Trust:** an agent says which agent it is, and GigRadar does not prove it.
 Whoever can reach the MCP server can use any agent id you set up. Connect
@@ -69,10 +71,11 @@ only agents you trust with all of them.
 | `pick_two_today` | Collects and picks. |
 | `check_two_today_send` | Gives the approved text right before sending, or says why not. |
 | `record_two_today_step` | Sent, accepted, replied, later, no, call, work. |
+| `give_contacts` | Gives another agent people for its product, and marks them as taken. |
 | `hold_contact` | Reserves a person, or says taken, wait or no. |
 
-The full list is in [mcp-setup.md](mcp-setup.md). No tool approves a text or
-picks a person for an agent: that is done on the page.
+The full list is in [mcp-setup.md](mcp-setup.md). No tool approves a text:
+that is done on the page.
 
 ## DealFrame
 

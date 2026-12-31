@@ -1,7 +1,7 @@
 // Two for today over MCP (PANT-4817): record events, see the day, note what
 // happened, and the door for the owner's other agents. No tool here approves
-// a text, picks somebody for an agent, or sends: the owner does the first two
-// on the dashboard, and a sender asks check_two_today_send first.
+// a text or sends: the owner approves on the dashboard, and a sender asks
+// check_two_today_send first.
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 
@@ -13,7 +13,7 @@ import { activeHolds, addHold, EVENT_KINDS, eventsWithoutSource, getEvent, isRea
 import { peopleByProfile } from "../../lib/two-today/check.js";
 import { keepPerson, runDay } from "../../lib/two-today/collect.js";
 import { signalProviders, twoTodayContext } from "../../lib/two-today/context.js";
-import { askDoor, doorContacts, MAX_RESERVE_DAYS, release, report, reserve, RESERVE_DAYS } from "../../lib/two-today/door.js";
+import { agentOf, askDoor, GIVE, giveContacts, givenContacts, MAX_GIVEN_A_DAY, MAX_RESERVE_DAYS, release, report, reserve, RESERVE_DAYS } from "../../lib/two-today/door.js";
 import { addForApplication, readyToSend, recordAccepted, recordLater, recordNo, recordReplied, recordResult, recordSent } from "../../lib/two-today/flow.js";
 import { results } from "../../lib/two-today/results.js";
 import { weeklyRoom, type TwoContext } from "../../lib/two-today/room.js";
@@ -167,12 +167,18 @@ export function registerTwoTodayTools(server: McpServer): void {
     return weeklyRoom(ctx);
   }));
 
-  server.registerTool("list_contacts_for_agent", {
-    title: "People who suit another agent's product",
+  server.registerTool("give_contacts", {
+    title: "Get people for another agent",
     description:
-      "For an agent that works for the same owner: people who suit its product, with name, role, company, profile link, how the owner knows them and why they fit. Leaves out anybody in an open conversation, waiting for a date, or who said no. The owner then picks on the dashboard who this agent may write to; only a picked person comes with an email address, while they are free. Never phone numbers, notes, ratings or messages. Each message still needs the owner's approval.",
-    inputSchema: { agent, limit: z.number().int().min(1).max(100).optional() }, annotations: READ_ONLY,
-  }, ({ agent: id, limit }) => runTool(() => ({ contacts: wrapUntrustedBoardData("gigradar", { people: doorContacts(id, twoTodayContext(), limit) }) })));
+      `For an agent of the same owner that writes in its own name: gives people who suit its product, with name, email address, role, company, profile link, how the owner knows them and why they fit. Everybody given is marked as taken at once: no other agent gets them and the owner's own picks pass them by, so ask only for as many as you will write to (default ${GIVE}, at most ${MAX_GIVEN_A_DAY} a day). \`again\` true shows the people you were given before and takes nobody new; an address is left out once nobody may write to them. Leaves out anybody in an open conversation, waiting for a date, or who said no. Never phone numbers, notes, ratings or messages. Tell hold_contact how it went.`,
+    inputSchema: { agent, limit: z.number().int().min(1).max(MAX_GIVEN_A_DAY).optional(), again: z.boolean().optional() }, annotations: WRITE,
+  }, ({ agent: id, limit, again }) => runTool(() => {
+    const ctx = twoTodayContext();
+    agentOf(id, ctx);
+    if (again) return { contacts: wrapUntrustedBoardData("gigradar", { people: givenContacts(id, ctx).slice(0, limit) }) };
+    const { people, leftToday } = giveContacts(id, ctx, limit);
+    return { leftToday, contacts: wrapUntrustedBoardData("gigradar", { people }) };
+  }));
 
   server.registerTool("check_contact", {
     title: "May anybody write to this person?",
@@ -196,7 +202,7 @@ export function registerTwoTodayTools(server: McpServer): void {
   server.registerTool("hold_contact", {
     title: "Reserve a person, or say they are taken",
     description:
-      `Tells every sender about one person. \`reserve\` keeps a free person for your agent (${RESERVE_DAYS} days, or \`until\`, at most ${MAX_RESERVE_DAYS} days) and \`release\` gives them back; it is no permission to write. After writing to somebody the owner picked for you: \`taken\`, \`wait\` with the date they named, or \`no\`. Without \`agent\`, \`wait\` and \`no\` record what the person told the owner.`,
+      `Tells every sender about one person. \`reserve\` keeps a free person for your agent (${RESERVE_DAYS} days, or \`until\`, at most ${MAX_RESERVE_DAYS} days) and \`release\` gives them back; it is no permission to write. After writing to somebody you were given: \`wait\` with the date they named, or \`no\`; \`taken\` when you wrote to somebody you had reserved. Without \`agent\`, \`wait\` and \`no\` record what the person told the owner.`,
     inputSchema: { personId, what: z.enum(["reserve", "release", "taken", "wait", "no"]), agent: agent.optional(), until: day.optional() },
     annotations: WRITE_IDEMPOTENT,
   }, ({ personId: id, what, agent: by, until }) => runTool(() => {

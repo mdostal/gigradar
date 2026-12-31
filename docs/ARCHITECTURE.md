@@ -5364,10 +5364,11 @@ relations stay in the people store.
   no longer match. Sent text must equal approved text. The welcome is made by
   `followUps()` from a stored due time, so a restart neither loses nor
   repeats it.
-- `door.ts` serves other agents. The email address is read only after the
-  owner's pick for that agent and a fresh check; every other text goes
-  through `redactContactDetails()`.
-- Nothing here sends, and no MCP tool approves a text or picks for an agent.
+- `door.ts` serves other agents, which write in their own name. It gives a
+  person with the email address and marks them taken in one transaction,
+  after a fresh check; every other text goes through
+  `redactContactDetails()`.
+- Nothing here sends, and no MCP tool approves a text.
   What a source says is returned as marked outside data.
 - `two_requests` is the shape one outreach list can take over later:
   purpose, channel, person, approved text and status in one row.

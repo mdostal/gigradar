@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getPerson, recordInteraction, setRelationshipContext } from "../../store/people.js";
+import { recordInteraction, setRelationshipContext } from "../../store/people.js";
 import { addHold } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
-import { askDoor, doorContacts, pickForAgent, release, report, reserve } from "../door.js";
+import { askDoor, giveContacts, givenContacts, MAX_GIVEN_A_DAY, nextContacts, release, report, reserve, takeBack } from "../door.js";
+import { pickToday } from "../flow.js";
 import { context, event, person } from "./fixture.js";
 
 const PHONE = "+1 555 010 9999";
@@ -16,61 +17,89 @@ function people() {
   return { ctx, ana, ben };
 }
 
+const ids = (list: Array<{ personId: number }>) => list.map((item) => item.personId);
+
 describe("the door for other agents", () => {
-  it("gives who and why first, without the email address", () => {
+  it("answers directly with name, email, role and how the owner knows them", () => {
     const { ctx, ana, ben } = people();
-    const list = doorContacts("dev-tool", ctx);
-    expect(list.map((item) => item.personId)).toEqual([ana, ben]);
-    expect(list[0]).toEqual({
+    const { people: given, leftToday } = giveContacts("dev-tool", ctx);
+    expect(ids(given)).toEqual([ana, ben]);
+    expect(given[0]).toEqual({
       personId: ana, name: "Ana One", role: "CTO", company: "Acme", profileLink: "https://www.linkedin.com/in/ana-one", howTheOwnerKnowsThem: "Worked together, reach them at [email removed]",
-      whyTheyFit: "Their role is CTO, and Dev Tool is for CTO.", picked: false, state: "free", reservedUntil: null,
+      whyTheyFit: "Their role is CTO, and Dev Tool is for CTO.", state: "free", reservedUntil: null, email: "ana@acme.example", givenAt: ctx.now,
     });
-    expect(JSON.stringify(list)).not.toMatch(/@|555|SECRET|PRIVATE|close/);
+    expect(leftToday).toBe(MAX_GIVEN_A_DAY - 2);
+    expect(JSON.stringify(given)).not.toMatch(/555|SECRET|PRIVATE|close/);
+  });
+
+  it("marks everybody it gives as taken: no other agent gets them and our own picks pass them by", () => {
+    const { ctx, ana } = people();
+    const eva = person(ctx, "Eva Six", "CTO", "Zeta");
+    event(ctx, "Zeta");
+    expect(ids(giveContacts("dev-tool", ctx).people)).toContain(eva);
+    expect(ids(giveContacts("other-tool", ctx).people)).toEqual([]);
+    expect(askDoor(ana, "other-tool", ctx).state).toBe("taken");
+    expect(askDoor(ana, "dev-tool", ctx).state).toBe("free");
+    expect(contactCheck(eva, ctx).reasons.map((reason) => reason.code)).toContain("taken");
+    expect(pickToday(ctx).picked).toEqual([]);
+    expect(giveContacts("dev-tool", ctx).people).toEqual([]);
+  });
+
+  it("the look at who is next gives nobody away and carries no address", () => {
+    const { ctx, ana, ben } = people();
+    expect(ids(nextContacts("dev-tool", ctx))).toEqual([ana, ben]);
+    expect(JSON.stringify(nextContacts("dev-tool", ctx))).not.toContain("@");
+    expect(ids(nextContacts("dev-tool", ctx))).toEqual([ana, ben]);
+    expect(givenContacts("dev-tool", ctx)).toEqual([]);
   });
 
   it("takes contact details out of every text, also out of a role or a company", () => {
     const ctx = context();
     person(ctx, "Eve Five eve@acme.example", "CTO, eve@acme.example +1 555 010 9999", "Acme +1 555 010 9999");
-    const list = doorContacts("dev-tool", ctx);
-    expect(list).toHaveLength(1);
-    expect(JSON.stringify(list)).not.toMatch(/@|555/);
+    const { people: given } = giveContacts("dev-tool", ctx);
+    expect(given).toHaveLength(1);
+    expect(given[0]!.email).toBeNull();
+    expect(JSON.stringify(given)).not.toMatch(/@|555/);
   });
 
-  it("gives the email address of picked people only, to that agent only", () => {
+  it("leaves out anybody in an open conversation, waiting for a date, or who said no", () => {
     const { ctx, ana, ben } = people();
-    pickForAgent("dev-tool", ana, true, ctx);
-    const list = doorContacts("dev-tool", ctx);
-    expect(list.find((item) => item.personId === ana)).toMatchObject({ picked: true, email: "ana@acme.example" });
-    expect(list.find((item) => item.personId === ben)).not.toHaveProperty("email");
-    expect(JSON.stringify(list)).not.toMatch(/555|SECRET|PRIVATE|close/);
-    expect(doorContacts("other-tool", ctx).map((item) => item.personId)).not.toContain(ana);
-    expect(() => pickForAgent("other-tool", ana, true, ctx)).toThrow("You picked them for dev-tool");
-    pickForAgent("dev-tool", ana, false, ctx);
-    expect(JSON.stringify(doorContacts("dev-tool", ctx))).not.toContain("@");
-  });
-
-  it("leaves out anybody in an open conversation, waiting for a date, or who said no, and takes the email back", () => {
-    const { ctx, ana, ben } = people();
-    pickForAgent("dev-tool", ana, true, ctx);
     addHold({ personId: ana, kind: "wait", holder: "owner", until: "2026-02-01T14:00:00.000Z" }, ctx);
-    expect(doorContacts("dev-tool", ctx).find((item) => item.personId === ana)).toMatchObject({ state: "hold" });
-    expect(JSON.stringify(doorContacts("dev-tool", ctx))).not.toContain("@");
-    expect(() => pickForAgent("dev-tool", ana, true, ctx)).toThrow("asked to wait");
     recordInteraction({ personId: ben, kind: "outbound-message", occurredAt: "2026-01-02T10:00:00.000Z", summary: "Hi", source: "test", externalRef: "2" }, ctx);
-    expect(doorContacts("dev-tool", ctx).map((item) => item.personId)).toEqual([ana]);
-    const dan = person(ctx, "Dan Four", "CTO", "Delta");
-    expect(doorContacts("dev-tool", ctx).map((item) => item.personId)).toContain(dan);
-    addHold({ personId: dan, kind: "no", holder: "owner" }, ctx);
-    expect(doorContacts("dev-tool", ctx).map((item) => item.personId)).not.toContain(dan);
+    addHold({ personId: person(ctx, "Dan Four", "CTO", "Delta"), kind: "no", holder: "owner" }, ctx);
+    expect(giveContacts("dev-tool", ctx).people).toEqual([]);
   });
 
-  it("puts somebody whose company just had a fitting event first", () => {
+  it("shows again who was given, without the address once nobody may write to them", () => {
+    const { ctx, ana, ben } = people();
+    giveContacts("dev-tool", ctx);
+    addHold({ personId: ana, kind: "wait", holder: "owner", until: "2026-02-01T14:00:00.000Z" }, ctx);
+    const again = givenContacts("dev-tool", ctx);
+    expect(again.find((item) => item.personId === ana)).toMatchObject({ state: "hold", email: null });
+    expect(again.find((item) => item.personId === ben)).toMatchObject({ state: "free", email: "ben@beta.example" });
+  });
+
+  it("gives a limited number a day, also when people are taken back in between", () => {
+    const ctx = context();
+    for (let i = 0; i < MAX_GIVEN_A_DAY + 5; i++) person(ctx, `Person ${i}`, "CTO", `Firm ${i}`);
+    expect(giveContacts("dev-tool", ctx).people).toHaveLength(5);
+    const first = giveContacts("dev-tool", ctx, 15).people;
+    expect(takeBack("dev-tool", first[0]!.personId, ctx)).toBe(true);
+    expect(giveContacts("dev-tool", ctx, 25)).toMatchObject({ leftToday: 0 });
+    expect(giveContacts("dev-tool", ctx, 25).people).toEqual([]);
+    expect(giveContacts("dev-tool", { ...ctx, now: "2026-01-09T15:00:00.000Z" }, 25).people.length).toBeGreaterThan(0);
+  });
+
+  it("puts somebody with an address first, then somebody whose company just had a fitting event", () => {
     const { ctx, ben } = people();
+    const gil = person(ctx, "Gil Seven", "CTO", "Beta");
     event(ctx, "Beta");
-    expect(doorContacts("dev-tool", ctx)[0]).toMatchObject({ personId: ben, whyTheyFit: expect.stringContaining('2026-01-07: "Beta launches a new checkout" (https://news.example/Beta)') });
+    const next = nextContacts("dev-tool", ctx);
+    expect(next[0]).toMatchObject({ personId: ben, whyTheyFit: expect.stringContaining('2026-01-07: "Beta launches a new checkout" (https://news.example/Beta)') });
+    expect(ids(next).at(-1)).toBe(gil);
   });
 
-  it("says free, hold or taken, and lets an agent reserve", () => {
+  it("says free, hold or taken, and lets an agent reserve somebody it then gets first", () => {
     const { ctx, ben } = people();
     expect(askDoor(ben, "other-tool", ctx)).toEqual({ state: "free", until: null });
     expect(reserve("dev-tool", ben, undefined, ctx).until).toBe("2026-01-22T14:00:00.000Z");
@@ -79,21 +108,27 @@ describe("the door for other agents", () => {
     expect(contactCheck(ben, ctx).state).toBe("hold");
     expect(() => reserve("other-tool", ben, undefined, ctx)).toThrow("on hold");
     expect(() => reserve("dev-tool", ben, "2027-01-01", ctx)).toThrow("within the next 30 days");
+    expect(ids(giveContacts("dev-tool", ctx, 1).people)).toEqual([ben]);
+    expect(release("dev-tool", ben, ctx)).toBe(false);
+    takeBack("dev-tool", ben, ctx);
+    reserve("dev-tool", ben, undefined, ctx);
     expect(release("other-tool", ben, ctx)).toBe(false);
     expect(release("dev-tool", ben, ctx)).toBe(true);
     expect(askDoor(ben, "other-tool", ctx).state).toBe("free");
-    expect(() => doorContacts("nobody", ctx)).toThrow('No agent "nobody"');
+    expect(() => giveContacts("nobody", ctx)).toThrow('No agent "nobody"');
   });
 
-  it("an agent's report counts for every sender, and only about its own people", () => {
+  it("an agent's report counts for every sender, and only about people it was given or had reserved", () => {
     const { ctx, ana, ben } = people();
-    expect(() => report("dev-tool", ben, { what: "no" }, ctx)).toThrow("did not pick");
-    pickForAgent("dev-tool", ana, true, ctx);
+    expect(() => report("dev-tool", ben, { what: "no" }, ctx)).toThrow("was not given");
+    giveContacts("dev-tool", ctx, 1);
     report("dev-tool", ana, { what: "taken" }, ctx);
-    expect(askDoor(ana, null, ctx).state).toBe("taken");
-    expect(askDoor(ana, "dev-tool", ctx).state).toBe("free");
+    expect(givenContacts("dev-tool", ctx)).toHaveLength(1);
     report("dev-tool", ana, { what: "no" }, ctx);
     expect(askDoor(ana, "dev-tool", ctx).state).toBe("taken");
-    expect(getPerson(ana, ctx)!.name).toBe("Ana One");
+    expect(givenContacts("dev-tool", ctx)[0]!.email).toBeNull();
+    reserve("dev-tool", ben, undefined, ctx);
+    report("dev-tool", ben, { what: "taken" }, ctx);
+    expect(askDoor(ben, null, ctx).state).toBe("taken");
   });
 });

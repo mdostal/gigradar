@@ -13,7 +13,8 @@ All notable changes to this project are documented in this file.
   working days later, unless they wrote first. It has a weekly limit with a
   split, one check shared by all senders, results by event, role and wording,
   and a switch for paid direct messages (off). Other agents of yours can ask
-  for contacts and get an email address only for people you picked for them.
+  for contacts; they get name, role and email address, and those people are
+  then taken.
   The DealFrame adapter now uses the tools its docs publish, and
   `npm run dealframe:check` compares them with your key.
   `CONFIG_SCHEMA_VERSION` is 9: remove `twoForToday` from `config.json`

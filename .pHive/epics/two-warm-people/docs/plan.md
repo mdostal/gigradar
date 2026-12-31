@@ -11,7 +11,7 @@ The owner approves exact text. Nothing in core sends.
 3. Weekly room and split by purpose
 4. DealFrame: read-only tool check, adapter rebuilt on the published catalogue
 5. Accepted, timer in working days, one welcome draft
-6. Door for other agents: candidates, owner's pick, then email
+6. Door for other agents: people with email address, marked as taken (owner's change of Dec 31)
 7. Results by event type, role and wording
 8. Paid direct-message slot, off
 
@@ -28,8 +28,8 @@ The owner approves exact text. Nothing in core sends.
 | Welcome drafted twice after a restart | One guarded transition, `accepted` to `welcome-ready`, in a transaction. |
 | A reply lands between timer and approval | Approval re-checks for newer inbound messages and refuses. |
 | Text edited after approval | Any edit removes the approval. Recording a send needs the approved text. |
-| An agent picks people for itself to get emails | The pick exists on the dashboard only. No MCP tool can make it. |
-| An asker claims to be another agent | MCP is a local, single-owner transport, so the agent id is a label, not a login. Picks are per agent and emails go only to picked people. Written in the docs. |
+| An agent takes everybody | At most 25 people a day for each agent. The page shows who was given and can take them back. |
+| An asker claims to be another agent | MCP is a local, single-owner transport, so the agent id is a label, not a login. It must be one the owner set up. Written in the docs. |
 | Weekly room overshoot | Approved but unsent requests count as used. Recording a real send is never refused, so the count stays true. |
 | Provider text that reads like an instruction | It is untrusted data: wrapped in MCP results, never used as approval. |
 | Spending by accident | Metered DealFrame tools are refused when the price is unknown, or the day's limit (default 0) would be passed. |

@@ -1,20 +1,21 @@
 // Two for today (PANT-4817, docs/two-for-today.md): the people to write to
 // first today, who to write to next, and who is waiting. Every action is a
 // visible button posting a plain form; nothing here sends a message.
+import type { ReactNode } from "react";
 import Link from "next/link";
 import { RenderedProfileMarker } from "@/app/rendered-profile-marker";
 import { utcToZonedTime } from "@/lib/apply/zoned-time";
 import { listApplications } from "@/lib/store/applications";
 import { getGig } from "@/lib/store/gigs";
 import { listPeople } from "@/lib/store/people";
-import { getEvent, listRequests, listRunnersUp } from "@/lib/store/two-today";
+import { getEvent, heldBy, listRequests, listRunnersUp } from "@/lib/store/two-today";
 import { twoTodayContext } from "@/lib/two-today/context";
-import { doorContacts } from "@/lib/two-today/door";
+import { givenContacts, nextContacts, type DoorContact } from "@/lib/two-today/door";
 import { waitsForAnswer } from "@/lib/two-today/flow";
 import { results, type ResultRow } from "@/lib/two-today/results";
 import { weeklyRoom, type TwoContext } from "@/lib/two-today/room";
-import { addDays } from "@/lib/two-today/working-days";
-import { addForApplicationAction, agentPickAction, otherSenderAction, pickAction, sayNoAction } from "./actions";
+import { addDays, localDay } from "@/lib/two-today/working-days";
+import { addForApplicationAction, otherSenderAction, pickAction, sayNoAction, takeBackAction } from "./actions";
 import { button, card, check, control, dayWords, FirstCard, heading, link, NextCard, primary, WaitingRow } from "./parts";
 import { SettingsForm } from "./settings";
 
@@ -74,36 +75,55 @@ function ForApplication({ ctx }: { ctx: TwoContext }) {
   );
 }
 
+function ContactLine({ contact, note, children }: { contact: DoorContact; note?: string; children?: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-3 py-3">
+      <div className="min-w-0 flex-1 basis-64">
+        <p className="font-medium">{contact.name}</p>
+        <p className="text-brand-text-dim">{[contact.role, contact.company].filter(Boolean).join(" at ")}</p>
+        <p>{contact.whyTheyFit}</p>
+        <p>{contact.howTheOwnerKnowsThem}</p>
+        {note && <p className="mt-1">{note}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {children}
+        <form action={sayNoAction}>
+          <input type="hidden" name="personId" value={contact.personId} />
+          <button className={button} aria-label={`Nobody may write to ${contact.name}`}>Nobody may write</button>
+        </form>
+      </div>
+    </li>
+  );
+}
+
+/** What each other agent was given, and who it would get next. An agent that is removed keeps its people until they are taken back. */
 function Contacts({ ctx }: { ctx: TwoContext }) {
-  return ctx.settings.agents.map((agent) => {
-    const contacts = doorContacts(agent.id, ctx);
-    const picked = contacts.filter((contact) => contact.picked).length;
+  const known = new Map(ctx.settings.agents.map((agent) => [agent.id, agent.label]));
+  const ids = new Set([...known.keys(), ...heldBy("taken", undefined, ctx).map((hold) => hold.holder)]);
+  return [...ids].map((id) => {
+    const label = known.get(id) ?? id;
+    const given = givenContacts(id, ctx);
+    const next = known.has(id) ? nextContacts(id, ctx) : [];
     return (
-      <details key={agent.id} className={part}>
-        <summary className={summary}>People for {agent.label}: {picked} picked, {contacts.length - picked} to look at</summary>
+      <details key={id} className={part}>
+        <summary className={summary}>People for {label}: {given.length} given</summary>
         <div className="px-4 pb-4 text-sm">
-          <p className="text-brand-text-dim">Only for people you pick does {agent.label} get the email address. Each message still needs approval.</p>
-          {contacts.length === 0 ? <p className="mt-2">Nobody you may write to fits it now.</p> : <ul className="mt-3 divide-y divide-brand-border">{contacts.map((contact) => (
-            <li key={contact.personId} className="flex flex-wrap items-start justify-between gap-3 py-3">
-              <div className="min-w-0 flex-1 basis-64">
-                <p className="font-medium">{contact.name}</p>
-                <p className="text-brand-text-dim">{[contact.role, contact.company].filter(Boolean).join(" at ")}</p>
-                <p>{contact.whyTheyFit}</p>
-                <p>{contact.howTheOwnerKnowsThem}</p>
-                {contact.picked && <p className="mt-1">{contact.state !== "free" ? "Picked, but not to be written to now." : contact.email ? "Picked. It can read their email address." : "Picked. No email address is saved."}</p>}
-              </div>
-              <div className="flex gap-2">
-                <form action={agentPickAction}>
-                  <input type="hidden" name="agent" value={agent.id} /><input type="hidden" name="personId" value={contact.personId} /><input type="hidden" name="pick" value={contact.picked ? "no" : "yes"} />
-                  <button className={button} aria-label={`${contact.picked ? "Take back" : "Pick"} ${contact.name} for ${agent.label}`}>{contact.picked ? "Take back" : "Pick"}</button>
-                </form>
-                <form action={sayNoAction}>
-                  <input type="hidden" name="personId" value={contact.personId} />
-                  <button className={button} aria-label={`Nobody may write to ${contact.name}`}>Nobody may write</button>
-                </form>
-              </div>
-            </li>
+          <p className="text-brand-text-dim">{known.has(id)
+            ? `${label} writes in its own name. When it asks, it gets the name, email address, role and how you know them. They are then marked as taken, so your own picks pass them by.`
+            : `${label} is no longer set up. These people stay taken until you take them back.`}</p>
+          {given.length > 0 && <ul aria-label={`Given to ${label}`} className="mt-3 divide-y divide-brand-border">{given.map((contact) => (
+            <ContactLine key={contact.personId} contact={contact} note={`Given on ${dayWords(localDay(contact.givenAt, ctx.zone))}. ${contact.state !== "free" ? "Not to be written to now." : contact.email ? "It has their email address." : "No email address is saved."}`}>
+              <form action={takeBackAction}>
+                <input type="hidden" name="agent" value={id} /><input type="hidden" name="personId" value={contact.personId} />
+                <button className={button} aria-label={`Take back ${contact.name} from ${label}`}>Take back</button>
+              </form>
+            </ContactLine>
           ))}</ul>}
+          {known.has(id) && <>
+            <h3 className="mt-4 font-medium">Next when it asks</h3>
+            {next.length === 0 ? <p className="mt-1">Nobody who may be written to fits it now.</p>
+              : <ul aria-label={`Next for ${label}`} className="divide-y divide-brand-border">{next.map((contact) => <ContactLine key={contact.personId} contact={contact} />)}</ul>}
+          </>}
         </div>
       </details>
     );

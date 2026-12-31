@@ -213,7 +213,7 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `record_two_today_step` | write, idempotent | Note what happened: sent (with the exact text), accepted, replied, later, no, call or work. Sends nothing. |
 | `request_connection_for_application` | write | Prepare a connection request for one application. Uses the applications' share of the week and needs approval too. |
 | `record_other_requests` | write, idempotent | Count the connection requests another tool sent on the same account this week. |
-| `list_contacts_for_agent` | read-only | The people who suit another agent's product. The email address is there only for people the owner picked for that agent. |
+| `give_contacts` | write | Give people who suit another agent's product, with their email address, and mark them as taken. `again` shows the ones given before. |
 | `check_contact` | read-only | Whether anybody may write to a person now: `free`, `hold` or `taken`. |
 | `hold_contact` | write, idempotent | Reserve a person, release them, or report that they are taken, asked to wait or said no. |
 | `bypass_research_gate` | write, idempotent | Record the owner's reason to go ahead without a verified dossier (e.g. the site needs a login). Kept on the dossier as the audit trail; expires with `researchGate.cacheTtlHours`. |
