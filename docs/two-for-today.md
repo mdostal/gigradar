@@ -44,7 +44,7 @@ whom, who owns the problem, who decides and who can introduce you. The person
 to contact first is outlined.
 
 - **Guessed** marks (dashed) and lines come from a job title or from wording
-  the source itself calls a guess. Everything else was stated by the source.
+  the source itself calls a guess, and lines whose source is not named. Everything else was stated by the source.
 - Somebody whose boss no source names is listed under the chart, not placed
   in it.
 - Above 12 people the card shows the marked people and the line above them.
@@ -54,7 +54,8 @@ to contact first is outlined.
 The chart comes from DealFrame after the two are picked and is fetched again
 after 7 days. To prepare one by hand, tell your assistant who works there and
 who reports to whom; it saves that with `record_company_map`. Give the source
-and mark what you guess. A chart made by hand is never replaced by DealFrame.
+and mark what you guess. A chart made by hand is never replaced by DealFrame,
+and a role you give there replaces the saved one.
 
 ## The week
 
@@ -72,10 +73,13 @@ you know them and why they fit. It never gets phone numbers, notes, ratings
 or message text.
 
 People in an open conversation, waiting for a date or who said no are left
-out. Everybody given is marked as taken, so your own picks and other agents
+out, and so are people without a saved email address and the second option on
+an open card. Everybody given is marked as taken, so your own picks and other agents
 pass them by. An agent gets 5 people at a time and at most 25 a day. The page
 shows who was given to whom and who is next. **Take back** frees somebody
-again, but the agent has already seen the address.
+again for others; the same agent is not given them twice. It has already seen
+the address. An agent can also report somebody it reserved as taken. That
+gives it no address.
 
 **Trust:** an agent says which agent it is, and GigRadar does not prove it.
 Whoever can reach the MCP server can use any agent id you set up. Connect

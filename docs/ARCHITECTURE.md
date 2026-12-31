@@ -5373,7 +5373,9 @@ relations stay in the people store.
 - `door.ts` serves other agents, which write in their own name. It gives a
   person with the email address and marks them taken in one transaction,
   after a fresh check; every other text goes through
-  `redactContactDetails()`.
+  `redactContactDetails()`. `two_holds.given` marks what the door handed out:
+  only those count against the day's limit and only they show an address. The
+  check may take a bare name for the same person; `emailOf()` never does.
 - Nothing here sends, and no MCP tool approves a text.
   What a source says is returned as marked outside data.
 - `two_requests` is the shape one outreach list can take over later:

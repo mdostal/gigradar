@@ -60,6 +60,16 @@ describe("collecting", () => {
     expect(source.people).toHaveBeenCalledTimes(2);
   });
 
+  it("gets the second company's chart when the first one fails", async () => {
+    const ctx = context();
+    for (const [name, company] of [["Ana One", "Delta"], ["Ben Two", "Echo"]] as const) { person(ctx, name, "CTO", company); event(ctx, company); }
+    let calls = 0;
+    const source = provider({ signals: async () => [], people: async () => { if (calls++ === 0) throw new Error("Not found."); return { mapUrl: null, people: [{ ref: "a", name: "Zed Nine", role: "CEO", profileUrl: null, reportsTo: null }] }; } });
+    const day = await runDay(ctx, [(work) => work(source)]);
+    expect(day.problems).toEqual(["Not found."]);
+    expect([companyMap("Delta", ctx), companyMap("Echo", ctx)].filter(Boolean)).toHaveLength(1);
+  });
+
   it("goes on when a source fails, and names it", async () => {
     const ctx = context();
     const day = await runDay(ctx, [async () => { throw new Error("Fake did not answer."); }, (work) => work(provider())]);

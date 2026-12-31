@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { recordInteraction, setRelationshipContext } from "../../store/people.js";
+import { recordInteraction, setRelationshipContext, upsertPerson } from "../../store/people.js";
 import { addHold } from "../../store/two-today.js";
 import { contactCheck } from "../check.js";
 import { askDoor, giveContacts, givenContacts, MAX_GIVEN_A_DAY, nextContacts, release, report, reserve, takeBack } from "../door.js";
@@ -19,6 +19,8 @@ function people() {
 
 const ids = (list: Array<{ personId: number }>) => list.map((item) => item.personId);
 
+const mail = (address: string) => [{ channel: "email", handle: address }];
+
 describe("the door for other agents", () => {
   it("answers directly with name, email, role and how the owner knows them", () => {
     const { ctx, ana, ben } = people();
@@ -34,7 +36,7 @@ describe("the door for other agents", () => {
 
   it("marks everybody it gives as taken: no other agent gets them and our own picks pass them by", () => {
     const { ctx, ana } = people();
-    const eva = person(ctx, "Eva Six", "CTO", "Zeta");
+    const eva = person(ctx, "Eva Six", "CTO", "Zeta", mail("eva@zeta.example"));
     event(ctx, "Zeta");
     expect(ids(giveContacts("dev-tool", ctx).people)).toContain(eva);
     expect(ids(giveContacts("other-tool", ctx).people)).toEqual([]);
@@ -55,11 +57,11 @@ describe("the door for other agents", () => {
 
   it("takes contact details out of every text, also out of a role or a company", () => {
     const ctx = context();
-    person(ctx, "Eve Five eve@acme.example", "CTO, eve@acme.example +1 555 010 9999", "Acme +1 555 010 9999");
+    person(ctx, "Eve Five eve@acme.example", "CTO, eve@acme.example +1 555 010 9999", "Acme +1 555 010 9999", mail("eve@right.example"));
     const { people: given } = giveContacts("dev-tool", ctx);
     expect(given).toHaveLength(1);
-    expect(given[0]!.email).toBeNull();
-    expect(JSON.stringify(given)).not.toMatch(/@|555/);
+    expect(given[0]!.email).toBe("eve@right.example");
+    expect(JSON.stringify({ ...given[0], email: null })).not.toMatch(/@|555/);
   });
 
   it("leaves out anybody in an open conversation, waiting for a date, or who said no", () => {
@@ -81,7 +83,7 @@ describe("the door for other agents", () => {
 
   it("gives a limited number a day, also when people are taken back in between", () => {
     const ctx = context();
-    for (let i = 0; i < MAX_GIVEN_A_DAY + 5; i++) person(ctx, `Person ${i}`, "CTO", `Firm ${i}`);
+    for (let i = 0; i < MAX_GIVEN_A_DAY + 5; i++) person(ctx, `Person ${i}`, "CTO", `Firm ${i}`, mail(`p${i}@firm.example`));
     expect(giveContacts("dev-tool", ctx).people).toHaveLength(5);
     const first = giveContacts("dev-tool", ctx, 15).people;
     expect(takeBack("dev-tool", first[0]!.personId, ctx)).toBe(true);
@@ -90,13 +92,55 @@ describe("the door for other agents", () => {
     expect(giveContacts("dev-tool", { ...ctx, now: "2026-01-09T15:00:00.000Z" }, 25).people.length).toBeGreaterThan(0);
   });
 
-  it("puts somebody with an address first, then somebody whose company just had a fitting event", () => {
+  it("puts somebody whose company just had a fitting event first, and leaves out who has no address", () => {
     const { ctx, ben } = people();
     const gil = person(ctx, "Gil Seven", "CTO", "Beta");
     event(ctx, "Beta");
     const next = nextContacts("dev-tool", ctx);
+    expect(ids(giveContacts("dev-tool", ctx).people)).toEqual(ids(next));
     expect(next[0]).toMatchObject({ personId: ben, whyTheyFit: expect.stringContaining('2026-01-07: "Beta launches a new checkout" (https://news.example/Beta)') });
-    expect(ids(next).at(-1)).toBe(gil);
+    expect(ids(next)).not.toContain(gil);
+  });
+
+  it("never gives the address of somebody else with the same name", () => {
+    const ctx = context();
+    person(ctx, "John Smith", "CTO", "Acme");
+    const namesake = (company: string, email: string) => upsertPerson({ name: "John Smith", company: { name: company }, handles: mail(email) }, { ...ctx, skipNameMatch: true });
+    namesake("Zeta", "john@zeta.example");
+    expect(giveContacts("dev-tool", ctx).people).toEqual([]);
+    namesake("Acme", "john@acme.example");
+    expect(giveContacts("dev-tool", ctx).people.map((item) => item.email)).toEqual(["john@acme.example"]);
+  });
+
+  it("reporting somebody as taken gives no address and is no way around the limit", () => {
+    const ctx = context();
+    const florist = person(ctx, "Cas Three", "Florist", "Gamma", mail("cas@gamma.example"));
+    reserve("dev-tool", florist, undefined, ctx);
+    report("dev-tool", florist, { what: "taken" }, ctx);
+    expect(askDoor(florist, null, ctx).state).toBe("taken");
+    expect(givenContacts("dev-tool", ctx)).toMatchObject([{ personId: florist, state: "free", email: null }]);
+  });
+
+  it("does not give somebody again whom the owner took back", () => {
+    const { ctx, ana, ben } = people();
+    giveContacts("dev-tool", ctx);
+    takeBack("dev-tool", ana, ctx);
+    expect(giveContacts("dev-tool", ctx).people).toEqual([]);
+    report("dev-tool", ana, { what: "taken" }, ctx);
+    expect(givenContacts("dev-tool", ctx).map((item) => [item.personId, item.email])).toEqual([[ana, null], [ben, "ben@beta.example"]]);
+    takeBack("dev-tool", ana, ctx);
+    expect(ids(giveContacts("other-tool", ctx).people)).toEqual([ana]);
+  });
+
+  it("keeps the second option of an open card, and shows only a real LinkedIn link", () => {
+    const ctx = context();
+    const first = person(ctx, "Ana One", "CTO", "Acme", mail("ana@acme.example"));
+    const second = person(ctx, "Bo Two", "VP Engineering and Developer", "Acme", mail("bo@acme.example"));
+    event(ctx, "Acme");
+    expect(pickToday(ctx).picked).toMatchObject([{ personId: first, secondPersonId: second }]);
+    expect(giveContacts("dev-tool", ctx).people).toEqual([]);
+    upsertPerson({ name: "Mal Link", role: "CTO", handles: [{ channel: "linkedin", handle: "https://evil.example/linkedin.com/in/x" }, ...mail("mal@delta.example")] }, ctx);
+    expect(giveContacts("dev-tool", ctx).people).toMatchObject([{ name: "Mal Link", profileLink: null }]);
   });
 
   it("says free, hold or taken, and lets an agent reserve somebody it then gets first", () => {

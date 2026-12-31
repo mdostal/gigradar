@@ -139,17 +139,21 @@ export async function runDay(ctx: TwoContext, providers: ReadonlyArray<(work: (p
     }
   }
   const picked = pickToday(ctx);
+  const failed = (error: unknown) => {
+    const problem = error instanceof Error ? error.message : "A source did not answer.";
+    if (!problems.includes(problem)) problems.push(problem);
+  };
   for (const open of providers) {
     const companies = withoutChart(ctx);
     if (companies.length === 0) break;
     try {
       await open(async (provider) => {
-        for (const company of companies) await takeChart(provider, company, ctx);
+        // One company that fails does not cost the other its chart.
+        for (const company of companies) await takeChart(provider, company, ctx).catch(failed);
         return 0;
       });
     } catch (error) {
-      const problem = error instanceof Error ? error.message : "A source did not answer.";
-      if (!problems.includes(problem)) problems.push(problem);
+      failed(error);
     }
   }
   return { ...picked, collected, problems };

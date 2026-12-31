@@ -79,12 +79,12 @@ it("reads the chart of a company by contact, with guessed lines and the link to 
   const line = (source: string, target: string, connection_source: string | null) => ({ source_contact_id: source, target_contact_id: target, relationship_type: "reports_to", connection_source });
   const { client, names } = server({
     list_accounts: { data: [{ id: "acc 1", name: "Example" }] },
-    list_contacts: { data: [person("1", "Eve Top", "CEO", true), person("2", "Al Twin", "CTO"), person("3", "Al Twin", null), person("4", "Bo Two", "Developer")] },
-    list_connections: { data: [line("2", "1", "manual"), line("3", "2", "ai_inferred"), line("4", "2", null), line("4", "3", null)] },
+    list_contacts: { data: [person("1", "Eve Top", "CEO", true), person("2", "Al Twin", "CTO"), person("3", "Al Twin", null), person("4", "Bo Two", "Developer"), person("5", "Cy Six", null)] },
+    list_connections: { data: [line("2", "1", "manual"), line("3", "2", "ai_inferred"), line("4", "2", null), line("4", "3", null), line("5", "1", null)] },
   });
   const { mapUrl, people } = await dealframeSignals(client).people("Example");
   expect(mapUrl).toBe("https://app.dealframe.ai/relationships/acc%201");
   expect(people.map((row) => [row.ref, row.role, row.reportsTo, row.reportsToGuessed, row.decides])).toEqual([
-    ["1", "CEO", null, false, true], ["2", "CTO", "1", false, false], ["3", null, "2", true, false], ["4", "Developer", null, false, false]]);
+    ["1", "CEO", null, false, true], ["2", "CTO", "1", false, false], ["3", null, "2", true, false], ["4", "Developer", null, false, false], ["5", null, "1", true, false]]);
   expect(names().every((name) => name.startsWith("list_"))).toBe(true);
 });

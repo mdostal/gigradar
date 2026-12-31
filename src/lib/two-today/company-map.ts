@@ -4,7 +4,7 @@
 import { getCompany, getPerson, getRelationshipContext, linkedinProfileHandle, listPeople, type StoredPerson } from "../store/people.js";
 import { withTransaction } from "../store/db.js";
 import { companyMap, openTwoToday, saveCompanyMap, type Claim, type CompanyMap, type MapPerson } from "../store/two-today.js";
-import { keepPerson, type PersonInput } from "./keep-person.js";
+import { isLinkedinProfile, keepPerson, type PersonInput } from "./keep-person.js";
 import { mentions, type Offer } from "./rank.js";
 import type { TwoContext } from "./room.js";
 
@@ -23,7 +23,7 @@ export interface MapInput extends Omit<CompanyMap, "people" | "updatedAt"> { peo
 
 const claim = (value: Claim | boolean | undefined): Claim => (value === true ? "stated" : value || null);
 const plain = (value: string) => value.normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
-const profile = (value: string | null | undefined) => (value && /linkedin\.com\/(?:in|pub)\//i.test(value) ? linkedinProfileHandle(value) : null);
+const profile = (value: string | null | undefined) => (value && isLinkedinProfile(value) ? linkedinProfileHandle(value) : null);
 
 /** Everybody whose line upwards leads back to themselves. */
 function inLoop(rows: ReadonlyArray<Pick<MapPerson, "personId" | "bossId">>): Set<number> {
@@ -49,27 +49,29 @@ export function recordCompanyMap(input: MapInput, ctx: TwoContext): { saved: boo
   return withTransaction(db, () => {
     const notSaved: string[] = [];
     const rows: Array<{ id: number; given: MapPersonInput }> = [];
+    const idOf = new Map<MapPersonInput, number>();
     for (const given of input.people) {
-      const id = keepPerson(given, input.company, ctx);
+      const id = keepPerson(given, input.company, ctx, { correct: input.byHand });
+      if (id !== null) idOf.set(given, id);
       if (id === null) notSaved.push(given.name);
       else if (rows.some((row) => row.id === id)) refuse(`${given.name} is in the list twice. Two people with one name each need their own profile link.`);
       else rows.push({ id, given });
     }
     const listed = rows.length;
-    const idOf = new Map(rows.map((row) => [row.given, row.id]));
     const bossOf = (given: MapPersonInput): number | null => {
       const wanted = given.reportsTo?.trim();
       if (!wanted) return null;
       const link = profile(wanted);
       const byRef = input.people.filter((other) => other.ref === wanted);
       const matches = byRef.length > 0 ? byRef : input.people.filter((other) => (link ? profile(other.profileUrl) === link : plain(other.name) === plain(wanted)));
-      if (matches.length > 1) { refuse(`Two people are called ${wanted}. Give the profile link of the one ${given.name} reports to.`); return null; }
+      if (new Set(matches.map((other) => idOf.get(other) ?? other)).size > 1) { refuse(`Two people are called ${wanted}. Give the profile link of the one ${given.name} reports to.`); return null; }
       if (matches[0]) return idOf.get(matches[0]) ?? null;
       const extra = rows.slice(listed).find((row) => plain(row.given.name) === plain(wanted));
       if (extra) return extra.id;
       if (/^https?:|\//i.test(wanted)) { refuse(`Nobody in the list has the profile link ${given.name} reports to.`); return null; }
       // Named as a boss but not listed: they get their own place, with nothing else said about them.
       const id = keepPerson({ name: wanted }, input.company, ctx);
+      if (id === null) refuse(`Two people called ${wanted} are saved at ${input.company}. List the one ${given.name} reports to, with a profile link.`);
       if (id !== null && !rows.some((row) => row.id === id)) rows.push({ id, given: { name: wanted } });
       return id;
     };

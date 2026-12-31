@@ -100,7 +100,9 @@ describe("settings", () => {
     await takeBackAction(form({ agent: "dev-tool", personId }));
     expect(message()).toMatch(/Taken back/);
     expect(givenContacts("dev-tool", twoTodayContext())).toEqual([]);
-    expect(nextContacts("dev-tool", twoTodayContext())).toMatchObject([{ personId }]);
+    // Free for the others; the same agent is not given them twice.
+    expect(nextContacts("dev-tool", twoTodayContext())).toEqual([]);
+    expect(nextContacts("other-tool", twoTodayContext())).toMatchObject([{ personId }]);
   });
 });
 

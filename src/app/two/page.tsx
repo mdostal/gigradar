@@ -99,26 +99,29 @@ function ContactLine({ contact, note, children }: { contact: DoorContact; note?:
 /** What each other agent was given, and who it would get next. An agent that is removed keeps its people until they are taken back. */
 function Contacts({ ctx }: { ctx: TwoContext }) {
   const known = new Map(ctx.settings.agents.map((agent) => [agent.id, agent.label]));
-  const ids = new Set([...known.keys(), ...heldBy("taken", undefined, ctx).map((hold) => hold.holder)]);
+  const taken = heldBy("taken", undefined, ctx);
+  const ids = new Set([...known.keys(), ...taken.map((hold) => hold.holder)]);
   return [...ids].map((id) => {
     const label = known.get(id) ?? id;
-    const given = givenContacts(id, ctx);
+    const total = taken.filter((hold) => hold.holder === id).length;
+    const given = givenContacts(id, ctx, 50);
     const next = known.has(id) ? nextContacts(id, ctx) : [];
     return (
       <details key={id} className={part}>
-        <summary className={summary}>People for {label}: {given.length} given</summary>
+        <summary className={summary}>People for {label}: {total} given</summary>
         <div className="px-4 pb-4 text-sm">
           <p className="text-brand-text-dim">{known.has(id)
             ? `${label} writes in its own name. When it asks, it gets the name, email address, role and how you know them. They are then marked as taken, so your own picks pass them by.`
             : `${label} is no longer set up. These people stay taken until you take them back.`}</p>
           {given.length > 0 && <ul aria-label={`Given to ${label}`} className="mt-3 divide-y divide-brand-border">{given.map((contact) => (
-            <ContactLine key={contact.personId} contact={contact} note={`Given on ${dayWords(localDay(contact.givenAt, ctx.zone))}. ${contact.state !== "free" ? "Not to be written to now." : contact.email ? "It has their email address." : "No email address is saved."}`}>
+            <ContactLine key={contact.personId} contact={contact} note={`Given on ${dayWords(localDay(contact.givenAt, ctx.zone))}. ${contact.state !== "free" ? "Not to be written to now." : contact.email ? "It has their email address." : "It did not get an email address here."}`}>
               <form action={takeBackAction}>
                 <input type="hidden" name="agent" value={id} /><input type="hidden" name="personId" value={contact.personId} />
                 <button className={button} aria-label={`Take back ${contact.name} from ${label}`}>Take back</button>
               </form>
             </ContactLine>
           ))}</ul>}
+          {total > given.length && <p className="mt-2 text-brand-text-dim">The newest {given.length} of {total} are shown.</p>}
           {known.has(id) && <>
             <h3 className="mt-4 font-medium">Next when it asks</h3>
             {next.length === 0 ? <p className="mt-1">Nobody who may be written to fits it now.</p>

@@ -55,7 +55,8 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS two_days (day TEXT PRIMARY KEY, picked_at TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS two_holds (
     id INTEGER PRIMARY KEY, person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL, holder TEXT NOT NULL, until TEXT, created_at TEXT NOT NULL, ended_at TEXT
+    kind TEXT NOT NULL, holder TEXT NOT NULL, until TEXT, created_at TEXT NOT NULL, ended_at TEXT,
+    given INTEGER NOT NULL DEFAULT 0  -- 1 when the door handed them out, with their address
   );
   CREATE INDEX IF NOT EXISTS idx_two_holds_person ON two_holds(person_id);
   CREATE TABLE IF NOT EXISTS two_outside_requests (
@@ -316,25 +317,25 @@ export function claimPickDay(day: string, opts: NowOption = {}): boolean {
 
 export const pickedDay = (day: string, opts: DbOption = {}): boolean => openTwoToday(opts).prepare("SELECT 1 FROM two_days WHERE day = ?").get(day) !== undefined;
 
-export interface Hold { id: number; personId: number; kind: HoldKind; holder: string; until: string | null; createdAt: string }
+export interface Hold { id: number; personId: number; kind: HoldKind; holder: string; until: string | null; createdAt: string; /** 1 when the door handed them out. */ given: number }
 
 /** Holds on any of these people that still count: not ended, and not past their date. */
 export function activeHolds(personIds: number[], opts: NowOption = {}): Hold[] {
   if (personIds.length === 0) return [];
-  return openTwoToday(opts).prepare(`SELECT id, person_id AS personId, kind, holder, until, created_at AS createdAt FROM two_holds
+  return openTwoToday(opts).prepare(`SELECT id, person_id AS personId, kind, holder, until, created_at AS createdAt, given FROM two_holds
     WHERE person_id IN (${personIds.map(() => "?").join(", ")}) AND ended_at IS NULL AND (until IS NULL OR until > ?) ORDER BY id`)
     .all(...personIds, nowOf(opts)) as unknown as Hold[];
 }
 
-export function addHold(input: { personId: number; kind: HoldKind; holder: string; until?: string | null }, opts: NowOption = {}): Hold {
+export function addHold(input: { personId: number; kind: HoldKind; holder: string; until?: string | null; given?: boolean }, opts: NowOption = {}): Hold {
   const db = openTwoToday(opts);
   if (!getPerson(input.personId, { db })) throw new Error(`No person with id ${input.personId}`);
   return withTransaction(db, () => {
     // One hold of each kind per holder; the newest date counts.
     db.prepare("UPDATE two_holds SET ended_at = ? WHERE person_id = ? AND kind = ? AND holder = ? AND ended_at IS NULL").run(nowOf(opts), input.personId, input.kind, input.holder);
-    const id = Number(db.prepare("INSERT INTO two_holds (person_id, kind, holder, until, created_at) VALUES (?, ?, ?, ?, ?)")
-      .run(input.personId, input.kind, input.holder, input.until ?? null, nowOf(opts)).lastInsertRowid);
-    return { id, personId: input.personId, kind: input.kind, holder: input.holder, until: input.until ?? null, createdAt: nowOf(opts) };
+    const id = Number(db.prepare("INSERT INTO two_holds (person_id, kind, holder, until, created_at, given) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(input.personId, input.kind, input.holder, input.until ?? null, nowOf(opts), input.given ? 1 : 0).lastInsertRowid);
+    return { id, personId: input.personId, kind: input.kind, holder: input.holder, until: input.until ?? null, createdAt: nowOf(opts), given: input.given ? 1 : 0 };
   });
 }
 
@@ -349,13 +350,13 @@ export function countReservations(holder: string, opts: NowOption = {}): number 
 
 /** Everybody a sender holds now, or everybody any sender holds. */
 export const heldBy = (kind: HoldKind, holder?: string, opts: NowOption = {}): Hold[] =>
-  openTwoToday(opts).prepare(`SELECT id, person_id AS personId, kind, holder, until, created_at AS createdAt FROM two_holds
+  openTwoToday(opts).prepare(`SELECT id, person_id AS personId, kind, holder, until, created_at AS createdAt, given FROM two_holds
     WHERE kind = ? AND (? IS NULL OR holder = ?) AND ended_at IS NULL AND (until IS NULL OR until > ?) ORDER BY id DESC`)
     .all(kind, holder ?? null, holder ?? null, nowOf(opts)) as unknown as Hold[];
 
 /** Every hold this sender ever had, also those that ended. */
-export const holdHistory = (holder: string, opts: DbOption = {}): Array<{ personId: number; kind: HoldKind; createdAt: string }> =>
-  openTwoToday(opts).prepare("SELECT person_id AS personId, kind, created_at AS createdAt FROM two_holds WHERE holder = ? ORDER BY id").all(holder) as unknown as Array<{ personId: number; kind: HoldKind; createdAt: string }>;
+export const holdHistory = (holder: string, opts: DbOption = {}): Array<Pick<Hold, "personId" | "kind" | "createdAt" | "given">> =>
+  openTwoToday(opts).prepare("SELECT person_id AS personId, kind, created_at AS createdAt, given FROM two_holds WHERE holder = ? ORDER BY id").all(holder) as unknown as Array<Pick<Hold, "personId" | "kind" | "createdAt" | "given">>;
 
 export function setOutsideRequests(week: string, sender: string, requests: number, opts: DbOption = {}): void {
   const name = oneLine(sender).slice(0, 80);

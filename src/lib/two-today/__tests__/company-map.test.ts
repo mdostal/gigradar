@@ -63,6 +63,40 @@ describe("the chart of a company", () => {
     expect(companyMap("Acme", ctx)!.people.at(-1)!.bossId).toBe(companyMap("Acme", ctx)!.people[1]!.personId);
   });
 
+  it("does not choose between two saved people of the same name", () => {
+    const ctx = context();
+    const twins = ["sam-1", "sam-2"].map((slug) => ({ name: "Sam Lee", role: "CTO", profileUrl: lin(slug) }));
+    recordCompanyMap(input(twins), ctx);
+    expect(() => recordCompanyMap(input([{ name: "Ana One", reportsTo: "Sam Lee" }]), ctx)).toThrow("Two people called Sam Lee are saved");
+    expect(recordCompanyMap(input([{ name: "Sam Lee" }]), ctx).notSaved).toEqual(["Sam Lee"]);
+    const other = context();
+    recordCompanyMap(input(twins, { byHand: false }), other);
+    recordCompanyMap(input([{ name: "Ana One", reportsTo: "Sam Lee" }], { byHand: false }), other);
+    expect(companyMap("Acme", other)!.people).toMatchObject([{ bossId: null }]);
+  });
+
+  it("takes a corrected role from a chart made by hand, not from a provider", () => {
+    const ctx = context();
+    const ana = person(ctx, "Ana One", "Engineer", "Acme");
+    recordCompanyMap(input([{ name: "Ana One", role: "CEO", profileUrl: lin("Ana One") }], { byHand: false }), ctx);
+    expect(getPerson(ana, ctx)!.role).toBe("Engineer");
+    recordCompanyMap(input([{ name: "Ana One", role: "CTO", profileUrl: lin("Ana One") }]), ctx);
+    expect(getPerson(ana, ctx)!.role).toBe("CTO");
+  });
+
+  it("keeps a line to somebody a provider lists twice", () => {
+    const ctx = context();
+    recordCompanyMap(input([{ ref: "1", name: "Al B", role: "CTO" }, { ref: "2", name: "Al B" }, { ref: "3", name: "Cy D", reportsTo: "2" }], { byHand: false }), ctx);
+    const [al, cy] = companyMap("Acme", ctx)!.people;
+    expect(cy!.bossId).toBe(al!.personId);
+  });
+
+  it("saves no link that only looks like LinkedIn", () => {
+    const ctx = context();
+    const { people } = recordCompanyMap(input([{ name: "Ana One", profileUrl: "https://evil.example/linkedin.com/in/x" }]), ctx);
+    expect(getPerson(people[0]!.id, ctx)!.handles).toEqual([]);
+  });
+
   it("leaves out a provider's unclear lines instead", () => {
     const ctx = context();
     recordCompanyMap(input([{ ref: "1", name: "A B", reportsTo: "2" }, { ref: "2", name: "C D", reportsTo: "1" }, { ref: "3", name: "E F", reportsTo: "1" }], { byHand: false }), ctx);

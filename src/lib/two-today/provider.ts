@@ -60,7 +60,7 @@ function words(value: unknown): { headline: string; quote: string } | null {
   return { headline: signal, quote: typeof reason === "string" && reason.trim() ? `${signal}\n${reason}` : signal };
 }
 
-/** The docs don't say what a line's source can be. One that sounds worked out rather than known is shown as guessed. */
+/** The docs don't say what a line's source can be. One that is missing or sounds worked out is shown as guessed. */
 const GUESSED = /infer|guess|predict|estimat|suggest|assum|(?<![a-z])(?:ai|auto\w*|llm)(?![a-z])/i;
 
 export function dealframeSignals(client: DealFrameClient): SignalProvider {
@@ -96,7 +96,7 @@ export function dealframeSignals(client: DealFrameClient): SignalProvider {
           const boss = new Set(bosses.map((line) => line.target_contact_id)).size === 1 ? bosses[0]! : null;
           return {
             ref: row.id, name: row.name, role: row.title?.trim() || null, profileUrl: row.linkedin_url?.trim() || null, decides: row.decision_maker === true,
-            reportsTo: boss?.target_contact_id ?? null, reportsToGuessed: GUESSED.test(boss?.connection_source ?? ""),
+            reportsTo: boss?.target_contact_id ?? null, reportsToGuessed: boss !== null && (!boss.connection_source?.trim() || GUESSED.test(boss.connection_source)),
           };
         }),
       };

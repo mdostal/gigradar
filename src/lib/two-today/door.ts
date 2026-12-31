@@ -8,8 +8,9 @@
 import { redactContactDetails } from "../people/index.js";
 import { getPerson, getRelationshipContext, listPeople, type StoredPerson } from "../store/people.js";
 import { withTransaction } from "../store/db.js";
-import { activeHolds, addHold, countReservations, datedEvents, endHolds, heldBy, holdHistory, isRealDay, nowOf, openTwoToday } from "../store/two-today.js";
-import { contactCheck, samePerson, type ContactCheck } from "./check.js";
+import { activeHolds, addHold, countReservations, datedEvents, endHolds, heldBy, holdHistory, isRealDay, listRequests, nowOf, openTwoToday } from "../store/two-today.js";
+import { contactCheck, peopleByProfile, samePerson, type ContactCheck } from "./check.js";
+import { isLinkedinProfile } from "./keep-person.js";
 import { mentions } from "./rank.js";
 import type { TwoContext } from "./room.js";
 import { addDays, addWorkingDays, localDay, morningOf } from "./working-days.js";
@@ -30,7 +31,7 @@ export interface DoorContact {
   reservedUntil: string | null;
 }
 export interface GivenContact extends DoorContact {
-  /** Null when none is saved, or when nobody may write to them any more. */
+  /** Null when nobody may write to them any more, or when the door did not hand them out. */
   email: string | null;
   givenAt: string;
 }
@@ -62,15 +63,30 @@ function contact(person: StoredPerson, whyTheyFit: string, agentId: string, ctx:
   const link = handle(person, "linkedin");
   return {
     personId: person.id, name: clean(person.name), role: person.role && clean(person.role), company: person.company ? clean(person.company.name) : null,
-    profileLink: link ? `https://${link.replace(/^https?:\/\//, "")}` : null, howTheOwnerKnowsThem: howKnown(person.id, ctx), whyTheyFit,
+    profileLink: link && isLinkedinProfile(link) ? `https://${link.replace(/^https?:\/\//, "")}` : null, howTheOwnerKnowsThem: howKnown(person.id, ctx), whyTheyFit,
     state: checkFor(person.id, agentId, ctx).state,
     reservedUntil: activeHolds(ids, ctx).find((hold) => hold.holder === agentId && hold.kind === "reserved")?.until ?? null,
   };
 }
 
-/** Another record of the same person can be the one with the address. */
-const emailOf = (personId: number, ctx: TwoContext): string | null =>
-  holderIds(personId, ctx).map((id) => handle(getPerson(id, ctx)!, "email")).find((email) => email !== null) ?? null;
+/**
+ * Their address, from their own record or another one that is surely theirs:
+ * the same profile, or the same name at the same company. The check takes a
+ * bare name as the same person to be safe; here that would give away the
+ * address of somebody else.
+ */
+function emailOf(person: StoredPerson, ctx: TwoContext): string | null {
+  const own = handle(person, "email");
+  if (own) return own;
+  const db = openTwoToday(ctx);
+  const emails = (people: StoredPerson[]) => [...new Set(people.flatMap((item) => handle(item, "email") ?? []))];
+  const link = handle(person, "linkedin");
+  const linked = link ? emails(peopleByProfile(link, db).map((id) => getPerson(id, { db })!)) : [];
+  if (linked[0]) return linked[0];
+  const name = person.name.trim().toLowerCase();
+  const named = emails(holderIds(person.id, ctx).map((id) => getPerson(id, { db })!).filter((item) => person.company && item.company?.id === person.company.id && item.name.trim().toLowerCase() === name));
+  return named.length === 1 ? named[0]! : null;
+}
 
 /** Everybody this agent's product is for, with why, best first. Nobody is checked yet. */
 function fitting(agentId: string, ctx: TwoContext): Array<{ person: StoredPerson; why: string }> {
@@ -84,16 +100,23 @@ function fitting(agentId: string, ctx: TwoContext): Array<{ person: StoredPerson
     if (role === -1) return [];
     const event = person.company && events.find((item) => item.company === person.company!.name && agent.words!.some((word) => mentions(`${item.headline}\n${item.quote}`, word)));
     return [{
-      person, rank: (reserved.has(person.id) ? 10_000 : 0) + (handle(person, "email") ? 1000 : 0) + (event ? 100 : 0) - role,
+      person, rank: (reserved.has(person.id) ? 10_000 : 0) + (event ? 100 : 0) - role,
       why: [`Their role is ${clean(person.role!)}, and ${agent.label} is for ${agent.roles[role]}.`, ...(event ? [`Their company, ${event.occurredOn}: "${clean(event.headline)}" (${event.sourceUrl}).`] : [])].join(" "),
     }];
   }).sort((a, b) => b.rank - a.rank || a.person.id - b.person.id);
 }
 
-/** Who the agent would be given next. Reading this gives nobody away, so it carries no address. */
+/**
+ * Who the agent would be given next. Reading this gives nobody away, so it
+ * carries no address. Left out: somebody without an address, whom it could not
+ * write to; the second option on an open card; and anybody the owner took back.
+ */
 export function nextContacts(agentId: string, ctx: TwoContext, limit = GIVE): DoorContact[] {
   const db = openTwoToday(ctx);
-  const given = new Set(heldBy("taken", agentId, ctx).map((hold) => hold.personId));
+  const passed = new Set([
+    ...holdHistory(agentId, ctx).filter((hold) => hold.kind === "taken").map((hold) => hold.personId),
+    ...listRequests({ statuses: ["suggested"] }, ctx).flatMap((request) => request.secondPersonId ?? []),
+  ]);
   const out: DoorContact[] = [];
   const seen = new Set<number>();
   for (const { person, why } of fitting(agentId, ctx)) {
@@ -101,19 +124,24 @@ export function nextContacts(agentId: string, ctx: TwoContext, limit = GIVE): Do
     if (seen.has(person.id)) continue;
     const ids = samePerson(person, db);
     ids.forEach((id) => seen.add(id));
-    if (ids.some((id) => given.has(id))) continue;
+    if (ids.some((id) => passed.has(id)) || !emailOf(person, ctx)) continue;
     const item = contact(person, why, agentId, ctx);
     if (item.state === "free") out.push(item);
   }
   return out;
 }
 
-/** Everybody this agent was given, newest first. The address only while they may still be written to. */
-export function givenContacts(agentId: string, ctx: TwoContext): GivenContact[] {
+/**
+ * The people this agent has, newest first. The address only while they may
+ * still be written to, and only of those the door handed out: reporting
+ * somebody as taken is no way around the day's limit.
+ */
+export function givenContacts(agentId: string, ctx: TwoContext, limit = Infinity): GivenContact[] {
   const why = new Map(ctx.settings.agents.some((item) => item.id === agentId) ? fitting(agentId, ctx).map((item) => [item.person.id, item.why]) : []);
-  return heldBy("taken", agentId, ctx).map((hold) => {
-    const item = contact(getPerson(hold.personId, ctx)!, why.get(hold.personId) ?? "They were given to this agent earlier.", agentId, ctx);
-    return { ...item, email: item.state === "free" ? emailOf(item.personId, ctx) : null, givenAt: hold.createdAt };
+  return heldBy("taken", agentId, ctx).slice(0, limit).map((hold) => {
+    const person = getPerson(hold.personId, ctx)!;
+    const item = contact(person, why.get(hold.personId) ?? "They were given to this agent earlier.", agentId, ctx);
+    return { ...item, email: hold.given && item.state === "free" ? emailOf(person, ctx) : null, givenAt: hold.createdAt };
   });
 }
 
@@ -125,11 +153,11 @@ export function givenContacts(agentId: string, ctx: TwoContext): GivenContact[] 
 export function giveContacts(agentId: string, ctx: TwoContext, limit = GIVE): { people: GivenContact[]; leftToday: number } {
   return withTransaction(openTwoToday(ctx), () => {
     const today = localDay(nowOf(ctx), ctx.zone);
-    const givenToday = holdHistory(agentId, ctx).filter((hold) => hold.kind === "taken" && localDay(hold.createdAt, ctx.zone) === today).length;
+    const givenToday = holdHistory(agentId, ctx).filter((hold) => hold.given && localDay(hold.createdAt, ctx.zone) === today).length;
     const room = Math.max(0, MAX_GIVEN_A_DAY - givenToday);
     const people = nextContacts(agentId, ctx, Math.min(limit, room)).map((item) => {
-      const given = { ...item, reservedUntil: null, email: emailOf(item.personId, ctx), givenAt: nowOf(ctx) };
-      addHold({ personId: item.personId, kind: "taken", holder: agentId }, ctx);
+      const given = { ...item, reservedUntil: null, email: emailOf(getPerson(item.personId, ctx)!, ctx), givenAt: nowOf(ctx) };
+      addHold({ personId: item.personId, kind: "taken", holder: agentId, given: true }, ctx);
       holderIds(item.personId, ctx).forEach((id) => endHolds(id, "reserved", agentId, ctx));
       return given;
     });
@@ -137,7 +165,7 @@ export function giveContacts(agentId: string, ctx: TwoContext, limit = GIVE): { 
   });
 }
 
-/** The owner takes somebody back, also from an agent that is no longer set up. It already knows the address. */
+/** The owner takes somebody back, also from an agent that is no longer set up. It knows the address already, but is not given them again. */
 export const takeBack = (agentId: string, personId: number, ctx: TwoContext): boolean => endHolds(personId, "taken", agentId, ctx);
 
 /** Free, hold or taken: the same answer for every sender. No reason comes out, only a date when there is one. */
