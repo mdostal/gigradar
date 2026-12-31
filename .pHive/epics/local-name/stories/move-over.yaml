@@ -1,7 +1,7 @@
 id: move-over
 epic: local-name
 title: Installs on a fixed port move over by themselves
-status: pending
+status: complete
 depends_on: [server]
 acceptance_criteria:
   - An install with data and no saved name answers its old port (3000, or GIGRADAR_DASHBOARD_PORT under systemd) with a redirect to the new address, path and query kept, for 30 days.

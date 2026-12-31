@@ -1,7 +1,7 @@
 id: server
 epic: local-name
 title: One server start that takes a system port and the local name
-status: in-progress
+status: complete
 depends_on: []
 acceptance_criteria:
   - With no setting the system picks the port, on 127.0.0.1 only.

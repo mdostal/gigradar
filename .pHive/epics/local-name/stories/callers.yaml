@@ -1,7 +1,7 @@
 id: callers
 epic: local-name
 title: Everything that opened port 3000 or 3917 asks for the address
-status: pending
+status: complete
 depends_on: [server]
 acceptance_criteria:
   - Electron and Tauri open the direct address the server reports, not a guessed port.

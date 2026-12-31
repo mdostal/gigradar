@@ -1,7 +1,7 @@
 id: docs
 epic: local-name
 title: Docs use the name
-status: pending
+status: complete
 depends_on: [server, move-over, callers]
 acceptance_criteria:
   - README, ARCHITECTURE, T3, MCP, Gmail and Linux supervision docs give the name and say how to set a fixed port.

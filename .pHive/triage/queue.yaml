@@ -429,8 +429,8 @@ entries:
       - state: closed
         at: "2026-09-07T19:10:00Z"
 
-  - id: t-004
-    state: plan-ready
+  - id: t-010
+    state: closed
     kind: idea
     title: "GigRadar opens by its own local name, with no fixed port"
     description: |
