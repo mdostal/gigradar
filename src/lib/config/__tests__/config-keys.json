@@ -447,5 +447,10 @@
   "practice",
   "practice.cardeaReceptionist",
   "practice.cardeaToken"
+ ],
+ "8": [
+  "cardea",
+  "cardea.inboundToken",
+  "cardea.mustNotSay"
  ]
 }

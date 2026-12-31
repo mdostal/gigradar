@@ -3221,7 +3221,7 @@ three cases: no `core`, `core.stale`, or a `core.configSchema` below the number 
 skill names. When a client started from an old folder is the last program to start,
 an up-to-date program calls itself stale; the skill then points to that client's setup.
 
-`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 1 is every
+`configSchema` is `CONFIG_SCHEMA_VERSION` (`config/schema.ts`). Version 2 adds `plugins` (PANT-3931). Version 7 adds `practice` (PANT-4336). Version 8 adds `cardea` (PANT-4785). Version 1 is every
 config key up to 2026-12-28. Raise it by one whenever a key is added, at any depth.
 `config-schema-version.test.ts` fails on a key that
 `config/__tests__/config-keys.json` does not list, and asks for the next number. When
@@ -6207,6 +6207,33 @@ the rest of this doc:
   to the browser without a host Portunus CLI. See the
   [browser session setup](./pantheon-adapter.md#browser-sessions).
 
+
+## Events from Cardea (`src/lib/cardea/`, PANT-4785)
+
+Jobs and the career record stay here; mail, messages, calendars and calls
+belong to Cardea. The two join over `/api/cardea/events` and
+`/api/cardea/context`, never a shared database. The contract, with samples,
+is [`docs/cardea-events.md`](./cardea-events.md); `contract.ts` is its code
+half. The points that bind the code:
+
+- **One way through.** `http.ts` (token, size, status codes) calls
+  `ingest.ts`, which matches (`match.ts`) and applies (`apply.ts`) an event
+  in one transaction. `cardea_events` is the ledger: an event id or a
+  message id (per channel and account) already in it changes nothing.
+- **Strong clues decide, weak ones ask.** A job Cardea names, a listing
+  link, the same conversation or an earlier answer decide. Otherwise a match
+  needs exactly one fitting job. What a sender claims about themselves only
+  makes a candidate. A question is kept in `cardea_questions`, once per
+  conversation; its events wait and are applied in order on the answer.
+- **Text is evidence, and is dropped.** Only derived facts are stored. A
+  sign-in code is refused before anything is written.
+- **Changes go through the existing writers** (`setApplicationStage`,
+  `ingestInvite`, `recordInteraction`), with source `cardea` and the source
+  link as evidence. An older event never undoes a newer change.
+- **Context leaves out what is private:** pay figures (rules go by id and
+  label), the owner's notes and facts, other applications.
+- **It never sends.** Nothing in `src/lib/cardea/` makes a network call or
+  reaches outreach or submit code; a test pins this.
 
 ## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
 

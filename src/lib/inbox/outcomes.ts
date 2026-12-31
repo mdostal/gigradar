@@ -115,7 +115,7 @@ type MatchableGig = { company?: string | null; title: string; url: string; apply
 export type MailOutcomeMatch = "application-url" | "company-role";
 
 /** The http(s) links in the message's own text (not the quoted part). */
-function linksIn(message: InboxMessage): string[] {
+export function linksIn(message: InboxMessage): string[] {
   return Array.from(currentMessageBody(message).matchAll(/https?:\/\/[^\s<>"')\]]+/g), ([raw]) => raw.replace(/[.,;:!?]+$/, ""));
 }
 
@@ -125,15 +125,22 @@ function linksIn(message: InboxMessage): string[] {
  * from an ATS that mails for employers. A stranger's domain naming the role
  * is not enough.
  */
-function trustedSender(domain: string, gig: MatchableGig): boolean {
+export function trustedSender(domain: string, gig: MatchableGig): boolean {
   for (const url of [gig.url, gig.applyUrl]) {
     const host = url ? listingDomain(url) : undefined;
     if (host && (domain === host || domain.endsWith(`.${host}`) || host.endsWith(`.${domain}`))) return true;
   }
-  const company = canonicalCompanyKey(gig.company).replace(/[^\p{L}\p{N}]+/gu, "");
-  if (company.length >= 3 && domain.split(".").some((label) => label.replace(/-/g, "") === company || label.split("-").includes(company))) {
-    return true;
-  }
+  return domainNamesCompany(domain, gig.company) || isAtsMailDomain(domain);
+}
+
+/** Whether a sender's domain carries the company's own name as one of its labels. */
+export function domainNamesCompany(domain: string, companyName: string | null | undefined): boolean {
+  const company = canonicalCompanyKey(companyName).replace(/[^\p{L}\p{N}]+/gu, "");
+  return company.length >= 3 && domain.split(".").some((label) => label.replace(/-/g, "") === company || label.split("-").includes(company));
+}
+
+/** A domain that mails candidates for many employers, so it names none of them. */
+export function isAtsMailDomain(domain: string): boolean {
   return onDomain(domain, ATS_MAIL_DOMAINS);
 }
 

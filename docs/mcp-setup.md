@@ -248,6 +248,9 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `reconcile_calendar_placeholder` | write, idempotent | Reconcile a formal calendar invite against matching active placeholders without duplicating busy blocks. |
 | `act_on_calendar_placeholder` | write, idempotent | Confirm, clear/undo (GigRadar-managed events only), or hand a calendar placeholder to Cardea. |
 | `dismiss_stale_calendar_placeholders` | write, idempotent | Dismiss every proposed hold whose time is over or that came from automated or newsletter mail. Confirmed holds are kept. |
+| `list_cardea_questions` | read-only | List events from Cardea that could be about more than one job, with the choices and why. |
+| `answer_cardea_question` | write, idempotent | Record the owner's answer and apply every event that waited on it. Sends nothing. |
+| `get_cardea_context` | read-only | Show what Cardea is told before it answers someone about a job. See `docs/cardea-events.md`. |
 | `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |

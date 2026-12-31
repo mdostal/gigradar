@@ -1,0 +1,195 @@
+[
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-1",
+    "type": "message.received",
+    "occurredAt": "2026-07-03T14:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-1",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "dana@northwind.example",
+      "employer": "Northwind Robotics"
+    },
+    "thread": {
+      "id": "th-1"
+    },
+    "message": {
+      "id": "<m1@northwind.example>",
+      "subject": "Interview for Platform Lead at Northwind Robotics",
+      "text": "Hi, we would like to invite you to interview for the Platform Lead role at Northwind Robotics. Which times suit you?",
+      "links": [
+        {
+          "label": "The role",
+          "url": "https://northwind.example/jobs/platform-lead"
+        }
+      ],
+      "to": [
+        "owner@mail.example"
+      ],
+      "listMail": false
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-2",
+    "type": "message.sent",
+    "occurredAt": "2026-07-03T16:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-2",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "dana@northwind.example",
+      "employer": "Northwind Robotics"
+    },
+    "thread": {
+      "id": "th-1"
+    },
+    "message": {
+      "id": "<m2@mail.example>",
+      "subject": "Re: Interview for Platform Lead at Northwind Robotics",
+      "text": "Thank you. Friday the 10th at 10:00 Central works.",
+      "to": [
+        "dana@northwind.example"
+      ],
+      "listMail": false
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-3",
+    "type": "booking.made",
+    "occurredAt": "2026-07-03T17:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-3",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "dana@northwind.example",
+      "employer": "Northwind Robotics"
+    },
+    "thread": {
+      "id": "th-1"
+    },
+    "booking": {
+      "id": "bk-1",
+      "calendarUid": "bk-1@cal.example",
+      "title": "Interview: Platform Lead at Northwind Robotics",
+      "startsAt": "2026-07-10T15:00:00Z",
+      "endsAt": "2026-07-10T15:45:00Z",
+      "timeZone": "America/Chicago",
+      "people": [
+        {
+          "name": "Dana Reyes",
+          "email": "dana@northwind.example"
+        }
+      ],
+      "link": "https://meet.example/abc"
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-4",
+    "type": "booking.moved",
+    "occurredAt": "2026-07-06T09:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-4",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "dana@northwind.example",
+      "employer": "Northwind Robotics"
+    },
+    "booking": {
+      "id": "bk-1",
+      "calendarUid": "bk-1@cal.example",
+      "title": "Interview: Platform Lead at Northwind Robotics",
+      "startsAt": "2026-07-13T15:00:00Z",
+      "endsAt": "2026-07-13T15:45:00Z",
+      "timeZone": "America/Chicago",
+      "people": [
+        {
+          "name": "Dana Reyes",
+          "email": "dana@northwind.example"
+        }
+      ],
+      "link": "https://meet.example/abc"
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-5",
+    "type": "booking.cancelled",
+    "occurredAt": "2026-07-07T09:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-5",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "dana@northwind.example",
+      "employer": "Northwind Robotics"
+    },
+    "booking": {
+      "id": "bk-1",
+      "calendarUid": "bk-1@cal.example",
+      "title": "Interview: Platform Lead at Northwind Robotics",
+      "startsAt": "2026-07-13T15:00:00Z",
+      "endsAt": "2026-07-13T15:45:00Z",
+      "timeZone": "America/Chicago",
+      "people": [
+        {
+          "name": "Dana Reyes",
+          "email": "dana@northwind.example"
+        }
+      ],
+      "link": "https://meet.example/abc"
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "phone",
+    "eventId": "evt-6",
+    "type": "call.completed",
+    "occurredAt": "2026-07-08T15:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-6",
+    "person": {
+      "name": "Dana Reyes",
+      "address": "+15550100"
+    },
+    "call": {
+      "id": "call-1",
+      "startedAt": "2026-07-08T15:00:00Z",
+      "endedAt": "2026-07-08T15:20:00Z",
+      "summary": "Screening call. Dana explained the team and the process.",
+      "purpose": "screen",
+      "nextStep": {
+        "text": "Send two references",
+        "by": "operator",
+        "dueAt": "2026-07-10T17:00:00Z"
+      }
+    },
+    "about": {
+      "gigKey": "exampleboard:platform-lead"
+    }
+  },
+  {
+    "contractVersion": "1",
+    "account": "owner@mail.example",
+    "channel": "email",
+    "eventId": "evt-7",
+    "type": "sender.judged",
+    "occurredAt": "2026-07-09T08:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-7",
+    "person": {
+      "name": "Quick Hire Desk",
+      "address": "jobs@quickhire.example"
+    },
+    "judgement": {
+      "verdict": "scam",
+      "reason": "Asked for a fee before an interview."
+    }
+  }
+]
