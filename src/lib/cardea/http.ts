@@ -5,6 +5,7 @@
  * detail goes to the server log, never the response.
  */
 import { createHash, timingSafeEqual } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { readEnvVar } from "../config/env-store.js";
 import { readRawConfig } from "../config/save.js";
 import { DEFAULT_PROFILE_ID, runInProfile } from "../store/profile-context.js";
@@ -15,6 +16,7 @@ import { receiveCardeaEvent } from "./ingest.js";
 export interface CardeaHttpDeps {
   readRaw?: () => Record<string, unknown>;
   readVar?: (name: string) => string | undefined;
+  db?: DatabaseSync;
 }
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { "cache-control": "no-store" } });
@@ -71,7 +73,7 @@ async function handle(request: Request, deps: CardeaHttpDeps, answer: (body: unk
 
 export function handleCardeaEvent(request: Request, deps: CardeaHttpDeps = {}): Promise<Response> {
   return handle(request, deps, (body, raw) => {
-    const answer = receiveCardeaEvent(body, cardeaSettingsFrom(raw));
+    const answer = receiveCardeaEvent(body, cardeaSettingsFrom(raw), { db: deps.db });
     return { body: answer, status: answer.receipt === "refused" ? 422 : 200 };
   });
 }
@@ -79,6 +81,6 @@ export function handleCardeaEvent(request: Request, deps: CardeaHttpDeps = {}): 
 export function handleCardeaContext(request: Request, deps: CardeaHttpDeps = {}): Promise<Response> {
   return handle(request, deps, (body, raw) => {
     const parsed = cardeaContextRequestSchema.safeParse(body);
-    return parsed.success ? { body: cardeaContext(parsed.data, cardeaSettingsFrom(raw)), status: 200 } : { body: { error: `cardea: ${contractProblems(parsed.error)}` }, status: 422 };
+    return parsed.success ? { body: cardeaContext(parsed.data, cardeaSettingsFrom(raw), { db: deps.db }), status: 200 } : { body: { error: `cardea: ${contractProblems(parsed.error)}` }, status: 422 };
   });
 }

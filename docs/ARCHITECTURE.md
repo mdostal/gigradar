@@ -6208,6 +6208,33 @@ the rest of this doc:
   [browser session setup](./pantheon-adapter.md#browser-sessions).
 
 
+## Events from Cardea (`src/lib/cardea/`, PANT-4785)
+
+Jobs and the career record stay here; mail, messages, calendars and calls
+belong to Cardea. The two join over `/api/cardea/events` and
+`/api/cardea/context`, never a shared database. The contract, with samples,
+is [`docs/cardea-events.md`](./cardea-events.md); `contract.ts` is its code
+half. The points that bind the code:
+
+- **One way through.** `http.ts` (token, size, status codes) calls
+  `ingest.ts`, which matches (`match.ts`) and applies (`apply.ts`) an event
+  in one transaction. `cardea_events` is the ledger: an event id or a
+  message id (per channel and account) already in it changes nothing.
+- **Strong clues decide, weak ones ask.** A job Cardea names, a listing
+  link, the same conversation or an earlier answer decide. Otherwise a match
+  needs exactly one fitting job. What a sender claims about themselves only
+  makes a candidate. A question is kept in `cardea_questions`, once per
+  conversation; its events wait and are applied in order on the answer.
+- **Text is evidence, and is dropped.** Only derived facts are stored. A
+  sign-in code is refused before anything is written.
+- **Changes go through the existing writers** (`setApplicationStage`,
+  `ingestInvite`, `recordInteraction`), with source `cardea` and the source
+  link as evidence. An older event never undoes a newer change.
+- **Context leaves out what is private:** pay figures (rules go by id and
+  label), the owner's notes and facts, other applications.
+- **It never sends.** Nothing in `src/lib/cardea/` makes a network call or
+  reaches outreach or submit code; a test pins this.
+
 ## Heimdall lane routing for harness calls (`src/lib/config/heimdall-router.ts`, PANT-2020)
 
 In `claude-code-harness` mode every LLM call runs on the one `~/.claude`

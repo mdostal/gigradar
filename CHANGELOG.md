@@ -6,6 +6,16 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Results come back from Cardea (PANT-4785).** Cardea can post messages,
+  replies, bookings, calls and judged senders to `/api/cardea/events`. Each
+  is matched to its job, person or company and updates the stage, interview
+  rounds, history and next step, with a link to the source. An uncertain
+  match asks once, on the Issues page or through `list_cardea_questions` and
+  `answer_cardea_question`. `/api/cardea/context` tells Cardea what it needs
+  before it answers. Off until `cardea.inboundToken` is set; nothing on this
+  path sends. `CONFIG_SCHEMA_VERSION` is 8: remove `cardea` from
+  `config.json` before going back to an older build. See
+  `docs/cardea-events.md`.
 - **Round type, interview date and queue time on learning gaps
   (PANT-4335).** A `gap` item from `list_learning_signals` now carries
   optional `roundType`, `interviewedAt` and `queuedAt` in its `detail`, and
