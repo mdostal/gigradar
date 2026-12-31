@@ -27,9 +27,12 @@ export function addWorkingDays(day: string, count: number, holidays: readonly st
   return at;
 }
 
+/** 09:00 in the owner's zone on that day. */
+export const morningOf = (day: string, zone: string) => zonedTimeToUtc(`${day}T09:00`, zone);
+
 /** When the welcome may be drafted: 09:00 in the owner's zone on that working day. */
 export function welcomeDueAt(acceptedAt: string, workingDays: number, holidays: readonly string[], zone: string): string {
-  return zonedTimeToUtc(`${addWorkingDays(localDay(acceptedAt, zone), workingDays, holidays)}T09:00`, zone);
+  return morningOf(addWorkingDays(localDay(acceptedAt, zone), workingDays, holidays), zone);
 }
 
 /** The Monday of the week a day is in. */

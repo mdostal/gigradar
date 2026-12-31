@@ -5,14 +5,14 @@ import { recordInteraction, getPerson, getRelationshipContext, listPeople, setRe
 import { withTransaction } from "../store/db.js";
 import { getGig } from "../store/gigs.js";
 import {
-  activeHolds, addHold, datedEvents, eventPeople, getEvent, getRequest, insertRequest, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
+  activeHolds, addHold, datedEvents, eventPeople, getEvent, getRequest, insertRequest, isRealDay, listRequests, moveRequest, nowOf, openTwoToday, saveRunnersUp,
   type RequestStatus, type RunnerUp, type TwoEvent, type TwoRequest,
 } from "../store/two-today.js";
 import { contactCheck, requireFree, samePerson, wroteSince } from "./check.js";
 import { connectionNote, directMessage, laterText, VARIANTS, welcomeText, type DraftFacts, type Variant } from "./draft.js";
 import { bestOffer, choosePeople, scoreEvent, type Candidate, type ChosenPerson, type Offer } from "./rank.js";
 import { requireRoom, weeklyRoom, type TwoContext } from "./room.js";
-import { addDays, isWorkingDay, localDay, welcomeDueAt } from "./working-days.js";
+import { addDays, addWorkingDays, isWorkingDay, localDay, morningOf, welcomeDueAt } from "./working-days.js";
 
 const MESSAGE_LENGTH = 1900;
 const ALREADY = "This request moved on in the meantime. Reload and look again.";
@@ -297,8 +297,8 @@ export function recordLater(id: number, input: { until: string }, ctx: TwoContex
   return withTransaction(openTwoToday(ctx), () => {
     const request = mustGet(id, ctx);
     if (!request.sentAt) throw new Error("Nothing was sent to them yet.");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.until) || input.until <= today(ctx)) throw new Error("Give a day that is still to come.");
-    const until = welcomeDueAt(new Date(`${input.until}T12:00:00Z`).toISOString(), 0, ctx.settings.holidays, ctx.zone);
+    if (!isRealDay(input.until) || input.until <= today(ctx)) throw new Error("Give a day that is still to come.");
+    const until = morningOf(addWorkingDays(input.until, 0, ctx.settings.holidays), ctx.zone);
     addHold({ personId: request.personId, kind: "wait", holder: "owner", until }, ctx);
     return move(id, [...LISTENING, "replied"], {
       status: "later", laterUntil: until, repliedAt: nowOf(ctx), welcomeDueAt: null, welcome: null, welcomeApprovedText: null, welcomeApprovedAt: null, readAgainAt: null,

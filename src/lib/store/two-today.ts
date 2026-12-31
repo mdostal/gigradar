@@ -143,6 +143,8 @@ export function recordEvents(inputs: EventInput[], opts: NowOption = {}): Array<
     const known = db.prepare("SELECT id FROM two_events WHERE external_ref = ? OR (source_url = ? AND company_key = ? AND kind = ?)").get(ref, sourceUrl, companyKey, input.kind) as { id: number } | undefined;
     const id = known?.id ?? Number(db.prepare(`INSERT INTO two_events (company, company_key, kind, headline, quote, source_url, source_name, occurred_on, provider, external_ref, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(company, companyKey, input.kind, headline, quote, sourceUrl, oneLine(input.sourceName).slice(0, 200), occurredOn, input.provider, ref, now).lastInsertRowid);
+    // A link or date that was missing before may be known now.
+    if (known) db.prepare("UPDATE two_events SET source_url = COALESCE(source_url, ?), occurred_on = COALESCE(occurred_on, ?) WHERE id = ?").run(sourceUrl, occurredOn, id);
     for (const person of input.people ?? []) {
       db.prepare(`INSERT INTO two_event_people (event_id, person_id, why, author, shared_connection) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (event_id, person_id) DO UPDATE SET why = excluded.why, author = MAX(author, excluded.author), shared_connection = COALESCE(excluded.shared_connection, shared_connection)`)
@@ -161,6 +163,8 @@ export function datedEvents(from: string, to: string, opts: DbOption = {}): TwoE
   return openTwoToday(opts).prepare(`SELECT ${EVENT_COLUMNS} FROM two_events
     WHERE source_url IS NOT NULL AND occurred_on BETWEEN ? AND ? ORDER BY occurred_on DESC, id`).all(from, to) as unknown as TwoEvent[];
 }
+
+export const listEventsOf = (ids: number[], opts: DbOption = {}): TwoEvent[] => ids.map((id) => getEvent(id, opts)!);
 
 /** How many events since `from` cannot be used, because no link or no date is known. */
 export function eventsWithoutSource(from: string, opts: DbOption = {}): number {
@@ -241,6 +245,8 @@ export function claimPickDay(day: string, opts: NowOption = {}): boolean {
   return Number(openTwoToday(opts).prepare("INSERT OR IGNORE INTO two_days (day, picked_at) VALUES (?, ?)").run(day, nowOf(opts)).changes) === 1;
 }
 
+export const pickedDay = (day: string, opts: DbOption = {}): boolean => openTwoToday(opts).prepare("SELECT 1 FROM two_days WHERE day = ?").get(day) !== undefined;
+
 export interface Hold { id: number; personId: number; kind: HoldKind; holder: string; until: string | null; createdAt: string }
 
 /** Holds on any of these people that still count: not ended, and not past their date. */
@@ -276,6 +282,15 @@ export function setAgentPick(agentId: string, personId: number, picked: boolean,
   const db = openTwoToday(opts);
   if (picked) db.prepare("INSERT OR IGNORE INTO two_agent_picks (agent_id, person_id, picked_at) VALUES (?, ?, ?)").run(agentId, personId, nowOf(opts));
   else db.prepare("DELETE FROM two_agent_picks WHERE agent_id = ? AND person_id = ?").run(agentId, personId);
+}
+
+export const picksOf = (agentId: string, opts: DbOption = {}): number[] =>
+  (openTwoToday(opts).prepare("SELECT person_id AS id FROM two_agent_picks WHERE agent_id = ? ORDER BY person_id").all(agentId) as Array<{ id: number }>).map((row) => row.id);
+
+/** An agent that is no longer set up holds nobody. */
+export function forgetAgentsExcept(agentIds: string[], opts: DbOption = {}): void {
+  const marks = agentIds.map(() => "?").join(", ");
+  openTwoToday(opts).prepare(`DELETE FROM two_agent_picks WHERE agent_id NOT IN (${marks})`).run(...agentIds);
 }
 
 export function agentPicks(personIds: number[], opts: DbOption = {}): Array<{ agentId: string; personId: number }> {

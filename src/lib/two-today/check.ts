@@ -131,7 +131,7 @@ export function contactCheck(personId: number, opts: CheckOptions = {}): Contact
   for (const hold of activeHolds(ids, { db, now })) {
     if (hold.kind === "no") add("said-no", "They said no.", "everyone");
     else if (hold.kind === "wait") add("wait", `They asked to wait until ${hold.until?.slice(0, 10) ?? "they write"}.`, "everyone", hold.until ?? undefined);
-    else if (hold.kind === "taken") add("taken", `${hold.holder} already writes to them.`, "everyone");
+    else if (hold.kind === "taken") { if (hold.holder !== opts.agentId) add("taken", `${hold.holder} already writes to them.`, "everyone"); }
     else if (hold.holder !== opts.agentId) add("reserved", `${hold.holder} asked to keep them until ${hold.until?.slice(0, 10)}.`, "everyone", hold.until ?? undefined);
   }
   for (const pick of agentPicks(ids, { db })) {
