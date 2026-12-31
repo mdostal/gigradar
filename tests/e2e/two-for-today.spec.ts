@@ -59,7 +59,6 @@ test("two for today: set up, pick, approve, send, answer, and give an agent one 
   await waiting.getByText("Ada Example").click();
   await waiting.getByRole("button", { name: "They accepted" }).click();
   await expect(waiting).toContainText("The welcome draft comes");
-  await waiting.getByText("Ada Example").click();
   await waiting.getByRole("button", { name: "They wrote" }).click();
   const next = page.getByRole("article", { name: "Ada Example" });
   await expect(next).toContainText("They wrote. Answer that; no other message is planned.");
