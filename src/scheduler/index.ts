@@ -53,6 +53,7 @@ import { runDailyInboxes, type runDailyMailSweep } from "./daily-mail.js";
 import { runDailyEpisodeIntake } from "./episodes.js";
 import { runDailyTrackerSync } from "./daily-trackers.js";
 import { startSidecarHealthCheck } from "./sidecar-health.js";
+import { startUrgentAlertDelivery } from "../lib/urgent/run.js";
 import { evaluateAutoFire } from "../lib/apply/autofire.js";
 import { checkCompanySlot, rebalanceAllCompanySlots, type CompanySlotPlan } from "../lib/apply/company-slots.js";
 import { resolveApplyPacing } from "../lib/apply/pacing.js";
@@ -1118,6 +1119,8 @@ async function main(): Promise<void> {
 
   startScheduler();
   startSidecarHealthCheck();
+  // PANT-4904: pending urgent texts go to Cardea once their time comes.
+  startUrgentAlertDelivery();
 }
 
 // Only run when invoked directly (`npm run scheduler`), not when imported by

@@ -68,10 +68,15 @@ function namedDays(sentence: string, today: string): string[] {
   return days;
 }
 
-/** An answer or a signature the message asks for by today or tomorrow, owner's time. */
-export function asksByTomorrow(text: string, now: string, zone: string): boolean {
+/** The day (today or tomorrow, owner's time) an answer or a signature is asked for by, if the message asks for one. */
+export function asksByTomorrow(text: string, now: string, zone: string): string | undefined {
   const [today, tomorrow] = todayAndTomorrow(now, zone);
-  return sentences(text).some((s) => ASK.test(s) && namedDays(s, today).some((d) => d === today || d === tomorrow));
+  for (const s of sentences(text)) {
+    if (!ASK.test(s)) continue;
+    const day = namedDays(s, today).find((d) => d === today || d === tomorrow);
+    if (day) return day;
+  }
+  return undefined;
 }
 
 /** Paid work that is ready to start, or about to lapse (within a week). */

@@ -12,6 +12,7 @@ import { DEFAULT_PROFILE_ID, runInProfile } from "../store/profile-context.js";
 import { cardeaContext, cardeaSettingsFrom } from "./context.js";
 import { CARDEA_MAX_BODY_BYTES, cardeaContextRequestSchema, contractProblems } from "./contract.js";
 import { receiveCardeaEvent } from "./ingest.js";
+import { urgentSettingsFrom } from "../urgent/settings.js";
 
 export interface CardeaHttpDeps {
   readRaw?: () => Record<string, unknown>;
@@ -73,7 +74,7 @@ async function handle(request: Request, deps: CardeaHttpDeps, answer: (body: unk
 
 export function handleCardeaEvent(request: Request, deps: CardeaHttpDeps = {}): Promise<Response> {
   return handle(request, deps, (body, raw) => {
-    const answer = receiveCardeaEvent(body, cardeaSettingsFrom(raw), { db: deps.db });
+    const answer = receiveCardeaEvent(body, cardeaSettingsFrom(raw), { db: deps.db, urgent: urgentSettingsFrom(raw) });
     return { body: answer, status: answer.receipt === "refused" ? 422 : 200 };
   });
 }
