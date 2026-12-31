@@ -10,14 +10,17 @@ vi.mock("../actions", () => ({
   moveSessionAction: vi.fn(), recheckPluginsAction: vi.fn(), setPluginEnabledAction: vi.fn(), setPluginUrlAction: vi.fn(),
 }));
 
-const state = vi.hoisted(() => ({ raw: {} as Record<string, unknown>, cli: {} as Record<string, string>, http: {} as Record<string, unknown>, sosia: false, key: undefined as string | undefined }));
+const state = vi.hoisted(() => ({ raw: {} as Record<string, unknown>, cli: {} as Record<string, string>, http: {} as Record<string, unknown>, sosia: false, key: undefined as string | undefined, connect: undefined as string | undefined, held: false }));
 vi.mock("@/lib/config/save", () => ({ peekRawConfig: () => state.raw }));
 vi.mock("@/lib/plugins/manager", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/plugins/manager")>();
   const probes = {
     cli: async (command: string) => (command in state.cli ? { ok: true, output: state.cli[command]! } : { ok: false, output: "" }),
     http: async (url: string) => (url in state.http ? { reached: true, status: 200, body: state.http[url] } : { reached: false }),
-    running: () => (state.sosia ? { url: "http://127.0.0.1:4555", version: "0.13.0" } : null),
+    running: () => (state.sosia ? { url: "http://127.0.0.1:4555", version: "0.13.0", id: "s1", name: "sosia", connect: state.connect } : null),
+    runningById: async () => (state.sosia ? { url: "http://127.0.0.1:4555", version: "0.13.0", id: "s1", name: "sosia", connect: state.connect } : null),
+    readConnection: () => (state.held ? { key: "invented-pair-key", app: { id: "s1", name: "sosia" }, as: "g1" } : null),
+    connection: async () => ({ outcome: "ok" as const, scopes: ["twin.prove"], paused: false }),
     present: () => false,
     readKey: () => state.key,
     mcp: async () => ({ outcome: "tools" as const, version: "0.13.0", tools: ["twin_find"] }),
@@ -37,6 +40,8 @@ beforeEach(() => {
   state.http = {};
   state.sosia = false;
   state.key = undefined;
+  state.connect = undefined;
+  state.held = false;
 });
 
 describe("Settings → Plugins page", () => {
@@ -69,6 +74,21 @@ describe("Settings → Plugins page", () => {
     expect(html).toContain('data-plugin="plugin.sosia" data-status="connected"');
     expect(html).toContain("Remove key");
     expect(html).not.toContain("invented-key-123");
+  });
+
+  it("offers one Connect button when the running Sosia takes connections, with the key as the other way", async () => {
+    state.sosia = true;
+    expect(await render()).not.toContain("Connect Sosia");
+    state.connect = "/connect";
+    const html = await render();
+    expect(html).toContain("Connect Sosia");
+    expect(html).toContain("Not connected");
+    expect(html).toContain("Use a key instead");
+    state.held = true;
+    const connected = await render();
+    expect(connected).toContain('data-plugin="plugin.sosia" data-status="connected"');
+    expect(connected).toContain("Disconnect Sosia");
+    expect(connected).not.toContain("invented-pair-key");
   });
 
   it("offers DealFrame with a sign-up link and a key field, and no version to compare", async () => {

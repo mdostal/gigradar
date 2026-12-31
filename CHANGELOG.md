@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Connect Sosia with one click (PANT-4914).** Press Connect, say yes in
+  Sosia, and the plugins page shows "Connected". Nothing to copy. Sosia
+  decides what GigRadar may read and can pause or end it; Disconnect ends it
+  on both sides. Other partners get the button once their release takes
+  connections (Cardea and Kuebiko do not yet). GigRadar now keeps one id per
+  install in the list of running apps.
 - **DealFrame connects from Settings → Plugins (PANT-4914).** A sign-up link,
   setup steps, a key field and a free check that the key works. The outreach CLI
   uses the same key, finds DealFrame's tools by itself and shows your balance

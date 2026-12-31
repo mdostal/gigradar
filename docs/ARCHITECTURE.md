@@ -6179,6 +6179,19 @@ manager reports what is installed and at which version.
   leaves it alone, so a missing key never stops a scan. A key goes only to
   https or to this computer, never past a redirect, and the partner's own
   error text is dropped. A key the partner refuses is not saved.
+- **One-click connect (`connect.ts`, PANT-4914).** For a partner whose
+  manifest entry has `connect` and whose entry in the running list has a
+  connect path, the page offers Connect. GigRadar follows Vulcan's
+  `docs/connections.md`: it asks (`POST …/asks`), waits for the owner's yes
+  in the partner, collects the key once, and checks with `GET …/check`. The
+  open request lives in memory for 15 minutes. The key, the partner's app id
+  and GigRadar's own id are one encrypted `.env` value (`connect.env`);
+  nothing is added to `config.json`. Afterwards the partner is found by app
+  id, never by name, so another app that takes the name never gets the key.
+  A set address or a pasted key uses the key path instead; a new connection
+  replaces a pasted key and the reverse. The partner requires the asker to
+  be in the running list, so `server/address.mjs` keeps one `appId` per
+  install.
 - **Loud mismatch.** The page shows an alert and the exact install command
   for the pinned version on the card. At start the dashboard
   (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without
