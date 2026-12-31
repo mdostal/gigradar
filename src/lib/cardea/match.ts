@@ -1,0 +1,238 @@
+/**
+ * Which job, person or company an event from Cardea is about (PANT-4785).
+ * Strong clues decide; weak ones only make a list to ask about. Nothing here
+ * writes, and what the other side claims about itself (its employer, a role
+ * it names) never decides alone.
+ */
+import type { DatabaseSync } from "node:sqlite";
+import { canonicalCompanyKey, sameCompanyRole } from "../apply/dedupe.js";
+import { jobIdentities } from "../apply/job-url.js";
+import { CONSUMER_EMAIL_DOMAINS } from "../forensics/counterparty-vet.js";
+import type { InboxMessage } from "../inbox/classify.js";
+import { classifyMailOutcome, domainNamesCompany, isAtsMailDomain, isBulkMail, linksIn, namedRoles, senderDomain, trustedSender } from "../inbox/outcomes.js";
+import { gigKeysForCardeaPerson, listCardeaConversation, listCardeaQuestions, type CardeaCandidate, type CardeaTarget } from "../store/cardea-events.js";
+import { gigsWithRecordedApplication } from "../store/applications.js";
+import { listGigs, resolveGigKey } from "../store/gigs.js";
+import { gigKeysForMailThread } from "../store/inbox-followups.js";
+import { findPersonByHandle, getPerson, linkedinProfileHandle, listCompanies, listPeople, type StoredPerson } from "../store/people.js";
+import type { StoredGig } from "../store/types.js";
+
+const MAX_CANDIDATES = 10;
+/** More links than this and the message is a list of jobs, not a message about one. */
+const MAX_JOB_LINKS = 5;
+
+export interface MatchClues {
+  account: string;
+  channel: string;
+  /** Keys that name exactly one conversation: a thread, a booking. */
+  conversationKeys: string[];
+  /** This person on this channel, across threads. */
+  personKey: string | null;
+  threadId?: string;
+  person?: { name?: string; address?: string; profileUrl?: string; employer?: string };
+  /** Other people on a booking. */
+  attendees?: { name?: string; email?: string }[];
+  about?: { gigKey?: string; listingUrl?: string; company?: string; title?: string };
+  /** The message, or a booking's or call's title in the shape of one. Never stored. */
+  message?: InboxMessage;
+}
+
+export type CardeaMatch = CardeaTarget & (
+  | { status: "matched"; by: string }
+  | { status: "could-be"; candidates: CardeaCandidate[] }
+  /** `final`: someone already said this conversation is about none of the jobs here. */
+  | { status: "none"; final: boolean }
+);
+
+export function gigLabel(gig: Pick<StoredGig, "title" | "company">): string {
+  return gig.company ? `${gig.title} at ${gig.company}` : gig.title;
+}
+
+/** Handles the other side may be on file under, most exact first. */
+export function handlesOf(channel: string, person: MatchClues["person"]): { channel: string; handle: string }[] {
+  const handles: { channel: string; handle: string }[] = [];
+  if (person?.address) {
+    if (person.address.includes("@")) handles.push({ channel: "email", handle: person.address });
+    handles.push({ channel, handle: person.address });
+  }
+  if (person?.profileUrl) {
+    const handle = linkedinProfileHandle(person.profileUrl);
+    handles.push(handle.startsWith("linkedin.com/in/") ? { channel: "linkedin", handle } : { channel, handle: person.profileUrl });
+  }
+  return handles;
+}
+
+function knownPerson(clues: MatchClues, db: DatabaseSync): StoredPerson | undefined {
+  const handles = handlesOf(clues.channel, clues.person);
+  if (!clues.person) for (const a of clues.attendees ?? []) if (a.email) handles.push({ channel: "email", handle: a.email });
+  for (const handle of handles) {
+    const person = findPersonByHandle(handle, { db });
+    if (person) return person;
+  }
+  return undefined;
+}
+
+class Candidates {
+  private readonly byRef = new Map<string, CardeaCandidate>();
+  add(ref: string, label: string, reason: string): void {
+    if (!this.byRef.has(ref)) this.byRef.set(ref, { ref, label, reason });
+  }
+  addGigs(gigs: Iterable<StoredGig>, reason: string): void {
+    for (const gig of gigs) this.add(`gig:${gig.key}`, gigLabel(gig), reason);
+  }
+  get size(): number { return this.byRef.size; }
+  list(): CardeaCandidate[] { return [...this.byRef.values()].slice(0, MAX_CANDIDATES); }
+}
+
+const refOf = (t: CardeaTarget): string => (t.gigKey ? `gig:${t.gigKey}` : t.personId !== undefined ? `person:${t.personId}` : `company:${t.companyId}`);
+
+/** `strictOnly` uses only what cannot be faked or guessed, and never makes a list (a judged sender is not worth a question). */
+export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; strictOnly?: boolean }): CardeaMatch {
+  const { db } = opts;
+  const person = knownPerson(clues, db);
+  const known: CardeaTarget = person ? { personId: person.id, ...(person.company ? { companyId: person.company.id } : {}) } : {};
+  const gigs = listGigs({}, { db });
+  const byKey = new Map(gigs.map((gig) => [gig.key, gig]));
+  const applied = gigsWithRecordedApplication(gigs.map((gig) => gig.key), { db });
+  const applications = gigs.filter((gig) => applied.has(gig.key));
+  const matched = (gigKey: string, by: string): CardeaMatch => ({ status: "matched", ...known, gigKey, by });
+  const found = new Candidates();
+  const couldBe = (): CardeaMatch => ({ status: "could-be", ...known, candidates: found.list() });
+
+  // 1. Cardea names the job.
+  if (clues.about?.gigKey) {
+    const key = resolveGigKey(clues.about.gigKey, { db });
+    if (byKey.has(key)) return matched(key, "named by Cardea");
+  }
+  const onListing = (urls: readonly string[], from: readonly StoredGig[]) => {
+    const wanted = jobIdentities(...urls);
+    return wanted.size === 0 ? [] : from.filter((gig) => [...jobIdentities(gig.url, gig.applyUrl)].some((identity) => wanted.has(identity)));
+  };
+  if (clues.about?.listingUrl) {
+    const hits = onListing([clues.about.listingUrl], gigs);
+    if (hits.length === 1) return matched(hits[0]!.key, "listing link");
+    found.addGigs(hits, "has the listing link Cardea sent");
+  }
+
+  // 2. The same thread or booking as before, or an answer someone gave about it.
+  const earlier = listCardeaConversation(clues.conversationKeys, { db });
+  const answers = listCardeaQuestions({ conversationKeys: clues.conversationKeys }, { db }).filter((q) => q.answer);
+  const askedIds = new Set(earlier.map((e) => e.questionId).filter((id): id is number => id !== null));
+  for (const q of askedIds.size ? listCardeaQuestions({}, { db }) : []) if (askedIds.has(q.id) && q.answer && !answers.some((a) => a.id === q.id)) answers.push(q);
+  const conversationGigs = new Set(earlier.filter((e) => e.status === "applied" && e.gigKey && e.type !== "sender.judged").map((e) => e.gigKey!));
+  for (const answer of answers) if (answer.gigKey) conversationGigs.add(answer.gigKey);
+  if (conversationGigs.size === 1 && found.size === 0) return matched([...conversationGigs][0]!, "same conversation");
+  if (conversationGigs.size > 1) {
+    found.addGigs([...conversationGigs].flatMap((key) => byKey.get(key) ?? []), "this conversation was linked to it before");
+    if (!opts.strictOnly) return couldBe();
+  }
+  const settled = answers.at(-1);
+  if (settled && !conversationGigs.size && found.size === 0) {
+    if (settled.answer === "none") return { status: "none", ...known, final: true };
+    return { status: "matched", personId: settled.personId ?? known.personId, companyId: settled.companyId ?? known.companyId, by: "answered before" };
+  }
+  if (opts.strictOnly) return person ? { status: "matched", ...known, by: "known person" } : { status: "none", final: false };
+
+  // 3. What the message itself says.
+  const mail = clues.message;
+  const outcome = mail ? classifyMailOutcome(mail) : "other";
+  const bulk = mail ? isBulkMail(mail) : false;
+  // A newsletter or job alert that says nothing about an application is about no application, whatever it links to.
+  if (bulk && outcome === "other") return { status: "none", ...known, final: false };
+  const domain = clues.person?.address ? senderDomain(clues.person.address) : undefined;
+  const domains = [...new Set([domain, ...(clues.attendees ?? []).map((a) => (a.email ? senderDomain(a.email) : undefined))])]
+    .filter((d): d is string => d !== undefined && !CONSUMER_EMAIL_DOMAINS.has(d) && !isAtsMailDomain(d));
+  const personGigs = new Set(person?.applications.map((a) => a.gigKey) ?? []);
+
+  if (mail) {
+    const links = linksIn(mail);
+    const hits = onListing(links, gigs);
+    if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) return matched(hits[0]!.key, "link in the message");
+    found.addGigs(hits.slice(0, MAX_CANDIDATES), "the message links to it");
+  }
+  if (clues.threadId) {
+    const keys = gigKeysForMailThread(clues.account, clues.threadId, { db });
+    if (keys.length === 1 && byKey.has(keys[0]!)) return matched(keys[0]!, "same mail thread");
+    found.addGigs(keys.flatMap((key) => byKey.get(key) ?? []), "mail in this thread was linked to it");
+  }
+  const { company, title } = clues.about ?? {};
+  if (company && title) {
+    const hits = applications.filter((gig) => sameCompanyRole({ company, role: title }, { company: gig.company, role: gig.title }));
+    if (hits.length === 1) return matched(hits[0]!.key, "company and title from Cardea");
+    found.addGigs(hits, "same company and title");
+  }
+  const roles = mail ? namedRoles(mail) : [];
+  const fitsRoles = (gig: StoredGig) => roles.every((role) => sameCompanyRole(role, { company: gig.company, role: gig.title }));
+  if (roles.length > 0) {
+    const hits = applications.filter(fitsRoles);
+    const backed = hits.filter((gig) => personGigs.has(gig.key) || domains.concat(domain ?? []).some((d) => trustedSender(d, gig)));
+    if (backed.length === 1 && hits.length === 1) return matched(hits[0]!.key, "company and title in the message");
+    found.addGigs(hits, backed.length ? "the message names it" : "the message names it, but the sender is not known to speak for the company");
+  }
+
+  // 4. Who it is with: jobs tied to the person, and jobs at the company the sender's address belongs to.
+  const companies = listCompanies({ db }).filter((c) => domains.some((d) =>
+    (c.domain && (d === c.domain.toLowerCase() || d.endsWith(`.${c.domain.toLowerCase()}`))) || domainNamesCompany(d, c.name)));
+  const companyKeys = new Set(companies.map((c) => canonicalCompanyKey(c.name)));
+  const reasons = new Map<string, string>();
+  for (const key of personGigs) if (applied.has(key)) reasons.set(key, `${person!.name} is linked to it`);
+  if (clues.personKey) for (const key of gigKeysForCardeaPerson(clues.personKey, { db })) if (!reasons.has(key) && byKey.has(key)) reasons.set(key, "earlier messages with this person were about it");
+  for (const gig of applications) {
+    if (reasons.has(gig.key)) continue;
+    if (companyKeys.has(canonicalCompanyKey(gig.company)) || domains.some((d) => domainNamesCompany(d, gig.company))) reasons.set(gig.key, "the sender writes from this company's address");
+    else if (company && canonicalCompanyKey(company) === canonicalCompanyKey(gig.company)) reasons.set(gig.key, "Cardea says it is about this company");
+  }
+  const personAnswer = clues.conversationKeys.length === 0 && clues.personKey
+    ? listCardeaQuestions({ conversationKeys: [clues.personKey] }, { db }).filter((q) => q.answer).at(-1) : undefined;
+  if (personAnswer?.answer === "linked" && found.size === 0) {
+    const { gigKey, personId, companyId } = personAnswer;
+    return { status: "matched", ...known, ...(gigKey ? { gigKey } : {}), ...(personId !== undefined ? { personId } : {}), ...(companyId !== undefined ? { companyId } : {}), by: "answered before for this person" };
+  }
+  if (reasons.size === 1 && found.size === 0 && !bulk) {
+    const only = byKey.get([...reasons.keys()][0]!)!;
+    const otherRole = roles.length > 0 ? !fitsRoles(only)
+      : title !== undefined && !sameCompanyRole({ company: company ?? only.company, role: title }, { company: only.company, role: only.title });
+    if (!otherRole) return matched(only.key, reasons.get(only.key)!);
+    reasons.set(only.key, `${reasons.get(only.key)}, but another role is named`);
+  }
+  for (const [key, reason] of reasons) found.addGigs([byKey.get(key)!], reason);
+
+  // 5. Claims and names alone: worth asking about, never enough.
+  const employer = clues.person?.employer;
+  if (employer && !person) {
+    found.addGigs(applications.filter((gig) => canonicalCompanyKey(gig.company) === canonicalCompanyKey(employer)), "the sender says they work there");
+  }
+  if (!person && clues.person?.name) {
+    const name = clues.person.name.trim().toLowerCase();
+    for (const p of listPeople({}, { db })) {
+      if (p.name.trim().toLowerCase() !== name) continue;
+      const theirs = p.applications.flatMap((a) => (applied.has(a.gigKey) ? byKey.get(a.gigKey) ?? [] : []));
+      if (theirs.length) found.addGigs(theirs, `${p.name} is linked to it, and this sender has the same name`);
+      else found.add(`person:${p.id}`, p.company ? `${p.name} (${p.company.name})` : p.name, "same name, but not an address on file");
+    }
+  }
+
+  if (found.size > 0) {
+    if (personAnswer?.answer === "none") {
+      const offered = new Set(personAnswer.candidates.map((c) => c.ref));
+      if (found.list().every((c) => offered.has(c.ref))) return { status: "none", ...known, final: true };
+    }
+    return couldBe();
+  }
+  if (person) return { status: "matched", ...known, by: "known person" };
+  if (companies.length === 1) return { status: "matched", companyId: companies[0]!.id, by: "company address" };
+  return { status: "none", final: personAnswer?.answer === "none" };
+}
+
+/** Turns an answer (`gig:<key>`, `person:<id>`, `company:<id>`) into what it names. */
+export function targetFromRef(ref: string, db: DatabaseSync): CardeaTarget {
+  const [kind, value] = [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)];
+  if (kind === "gig") return { gigKey: resolveGigKey(value, { db }) };
+  if (kind === "person") {
+    const person = getPerson(Number(value), { db });
+    if (!person) throw new Error("That person is no longer on file.");
+    return { personId: person.id, ...(person.company ? { companyId: person.company.id } : {}) };
+  }
+  return { companyId: Number(value) };
+}
+export { refOf };
