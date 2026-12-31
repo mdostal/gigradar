@@ -30,6 +30,15 @@ import {
   nameFromHost,
   registryDir
 } from './registry.mjs';
+import { createTailnet } from './tailnet.mjs';
+import { isPageHost, servePage } from './tailnet-page.mjs';
+import {
+  PROOF_HEADER,
+  isIdentityHeader,
+  proofKey,
+  signProof,
+  tailnetDir
+} from './tailnet-settings.mjs';
 
 /** Linux receives port 80 only via the opt-in launcher. */
 export const DEFAULT_SHARED_PORT = 47080;
@@ -109,6 +118,33 @@ export async function sameUserPeer(socket) {
   return true;
 }
 
+/**
+ * True when only we (or root) listen at this port, so what we tell the app
+ * about a person reaches no other user's program (section 9).
+ */
+export async function ourListener(port, read = (f) => fs.readFileSync(f, 'utf8')) {
+  if (process.platform === 'darwin')
+    // Run as us, lsof lists our own sockets only.
+    return new Promise((resolve) => {
+      const args = ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-Fn'];
+      execFile('lsof', args, { timeout: 2000 }, (e, out) => resolve(/^n/m.test(String(out || ''))));
+    });
+  const uids = [];
+  for (const f of ['/proc/net/tcp', '/proc/net/tcp6']) {
+    let text = '';
+    try {
+      text = read(f);
+    } catch {
+      /* no IPv6 here */
+    }
+    for (const line of text.split('\n').slice(1)) {
+      const cols = line.trim().split(/\s+/);
+      if (cols[3] === '0A' && hexPort(cols[1]) === port) uids.push(Number(cols[7]));
+    }
+  }
+  return uids.length > 0 && uids.every((uid) => uid === process.getuid() || uid === 0);
+}
+
 function plain(res, status, text) {
   res.writeHead(status, {
     'content-type': 'text/plain; charset=utf-8',
@@ -117,7 +153,10 @@ function plain(res, status, text) {
   res.end(`${text}\n`);
 }
 
-function forwardedHeaders(req) {
+/** What we say about a request; it replaces whatever the visitor sent. */
+function forwardedHeaders(req, proof) {
+  // From a tailnet device: it already set who and where from; we add our proof.
+  if (proof !== undefined) return { [PROOF_HEADER]: proof };
   return {
     'x-forwarded-for': req.socket.remoteAddress,
     'x-forwarded-host': req.headers.host,
@@ -128,13 +167,17 @@ function forwardedHeaders(req) {
 /**
  * Build the front door's request handling. Returns an http.Server that is not
  * listening yet; `listen` it on loopback. `peerCheck(socket)` resolves true
- * for a connection we serve (default: same user).
+ * for a connection we serve (default: same user). With `tailnet` it serves the
+ * tailnet devices instead (section 9): `tailnet.admit` names the app or refuses.
+ * `page(req, res)` answers front-door.localhost.
  */
 export function createFrontDoor({
   dir = registryDir(),
   peerCheck = sameUserPeer,
   health = checkHealth,
-  healthyForMs = 2000
+  healthyForMs = 2000,
+  tailnet,
+  page
 } = {}) {
   const server = http.createServer();
   // Routes only to healthy entries. A passed check is trusted for
@@ -143,10 +186,17 @@ export function createFrontDoor({
   const isHealthy = async (entry) => {
     const h = healthy.get(entry.name);
     if (h && h.id === entry.id && h.until > Date.now()) return true;
-    const ok = await health(entry);
+    const ok =
+      (!tailnet || (await ourListener(Number(new URL(entry.url).port) || 80))) &&
+      (await health(entry));
     if (ok) healthy.set(entry.name, { id: entry.id, until: Date.now() + healthyForMs });
     else healthy.delete(entry.name);
     return ok;
+  };
+  // What is going on for people at tailnet names, so it can end when they are taken off.
+  const visits = new Set();
+  server.endVisits = () => {
+    for (const v of visits) if (!tailnet.staysIn(v)) v.end();
   };
   const peerOk = new WeakMap();
   const allowed = (socket) => {
@@ -165,7 +215,37 @@ export function createFrontDoor({
     allowed(socket);
   });
 
-  const target = async (req) => {
+  // Only a tailnet device may say who is asking.
+  const passes = (header) =>
+    !isIdentityHeader(header) || (tailnet && /^tailscale-user-(?:login|name)$/i.test(header));
+
+  /** A request from a tailnet device. `answer` closes when the visit is over. */
+  const tailnetTarget = async (req, answer, upgrade) => {
+    const admitted = tailnet.admit(req, upgrade);
+    if (admitted.status) return admitted;
+    const { entry, node, login } = admitted;
+    let over = false;
+    const visit = {
+      node,
+      login,
+      end() {
+        over = true;
+        req.socket.destroy();
+      }
+    };
+    visits.add(visit);
+    answer.on('close', () => visits.delete(visit));
+    const url = new URL(entry.url);
+    if (!(await isHealthy(entry)))
+      return { status: 502, text: `"${entry.name}" is not answering its health check.` };
+    const key = proofKey(dir);
+    if (over || !key) return { status: 503, text: 'This address is not ready.' };
+    const name = req.headers['tailscale-user-name'];
+    return { entry, url, proof: signProof(key, { id: entry.id, login, name }) };
+  };
+
+  const target = async (req, answer, upgrade = false) => {
+    if (tailnet) return tailnetTarget(req, answer, upgrade);
     const name = nameFromHost(req.headers.host);
     if (!name) return { status: 421, text: 'This address only answers <app>.localhost names.' };
     const entry = liveEntry(name, { dir });
@@ -177,11 +257,13 @@ export function createFrontDoor({
 
   server.on('request', async (req, res) => {
     if (!(await allowed(req.socket))) return plain(res, 403, 'Not your front door.');
-    const t = await target(req);
+    if (page && isPageHost(req.headers.host)) return page(req, res);
+    const t = await target(req, res);
     if (!t.entry) return plain(res, t.status, t.text);
     const headers = {};
-    for (const [k, v] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(k)) headers[k] = v;
-    Object.assign(headers, forwardedHeaders(req));
+    for (const [k, v] of Object.entries(req.headers))
+      if (!HOP_BY_HOP.has(k) && passes(k)) headers[k] = v;
+    Object.assign(headers, forwardedHeaders(req, t.proof));
     const up = http.request(
       {
         hostname: t.url.hostname.replace(/^\[|\]$/g, ''),
@@ -214,17 +296,20 @@ export function createFrontDoor({
       );
     };
     if (!(await allowed(socket))) return refuse(403, 'Not your front door.');
-    const t = await target(req);
+    const t = await target(req, socket, true);
     if (!t.entry) return refuse(t.status, t.text);
     const up = net.connect(Number(t.url.port) || 80, t.url.hostname.replace(/^\[|\]$/g, ''));
     up.on('error', () => socket.destroy());
     socket.on('close', () => up.destroy());
     up.on('connect', () => {
       const lines = [`${req.method} ${req.url} HTTP/1.1`];
-      for (let i = 0; i < req.rawHeaders.length; i += 2)
-        lines.push(`${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}`);
-      for (const [k, v] of Object.entries(forwardedHeaders(req))) lines.push(`${k}: ${v}`);
-      up.write(`${lines.join('\r\n')}\r\n\r\n`);
+      const ours = forwardedHeaders(req, t.proof);
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        const h = req.rawHeaders[i];
+        if (passes(h) && !(h.toLowerCase() in ours)) lines.push(`${h}: ${req.rawHeaders[i + 1]}`);
+      }
+      for (const [k, v] of Object.entries(ours)) lines.push(`${k}: ${v}`);
+      up.write(`${lines.join('\r\n')}\r\n\r\n`, 'latin1'); // the bytes as they came
       if (head?.length) up.write(head);
       up.pipe(socket);
       socket.pipe(up);
@@ -251,14 +336,16 @@ function listenOn(server, port, host) {
 
 /**
  * Start the front door: one per user. Acquires the private control socket,
- * binds loopback and atomically publishes the ready address.
+ * binds loopback and atomically publishes the ready address. `tailnet` holds
+ * options for createTailnet (tests), or is false for a front door without it.
  */
 export async function startFrontDoor({
   dir = registryDir(),
   ipv4,
   ipv6,
   ports = defaultPorts(),
-  peerCheck
+  peerCheck,
+  tailnet: tailnetOptions = {}
 } = {}) {
   ensureDir(dir);
   const stateFile = path.join(dir, FRONT_DOOR_FILE);
@@ -266,17 +353,30 @@ export async function startFrontDoor({
   const status = new Promise((resolve) => {
     ready = resolve;
   });
-  const lock = await acquire(dir, status, () => close());
+  let tailnet = null;
+  let devices = null;
+  const lock = await acquire(
+    dir,
+    status,
+    () => close(),
+    () => tailnet?.status()
+  );
   if (lock.already) return lock;
 
-  const v4 = createFrontDoor({ dir, peerCheck });
-  const v6 = createFrontDoor({ dir, peerCheck });
+  const stateDir = tailnetDir(dir);
+  const page = (req, res) =>
+    tailnet
+      ? servePage(req, res, { tailnet, stateDir }).catch(() => res.destroy())
+      : plain(res, 404, 'Tailnet names are not available here.');
+  const v4 = createFrontDoor({ dir, peerCheck, page });
+  const v6 = createFrontDoor({ dir, peerCheck, page });
   let closing;
   function close() {
     return (closing ??= (async () => {
+      await tailnet?.close();
       await Promise.all(
-        [v4, v6]
-          .filter((s) => s.listening)
+        [v4, v6, devices]
+          .filter((s) => s?.listening)
           .map(
             (s) =>
               new Promise((resolve) => {
@@ -311,6 +411,27 @@ export async function startFrontDoor({
       () => true,
       () => false
     );
+    if (tailnetOptions && process.platform !== 'win32') {
+      // Same folder, and as short, as the control socket, so only this user reaches
+      // it. We hold the lock: a socket left here is a dead front door's.
+      const socket = path.join(path.resolve(dir), '.tn');
+      try {
+        fs.rmSync(socket, { force: true });
+        tailnet = createTailnet({
+          dir,
+          stateDir,
+          socket,
+          onChange: () => devices?.endVisits(),
+          ...tailnetOptions
+        });
+        devices = createFrontDoor({ dir, peerCheck: () => true, tailnet });
+        await listenOn(devices, { path: socket });
+      } catch {
+        // The front door works without tailnet names.
+        await tailnet?.close();
+        tailnet = null;
+      }
+    }
     const state = { pid: process.pid, port, ipv6: v6up, started_at: new Date().toISOString() };
     const tmp = stateFile + '.' + process.pid;
     fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600, flag: 'wx' });
