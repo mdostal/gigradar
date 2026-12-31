@@ -26,6 +26,8 @@ export default defineConfig({
     jsx: "automatic",
   },
   test: {
+    minWorkers: 1,
+    maxWorkers: 4,
     // Most suites open a real SQLite file (create, migrate, write, fsync). Alone
     // they take well under a second; on a loaded host (CI runner, or several
     // agents sharing one machine) the same test can take 20s. vitest's 5s
