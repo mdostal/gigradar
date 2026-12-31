@@ -178,7 +178,10 @@ function decide(db: Db, settings: NotificationSettings, now: Date, timeZone: str
       out.push({
         title: "Your daily summary",
         body: `${shown.join(" · ")}${lines.length > shown.length ? ` · and ${lines.length - shown.length} more` : ""}`,
-        action: { label: "Read it", url: dashboardUrl("/settings/notifications#recent") },
+        // A single matter keeps its own button; several are read together.
+        action: lines.length === 1 && kept[0]
+          ? { label: kept[0].action, url: dashboardUrl(kept[0].page) }
+          : { label: "Read it", url: dashboardUrl("/settings/notifications#recent") },
       });
     }
   }

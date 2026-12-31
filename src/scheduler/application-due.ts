@@ -1,7 +1,7 @@
 import { platformBrief } from "../lib/daily/platform-brief.js";
 import { recordNotificationEvent } from "../lib/notify/events.js";
 import { localDay } from "../lib/daily/settings.js";
-import { platformLabel } from "../lib/metrics/platform-label.js";
+import { boardName } from "../lib/notify/names.js";
 import { applyApplicationDueRules, listApplicationDue, type DueRules } from "../lib/store/application-due.js";
 import type { DbOption } from "../lib/store/gigs.js";
 import type { AssessmentPolicyContext } from "../lib/store/assessments.js";
@@ -18,7 +18,7 @@ export async function runDailyApplicationDue(
   const replies = items.filter((item) => item.kind === "needs-reply");
   const section = platformBrief(new Date(now), opts.timezone ?? "UTC", opts);
   // Boards whose own inbox holds something to do. A board that could not be read is an outage, not a follow-up.
-  const portals = [...new Set(section.actions.map((a) => platformLabel(a.source)))];
+  const portals = [...new Set(section.actions.map((a) => boardName(a.source, "another board")))];
   const hasDue = upcoming.length + quiet.length + replies.length > 0;
   if (!hasDue && !portals.length) return;
   const counts = [

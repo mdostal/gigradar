@@ -1,9 +1,9 @@
 // A source that fails now and then is not news (PANT-4782). Each attempt is
 // reported here; a success forgets the outage. The person is told once, when
 // it has lasted, and never again until the source has worked.
-import { platformLabel } from "../metrics/platform-label.js";
 import { getDb, withTransaction } from "../store/db.js";
 import { listIssues, persistIssue, resolveIssue } from "./issues.js";
+import { boardName } from "./names.js";
 import type { Stamp } from "./events.js";
 import type { NotificationSettings } from "./policy.js";
 
@@ -73,8 +73,7 @@ const issueSource = (sourceId: string, channel: OutageChannel) => `outage:${chan
 /** A name the person knows, never an internal id. */
 export function sourceDisplayName(sourceId: string, channel: OutageChannel): string {
   if (channel === "mailbox") return "One of your mailboxes";
-  const label = platformLabel(sourceId);
-  return label === sourceId ? "One of your sources" : label;
+  return boardName(sourceId, "One of your sources");
 }
 
 function span(hours: number): string {
