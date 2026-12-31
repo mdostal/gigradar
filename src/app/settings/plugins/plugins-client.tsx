@@ -71,10 +71,10 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
       </label>
       {hasAddress && enabled && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
-          <label className="flex items-center gap-2" title="Where this page checks the plugin's health">
+          <label className="flex max-w-full flex-wrap items-center gap-2" title="Where this page checks the plugin's health">
             Address to check
             <input
-              className={`${INPUT} w-72 font-theme-mono`}
+              className={`${INPUT} w-72 max-w-full font-theme-mono`}
               value={address}
               placeholder="Default or env var"
               maxLength={300}
@@ -119,12 +119,12 @@ export function PartnerKeyForm({ id, name, help, saved }: { id: string; name: st
   return (
     <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); connect(); }}>
       <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
-        <label className="flex flex-wrap items-center gap-2">
+        <label className="flex max-w-full flex-wrap items-center gap-2">
           Key from {name}
           <input
             type="password"
             autoComplete="off"
-            className={`${INPUT} w-64 font-theme-mono`}
+            className={`${INPUT} w-64 max-w-full font-theme-mono`}
             value={key}
             maxLength={4096}
             placeholder={saved ? "A key is saved" : ""}

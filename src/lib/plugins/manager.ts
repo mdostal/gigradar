@@ -217,11 +217,11 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
     return { ...found, status: "error", detail: `GigRadar does not send a key to ${endpoint}: use an https address, or one on this computer.` };
   }
   if (listed && entry.compatible && !satisfies(listed, entry.compatible)) return mismatch(found, listed);
-  if (!key) return { ...found, status: "needs-key", detail: `${name} still needs a key. ${probe.keyHelp}` };
+  if (!key) return { ...found, status: "needs-key", detail: `${name} still needs a key. Paste it below and press Connect.` };
 
   const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key);
   if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer at ${endpoint}. Check that it is open, then press Check again.` };
-  if (answer.outcome === "refused") return { ...found, status: "error", detail: `${name} did not accept the saved key. Get a new one and paste it below. ${probe.keyHelp}` };
+  if (answer.outcome === "refused") return { ...found, status: "error", detail: `${name} did not accept the saved key. Get a new one and paste it below.` };
   if (answer.outcome === "failed") {
     return { ...found, status: "error", detail: `${endpoint} answered, but not as ${name} should${answer.status ? ` (HTTP ${answer.status})` : ""}. Check the address, then press Check again.` };
   }
