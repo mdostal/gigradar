@@ -81,7 +81,7 @@ describe("exportForSosia (PANT-4746)", () => {
         markdown: "# Maren Solberg",
         pdf: tailoredPdf,
         citations: [],
-        grounding: { ok: true, grounded: 1, ungrounded: 0, skipped: 0, items: [], problems: [] },
+        grounding: { evidenceIds: [], voiceIds: [], citations: [], warnings: [], problems: [] },
         requirements: { direct: ["Kiln Control"], crossKnowledge: [], unknown: [] },
       },
       { db },
