@@ -191,5 +191,30 @@
       "verdict": "scam",
       "reason": "Asked for a fee before an interview."
     }
+  },
+  {
+    "contractVersion": "1.1",
+    "account": "owner-linkedin",
+    "channel": "linkedin",
+    "eventId": "evt-8",
+    "type": "linkedin.accepted",
+    "occurredAt": "2026-07-07T09:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-8",
+    "outreach": {
+      "draftId": 1
+    }
+  },
+  {
+    "contractVersion": "1.1",
+    "account": "owner-linkedin",
+    "channel": "linkedin",
+    "eventId": "evt-9",
+    "type": "linkedin.replied",
+    "occurredAt": "2026-07-08T14:00:00Z",
+    "sourceUrl": "https://cardea.example/e/evt-9",
+    "outreach": {
+      "draftId": 1,
+      "personId": 1
+    }
   }
 ]

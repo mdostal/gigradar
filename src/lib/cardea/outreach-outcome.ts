@@ -14,7 +14,7 @@ import type { CardeaOutreachEvent } from "./contract.js";
 
 /** A sent lead that a reply can still move. A lead the owner closed (declined, referred) keeps what the owner said. */
 const OPEN = new Set<WarmLead["status"]>(["sent", "no-reply"]);
-const onLinkedIn = (lead: WarmLead) => lead.channel === null || lead.channel.trim().toLowerCase() === "linkedin";
+const onLinkedIn = (lead: WarmLead) => lead.channel === null || lead.channel.trim().toLowerCase().startsWith("linkedin");
 
 export type OutreachOutcome =
   | { refused: string }
