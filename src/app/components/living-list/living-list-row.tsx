@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { LivingListRow as LivingListRowData } from "@/lib/living-list";
+import type { LivingListRow as LivingListRowData } from "@/lib/living-list/types";
 
 const SOURCE_LABELS: Record<LivingListRowData["source"], string> = {
   mail: "Mail",

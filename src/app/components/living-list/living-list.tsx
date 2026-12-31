@@ -6,7 +6,7 @@ import {
   LIVING_LIST_SECTION_ORDER,
   type LivingListSection,
   type LivingListSnapshot,
-} from "@/lib/living-list";
+} from "@/lib/living-list/types";
 import { LivingListRow } from "./living-list-row";
 import { useLivingListFlip } from "./use-living-list-motion";
 
