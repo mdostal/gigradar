@@ -44,6 +44,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll } from "vitest";
+import { createRequire } from "node:module";
+
+const nodeRequire = createRequire(import.meta.url);
+const preload = nodeRequire.resolve("./tests/sqlite.cjs");
+nodeRequire(preload);
+// Include Node subprocesses such as the MCP server.
+process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS ?? ""} --experimental-sqlite --require "${preload}"`.trim();
 
 // Everything below goes into one folder, which is removed when the test file
 // ends, also when a test fails. Registered here, so it runs after the file's
