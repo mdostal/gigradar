@@ -22,8 +22,8 @@ export interface NotificationEventInput {
   expiresAt?: string;
   /** Let the same key be told again once this many days have passed. */
   repeatAfterDays?: number;
-  /** Once its issue is resolved, the next one is news at once (a new question on the same application). */
-  againAfterResolved?: boolean;
+  /** The caller knows this is a new happening under the same key: tell it now. */
+  again?: boolean;
 }
 
 export type EventOutcome = "pending" | "popup" | "summary" | "off" | "dropped";
@@ -53,8 +53,8 @@ export type Stamp = DbOption & { now?: string };
 /**
  * Records an event. Returns false when this happening was already recorded.
  * It is recorded again when `repeatAfterDays` have passed; when the issue it
- * was about is resolved and the person was never told; and, with
- * `againAfterResolved`, when that issue is resolved at all.
+ * was about is resolved and the person was never told; and when the caller
+ * says it happened `again`.
  */
 export function recordNotificationEvent(input: NotificationEventInput, opts: Stamp = {}): boolean {
   const db = opts.db ?? getDb();
@@ -67,16 +67,17 @@ export function recordNotificationEvent(input: NotificationEventInput, opts: Sta
       kind = excluded.kind, title = excluded.title, body = excluded.body, subject = excluded.subject, page = excluded.page,
       action = excluded.action, issue_id = excluded.issue_id, thread_id = excluded.thread_id, created_at = excluded.created_at,
       expires_at = excluded.expires_at, outcome = 'pending', reason = NULL, decided_at = NULL, popup_id = NULL, summarized_at = NULL
-    WHERE (:again IS NOT NULL AND notification_events.created_at <= :again)
+    WHERE :force = 1
+      OR (:again IS NOT NULL AND notification_events.created_at <= :again)
       OR (:issue IS NOT NULL
         AND EXISTS (SELECT 1 FROM issues WHERE issues.id = notification_events.issue_id AND issues.resolved_at IS NOT NULL)
-        AND (:afterResolved = 1 OR notification_events.outcome IN ('pending', 'dropped')
+        AND (notification_events.outcome IN ('pending', 'dropped')
           OR (notification_events.outcome = 'summary' AND notification_events.summarized_at IS NULL)))
   `).run({
     key: input.key, kind: input.kind, title: plainText(input.title), body: plainText(input.body),
     subject: plainText(input.subject ?? input.title), page: input.page ?? KIND_INFO[input.kind].page,
     action: input.action ?? KIND_INFO[input.kind].action, issue: input.issueId ?? null, thread: input.threadId ?? null,
-    now, expires: input.expiresAt ?? null, again, afterResolved: input.againAfterResolved ? 1 : 0,
+    now, expires: input.expiresAt ?? null, again, force: input.again ? 1 : 0,
   });
   return Number(result.changes) > 0;
 }

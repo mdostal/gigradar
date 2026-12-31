@@ -165,10 +165,11 @@ function decide(db: Db, settings: NotificationSettings, now: Date, timeZone: str
     sent++;
   }
 
-  const summaryAt = new Date(nowMs - SUMMARY_GRACE_MS);
+  // When quiet hours begin within the grace, now is today's last chance.
+  const lastChance = isQuiet(localTime(new Date(nowMs + SUMMARY_GRACE_MS), timeZone), settings.quietHours);
+  const summaryAt = lastChance ? now : new Date(nowMs - SUMMARY_GRACE_MS);
   const summaryDay = localDay(summaryAt, timeZone);
-  const summaryClock = localTime(summaryAt, timeZone);
-  if (!quiet && summaryClock >= effectiveSummaryTime(settings) && state(db, SUMMARY_DAY) !== summaryDay) {
+  if (!quiet && localTime(summaryAt, timeZone) >= effectiveSummaryTime(settings) && state(db, SUMMARY_DAY) !== summaryDay) {
     setState(db, SUMMARY_DAY, summaryDay);
     const waiting = db.prepare("SELECT * FROM notification_events WHERE outcome = 'summary' AND summarized_at IS NULL ORDER BY id").all() as unknown as EventRow[];
     const kept: EventRow[] = [];

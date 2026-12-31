@@ -97,7 +97,11 @@ export function persistIssue(input: RaiseIssueInput, opts: DbOption & { now?: st
     : db.prepare("SELECT id FROM issues WHERE dedupe_key = ? AND resolved_at IS NULL").get(input.dedupeKey)
   ) as { id: string } | undefined;
   const open = existing();
-  if (open) return { id: open.id, inserted: false };
+  if (open) {
+    // The issue nobody closed can still stand for a new happening (an application that was tried again and stopped again).
+    if (input.notify && input.notify.again) recordIssueEvent(input, open.id, { db, now });
+    return { id: open.id, inserted: false };
+  }
 
   const id = crypto.randomUUID();
   const result = db.prepare(

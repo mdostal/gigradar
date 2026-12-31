@@ -10,7 +10,7 @@ import { requireSafeOutbound } from "../outbound/sanitize.js";
 // Never throws: every outcome comes back as a SubmitOutcome, and failures
 // also raise an issue (src/lib/notify/issues.ts). Has no config-resolving
 // read of its own; the caller passes the Config it already has.
-import { applicationName, needsAnswerNotice } from "../notify/application.js";
+import { applicationName, sentUnrecordedNotice } from "../notify/application.js";
 import { raiseIssue } from "../notify/issues.js";
 import { ensureApplicationResearch } from "../research/public-info.js";
 import { getDraft, getGig, markDraftFailed, recordApplication } from "../store/index.js";
@@ -174,7 +174,7 @@ async function attemptSubmitPinned(key: string, config: Config, applyProfile: Ap
       message,
       context: { gigKey: key, sourceId: gig.sourceId },
       // Sent but not recorded could be sent a second time: only the owner can say. A failed send is retried or shown in the summary.
-      ...(submitted ? { notify: needsAnswerNotice(key, applicationName({ role: gig.title, company: gig.company }), "It was sent, but gigradar could not record that. Mark it as sent.") } : {}),
+      ...(submitted ? { notify: sentUnrecordedNotice(key, applicationName({ role: gig.title, company: gig.company })) } : {}),
     }).catch((issueError: unknown) => {
       console.error(`${logPrefix}: could not raise an issue for "${key}" — ${issueError instanceof Error ? issueError.message : String(issueError)}`);
     });

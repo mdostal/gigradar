@@ -6,7 +6,7 @@ import { deliverNotifications, type DeliveryConfig } from "../deliver.js";
 import type { DesktopNotification } from "../desktop.js";
 import { listNotificationEvents, recordNotificationEvent } from "../events.js";
 import { persistIssue, resolveIssue } from "../issues.js";
-import { needsAnswerNotice } from "../application.js";
+import { needsAnswerNotice, sentUnrecordedNotice } from "../application.js";
 import type { NotificationKind } from "../policy.js";
 
 const temp = useTempDb("deliver");
@@ -27,7 +27,7 @@ function thread(sender: string, received: string, more: { category?: string; tri
 
 describe("delivery (PANT-4782)", () => {
   it("each popup says what happened, why it matters, and has one action on the right page", async () => {
-    recordNotificationEvent({ ...needsAnswerNotice("board:1", "Platform Lead at Northwind", "It asks for your notice period. Only you know it."), key: "needs" }, { db: temp.db(), now: at("10:00") });
+    recordNotificationEvent({ ...needsAnswerNotice("board:1", "Platform Lead at Northwind", "It asks for your notice period. Only you know it.", { db: temp.db() }), key: "needs" }, { db: temp.db(), now: at("10:00") });
     expect(await tick(at("10:01"))).toEqual([{
       title: "Your application needs you: Platform Lead at Northwind", body: "It asks for your notice period. Only you know it.",
       action: { label: "Finish it", url: "http://127.0.0.1:3000/apply" },
@@ -114,31 +114,113 @@ describe("delivery (PANT-4782)", () => {
   });
 
   describe("the next stop on the same application", () => {
-    const stop = (now: string, question: string) => persistIssue({
-      severity: "error", source: "apply", title: "Stopped", message: question, dedupeKey: question,
-      notify: needsAnswerNotice("board:1", "Platform Lead", "It asks something only you can answer."),
+    const CHECK = "It stopped at a check that only a person can pass.";
+    const attempt = (started: string, finished: string | null, status = "needs-human", lane = "loop") => temp.db().prepare(
+      "INSERT INTO apply_attempts (gig_key, platform, lane, status, started_at, finished_at) VALUES ('board:1', 'p', ?, ?, ?, ?)").run(lane, finished ? status : "running", started, finished);
+    const report = (observed: string, status = "blocked") => temp.db().prepare(
+      "INSERT INTO apply_browser_reports (report_id, platform, gig_key, observed_at, status, reason) VALUES (?, 'p', 'board:1', ?, ?, 'captcha')").run(observed, observed, status);
+    const raise = (now: string, body: string, title: string, stoppingNow: boolean) => persistIssue({
+      severity: "error", source: "apply:board:1", title, message: body,
+      notify: needsAnswerNotice("board:1", "Platform Lead", body, { db: temp.db(), stoppingNow }),
     }, { db: temp.db(), now }).id;
+    /** The apply loop stops: its own attempt is still running when it raises. */
+    const stop = (now: string, body = "Choose which resume to send with it.", title = body) => raise(now, body, title, true);
+    /** The five-minute sweep finds the application still stuck. */
+    const sweep = (now: string, body = CHECK) => raise(now, body, "Application stuck", false);
 
-    it("is told the same day once the first is settled, and not before", async () => {
-      const first = stop(at("10:00"), "notice period");
+    it("is told after a retry, though the first issue was left open", async () => {
+      attempt(at("10:00"), at("10:01"));
+      stop(at("10:01"));
       expect(await tick(at("10:01"))).toHaveLength(1);
-      stop(at("10:30"), "salary");
-      expect(await tick(at("10:31"))).toEqual([]);
-      resolveIssue(first, { db: temp.db(), now: at("11:00") });
-      stop(at("11:30"), "start date");
-      expect(await tick(at("11:31"))).toHaveLength(1);
-      expect(await tick(at("11:32"))).toEqual([]);
+      attempt(at("13:59"), null);
+      stop(at("14:00"), "The form stopped on a captcha.");
+      expect(await tick(at("14:00"))).toMatchObject([{ body: "The form stopped on a captcha." }]);
+      attempt(at("15:59"), null);
+      stop(at("16:00"), "The form stopped on a captcha."); // the same issue, still open
+      expect(await tick(at("16:00"))).toHaveLength(1);
+      expect(await tick(at("16:01"))).toEqual([]);
+    });
+
+    it("loop and sweep reporting one stop are one popup, and a retry still running is not a stop", async () => {
+      attempt(at("10:00"), at("10:02"));
+      stop(at("10:01"));
+      sweep(at("10:05"));
+      expect(await tick(at("10:06"))).toHaveLength(1);
+      attempt(at("11:00"), null);
+      sweep(at("11:05"));
+      expect(await tick(at("11:06"))).toEqual([]);
+    });
+
+    it("resolving the issue of an application that is still stuck does not bring the popup back", async () => {
+      report(at("10:00"));
+      const id = sweep(at("10:00"));
+      expect(await tick(at("10:01"))).toHaveLength(1);
+      resolveIssue(id, { db: temp.db(), now: at("10:10") });
+      sweep(at("10:15"));
+      expect(await tick(at("10:16"))).toEqual([]);
+    });
+
+    it("an agent's next report is told when it says something else or the person had acted, not when it repeats itself", async () => {
+      report(at("10:00"));
+      sweep(at("10:00"));
+      expect(await tick(at("10:01"))).toHaveLength(1);
+      report(at("11:00"));
+      attempt(at("11:00"), at("11:00"), "needs-answer", "browser-agent");
+      sweep(at("11:00"));
+      expect(await tick(at("11:01"))).toEqual([]);
+      report(at("12:00"), "needs-answer");
+      sweep(at("12:00"), "It asks something only you can answer.");
+      expect(await tick(at("12:01"))).toMatchObject([{ body: "It asks something only you can answer." }]);
+      temp.db().prepare(`INSERT INTO needs_answer (id, question_key, question, kind, status, created_at, answered_at)
+        VALUES (1, 'q', 'Notice period', 'text', 'answered', ?, ?)`).run(at("12:00"), at("12:30"));
+      temp.db().prepare("INSERT INTO needs_answer_gigs VALUES (1, 'board:1', 'p')").run();
+      report(at("13:00"), "needs-answer");
+      sweep(at("13:00"), "It asks something only you can answer.");
+      expect(await tick(at("13:01"))).toHaveLength(1);
+      sweep(at("13:05"), "It asks something only you can answer.");
+      expect(await tick(at("13:06"))).toEqual([]);
+    });
+
+    it("is told when an agent is blocked after the person cleared it, not when an agent takes it up", async () => {
+      const work = (actor: string, now: string) => temp.db().prepare(`INSERT OR REPLACE INTO stuck_work (gig_key, episode_started_at, state, blocker_json, actor, history_json, updated_at)
+        VALUES ('board:1', ?, 'reopened', '{}', ?, '[]', ?)`).run(at("10:00"), actor, now);
+      sweep(at("10:00"));
+      expect(await tick(at("10:01"))).toHaveLength(1);
+      work("agent", at("10:30"));
+      sweep(at("10:35"));
+      expect(await tick(at("10:36"))).toEqual([]);
+      work("system", at("11:00"));
+      sweep(at("11:00"));
+      expect(await tick(at("11:01"))).toHaveLength(1);
     });
 
     it("is told in the morning when the first was settled overnight", async () => {
       await tick(at("09:02"));
-      const first = stop(at("23:00"), "notice period");
+      const first = stop(at("23:00"));
       await tick(at("23:01"));
       resolveIssue(first, { db: temp.db(), now: at("23:30") });
       await tick(at("23:31"));
-      stop(at("23:40"), "salary");
+      stop(at("23:40"));
       expect(await tick(at("08:30", 2))).toMatchObject([{ title: "Your application needs you: Platform Lead" }]);
     });
+
+    it("an application that was sent but not recorded is told, whatever stopped before it", async () => {
+      stop(at("10:00"));
+      expect(await tick(at("10:01"))).toHaveLength(1);
+      persistIssue({ severity: "error", source: "apply", title: "Sent", message: "m",
+        notify: sentUnrecordedNotice("board:1", "Platform Lead") }, { db: temp.db(), now: at("10:30") });
+      expect(await tick(at("10:31"))).toMatchObject([{ body: "It was sent, but gigradar could not record that. Mark it as sent." }]);
+    });
+  });
+
+  it("a summary set for the last minute before quiet hours is sent then, once", async () => {
+    const config: DeliveryConfig = { notify: { summaryTime: "21:59", quietHours: { enabled: true, start: "22:00", end: "08:00" } } };
+    await tick(at("20:00"), config);
+    event("later", "problem", at("20:01"));
+    expect(await tick(at("21:58"), config)).toEqual([]);
+    expect(await tick(at("21:59"), config)).toHaveLength(1);
+    expect(await tick(at("22:00"), config)).toEqual([]);
+    expect(await tick(at("08:01", 2), config)).toEqual([]);
   });
 
   it("a mail that brought an invite is told once, and the person's next message still pops up", async () => {

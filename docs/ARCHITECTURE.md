@@ -6398,8 +6398,9 @@ Writing something down and interrupting the person are separate.
   records none. They never send a popup. `recordNotificationEvent()` records
   something that is not an issue. An event's `key` names one happening, so the
   same key is told once: again after `repeatAfterDays`, when its issue was
-  settled before it could be told, or, with `againAfterResolved`, once its
-  issue is settled (a second question on the same application).
+  settled before it could be told, or when the caller says it happened
+  `again` (an application that was tried again and stopped again; resolving
+  its issue is not enough).
 - **Delivery.** `deliverNotifications()` (`deliver.ts`) is the only caller of
   `sendDesktopNotification()`. `tickNotifications()` (`tick.ts`) runs it for
   every active search profile and puts the profile's name before the title of
