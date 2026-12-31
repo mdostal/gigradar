@@ -1,3 +1,4 @@
+import { listNotificationEvents } from "../../lib/notify/events.js";
 import { expect, it, vi } from "vitest";
 import { platformBrief } from "../../lib/daily/platform-brief.js";
 import { fetchPortalInbox, InboxRateLimit } from "../../lib/inbox/portal-adapters.js";
@@ -65,9 +66,10 @@ it("isolates failures, skips invalid sessions and shares the ranked brief with t
     { platform: "wellfound", authState: "challenge" },
   ]);
   expect(getDailyReport(undefined, { db: opts.db, raw: {}, now: new Date(now) }).platformInboxes).toEqual(brief.runs);
-  const notify = vi.fn();
-  await runDailyApplicationDue({}, Date.parse(now), notify, opts);
-  expect(notify.mock.calls[0]![0].body).toMatch(/Platform inboxes & action required\nbtg .*contra/);
+  await runDailyApplicationDue({}, Date.parse(now), opts);
+  expect(listNotificationEvents(opts).find((e) => e.kind === "follow-up")).toMatchObject({
+    title: expect.stringMatching(/something to do on .+, .+/), page: "/inbox",
+  });
   await runDailyInboxes({ ...opts, now: "2026-12-05T09:00:00Z" });
   expect(listUnifiedInbox({}, opts)).toHaveLength(2);
   expect(fetch).toHaveBeenCalledWith("btg", expect.objectContaining({ cursor: "page2" }));

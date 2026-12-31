@@ -5,9 +5,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { BrowserAttachError, SessionAuthError } from "../../lib/auth/browser-session.js";
+import { listNotificationEvents } from "../../lib/notify/events.js";
 import { listIssues } from "../../lib/notify/issues.js";
 import { VerificationChallengeError } from "../../lib/sources/verification-challenge.js";
-import { closeDb, listApplicationLedger } from "../../lib/store/index.js";
+import { closeDb, getDb, listApplicationLedger } from "../../lib/store/index.js";
 import { latestTrackerRuns, recordTrackerRun } from "../../lib/store/tracker-runs.js";
 import { TrackerCountGap, TrackerParseFailed } from "../../lib/trackers/count-gap.js";
 import { registerTracker, type StatusTracker, type TrackerRow } from "../../lib/trackers/tracker.js";
@@ -142,7 +143,7 @@ describe("runDailyTrackerSync", () => {
     expect(latestTrackerRuns()).toMatchObject([{ last: { outcome: "parse-failed", error: "daily-a: 4 job rows, none read", summary: { rows: 0 } } }]);
     expect(listApplicationLedger()).toEqual([]);
     const issue = listIssues().find((i) => i.title === "Application status sync summary");
-    expect(issue).toMatchObject({ severity: "error" });
+    expect(issue).toMatchObject({ severity: "warning" });
     expect(issue?.message).toContain("Parse failed daily-a: https://daily-a.example.com/applications shows 4 job rows and none could be read.");
   });
 
@@ -174,7 +175,19 @@ describe("runDailyTrackerSync", () => {
       ["daily-c", "needs-sign-in"],
       ["daily-d", "failed"],
     ]);
-    expect(issues[0]).toMatchObject({ severity: "error", message: expect.stringContaining("Failed: daily-d.") });
+    // A failing board is counted as an outage; the summary holds only what changed.
+    expect(getDb().prepare("SELECT source_id, signin_failures FROM source_outages ORDER BY source_id").all()).toEqual([
+      { source_id: "daily-b", signin_failures: 1 }, { source_id: "daily-c", signin_failures: 1 }, { source_id: "daily-d", signin_failures: 0 },
+    ]);
+    expect(listNotificationEvents()).toMatchObject([{ kind: "activity", title: "Application statuses: 2 new, 1 to match" }]);
+    expect(issues[0]).toMatchObject({ severity: "warning", message: expect.stringContaining("Failed: daily-d.") });
+  });
+
+  it("a sync that changed nothing is stored as a warning and says nothing", async () => {
+    behaviour["daily-a"] = async () => [];
+    await runDailyTrackerSync({ config: { ...config, sources: config.sources.slice(0, 1) }, timezone: "UTC", now: "2026-12-04T15:00:00.000Z" });
+    expect(listIssues()).toMatchObject([{ title: "Application status sync summary", severity: "warning" }]);
+    expect(listNotificationEvents()).toEqual([]);
   });
 
   it("does nothing on a second call the same local day, and runs again the next day", async () => {

@@ -62,7 +62,7 @@ vi.mock("../real-chrome.js", () => ({
 // notification when the browser opens -- mocked so this suite never shells
 // out to osascript/notify-send (same reasoning every other test touching a
 // notification-firing code path in this repo already documents).
-vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+vi.mock("../../notify/browser-waiting.js", () => ({ noticeBrowserWaiting: vi.fn() }));
 
 const FAKE_REAL_CHROME_HANDLE = { process: { kill: vi.fn() }, cdpPort: 54732, userDataDir: "/fake/tmp/gigradar-real-chrome" };
 
@@ -206,7 +206,7 @@ beforeEach(async () => {
     await browser.close();
     closeRealChromeMock(handle);
   });
-  vi.mocked((await import("../../notify/desktop.js")).sendDesktopNotification).mockClear();
+  vi.mocked((await import("../../notify/browser-waiting.js")).noticeBrowserWaiting).mockClear();
 });
 
 afterEach(async () => {
@@ -398,14 +398,14 @@ describe("startCapture / finishCapture: happy path", () => {
     });
   });
 
-  it("fires a desktop notification once the browser window is genuinely open (product-review-followups epic)", async () => {
+  it("records that a browser window is waiting once the browser window is genuinely open (product-review-followups epic)", async () => {
     setUpFakeBrowserChain(GOOD_STORAGE_STATE);
-    const { sendDesktopNotification } = await import("../../notify/desktop.js");
+    const { noticeBrowserWaiting } = await import("../../notify/browser-waiting.js");
 
     await startCapture(SOURCE_ID, LOGIN_URL);
 
-    expect(sendDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(sendDesktopNotification).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(SOURCE_ID) }));
+    expect(noticeBrowserWaiting).toHaveBeenCalledTimes(1);
+    expect(noticeBrowserWaiting).toHaveBeenCalledWith("sign in");
   });
 
   it("propagates an acquireRealChrome() failure (e.g. real Chrome not installed, surfaced through the default mock's spawnRealChrome() trampoline) and never attempts to attach", async () => {

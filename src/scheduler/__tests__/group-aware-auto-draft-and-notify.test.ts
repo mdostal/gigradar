@@ -21,6 +21,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setEnvVar } from "../../lib/config/env-store.js";
+import { listNotificationEvents } from "../../lib/notify/events.js";
 import { registerSource } from "../../lib/sources/source.js";
 import { closeDb, getDb, getDraft } from "../../lib/store/index.js";
 import type { ApplicationDraft } from "../../lib/apply/runner.js";
@@ -138,19 +139,19 @@ describe("runAutoDraft/runNotifyOnGreenMatch consider ANY in-scope group, not ju
     expect(stageApplicationFn.mock.calls[0]?.[0]).toEqual(expect.objectContaining({ tier: "red" }));
   });
 
-  it("fires a notify-on-green-match notification for the same non-primary-group-only match", async () => {
+  it("records a new-match event for the same non-primary-group-only match", async () => {
     nextGigs = [makeGig("2", "Drone Pilot for a Delivery Startup")];
     const config = multiGroupConfig();
 
     const { passed, newlyInsertedKeys } = await runRadar(config, { db });
     expect(passed[0]?.tier).toBe("red"); // sanity, same as above
 
-    const notifyFn = vi.fn(async (_n: { title: string; body: string }) => undefined);
-    await runNotifyOnGreenMatch(config, passed, newlyInsertedKeys, notifyFn);
+    runNotifyOnGreenMatch(config, passed, newlyInsertedKeys, { db });
+    runNotifyOnGreenMatch(config, passed, newlyInsertedKeys, { db });
 
-    expect(notifyFn).toHaveBeenCalledTimes(1);
-    const [notification] = notifyFn.mock.calls[0] as [{ title: string; body: string }];
-    expect(notification.body).toContain("Drone Pilot for a Delivery Startup");
+    const events = listNotificationEvents({ db });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ kind: "new-match", title: expect.stringContaining("Drone Pilot for a Delivery Startup") });
   });
 
   it("does NOT auto-draft or notify a gig that is green+in-band for NO group at all (primary or otherwise) -- no regression on the reject path", async () => {
@@ -167,8 +168,7 @@ describe("runAutoDraft/runNotifyOnGreenMatch consider ANY in-scope group, not ju
     await runAutoDraft(config, passed, stageApplicationFn, (key) => getDraft(key, { db }));
     expect(stageApplicationFn).not.toHaveBeenCalled();
 
-    const notifyFn = vi.fn(async (_n: { title: string; body: string }) => undefined);
-    await runNotifyOnGreenMatch(config, passed, newlyInsertedKeys, notifyFn);
-    expect(notifyFn).not.toHaveBeenCalled();
+    runNotifyOnGreenMatch(config, passed, newlyInsertedKeys, { db });
+    expect(listNotificationEvents({ db })).toEqual([]);
   });
 });

@@ -45,7 +45,7 @@ vi.mock("../real-chrome.js", () => ({
 // product-review-followups epic: openCopilotSession() now fires a real
 // desktop notification when the browser opens -- mocked so this suite
 // never shells out to osascript/notify-send.
-vi.mock("../../notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
+vi.mock("../../notify/browser-waiting.js", () => ({ noticeBrowserWaiting: vi.fn() }));
 
 const readStorageStateFileMock = vi.fn();
 const filterStorageStateToAllowlistMock = vi.fn();
@@ -129,7 +129,7 @@ beforeEach(async () => {
   readStorageStateFileMock.mockReset().mockReturnValue(FAKE_STORAGE_STATE);
   filterStorageStateToAllowlistMock.mockReset().mockReturnValue(FAKE_STORAGE_STATE);
   applyStorageStateToContextMock.mockReset().mockResolvedValue(undefined);
-  vi.mocked((await import("../../notify/desktop.js")).sendDesktopNotification).mockClear();
+  vi.mocked((await import("../../notify/browser-waiting.js")).noticeBrowserWaiting).mockClear();
 });
 
 afterEach(async () => {
@@ -175,14 +175,14 @@ describe("openCopilotSession / getCopilotPage / closeCopilotSession: happy path"
     expect(releaseRealChromeMock).toHaveBeenCalledWith(browser, FAKE_REAL_CHROME_HANDLE);
   });
 
-  it("fires a desktop notification once the browser window is genuinely open (product-review-followups epic)", async () => {
+  it("records that a browser window is waiting once the browser window is genuinely open (product-review-followups epic)", async () => {
     setUpFakeBrowserChain();
-    const { sendDesktopNotification } = await import("../../notify/desktop.js");
+    const { noticeBrowserWaiting } = await import("../../notify/browser-waiting.js");
 
     await openCopilotSession(SOURCE_ID, BLOCKED_URL, "storage-state.json");
 
-    expect(sendDesktopNotification).toHaveBeenCalledTimes(1);
-    expect(sendDesktopNotification).toHaveBeenCalledWith(expect.objectContaining({ body: expect.stringContaining(SOURCE_ID) }));
+    expect(noticeBrowserWaiting).toHaveBeenCalledTimes(1);
+    expect(noticeBrowserWaiting).toHaveBeenCalledWith("clear a check");
   });
 });
 

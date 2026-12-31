@@ -18,10 +18,22 @@ interface OutageRow {
   signin_since: string | null; signin_failures: number; told_at: string | null;
 }
 
+/** A busy database must not turn a working source into a failed one, or stop a scan. */
+function bestEffort(write: () => void): void {
+  try { write(); } catch (error) {
+    console.warn("gigradar: could not record whether a source worked:", error instanceof Error ? error.message : error);
+  }
+}
+
+/** This and the two below never throw. */
 export function recordSourceFailure(
   failure: { sourceId: string; channel: OutageChannel; needsSignIn?: boolean },
   opts: Stamp = {},
 ): void {
+  bestEffort(() => writeFailure(failure, opts));
+}
+
+function writeFailure(failure: Parameters<typeof recordSourceFailure>[0], opts: Stamp): void {
   const db = opts.db ?? getDb();
   const now = opts.now ?? new Date().toISOString();
   const signIn = failure.needsSignIn ? 1 : 0;
@@ -37,6 +49,10 @@ export function recordSourceFailure(
 
 /** The source worked: the outage is over, and what was said about it is resolved. */
 export function recordSourceSuccess(sourceId: string, channel: OutageChannel, opts: Stamp = {}): void {
+  bestEffort(() => writeSuccess(sourceId, channel, opts));
+}
+
+function writeSuccess(sourceId: string, channel: OutageChannel, opts: Stamp): void {
   const db = opts.db ?? getDb();
   const ended = db.prepare("DELETE FROM source_outages WHERE source_id = ? AND channel = ?").run(sourceId, channel);
   if (!Number(ended.changes)) return;
@@ -47,7 +63,9 @@ export function recordSourceSuccess(sourceId: string, channel: OutageChannel, op
 
 /** The saved session was just seen working, so earlier sign-in pages were not a sign-out. */
 export function recordSessionWorking(sourceId: string, opts: Stamp = {}): void {
-  (opts.db ?? getDb()).prepare("UPDATE source_outages SET signin_since = NULL, signin_failures = 0 WHERE source_id = ?").run(sourceId);
+  bestEffort(() => {
+    (opts.db ?? getDb()).prepare("UPDATE source_outages SET signin_since = NULL, signin_failures = 0 WHERE source_id = ?").run(sourceId);
+  });
 }
 
 const issueSource = (sourceId: string, channel: OutageChannel) => `outage:${channel}:${sourceId}`;

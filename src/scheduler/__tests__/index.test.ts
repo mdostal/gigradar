@@ -11,6 +11,8 @@ vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(a
 import type { ApplicationDraft } from "../../lib/apply/runner.js";
 import { setEnvVar } from "../../lib/config/env-store.js";
 import { getDb, getGig, gigKey, recordScan } from "../../lib/store/index.js";
+import { listNotificationEvents } from "../../lib/notify/events.js";
+import { closeDb } from "../../lib/store/db.js";
 import { setPriorityLevel } from "../../lib/store/gigs.js";
 import type { Config, Gig, MatchResult, Tier } from "../../lib/types.js";
 import {
@@ -778,121 +780,73 @@ describe("startScheduler: auto-draft-on-scan (Config.autoDraftOnScan)", () => {
 });
 
 describe("startScheduler: notify-on-green-match (Config.notifyOnGreenMatch)", () => {
-  function notifyConfig(overrides: Partial<Config> = {}): Config {
-    return makeConfig({ schedule: "*/1 * * * * *", notifyOnGreenMatch: true, ...overrides });
+  let tmpDir: string;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gigradar-scheduler-green-test-"));
+    closeDb();
+    vi.stubEnv("GIGRADAR_DB_PATH", path.join(tmpDir, "gigs.db"));
+  });
+
+  afterEach(() => {
+    closeDb();
+    vi.unstubAllEnvs();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  const events = () => listNotificationEvents().filter((e) => e.kind === "new-match");
+
+  async function scan(passed: MatchResult[], newIds: string[], overrides: Partial<Config> = { notifyOnGreenMatch: true }) {
+    const runRadarFn = async (): Promise<RunRadarResult> => ({
+      results: passed, passed, errors: [], newlyInsertedKeys: newIds.map((id) => gigKey("braintrust", id)),
+    });
+    const notifyFn = vi.fn(async (_n: { title: string; body: string }) => undefined);
+    const exitFn = vi.fn();
+    const config = makeConfig({ schedule: "*/1 * * * * *", ...overrides });
+    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn });
+    await (handle.getJob() as Cron).trigger();
+    return { notifyFn, exitFn };
   }
 
-  function fakeNotifyFn() {
-    return vi.fn(async (_n: { title: string; body: string }) => undefined);
-  }
-
-  it("Config.notifyOnGreenMatch unset or false: zero notify calls -- no behavior change from before this story", async () => {
-    const passed = [makeMatchResult("1", "green")];
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
-      results: passed,
-      passed,
-      errors: [],
-      newlyInsertedKeys: [gigKey("braintrust", "1")],
-    }));
-
-    for (const overrides of [{}, { notifyOnGreenMatch: false }] as const) {
-      const notifyFn = fakeNotifyFn();
-      const config = makeConfig({ schedule: "*/1 * * * * *", ...overrides });
-      const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn: vi.fn() });
-
-      await (handle.getJob() as Cron).trigger();
-
-      expect(notifyFn).not.toHaveBeenCalled();
+  it("records nothing when Config.notifyOnGreenMatch is unset or false", async () => {
+    for (const overrides of [{}, { notifyOnGreenMatch: false }]) {
+      await scan([makeMatchResult("1", "green")], ["1"], overrides);
+      expect(events()).toEqual([]);
     }
   });
 
-  it("a brand-new green-tier match fires exactly one notification naming the gig", async () => {
-    const passed = [makeMatchResult("1", "green")];
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
-      results: passed,
-      passed,
-      errors: [],
-      newlyInsertedKeys: [gigKey("braintrust", "1")],
-    }));
-    const notifyFn = fakeNotifyFn();
-    const config = notifyConfig();
+  it("records one event naming a brand-new green-tier match; the scan itself sends no popup", async () => {
+    const { notifyFn } = await scan([makeMatchResult("1", "green")], ["1"]);
 
-    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn: vi.fn() });
-    await (handle.getJob() as Cron).trigger();
-
-    expect(notifyFn).toHaveBeenCalledTimes(1);
-    const [notification] = notifyFn.mock.calls[0] as [{ title: string; body: string }];
-    expect(notification.body).toContain("Gig 1");
-  });
-
-  it("a green-tier match that ALREADY existed (not in newlyInsertedKeys) does NOT fire a notification, even though it's green", async () => {
-    const passed = [makeMatchResult("1", "green")];
-    // Empty newlyInsertedKeys -- this gig was seen before, just re-matched this cycle.
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({ results: passed, passed, errors: [], newlyInsertedKeys: [] }));
-    const notifyFn = fakeNotifyFn();
-    const config = notifyConfig();
-
-    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn: vi.fn() });
-    await (handle.getJob() as Cron).trigger();
-
+    expect(events()).toHaveLength(1);
+    expect(events()[0]?.title).toContain("Gig 1");
     expect(notifyFn).not.toHaveBeenCalled();
   });
 
-  it("a brand-new yellow-tier or red-tier match never fires a notification, even though it's newly inserted", async () => {
-    const passed = [makeMatchResult("1", "yellow")];
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
-      results: passed,
-      passed,
-      errors: [],
-      newlyInsertedKeys: [gigKey("braintrust", "1")],
-    }));
-    const notifyFn = fakeNotifyFn();
-    const config = notifyConfig();
-
-    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn: vi.fn() });
-    await (handle.getJob() as Cron).trigger();
-
-    expect(notifyFn).not.toHaveBeenCalled();
+  it("records nothing for a green-tier match seen on an earlier scan", async () => {
+    await scan([makeMatchResult("1", "green")], []);
+    expect(events()).toEqual([]);
   });
 
-  it("multiple new green-tier matches in one cycle fire exactly ONE summarizing notification, not one per gig", async () => {
-    const passed = [makeMatchResult("1", "green"), makeMatchResult("2", "green"), makeMatchResult("3", "green")];
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
-      results: passed,
-      passed,
-      errors: [],
-      newlyInsertedKeys: [gigKey("braintrust", "1"), gigKey("braintrust", "2"), gigKey("braintrust", "3")],
-    }));
-    const notifyFn = fakeNotifyFn();
-    const config = notifyConfig();
-
-    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn: vi.fn() });
-    await (handle.getJob() as Cron).trigger();
-
-    expect(notifyFn).toHaveBeenCalledTimes(1);
-    const [notification] = notifyFn.mock.calls[0] as [{ title: string; body: string }];
-    expect(notification.body).toContain("3 new matches");
+  it("records nothing for a brand-new match that is not green", async () => {
+    await scan([makeMatchResult("1", "yellow")], ["1"]);
+    expect(events()).toEqual([]);
   });
 
-  it("a notifyFn rejection is logged and swallowed -- never fails the cycle", async () => {
+  it("records ONE event for several new green-tier matches in one cycle", async () => {
+    await scan([makeMatchResult("1", "green"), makeMatchResult("2", "green"), makeMatchResult("3", "green")], ["1", "2", "3"]);
+
+    expect(events()).toHaveLength(1);
+    expect(events()[0]?.title).toBe("3 new top matches");
+  });
+
+  it("a failure to record is logged and never fails the cycle", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const passed = [makeMatchResult("1", "green")];
-    const runRadarFn = vi.fn(async (): Promise<RunRadarResult> => ({
-      results: passed,
-      passed,
-      errors: [],
-      newlyInsertedKeys: [gigKey("braintrust", "1")],
-    }));
-    const notifyFn = vi.fn(async () => {
-      throw new Error("simulated notification failure");
-    });
-    const config = notifyConfig();
-    const exitFn = vi.fn();
+    getDb().exec("DROP TABLE notification_events");
 
-    const handle = start({ loadConfigFn: () => config, runRadarFn, notifyFn, exitFn });
-    await (handle.getJob() as Cron).trigger();
+    const { exitFn } = await scan([makeMatchResult("1", "green")], ["1"]);
 
-    expect(exitFn).not.toHaveBeenCalled(); // the cycle's fatal error boundary never fires
+    expect(exitFn).not.toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("notify-on-green-match failed"));
   });
 });
@@ -1337,6 +1291,22 @@ describe("startScheduler: session keepalive (session-keepalive-refresh story)", 
     expect(keepAliveSessionFn).toHaveBeenCalledTimes(2);
     expect(handle.getKeepaliveTracker()?.getState("gofractional")).toMatchObject({ consecutiveFailures: 0 });
     expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(false);
+  });
+
+  it("a keepalive that worked stays a success when the database cannot be written", async () => {
+    closeDb();
+    vi.stubEnv("GIGRADAR_DB_PATH", ":memory:");
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const config = makeConfig({ schedule: "*/1 * * * * *", sources: [{ id: "gofractional", enabled: true, settings: { sessionStatePath: "/fake/gf.json" } }] });
+      const handle = start({ loadConfigFn: () => config, runRadarFn: async () => emptyResult(), exitFn: vi.fn(), keepAliveSessionFn: vi.fn(async () => undefined) });
+      getDb().exec("DROP TABLE source_outages");
+      await (handle.getKeepaliveJob() as Cron).trigger();
+      expect(handle.getKeepaliveTracker()?.isInBackoff("gofractional")).toBe(false);
+    } finally {
+      closeDb();
+      vi.unstubAllEnvs();
+    }
   });
 });
 
