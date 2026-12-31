@@ -15,6 +15,8 @@ const TOKEN = "fake-cardea-token";
 export interface FakeConfig {
   mustNotSay?: string[];
   needs?: unknown;
+  /** More of the raw config, e.g. `urgentAlerts` (PANT-4904). */
+  raw?: Record<string, unknown>;
 }
 
 export class FakeCardea {
@@ -26,7 +28,7 @@ export class FakeCardea {
     this.token = opts.token ?? TOKEN;
     this.deps = {
       db: opts.db,
-      readRaw: () => ({ needs: config.needs, cardea: { inboundToken: "env:FAKE_CARDEA_TOKEN", mustNotSay: config.mustNotSay ?? [] } }),
+      readRaw: () => ({ ...config.raw, needs: config.needs, cardea: { inboundToken: "env:FAKE_CARDEA_TOKEN", mustNotSay: config.mustNotSay ?? [] } }),
       readVar: (name) => (name === "FAKE_CARDEA_TOKEN" ? TOKEN : undefined),
     };
   }

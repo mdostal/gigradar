@@ -50,6 +50,7 @@ import { registerSchedulingTools } from "./tools/scheduling.js";
 import { registerOutreachTools } from "./tools/outreach.js";
 import { registerCalendarPlaceholderTools } from "./tools/calendar-placeholders.js";
 import { registerCardeaEventTools } from "./tools/cardea-events.js";
+import { registerUrgentAlertTools } from "./tools/urgent-alerts.js";
 import { registerMemoryTools } from "./tools/memory.js";
 import { registerOpsTools } from "./tools/ops.js";
 import { registerBoardHealthTools } from "./tools/board-health.js";
@@ -143,6 +144,7 @@ export function createServer(): McpServer {
   registerOutreachTools(server);
   registerCalendarPlaceholderTools(server);
   registerCardeaEventTools(server);
+  registerUrgentAlertTools(server);
   registerOpsTools(server);
   registerBoardHealthTools(server);
   registerBoardCareTools(server);

@@ -262,6 +262,11 @@ sites or an LLM over the network. Tools that delete or overwrite data, such as `
 | `list_cardea_questions` | read-only | List events from Cardea that could be about more than one job, with the choices and why. |
 | `answer_cardea_question` | write, idempotent | Record the owner's answer and apply every event that waited on it. Sends nothing. |
 | `get_cardea_context` | read-only | Show what Cardea is told before it answers someone about a job. See `docs/cardea-events.md`. |
+| `list_urgent_alerts` | read-only | Every urgent-text decision (pending, sent, skipped with why, cancelled) and the current `urgentAlerts` settings, never the token. See `docs/urgent-events.md`. |
+| `report_account_problem` | write | A security or payment problem on one of the owner's accounts; texted only when confirmed on the site, never through a mail's link. |
+| `report_blocked_run` | write | A run waiting on a sign-in or a human check; texted once blocked for `urgentAlerts.blockedRunMinutes`. |
+| `clear_blocked_run` | write, idempotent | Cancel a blocked run's text that has not gone out yet. |
+| `send_urgent_alerts` | write, open-world | Hand every due urgent alert to Cardea now (the scheduler does it every minute). |
 | `list_interview_rounds` | read-only | The interview rounds of one application, or all. |
 | `save_interview_round` | write | Add a round (`gigKey` + `type`) or change one (`roundId`); a time is stored with its IANA zone. |
 | `ingest_interview_invite` | write, idempotent | Create or update a round from a calendar invite's `.ics` text. |

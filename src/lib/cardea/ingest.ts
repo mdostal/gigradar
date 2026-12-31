@@ -24,12 +24,14 @@ import {
 } from "./contract.js";
 import { matchCardeaEvent, restsOnLinkAlone, targetFromRef, type MatchClues } from "./match.js";
 import { answeredThreadIsTheirs, conversationKeysOf, reportOf } from "./report.js";
+import { considerCardeaEvent } from "../urgent/decide.js";
+import type { UrgentSettings } from "../urgent/settings.js";
 
 const DAY = 86_400_000;
 const SUBJECT_MAX = 250;
 const SUMMARY_MAX = 4_000;
 
-interface Options { db?: DatabaseSync; now?: string }
+interface Options { db?: DatabaseSync; now?: string; /** The owner's urgent-text settings (PANT-4904); omitted => no decision is logged. */ urgent?: UrgentSettings }
 
 const isMessage = (e: CardeaEvent): e is CardeaMessageEvent => "message" in e;
 const isBooking = (e: CardeaEvent): e is CardeaBookingEvent => "booking" in e;
@@ -234,6 +236,14 @@ export function receiveCardeaEvent(input: unknown, settings: CardeaSettings, opt
       dedupeKey: `cardea-scam:${stored.eventId}`, severity: "warning", source: "cardea", title: "Cardea judged a sender as a scam",
       message: `${factsOf(stored).who}. Nothing was blocked; check it before you answer them.`, context: { kind: "cardea-scam" },
     }, opts);
+  }
+  // Whether this deserves a text (PANT-4904): decided and logged here, sent later by src/lib/urgent/deliver.ts.
+  if (taken && options.urgent) {
+    try {
+      considerCardeaEvent(event, stored, options.urgent, opts);
+    } catch (e) {
+      console.error("gigradar urgent: deciding on a Cardea event failed:", e instanceof Error ? e.message : "unknown error");
+    }
   }
   return answerFor(stored, taken ? "taken" : "already-had", changes, settings, opts);
 }
