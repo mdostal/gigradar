@@ -373,6 +373,20 @@ describe("the daily recording intake", () => {
     expect(skips).toEqual([true, true, true, false]);
     expect(db.prepare("SELECT count(*) AS n FROM episodes").get()).toEqual({ n: 4 });
   });
+
+  it("asks Sosia once a day, however often the scheduler comes by", async () => {
+    let asks = 0;
+    const askSosia = async () => {
+      asks += 1;
+      return mirror;
+    };
+    const options = { config: intakeConfig, timezone: "UTC", db, runFn: async () => ({}), askSosia };
+    for (const time of ["08:00", "08:05", "08:10"]) await runDailyEpisodeIntake({ ...options, now: `2026-03-03T${time}:00Z` });
+    expect(asks).toBe(1);
+    expect(readSosiaSwitch({ db })?.checkedAt).toBe("2026-03-03T08:00:00.000Z");
+    await runDailyEpisodeIntake({ ...options, now: "2026-03-04T08:00:00Z" });
+    expect(asks).toBe(2);
+  });
 });
 
 it("removes legacy intake triggers at startup without asking Sosia or weakening career guards", () => {

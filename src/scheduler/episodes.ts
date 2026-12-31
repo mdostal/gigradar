@@ -4,7 +4,7 @@
 // with no `episodes` section never runs it. Once Sosia owns the career
 // records, intake continues without consolidation into the career tables.
 import { runEpisodeIntake, type EpisodeIntakeOptions, type EpisodeIntakeResult } from "../lib/episodes/intake.js";
-import { claimEpisodeIntakeDay } from "../lib/store/episodes.js";
+import { claimEpisodeIntakeDay, episodeIntakeDayClaimed } from "../lib/store/episodes.js";
 import { checkSosiaSwitch, readSosiaSwitch } from "../lib/sosia/switch.js";
 import type { Config } from "../lib/types.js";
 
@@ -28,6 +28,8 @@ export async function runDailyEpisodeIntake(options: DailyEpisodeIntakeOptions):
   if (!circleback && !git) return undefined;
   const now = new Date(intake.now ?? Date.now());
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, dateStyle: "short" }).format(now);
+  // The scheduler comes by every few minutes: Sosia is asked once a day, not each time.
+  if (episodeIntakeDayClaimed(day, { db: intake.db })) return undefined;
   // Check before claiming the day so a failed cleanup leaves intake eligible to retry.
   // A switch GigRadar already saw holds when Sosia cannot be asked.
   const state = config.sosia?.enabled

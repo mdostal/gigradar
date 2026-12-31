@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# Focused rt-10 regression gate. The full repository suite remains in CI.
-set -euo pipefail
-cd "$(dirname "$0")/.."
-npm test -- src/lib/sosia/__tests__/switch.test.ts src/lib/episodes/__tests__/intake.test.ts src/lib/apply/__tests__/apply-loop.test.ts scripts/__tests__/sosia-capabilities.test.ts --maxWorkers=1 --minWorkers=1
-printf 'VERIFY OK\n'
