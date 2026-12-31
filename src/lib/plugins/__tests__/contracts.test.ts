@@ -156,7 +156,7 @@ describe("DealFrame", () => {
     await crm.fetchStakeholderMap(target.domain);
     await crm.generateCallList([target.opportunityId]);
     await crm.upsertProspect({ opportunityId: target.opportunityId, name: "Lee", role: "VP", email: "lee@example.org", phone: "000", linkedin: "https://example.org/lee" });
-    await crm.syncPipelineStage(target, "qualified");
+    await crm.syncPipelineStage(target, "qualified", {} as never);
 
     const { tools } = files.dealframe.mcp!;
     for (const { name, args } of df.state.calls) {
