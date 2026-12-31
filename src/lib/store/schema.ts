@@ -1604,5 +1604,30 @@ CREATE INDEX IF NOT EXISTS idx_cardea_events_other ON cardea_events(other_key) W
 CREATE INDEX IF NOT EXISTS idx_cardea_events_gig ON cardea_events(gig_key) WHERE gig_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_cardea_events_question ON cardea_events(question_id) WHERE question_id IS NOT NULL;
 
+-- Urgent texts (PANT-4904): one row per decision, sent or not, and why.
+-- \`dedupe_key\` holds one text per event: a second row for the same event
+-- is recorded as skipped. \`text\` names the event and the next step only;
+-- never a message body or a secret. A pending row waits for \`not_before\`
+-- (the owner's hours, or an hour into a blocked run) and for Cardea.
+CREATE TABLE IF NOT EXISTS urgent_alerts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dedupe_key TEXT,
+  kind TEXT,
+  source TEXT NOT NULL,
+  source_ref TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'skipped', 'cancelled')),
+  reason TEXT NOT NULL,
+  text TEXT,
+  gig_key TEXT,
+  source_url TEXT,
+  not_before TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  decided_at TEXT NOT NULL,
+  sent_at TEXT
+) STRICT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_urgent_alerts_dedupe ON urgent_alerts(dedupe_key) WHERE status IN ('pending', 'sent');
+CREATE INDEX IF NOT EXISTS idx_urgent_alerts_status ON urgent_alerts(status, not_before);
+
 ${MARKET_FORENSICS_SCHEMA_SQL}
 `;
