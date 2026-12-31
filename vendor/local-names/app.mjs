@@ -11,6 +11,7 @@
 import { control } from './control.mjs';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { isIdentityHeader, proofKey, PROOF_HEADER, proofOk } from './tailnet-settings.mjs';
 import {
   addressFor,
   checkName,
@@ -51,7 +52,7 @@ export function guardHost(server, allowed) {
     const handlers = server.listeners(event);
     server.removeAllListeners(event);
     server.on(event, (req, ...rest) => {
-      if (allowed(req.headers.host)) {
+      if (allowed(req.headers.host, req)) {
         if (!handlers.length && event === 'upgrade') rest[0].destroy();
         for (const h of handlers) h.call(server, req, ...rest);
         return;
@@ -71,10 +72,32 @@ export function guardHost(server, allowed) {
 }
 
 /**
+ * True when this request came through the front door from the app's tailnet
+ * name (docs/local-names.md section 9). Then `req.tailnetUser` is
+ * `{ login, name }`. Otherwise every header that says who is asking is removed,
+ * so an app never believes one another program made up. `id` is the id of the
+ * app's own entry: a proof made for another app says nothing here.
+ */
+export function fromTailnet(req, { dir = registryDir(), tailnet, id } = {}) {
+  const proof = req.headers[PROOF_HEADER];
+  const login = req.headers['tailscale-user-login'];
+  const name = req.headers['tailscale-user-name'] ?? '';
+  const ok = Boolean(tailnet && proof) && proofOk(proofKey(dir), proof, { id, login, name });
+  const drop = (h) => isIdentityHeader(h) && !(ok && /^tailscale-user-(?:login|name)$/i.test(h));
+  for (const h of Object.keys(req.headers)) if (drop(h)) delete req.headers[h];
+  for (let i = req.rawHeaders.length - 2; i >= 0; i -= 2)
+    if (drop(req.rawHeaders[i])) req.rawHeaders.splice(i, 2);
+  if (ok) req.tailnetUser = { login, name };
+  return ok;
+}
+
+/**
  * Start `server` (an http.Server with its handlers attached) under a local name.
  * Options: name (the base; `name-2` etc. when taken, unless `exactName`),
  * version, health (path, default /healthz), connect (path, optional),
  * port (0 = system picks; a fixed port is a setting, never the default),
+ * tailnet ('own-sign-in' or 'identity': how the app knows its user when it is
+ * opened at its tailnet name; without it the app never gets one),
  * dir (the registry folder), frontDoor (start the shared front door when none
  * runs; default true, so it starts with the first app that needs it).
  * Returns { name, port, directUrl, address, entry, stop }.
@@ -85,8 +108,13 @@ export async function startLocalApp(server, opts) {
   const port = await listen(server, opts.port ?? 0);
   const directUrl = `http://127.0.0.1:${port}`;
   const name = opts.exactName ? checkName(opts.name) : await pickName(opts.name, { dir });
-  guardHost(server, (host) => hostAllowed(host, { name, port }));
   let entry;
+  guardHost(
+    server,
+    (host, req) =>
+      fromTailnet(req, { dir, tailnet: opts.tailnet, id: entry?.id }) ||
+      hostAllowed(host, { name, port })
+  );
   try {
     entry = await register(
       name,
@@ -95,6 +123,7 @@ export async function startLocalApp(server, opts) {
         version: opts.version,
         health: opts.health,
         connect: opts.connect,
+        tailnet: opts.tailnet,
         id: opts.id
       },
       { dir }

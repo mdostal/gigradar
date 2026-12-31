@@ -2,7 +2,7 @@
 
 Unchanged copy of `lib/local-names` from
 [mdostal/vulcan](https://github.com/mdostal/vulcan) at
-`17dfe4b94f3a6c0729d2de78f2bc97762b6a537c` (MIT, `LICENSE` beside this file).
+`5d6ba3c9b150784554810a03fe02bf6bbf0e22d0` (MIT, `LICENSE` beside this file).
 The contract is `docs/local-names.md` there. `scaffold.mjs` is left out: only
 Vulcan uses it.
 

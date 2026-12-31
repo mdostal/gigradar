@@ -18,6 +18,13 @@ All notable changes to this project are documented in this file.
   `list_urgent_alerts`). Off until `urgentAlerts.enabled` is set.
   `CONFIG_SCHEMA_VERSION` is 10: remove `urgentAlerts` from `config.json`
   before going back to an older build. See `docs/urgent-events.md`.
+- **A private address on your tailnet (PANT-4812).** With Tailscale and
+  Vulcan's tailnet names turned on, GigRadar opens at its own HTTPS address on
+  your other devices. Only its owner gets in: `GIGRADAR_TAILNET_OWNER`, or the
+  Tailscale login that signed in its device. Other tailnet users, even ones
+  the front door allows, get `403`. It still listens on `127.0.0.1` only, and
+  without Tailscale nothing changes. See `docs/ARCHITECTURE.md`, "The local
+  address".
 - **Two for today (PANT-4817).** The new page `/two` picks at most two people
   a day because something just happened at their company: a dated source, the
   person who owns the problem, a second option and a draft. The card opens
