@@ -21,7 +21,7 @@ export const STATE_FILE = "local-address.json";
  * One server of this install. `name` is null when no name could be taken.
  * `started` is when it wrote this, in milliseconds.
  * @typedef {{ name: string | null, id: string | null, dir: string, url: string, pid: number, started?: number }} Run
- * @typedef {{ schema: 1, name?: string, runs?: Run[], oldAddress?: { port: number, until: string } | null, signInPort?: number | null }} AddressState
+ * @typedef {{ schema: 1, appId?: string, name?: string, runs?: Run[], oldAddress?: { port: number, until: string } | null, signInPort?: number | null }} AddressState
  * @typedef {{ url: string, direct: string, named: boolean, name: string | null, pid: number }} DashboardAddress
  */
 
@@ -75,7 +75,8 @@ function liveRun(run, runs) {
   const unnamed = { url: run.url, direct: run.url, named: false, name: null, pid: run.pid };
   const entry = run.name ? readEntry(run.name, { dir: run.dir }) : null;
   // Checked first, because it is the only proof that needs no clock.
-  if (run.name && entry && entry.id === run.id) {
+  // The address as well as the id: an install keeps its id between runs.
+  if (run.name && entry && entry.id === run.id && entry.url === run.url) {
     return { ...addressFor(entry, { dir: run.dir }), name: run.name, pid: run.pid };
   }
   // Written before the computer started: another program has this pid now.
@@ -83,7 +84,7 @@ function liveRun(run, runs) {
   // Linux clears the names folder at logout while the server may keep running.
   // It has lost its name then, and still answers at its direct address.
   // A later server of this install may have taken the free name since.
-  if (!entry || runs.some((other) => other?.id === entry.id)) return unnamed;
+  if (!entry || runs.some((other) => other?.id === entry.id && other.url === entry.url)) return unnamed;
   // Another program has the name now, and this pid was reused.
   return null;
 }
@@ -111,6 +112,21 @@ export function dashboardAddress(env = process.env) {
  */
 export function liveRuns(runs) {
   return Array.isArray(runs) ? runs.filter((run) => liveRun(run, runs)) : [];
+}
+
+/**
+ * How this install introduces itself to another app on this computer: its own
+ * entry in the list of running apps, or null when it is not on that list.
+ * @param {Record<string, string | undefined>} [env]
+ * @returns {{ id: string, name: string, version: string | null } | null}
+ */
+export function ownEntry(env = process.env) {
+  const state = readState(installDataDir(env));
+  const runs = liveRuns(state?.runs);
+  const run = runs.find((r) => r.name && r.id === state?.appId) ?? runs.find((r) => r.name && r.pid === process.pid);
+  const entry = run?.name ? readEntry(run.name, { dir: run.dir }) : null;
+  if (!run || !entry || entry.id !== run.id || entry.url !== run.url) return null;
+  return { id: entry.id, name: entry.name, version: typeof entry.version === "string" ? entry.version : null };
 }
 
 // `node server/address.mjs [url|direct|pid|pids]`: for shell scripts. `pids` is
