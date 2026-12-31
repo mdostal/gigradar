@@ -917,6 +917,15 @@ export interface Config {
    */
   practice?: { cardeaReceptionist: string; cardeaToken: string };
   /**
+   * Events from Cardea (PANT-4785): messages, bookings and calls it reports
+   * on `POST /api/cardea/events`, and what it asks before it answers on
+   * `/api/cardea/context`. `inboundToken` is an "env:VAR" reference to the
+   * token Cardea sends, never the token. `mustNotSay` adds the owner's own
+   * lines to what Cardea is told not to say. Omitted => both addresses
+   * refuse every request. See `docs/cardea-events.md`.
+   */
+  cardea?: { inboundToken: string; mustNotSay?: string[] };
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.

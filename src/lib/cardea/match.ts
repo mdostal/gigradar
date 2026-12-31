@@ -12,9 +12,9 @@ import type { InboxMessage } from "../inbox/classify.js";
 import { classifyMailOutcome, domainNamesCompany, isAtsMailDomain, isBulkMail, linksIn, namedRoles, senderDomain, trustedSender } from "../inbox/outcomes.js";
 import { gigKeysForCardeaPerson, listCardeaConversation, listCardeaQuestions, type CardeaCandidate, type CardeaTarget } from "../store/cardea-events.js";
 import { gigsWithRecordedApplication } from "../store/applications.js";
-import { listGigs, resolveGigKey } from "../store/gigs.js";
+import { getGig, listGigs, resolveGigKey } from "../store/gigs.js";
 import { gigKeysForMailThread } from "../store/inbox-followups.js";
-import { findPersonByHandle, getPerson, linkedinProfileHandle, listCompanies, listPeople, type StoredPerson } from "../store/people.js";
+import { findPersonByHandle, getCompany, getPerson, linkedinProfileHandle, listCompanies, listPeople, type StoredPerson } from "../store/people.js";
 import type { StoredGig } from "../store/types.js";
 
 const MAX_CANDIDATES = 10;
@@ -35,13 +35,15 @@ export interface MatchClues {
   about?: { gigKey?: string; listingUrl?: string; company?: string; title?: string };
   /** The message, or a booking's or call's title in the shape of one. Never stored. */
   message?: InboxMessage;
+  /** Links that came beside the text. */
+  links?: string[];
 }
 
 export type CardeaMatch = CardeaTarget & (
   | { status: "matched"; by: string }
   | { status: "could-be"; candidates: CardeaCandidate[] }
-  /** `final`: someone already said this conversation is about none of the jobs here. */
-  | { status: "none"; final: boolean }
+  /** `final`: someone already said this conversation is about none of the jobs here. `unsure`: list mail from a company applied to. */
+  | { status: "none"; final: boolean; unsure?: boolean }
 );
 
 export function gigLabel(gig: Pick<StoredGig, "title" | "company">): string {
@@ -83,8 +85,6 @@ class Candidates {
   get size(): number { return this.byRef.size; }
   list(): CardeaCandidate[] { return [...this.byRef.values()].slice(0, MAX_CANDIDATES); }
 }
-
-const refOf = (t: CardeaTarget): string => (t.gigKey ? `gig:${t.gigKey}` : t.personId !== undefined ? `person:${t.personId}` : `company:${t.companyId}`);
 
 /** `strictOnly` uses only what cannot be faked or guessed, and never makes a list (a judged sender is not worth a question). */
 export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; strictOnly?: boolean }): CardeaMatch {
@@ -137,15 +137,17 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
   const mail = clues.message;
   const outcome = mail ? classifyMailOutcome(mail) : "other";
   const bulk = mail ? isBulkMail(mail) : false;
-  // A newsletter or job alert that says nothing about an application is about no application, whatever it links to.
-  if (bulk && outcome === "other") return { status: "none", ...known, final: false };
   const domain = clues.person?.address ? senderDomain(clues.person.address) : undefined;
   const domains = [...new Set([domain, ...(clues.attendees ?? []).map((a) => (a.email ? senderDomain(a.email) : undefined))])]
     .filter((d): d is string => d !== undefined && !CONSUMER_EMAIL_DOMAINS.has(d) && !isAtsMailDomain(d));
+  // A newsletter or job alert that says nothing about an application is about no application, whatever it links to.
+  if (bulk && outcome === "other") {
+    return { status: "none", ...known, final: false, unsure: applications.some((gig) => domains.some((d) => domainNamesCompany(d, gig.company))) };
+  }
   const personGigs = new Set(person?.applications.map((a) => a.gigKey) ?? []);
 
   if (mail) {
-    const links = linksIn(mail);
+    const links = [...linksIn(mail), ...(clues.links ?? [])];
     const hits = onListing(links, gigs);
     if (hits.length === 1 && jobIdentities(...links).size <= MAX_JOB_LINKS) return matched(hits[0]!.key, "link in the message");
     found.addGigs(hits.slice(0, MAX_CANDIDATES), "the message links to it");
@@ -227,12 +229,17 @@ export function matchCardeaEvent(clues: MatchClues, opts: { db: DatabaseSync; st
 /** Turns an answer (`gig:<key>`, `person:<id>`, `company:<id>`) into what it names. */
 export function targetFromRef(ref: string, db: DatabaseSync): CardeaTarget {
   const [kind, value] = [ref.slice(0, ref.indexOf(":")), ref.slice(ref.indexOf(":") + 1)];
-  if (kind === "gig") return { gigKey: resolveGigKey(value, { db }) };
+  if (kind === "gig") {
+    const gigKey = resolveGigKey(value, { db });
+    if (!getGig(gigKey, { db })) throw new Error("No such job on file.");
+    return { gigKey };
+  }
   if (kind === "person") {
     const person = getPerson(Number(value), { db });
-    if (!person) throw new Error("That person is no longer on file.");
+    if (!person) throw new Error("No such person on file.");
     return { personId: person.id, ...(person.company ? { companyId: person.company.id } : {}) };
   }
-  return { companyId: Number(value) };
+  const company = kind === "company" ? getCompany({ id: Number(value) }, { db }) : undefined;
+  if (!company) throw new Error("Answer with gig:<key>, person:<id>, company:<id> or none.");
+  return { companyId: company.id };
 }
-export { refOf };
