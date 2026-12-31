@@ -52,9 +52,10 @@ function PluginCard({ plugin, raw }: { plugin: PluginState; raw: Record<string, 
   const oneClick = plugin.enabled && plugin.connect !== null && !(plugin.key?.saved && plugin.status === "connected");
   return (
     <li
+      id={plugin.id}
       data-plugin={plugin.id}
       data-status={plugin.status}
-      className={`flex flex-col gap-3 rounded-xl border bg-theme-surface p-4 ${loud ? "border-theme-err-border" : "border-theme-surface-border"}`}
+      className={`flex scroll-mt-24 flex-col gap-3 rounded-xl border bg-theme-surface p-4 ${loud ? "border-theme-err-border" : "border-theme-surface-border"}`}
     >
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
@@ -181,7 +182,8 @@ export default async function PluginsPage() {
           <h1 className="font-theme-heading text-2xl font-bold tracking-tight text-theme-text">Plugins</h1>
           <p className="mt-1 max-w-[68ch] text-sm text-theme-text-dim">
             Companion tools GigRadar can use. Each one is optional: with all of them off, GigRadar works on its own. Versions are checked
-            against <code className="font-theme-mono">plugins.manifest.json</code>.
+            against <code className="font-theme-mono">plugins.manifest.json</code>. The four partner tools also have{" "}
+            <Link className="underline hover:text-theme-text" href="/settings/works-well">a simpler page</Link>.
           </p>
         </div>
         <div className="flex items-center gap-3">

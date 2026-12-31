@@ -20,6 +20,10 @@ const probe = z.discriminatedUnion("kind", [
     urlEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
     defaultUrl: z.url({ protocol: /^https?$/ }).optional(),
     path: z.string().startsWith("/"),
+    /** The name the health answer gives as `service`. Without it, any program on that port would count as this one. */
+    service: z.string().min(1).optional(),
+    /** Where it usually is when it is not in the list of running apps. Only offered to the owner; never contacted unless they press Connect. */
+    usualUrl: z.url({ protocol: /^http$/, hostname: /^127\.0\.0\.1$/ }).optional(),
     versionCli: cli.optional(),
   }),
   // A partner reached over MCP with a key (PANT-4914). `localName` is its name in the list of

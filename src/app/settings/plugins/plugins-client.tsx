@@ -7,12 +7,12 @@ import { useRouter } from "next/navigation";
 import { askPluginAction, collectPluginAction, connectPluginAction, disconnectPluginAction, forgetPluginKeyAction, stopAskingAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
 import { wakeRouter } from "@/app/navigation-wake";
 
-const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
-const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
+export const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
+export const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
 
-type Note = { tone: "ok" | "error"; text: string } | null;
+export type Note = { tone: "ok" | "error"; text: string } | null;
 
-function NoteLine({ note }: { note: Note }) {
+export function NoteLine({ note }: { note: Note }) {
   if (!note) return null;
   return <p role="status" className={`text-sm ${note.tone === "ok" ? "text-theme-tier-green" : "text-theme-tier-red"}`}>{note.text}</p>;
 }
@@ -90,7 +90,7 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
   );
 }
 
-const PRIMARY = "rounded-md bg-theme-accent px-3 py-1.5 text-sm font-semibold text-theme-accent-ink disabled:opacity-50";
+export const PRIMARY = "rounded-md bg-theme-accent px-3 py-1.5 text-sm font-semibold text-theme-accent-ink disabled:opacity-50";
 const POLL_MS = 2000;
 
 /** One click to connect with a partner on this computer, then a yes in its own window (PANT-4914). */
@@ -176,7 +176,7 @@ export function PartnerConnect({ id, name, where, offered, held, asking }: {
 }
 
 /** Paste a partner's key and connect (PANT-4914). The saved key is never sent back to this page. */
-export function PartnerKeyForm({ id, name, help, saved }: { id: string; name: string; help: string; saved: boolean }) {
+export function PartnerKeyForm({ id, name, help, saved, primary }: { id: string; name: string; help: string; saved: boolean; /** It is the one next step on its page. */ primary?: boolean }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [key, setKey] = useState("");
@@ -218,7 +218,7 @@ export function PartnerKeyForm({ id, name, help, saved }: { id: string; name: st
             onChange={(e) => setKey(e.target.value)}
           />
         </label>
-        <button type="submit" className={BUTTON} disabled={isPending || !key.trim()}>{isPending ? "Checking…" : saved ? "Replace key" : "Connect"}</button>
+        <button type="submit" className={primary ? PRIMARY : BUTTON} disabled={isPending || !key.trim()}>{isPending ? "Checking…" : saved ? "Replace key" : "Connect"}</button>
         {saved && <button type="button" className={BUTTON} disabled={isPending} onClick={forget}>Remove key</button>}
       </div>
       <p id={helpId} className="text-xs text-theme-text-dim">{help}</p>

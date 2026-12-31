@@ -6195,6 +6195,13 @@ manager reports what is installed and at which version.
   replaces a pasted key and the reverse. The partner requires the asker to
   be in the running list, so `server/address.mjs` keeps one `appId` per
   install.
+- **Works well with GigRadar** (`/settings/works-well`, `works-well.ts`,
+  PANT-4914) shows the four partners with one next step each, from the same
+  `checkPlugin()`. `partnerView()` is pure and maps the status to the page's
+  four labels. An http probe's `service` must match what `/health` reports;
+  `usualUrl` is only filled into a field and contacted when the owner presses
+  Connect (`connectAddressAction`, which saves the address only when the
+  partner answers there).
 - **Loud mismatch.** The page shows an alert and the exact install command
   for the pinned version on the card. At start the dashboard
   (`instrumentation.ts`) runs `checkPluginsOnStartup()` once, without

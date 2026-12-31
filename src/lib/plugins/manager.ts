@@ -74,6 +74,8 @@ export interface PluginState {
   hosted: boolean;
   /** Where to create an account with a hosted partner. */
   signUp: string | null;
+  /** The partner did not take the saved key, so a new one is the next step. */
+  keyRefused?: boolean;
 }
 
 const CLI_TIMEOUT_MS = 5000;
@@ -289,9 +291,9 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
 
   const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key, probe.testCall);
   if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer at ${endpoint}. Check that it is open, then press Check again.` };
-  if (answer.outcome === "refused") return { ...found, status: "error", detail: `${name} did not accept the saved key. Get a new one and paste it below.` };
+  if (answer.outcome === "refused") return { ...found, status: "error", keyRefused: true, detail: `${name} did not accept the saved key. Get a new one and paste it below.` };
   if (answer.outcome === "unconfirmed") {
-    return { ...found, status: "error", detail: `${name} answers, but did not confirm the saved key. Try again, or make a new key there and paste it below.` };
+    return { ...found, status: "error", keyRefused: true, detail: `${name} answers, but did not confirm the saved key. Try again, or make a new key there and paste it below.` };
   }
   if (answer.outcome === "failed") {
     return { ...found, status: "error", detail: `${endpoint} answered, but not as ${name} should${answer.status ? ` (HTTP ${answer.status})` : ""}. Check the address, then press Check again.` };
@@ -362,6 +364,9 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
     const found = { ...state, endpoint, installed: version };
     if (health.reached && (health.status ?? 500) >= 400) {
       return { ...found, status: "error", detail: `${endpoint}${probe.path} answered HTTP ${health.status}.` };
+    }
+    if (health.reached && probe.service && record(health.body).service !== probe.service) {
+      return { ...found, installed: null, status: "error", detail: `A program answers at ${endpoint}, but it is not ${entry.name}. Check the address.` };
     }
     if (version && !satisfies(version, entry.compatible!)) return mismatch(found, version);
     if (health.reached) {

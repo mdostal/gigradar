@@ -7,6 +7,7 @@ import { renderedProfile } from "@/app/profile-binding";
 import { revalidatePath } from "next/cache";
 import { actionErr, actionOk, type ActionResult } from "@/lib/actions/result";
 import { forgetPortunusAvailability, isPortunusAvailable } from "@/lib/auth/session-backend";
+import { ConfigObjectSchema } from "@/lib/config/schema";
 import { readRawConfig, saveConfig } from "@/lib/config/save";
 import { pluginManifest } from "@/lib/plugins/manifest";
 import { forgetPartnerKey, keyProblem, keyVariable, readPartnerKey, savePartnerKey } from "@/lib/plugins/partner-key";
@@ -18,6 +19,7 @@ import { moveSession, sessionPlacements } from "@/lib/plugins/portunus";
 
 function refresh() {
   revalidatePath("/settings/plugins");
+  revalidatePath("/settings/works-well");
   revalidatePath("/settings");
   revalidatePath("/config");
 }
@@ -85,6 +87,33 @@ export async function setPluginUrlAction(id: string, url: string): Promise<Actio
     const result = savePluginEntry(raw, id, { ...currentPlugins(raw)[id], url: url.trim() || undefined });
     if (result.ok) refresh();
     return result;
+  } catch (e) {
+    return actionErr(e);
+  }
+}
+
+/** Looks for a partner at an address and keeps the address only when the partner is there (PANT-4914). */
+export async function connectAddressAction(id: string, url: string): Promise<ActionResult<{ connected: boolean }>> {
+  enterProfile(await renderedProfile());
+  try {
+    const entry = pluginManifest().plugins.find((p) => p.id === id);
+    if (!entry) return actionErr(new Error(`Unknown plugin "${id}".`));
+    if (entry.probe.kind !== "http") return actionErr(new Error(`${entry.name} is not connected by its address.`));
+    const address = typeof url === "string" ? url.trim() : "";
+    const raw = readRawConfig();
+    if (!pluginEnabled(id, raw)) return actionErr(new Error(`Switch ${entry.name} on first.`));
+    const own = { ...currentPlugins(raw)[id], url: address };
+    const problem = address ? ConfigObjectSchema.shape.plugins.safeParse({ [id]: own }).error?.issues[0]?.message : "Enter an address first.";
+    if (problem) return actionErr(new Error(problem));
+    const state = await checkPlugin(entry, { ...raw, plugins: { ...currentPlugins(raw), [id]: own } });
+    // Another version is still the right program; the page then says what is wrong with it.
+    if (state.status !== "connected" && state.status !== "version-mismatch") {
+      return actionErr(new Error(state.status === "error" ? state.detail : `${entry.name} does not answer at ${address}. Start it, or enter the address it shows when it starts.`));
+    }
+    const saved = savePluginEntry(raw, id, own);
+    if (!saved.ok) return saved;
+    refresh();
+    return actionOk({ connected: state.status === "connected" });
   } catch (e) {
     return actionErr(e);
   }

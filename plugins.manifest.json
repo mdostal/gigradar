@@ -53,6 +53,8 @@
         "urlEnv": "CARDEA_API_URL",
         "defaultUrl": "http://cardea.localhost",
         "path": "/health",
+        "service": "cardea",
+        "usualUrl": "http://127.0.0.1:8752",
         "versionCli": { "command": "cardea", "args": ["--version"] }
       },
       "install": "curl -fsSL https://raw.githubusercontent.com/mdostal/cardea/v{pinned}/scripts/install | bash -s -- --release {pinned}",
@@ -113,6 +115,8 @@
         "urlEnv": "KUEBIKO_URL",
         "defaultUrl": "http://kuebiko.localhost",
         "path": "/health",
+        "service": "kuebiko",
+        "usualUrl": "http://127.0.0.1:8762",
         "versionCli": { "command": "kuebiko", "args": ["version"] }
       },
       "install": "git clone https://github.com/mdostal/kuebiko && cd kuebiko && KUEBIKO_INSTALL_DIR=\"$HOME/.local/share/kuebiko\" scripts/install --tag v{pinned}",

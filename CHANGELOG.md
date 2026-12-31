@@ -6,6 +6,11 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Works well with GigRadar (PANT-4914).** A new page in Settings shows
+  Sosia, DealFrame, Cardea and Kuebiko: what each adds, whether it is
+  connected, and one button for the next step. Cardea and Kuebiko count as
+  connected only when they answer under their own name, so another program on
+  the same port no longer passes.
 - **Connect Sosia with one click (PANT-4914).** Press Connect, say yes in
   Sosia, and the plugins page shows "Connected". Nothing to copy. Sosia
   decides what GigRadar may read and can pause or end it; Disconnect ends it

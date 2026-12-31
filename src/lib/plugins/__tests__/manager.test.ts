@@ -37,7 +37,7 @@ describe("partners by name, not port (PANT-4914)", () => {
   });
 
   it("finds a running partner wherever it listens", async () => {
-    const probes = { ...fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { version: "0.1.0" } } }), running: cardeaRuns };
+    const probes = { ...fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { service: "cardea", version: "0.1.0" } } }), running: cardeaRuns };
     expect(await checkPlugin(cardea, {}, { env: {}, probes })).toMatchObject({ status: "connected", endpoint: "http://127.0.0.1:41001" });
   });
 
@@ -102,7 +102,7 @@ describe("plugin status (PANT-3931)", () => {
   });
 
   it("http plugin: an old version is a mismatch even when the service answers", async () => {
-    const probes = fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { status: "ok", version: "0.0.9" } } });
+    const probes = fakeProbes({}, { "http://127.0.0.1:41001/health": { status: 200, body: { service: "cardea", status: "ok", version: "0.0.9" } } });
     probes.running = cardeaRuns;
     expect((await checkPlugin(entry("plugin.cardea"), {}, { env: {}, probes })).status).toBe("version-mismatch");
   });
