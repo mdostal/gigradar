@@ -1,0 +1,74 @@
+/*
+ * Living List motion tokens (--mt-* compatible with @dostal/motion-transitions)
+ * and purposeful row transitions (enter, FLIP move-up, done exit, press feedback).
+ * Respects both OS prefers-reduced-motion and explicit [data-motion="reduced"].
+ */
+:root {
+  --mt-duration-press: 110ms;
+  --mt-duration-enter: 220ms;
+  --mt-duration-move: 260ms;
+  --mt-duration-exit: 180ms;
+  --mt-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mt-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --mt-press-scale: 0.97;
+}
+
+@keyframes ll-row-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ll-row-enter {
+  animation: ll-row-enter var(--mt-duration-enter) var(--mt-ease-out) both;
+}
+
+.ll-row-exiting {
+  opacity: 0;
+  transform: translateX(12px) scale(0.98);
+  transition:
+    opacity var(--mt-duration-exit) var(--mt-ease-in-out),
+    transform var(--mt-duration-exit) var(--mt-ease-in-out);
+}
+
+.ll-pressable {
+  transition:
+    transform var(--mt-duration-press) var(--mt-ease-out),
+    border-color var(--mt-duration-press) var(--mt-ease-out),
+    background-color var(--mt-duration-press) var(--mt-ease-out);
+}
+
+.ll-pressable:active {
+  transform: scale(var(--mt-press-scale));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ll-row-enter {
+    animation: none;
+  }
+  .ll-row-exiting,
+  .ll-pressable {
+    transition: none;
+  }
+  .ll-pressable:active {
+    transform: none;
+  }
+}
+
+:root[data-motion="reduced"] .ll-row-enter {
+  animation: none;
+}
+
+:root[data-motion="reduced"] .ll-row-exiting,
+:root[data-motion="reduced"] .ll-pressable {
+  transition: none;
+}
+
+:root[data-motion="reduced"] .ll-pressable:active {
+  transform: none;
+}
