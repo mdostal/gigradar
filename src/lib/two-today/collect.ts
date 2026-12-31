@@ -126,7 +126,7 @@ export async function collectFrom(provider: SignalProvider, ctx: TwoContext): Pr
       continue;
     }
     recordEvents([{
-      company: event.company, kind: event.kind, headline: event.headline, quote: event.quote, sourceUrl: event.sourceUrl, sourceName: event.sourceName, provider: provider.id,
+      company: event.company, kind: event.kind, headline: event.headline, quote: event.quote, sourceUrl: event.sourceUrl, sourceName: event.sourceName, occurredOn: event.occurredOn, provider: provider.id,
       people: people.flatMap((person) => eventPerson({ ...person, why: person.reportsTo ? `reports to ${person.reportsTo}` : "" }, event.company, ctx)),
     }], opts);
   }
@@ -152,7 +152,7 @@ export async function runDay(ctx: TwoContext, providers: ReadonlyArray<(work: (p
 }
 
 /** The scheduler's minute: follow-ups always, the pick once on a working day when it is switched on. */
-export async function runDueTwoToday(ctx: TwoContext, providers: Parameters<typeof runDay>[1] = []): Promise<{ welcomes: number[]; replied: number[]; day: DayResult | null }> {
+export async function runDueTwoToday(ctx: TwoContext, providers: Parameters<typeof runDay>[1] = []): Promise<ReturnType<typeof followUps> & { day: DayResult | null }> {
   const follow = followUps(ctx);
   const now = nowOf(ctx);
   const today = localDay(now, ctx.zone);

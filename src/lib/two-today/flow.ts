@@ -92,8 +92,10 @@ export function pickToday(ctx: TwoContext): PickResult {
     // Yesterday's suggestions nobody approved go back into the pile; the best reason today wins again.
     db.prepare("DELETE FROM two_requests WHERE purpose = 'daily' AND status = 'suggested' AND day < ?").run(day);
     const already = listRequests({ day }, ctx).filter((request) => request.purpose === "daily" && request.status !== "skipped");
-    // A text approved earlier and still to go takes one of today's places: two people a day, also after a day off.
-    const unsent = listRequests({ statuses: ["approved"] }, ctx).filter((request) => request.purpose === "daily" && request.day < day).length;
+    // An earlier one takes one of today's places while it is still to go, and when it went today: two people a day, also after a day off.
+    const earlier = listRequests({}, ctx).filter((request) => request.purpose === "daily" && request.day < day);
+    const unsent = earlier.filter((request) => request.status === "approved").length;
+    const sentToday = earlier.filter((request) => request.sentAt && localDay(request.sentAt, ctx.zone) === day).length;
     const used = new Set((db.prepare("SELECT event_id FROM two_requests WHERE event_id IS NOT NULL").all() as Array<{ event_id: number }>).map((row) => row.event_id));
     const runnersUp: RunnerUp[] = [];
     const good: Array<{ event: TwoEvent; offer: Offer; person: ChosenPerson; second: ChosenPerson | undefined; score: number; reasons: string[] }> = [];
@@ -116,10 +118,10 @@ export function pickToday(ctx: TwoContext): PickResult {
 
     const waiting = listRequests({ statuses: ["suggested"] }, ctx).filter((request) => request.purpose === "daily").length;
     const room = Math.max(0, weeklyRoom(ctx).shares.daily.left - waiting);
-    const places = Math.max(0, settings.perDay - already.length - unsent);
+    const places = Math.max(0, settings.perDay - already.length - unsent - sentToday);
     const picked: TwoRequest[] = [];
     for (const { event, offer, person, second, score, reasons } of good) {
-      const full = picked.length >= places ? (unsent > 0 ? "Good, but an approved request from an earlier day goes first." : "Good, but today's two are stronger.") : picked.length >= room ? "Good, but this week's room for the daily two is used." : null;
+      const full = picked.length >= places ? (unsent > 0 ? "Good, but an approved request from an earlier day goes first." : sentToday > 0 ? "Good, but one from an earlier day went out today and took the place." : "Good, but today's two are stronger.") : picked.length >= room ? "Good, but this week's room for the daily two is used." : null;
       // The first pick can take the person or the company of the next one.
       const check = full ? null : contactCheck(person.personId, ctx);
       if (full || check?.state !== "free") {
@@ -140,6 +142,7 @@ export function pickToday(ctx: TwoContext): PickResult {
       : events.length === 0 ? "No event with a link and a date in the last days. Nobody is picked without one."
       : room < places && good.length > picked.length ? "This week's room for the daily two is used."
       : unsent > 0 && picked.length >= places ? "An approved request from an earlier day is still to be sent, so it takes a place today."
+      : sentToday > 0 && picked.length >= places ? "A request from an earlier day went out today, so it takes a place."
       : count === 1 ? "Only one was good enough today." : "Nobody was good enough today.";
     return { day, picked, considered: events.length, note };
   });

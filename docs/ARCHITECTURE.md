@@ -1037,7 +1037,7 @@ Every gig and draft has an "Open in T3" link (`open-in-t3-link.tsx`,
 `src/lib/t3/prompt-link.ts`). The page reads config with
 `readRawConfig()` only. Server actions revalidate `/`.
 
-Still served alongside it: `/pipeline`, `/gigs/[key]/interview`, `/apply`,
+Still served alongside it: `/two`, `/pipeline`, `/gigs/[key]/interview`, `/apply`,
 `/applied`, `/content`, `/evals`, `/profile`, `/profile-assist`.
 
 The sections below that describe the dashboard, the giglist, Today, the
@@ -5344,6 +5344,35 @@ person.
   networking follow-up (`hiring-post:<id>:message`) is open.
 
 See [hiring-posts.md](hiring-posts.md).
+
+## Two for today (`src/lib/two-today/`, `src/lib/store/two-today.ts`, `src/app/two/`, PANT-4817)
+
+At most two people a day, each with a dated event, a person and a draft. It
+has its own tables (`two_*`), made on first use; people, messages and
+relations stay in the people store.
+
+- `collect.ts` gathers events from hiring posts, open gigs and each
+  `SignalProvider` (`provider.ts`; DealFrame is the first). A source that
+  fails is named, and the others go on. An event without a link and a date
+  is kept but never picked.
+- `check.ts` is the one answer to "may we write to them?" for the page, the
+  MCP tools and other agents. It reads applications, relations, holds, open
+  requests and every message store, by profile link, address and every known
+  name. A new place where messages are kept belongs in `messagesWith()`.
+- `flow.ts` holds every step. A step from the page carries the person,
+  channel and version it showed (`TwoContext.seen`) and is refused when they
+  no longer match. Sent text must equal approved text. The welcome is made by
+  `followUps()` from a stored due time, so a restart neither loses nor
+  repeats it.
+- `door.ts` serves other agents. The email address is read only after the
+  owner's pick for that agent and a fresh check; every other text goes
+  through `redactContactDetails()`.
+- Nothing here sends, and no MCP tool approves a text or picks for an agent.
+  What a source says is returned as marked outside data.
+- `two_requests` is the shape one outreach list can take over later:
+  purpose, channel, person, approved text and status in one row.
+
+See [two-for-today.md](two-for-today.md).
 
 ## In person events (`src/lib/store/in-person.ts`, `src/lib/in-person/`, `src/app/in-person/`, #727)
 

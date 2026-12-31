@@ -61,6 +61,14 @@ describe("collecting", () => {
     expect(day.picked).toHaveLength(1);
   });
 
+  it("gives the people to the event they were asked for, not to older news with the same headline", async () => {
+    const ctx = context();
+    const news = (ref: string, occurredOn: string) => ({ ref, company: "Acme", kind: "funding" as const, headline: "Acme raised money for payments", quote: "Acme raised money for payments", sourceUrl: "https://news.example/a", occurredOn });
+    await collectFrom(provider({ signals: async () => [news("old", "2025-12-01"), news("new", "2026-01-07")] }), ctx);
+    const events = datedEvents("2025-11-01", DAY, ctx);
+    expect(events.map((row) => [row.occurredOn, eventPeople(row.id, ctx).length])).toEqual([["2026-01-07", 1], ["2025-12-01", 0]]);
+  });
+
   it("uses a hiring post with its writer", async () => {
     const ctx = context();
     recordHiringPosts([post as never], { db: ctx.db, now: ctx.now, settings: HiringPostsSchema.parse({ roles: [{ id: "cto", label: "CTO" }] }) });

@@ -4,7 +4,7 @@ import { addHold, EVENT_KINDS, getEvent, listRequests, listRunnersUp } from "../
 import { contactCheck } from "../check.js";
 import { keepPerson } from "../collect.js";
 import { connectionNote, VARIANTS } from "../draft.js";
-import { addForApplication, approveRequest, pickToday, recordNo, setChannel, skipRequest, useSecondPerson, withdrawApproval } from "../flow.js";
+import { addForApplication, approveRequest, pickToday, recordNo, recordSent, setChannel, skipRequest, useSecondPerson, withdrawApproval } from "../flow.js";
 import { bestOffer, mentions } from "../rank.js";
 import { context, DAY, event, person, SETTINGS } from "./fixture.js";
 
@@ -253,6 +253,18 @@ describe("two a day, also after a day off", () => {
     const paid = { ...ctx, settings: { ...ctx.settings, paidDirectMessages: true } };
     setChannel(one!.id, "direct-message", paid);
     expect(VARIANTS as readonly string[]).toContain(setChannel(one!.id, "connection", paid).variant);
+  });
+
+  it("one from an earlier day that went out today keeps its place, and gives it back the day after", () => {
+    const ctx = context();
+    for (const [name, company] of [["Ana One", "Acme"], ["Ben Two", "Beta"], ["Cas Three", "Gamma"], ["Dee Four", "Delta"]] as const) { person(ctx, name, "CTO", company); event(ctx, company); }
+    for (const request of pickToday(ctx).picked) approveRequest(request.id, request.note, ctx);
+    const friday = { ...ctx, now: "2026-01-09T15:00:00.000Z" };
+    for (const request of listRequests({ statuses: ["approved"] }, ctx)) recordSent(request.id, { text: request.note }, friday);
+    const next = pickToday(friday);
+    expect(next.picked).toHaveLength(0);
+    expect(next.note).toContain("went out today");
+    expect(pickToday({ ...ctx, now: "2026-01-12T15:00:00.000Z" }).picked).toHaveLength(2);
   });
 });
 
