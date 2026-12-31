@@ -63,6 +63,35 @@
       ]
     },
     {
+      "id": "plugin.sosia",
+      "name": "Sosia",
+      "role": "Career record: what you have done, with the proof behind each skill",
+      "origin": "official",
+      "homepage": "https://github.com/mdostal/sosia",
+      "compatible": ">=0.13.0 <0.14.0",
+      "pinned": "0.13.0",
+      "probe": {
+        "kind": "mcp",
+        "localName": "sosia",
+        "urlEnv": "SOSIA_URL",
+        "path": "/mcp",
+        "keyEnv": "SOSIA_NEIGHBOUR_TOKEN",
+        "keyHelp": "In Sosia, open Settings, then Neighbours. Add GigRadar, tick what it may read, and copy the token. Sosia shows it once.",
+        "programs": [
+          "sosia",
+          "sosia-desktop"
+        ]
+      },
+      "install": "https://github.com/mdostal/sosia/releases/tag/v{pinned}",
+      "setup": [
+        "Download Sosia for your computer from the page above and open it. It is not signed, so your computer warns you the first time; Sosia's install guide shows how to go on.",
+        "Go through Sosia's first start. GigRadar finds Sosia by itself while it is open.",
+        "In Sosia, open Settings, then Neighbours, and add GigRadar. Tick \"What can be proven\", then copy the token. Sosia shows it once.",
+        "Paste the token here and press Connect.",
+        "If Sosia runs on another computer, enter its https address here first."
+      ]
+    },
+    {
       "id": "plugin.kuebiko",
       "name": "Kuebiko",
       "role": "Learning engine: lessons on a gap or before a round, held by voice or chat through Cardea",
@@ -103,13 +132,37 @@
     {
       "id": "plugin.funnel.dealframe",
       "name": "DealFrame",
-      "role": "CRM and outreach funnel adapter (hosted)",
+      "role": "Ideal customer and the right people: who to talk to at a company, with a first email draft",
       "origin": "community",
       "homepage": "https://dealframe.ai",
-      "probe": { "kind": "builtin", "module": "src/lib/funnel/dealframe.ts" },
+      "probe": {
+        "kind": "mcp",
+        "defaultUrl": "https://api.dealframe.ai",
+        "path": "/functions/v1/mcp-server",
+        "keyEnv": "DEALFRAME_API_KEY",
+        "keyHelp": "In DealFrame, open Settings, then API / MCP, and press Create key. DealFrame shows the key once. The check lists DealFrame's tools and reads your balance. Both are free.",
+        "signUp": "https://app.dealframe.ai/?signup=1",
+        "testCall": "get_action_balance",
+        "tools": [
+          "get_action_balance",
+          "list_icps",
+          "list_accounts",
+          "create_account",
+          "update_account",
+          "pull_icp_contacts",
+          "list_contacts",
+          "create_contact",
+          "list_connections",
+          "generate_nurture_sequence_ai",
+          "get_nurture_sequence"
+        ]
+      },
       "setup": [
-        "The adapter ships with GigRadar and talks to DealFrame's hosted MCP server, so there is nothing to install or pin.",
-        "Approved batches go to Cardea through the funnel workflow (src/lib/funnel/workflow.ts)."
+        "Create a DealFrame account, or sign in, with the link above. DealFrame asks you to confirm your email address.",
+        "In DealFrame, set up at least one ideal customer profile. It decides which people are found.",
+        "Open Settings, then API / MCP, and press Create key. Choose Full access; a read-only key connects but cannot add a company or find people. Set a daily action cap to limit what the key can spend.",
+        "Copy the key, paste it here and press Connect.",
+        "Some DealFrame steps spend actions from your balance. GigRadar shows your balance and DealFrame's prices, and asks, before it runs any of them."
       ]
     },
     {

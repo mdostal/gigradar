@@ -4,7 +4,7 @@
 // per plugin, "Check again", and moving a source's session to Portunus.
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
+import { connectPluginAction, forgetPluginKeyAction, moveSessionAction, recheckPluginsAction, setPluginEnabledAction, setPluginUrlAction } from "./actions";
 
 const INPUT = "rounded-md border border-theme-surface-border bg-theme-surface px-2 py-1 text-sm text-theme-text";
 const BUTTON = "rounded-md border border-theme-surface-border px-3 py-1 text-sm text-theme-text hover:bg-theme-surface-raised disabled:opacity-50";
@@ -71,10 +71,10 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
       </label>
       {hasAddress && enabled && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
-          <label className="flex items-center gap-2" title="Where this page checks the plugin's health">
+          <label className="flex max-w-full flex-wrap items-center gap-2" title="Where this page checks the plugin's health">
             Address to check
             <input
-              className={`${INPUT} w-72 font-theme-mono`}
+              className={`${INPUT} w-72 max-w-full font-theme-mono`}
               value={address}
               placeholder="Default or env var"
               maxLength={300}
@@ -86,6 +86,58 @@ export function PluginControls({ id, name, enabled, url, hasAddress }: {
       )}
       <NoteLine note={note} />
     </div>
+  );
+}
+
+/** Paste a partner's key and connect (PANT-4914). The saved key is never sent back to this page. */
+export function PartnerKeyForm({ id, name, help, saved }: { id: string; name: string; help: string; saved: boolean }) {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [key, setKey] = useState("");
+  const [note, setNote] = useState<Note>(null);
+  const helpId = `${id}-key-help`;
+
+  function connect() {
+    startTransition(async () => {
+      const result = await connectPluginAction(id, key);
+      if (result.ok) {
+        setKey("");
+        setNote({ tone: "ok", text: result.data.connected ? "Connected." : `Key saved. ${result.data.detail}` });
+      } else setNote({ tone: "error", text: result.error });
+      router.refresh();
+    });
+  }
+
+  function forget() {
+    startTransition(async () => {
+      const result = await forgetPluginKeyAction(id);
+      setNote(result.ok ? { tone: "ok", text: `Key removed. To end it on both sides, remove GigRadar in ${name} too.` } : { tone: "error", text: result.error });
+      router.refresh();
+    });
+  }
+
+  return (
+    <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); connect(); }}>
+      <div className="flex flex-wrap items-center gap-2 text-sm text-theme-text">
+        <label className="flex max-w-full flex-wrap items-center gap-2">
+          Key from {name}
+          <input
+            type="password"
+            autoComplete="off"
+            className={`${INPUT} w-64 max-w-full font-theme-mono`}
+            value={key}
+            maxLength={4096}
+            placeholder={saved ? "A key is saved" : ""}
+            aria-describedby={helpId}
+            onChange={(e) => setKey(e.target.value)}
+          />
+        </label>
+        <button type="submit" className={BUTTON} disabled={isPending || !key.trim()}>{isPending ? "Checking…" : saved ? "Replace key" : "Connect"}</button>
+        {saved && <button type="button" className={BUTTON} disabled={isPending} onClick={forget}>Remove key</button>}
+      </div>
+      <p id={helpId} className="text-xs text-theme-text-dim">{help}</p>
+      <NoteLine note={note} />
+    </form>
   );
 }
 

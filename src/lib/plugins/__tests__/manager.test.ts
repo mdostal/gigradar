@@ -18,6 +18,9 @@ function fakeProbes(cli: Record<string, string>, http: Record<string, { status: 
       const answer = http[url];
       return answer ? { reached: true, ...answer } : { reached: false };
     },
+    running: () => null,
+    present: () => false,
+    readKey: () => undefined,
   };
 }
 
@@ -63,9 +66,8 @@ describe("plugin status (PANT-3931)", () => {
     expect((await checkPlugin(entry("plugin.cardea"), {}, { env: {}, probes })).status).toBe("error");
   });
 
-  it("builtin is installed and planned is not-installed, with no probe run", async () => {
+  it("planned is not-installed, with no probe run", async () => {
     const probes = fakeProbes({}, {});
-    expect((await checkPlugin(entry("plugin.funnel.dealframe"), {}, { probes })).status).toBe("installed");
     expect((await checkPlugin(entry("plugin.funnel.hubspot"), {}, { probes })).status).toBe("not-installed");
     expect(probes.calls).toEqual([]);
   });

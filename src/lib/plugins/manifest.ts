@@ -22,6 +22,27 @@ const probe = z.discriminatedUnion("kind", [
     path: z.string().startsWith("/"),
     versionCli: cli.optional(),
   }),
+  // A partner reached over MCP with a key (PANT-4914). `localName` is its name in the list of
+  // running apps on this computer (vendor/local-names); without one it is a hosted service.
+  z.strictObject({
+    kind: z.literal("mcp"),
+    urlEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/).optional(),
+    defaultUrl: z.url({ protocol: /^https$/ }).optional(),
+    localName: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).optional(),
+    path: z.string().startsWith("/"),
+    /** The .env variable that holds the key unless `plugins[id].token` names another. */
+    keyEnv: z.string().regex(/^[A-Z][A-Z0-9_]*$/),
+    /** Where a person gets the key, in plain words. */
+    keyHelp: z.string().min(1),
+    /** Where a person creates an account, for a hosted service. */
+    signUp: z.url({ protocol: /^https$/ }).optional(),
+    /** The partner's tools GigRadar calls. Without all of them the key is not good enough to be "connected". */
+    tools: z.array(z.string().min(1)).min(1).optional(),
+    /** For a server that lists its tools to anyone: the free, read-only tool that shows whether the key works. */
+    testCall: z.string().min(1).optional(),
+    /** Commands whose presence means the app is installed, though not running. */
+    programs: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).max(4).optional(),
+  }),
   z.strictObject({ kind: z.literal("builtin"), module: z.string().min(1) }),
   z.strictObject({ kind: z.literal("planned") }),
 ]);
@@ -44,7 +65,7 @@ export const PluginManifestEntrySchema = z
   })
   .refine((p) => (p.compatible === undefined) === (p.pinned === undefined), "compatible and pinned come together")
   .refine((p) => !p.pinned || satisfies(p.pinned, p.compatible!), "pinned must satisfy compatible")
-  .refine((p) => p.probe.kind === "builtin" || p.probe.kind === "planned" || p.pinned !== undefined,
+  .refine((p) => p.probe.kind === "builtin" || p.probe.kind === "planned" || (p.probe.kind === "mcp" && !p.probe.localName) || p.pinned !== undefined,
     "a plugin that is installed separately needs a compatible range and a pinned version");
 
 export const PluginManifestSchema = z.strictObject({

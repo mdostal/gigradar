@@ -5,16 +5,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 // process is spawned and nothing is fetched.
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("../actions", () => ({
+  connectPluginAction: vi.fn(), forgetPluginKeyAction: vi.fn(),
   moveSessionAction: vi.fn(), recheckPluginsAction: vi.fn(), setPluginEnabledAction: vi.fn(), setPluginUrlAction: vi.fn(),
 }));
 
-const state = vi.hoisted(() => ({ raw: {} as Record<string, unknown>, cli: {} as Record<string, string>, http: {} as Record<string, unknown> }));
+const state = vi.hoisted(() => ({ raw: {} as Record<string, unknown>, cli: {} as Record<string, string>, http: {} as Record<string, unknown>, sosia: false, key: undefined as string | undefined }));
 vi.mock("@/lib/config/save", () => ({ peekRawConfig: () => state.raw }));
 vi.mock("@/lib/plugins/manager", async (importOriginal) => {
   const real = await importOriginal<typeof import("@/lib/plugins/manager")>();
   const probes = {
     cli: async (command: string) => (command in state.cli ? { ok: true, output: state.cli[command]! } : { ok: false, output: "" }),
     http: async (url: string) => (url in state.http ? { reached: true, status: 200, body: state.http[url] } : { reached: false }),
+    running: () => (state.sosia ? { url: "http://127.0.0.1:4555", version: "0.13.0" } : null),
+    present: () => false,
+    readKey: () => state.key,
+    mcp: async () => ({ outcome: "tools" as const, version: "0.13.0", tools: ["twin_find"] }),
   };
   return { ...real, checkPlugins: (opts: Parameters<typeof real.checkPlugins>[0] = {}) => real.checkPlugins({ ...opts, env: {}, probes }) };
 });
@@ -29,6 +34,8 @@ beforeEach(() => {
   state.raw = {};
   state.cli = {};
   state.http = {};
+  state.sosia = false;
+  state.key = undefined;
 });
 
 describe("Settings → Plugins page", () => {
@@ -43,6 +50,34 @@ describe("Settings → Plugins page", () => {
     expect(html).toContain("Official");
     expect(html).toContain("Community");
     expect(html).not.toContain('role="alert"');
+  });
+
+  it("offers Sosia as a download with plain steps and a key field", async () => {
+    const html = await render();
+    expect(html).toContain('data-plugin="plugin.sosia" data-status="not-installed"');
+    expect(html).toContain("Get Sosia 0.13.0");
+    expect(html).toContain('href="https://github.com/mdostal/sosia/releases/tag/');
+    expect(html).toContain("Key from Sosia");
+  });
+
+  it("walks Sosia from needing a key to connected, and never renders the key", async () => {
+    state.sosia = true;
+    expect(await render()).toContain('data-plugin="plugin.sosia" data-status="needs-key"');
+    state.key = "invented-key-123";
+    const html = await render();
+    expect(html).toContain('data-plugin="plugin.sosia" data-status="connected"');
+    expect(html).toContain("Remove key");
+    expect(html).not.toContain("invented-key-123");
+  });
+
+  it("offers DealFrame with a sign-up link and a key field, and no version to compare", async () => {
+    const html = await render();
+    const card = html.slice(html.indexOf('data-plugin="plugin.funnel.dealframe"')).split('data-plugin="plugin.funnel.hubspot"')[0]!;
+    expect(card).toContain('data-status="needs-key"');
+    expect(card).toContain("Create a DealFrame account");
+    expect(card).toContain('href="https://app.dealframe.ai/?signup=1"');
+    expect(card).toContain("Key from DealFrame");
+    expect(card).not.toContain("Pinned");
   });
 
   it("shows a mismatch loudly with the pin command", async () => {

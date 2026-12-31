@@ -18,7 +18,7 @@ export function funnelLedger(db: DatabaseSync, plugin: string) {
         .run(id, plugin);
     },
     record(event: Outcome, stage: string) {
-      const batch = db.prepare("SELECT opportunity FROM funnel_batches WHERE id=? AND plugin=? AND sent_at IS NOT NULL")
+      const batch = db.prepare("SELECT target FROM funnel_batches WHERE id=? AND plugin=? AND sent_at IS NOT NULL")
         .get(event.batchId, plugin);
       if (!batch) throw new Error("Outcome does not belong to a dispatched batch");
       const payload = JSON.stringify(event);
@@ -27,7 +27,7 @@ export function funnelLedger(db: DatabaseSync, plugin: string) {
       const row = db.prepare("SELECT payload,synced_at FROM funnel_outcomes WHERE batch_id=? AND event_id=?")
         .get(event.batchId, event.id);
       if (row?.payload !== payload) throw new Error("Conflicting outcome replay");
-      return row.synced_at ? null : String(batch.opportunity);
+      return row.synced_at ? null : (JSON.parse(String(batch.target)) as Company);
     },
     synced(event: Outcome) {
       db.prepare("UPDATE funnel_outcomes SET synced_at=CURRENT_TIMESTAMP WHERE batch_id=? AND event_id=?")
