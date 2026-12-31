@@ -930,6 +930,26 @@ export interface Config {
    */
   cardea?: { inboundToken: string; mustNotSay?: string[] };
   /**
+   * Urgent texts (PANT-4904): the few events that deserve a text at once
+   * (an offer, a call in the next 48 hours booked/moved/cancelled, an answer
+   * or signature due by tomorrow, paid work ready or lapsing, an account
+   * problem confirmed on the site, a run blocked on the owner). GigRadar
+   * decides and logs every decision; Cardea sends the text. `kinds` narrows
+   * the list (omitted => all), `hours` is the local window a text may go out
+   * in (omitted => any time), `timeZone` defaults to `profile.timezone`.
+   * `send.url` is where Cardea takes alerts; `send.token` an "env:VAR"
+   * reference, never the token. Omitted or `enabled: false` => nothing is
+   * sent, and decisions are still logged. See `docs/urgent-events.md`.
+   */
+  urgentAlerts?: {
+    enabled: boolean;
+    kinds?: ("offer" | "booking-soon" | "due-soon" | "work-ready" | "account-problem" | "blocked-run")[];
+    hours?: { from: string; to: string };
+    timeZone?: string;
+    send?: { url: string; token?: string };
+    blockedRunMinutes?: number;
+  };
+  /**
    * Accounts registry (PANT-1941, #349): every board, network and public
    * profile the applicant keeps an account on. Omitted => no accounts, and
    * nothing else changes. See `AccountConfig` below and `src/lib/accounts/`.

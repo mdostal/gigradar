@@ -6,6 +6,18 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **Urgent events reach the owner by text (PANT-4904).** GigRadar picks
+  the few events that deserve a text: an offer, a call in the next 48 hours
+  booked, moved or cancelled, an answer or signature due by tomorrow, paid
+  work ready to start or about to lapse, an account problem confirmed on the
+  site, and a run blocked on the owner for over an hour. Only from someone
+  on file; a cold sender never triggers one. One text per event, naming the
+  event and the next step, with no subject, body or secret. Cardea sends it;
+  if Cardea can't be reached the alert stays pending and shows on the Issues
+  page. Every decision is logged ("Urgent texts" on the Issues page,
+  `list_urgent_alerts`). Off until `urgentAlerts.enabled` is set.
+  `CONFIG_SCHEMA_VERSION` is 10: remove `urgentAlerts` from `config.json`
+  before going back to an older build. See `docs/urgent-events.md`.
 - **A private address on your tailnet (PANT-4812).** With Tailscale and
   Vulcan's tailnet names turned on, GigRadar opens at its own HTTPS address on
   your other devices. Only its owner gets in: `GIGRADAR_TAILNET_OWNER`, or the
@@ -47,7 +59,7 @@ All notable changes to this project are documented in this file.
   Notifications** sets each kind to on, summary only or off, quiet hours, a
   daily maximum and the summary time. Two behaviours change without any
   setting: failures and summaries no longer pop up, and a status sync summary
-  no longer reaches `notify.webhookUrl`. `CONFIG_SCHEMA_VERSION` is 10. The
+  no longer reaches `notify.webhookUrl`. `CONFIG_SCHEMA_VERSION` is 11. The
   config schema is strict: before going back to an older build, remove every
   key under `notify` except `webhookUrl` from `config.json`.
 - **Round type, interview date and queue time on learning gaps
