@@ -903,7 +903,8 @@ error (only Node's expected one-time `ExperimentalWarning`).
 Host that is not one of its own names. This is deliberate: there is no auth
 layer, so anyone who could reach the page could read pipeline data and edit
 config. There is no option to listen on the network. To use GigRadar from
-another device, go through T3's remote access or an SSH tunnel. A tunnel must
+another device, use its tailnet name (below), T3's remote access or an SSH
+tunnel. A tunnel must
 use the same port on both ends (`ssh -L 4000:127.0.0.1:4000`), because the
 Host check refuses another one; `GIGRADAR_PORT` keeps that port fixed.
 
@@ -935,6 +936,21 @@ the contract's own code is copied unchanged into `vendor/local-names/`, and
   `<name>.localhost`, or `127.0.0.1`, `localhost` or `[::1]` with the right
   port. Anything else gets `421` before Next.js sees it, which stops a web page
   from reaching GigRadar through a DNS name it controls.
+- **Tailnet name (PANT-4812).** With Tailscale and Vulcan's tailnet helper,
+  the owner can turn on a private HTTPS address on their tailnet
+  (`vulcan local-names tailnet on gigradar`; contract section 9). GigRadar
+  registers as `tailnet: identity`: the front door says which Tailscale user
+  is asking and signs that with `X-Local-Names-Proof`. `server/start.mjs`
+  accepts a tailnet `Host` only with a valid proof for its own entry
+  (`fromTailnet` in the vendored `app.mjs`); without one it is `421`, like any
+  other foreign Host, and identity headers sent to a local request are
+  removed. GigRadar holds one person's data, so it acts only for its owner
+  (`server/tailnet.mjs`): `GIGRADAR_TAILNET_OWNER` (environment or the data
+  directory's `.env`), else the login that signed in GigRadar's own tailnet
+  device. Anyone else the front door lets in, and everyone when no owner is
+  known (a device signed in with a tagged key), gets `403` on pages, API
+  routes, `/healthz` and WebSocket upgrades. The server still listens on
+  `127.0.0.1` only. Without Tailscale nothing changes and nothing is printed.
 - **Finding the address.** `node server/address.mjs` prints it
   (`direct` and `pid` print the direct address and the process). In code,
   `src/lib/local-address.ts` gives the same to MCP tools, notices and health

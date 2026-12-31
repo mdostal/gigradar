@@ -6,6 +6,13 @@ All notable changes to this project are documented in this file.
 
 ### Added
 
+- **A private address on your tailnet (PANT-4812).** With Tailscale and
+  Vulcan's tailnet names turned on, GigRadar opens at its own HTTPS address on
+  your other devices. Only its owner gets in: `GIGRADAR_TAILNET_OWNER`, or the
+  Tailscale login that signed in its device. Other tailnet users, even ones
+  the front door allows, get `403`. It still listens on `127.0.0.1` only, and
+  without Tailscale nothing changes. See `docs/ARCHITECTURE.md`, "The local
+  address".
 - **Results come back from Cardea (PANT-4785).** Cardea can post messages,
   replies, bookings, calls and judged senders to `/api/cardea/events`. Each
   is matched to its job, person or company and updates the stage, interview
