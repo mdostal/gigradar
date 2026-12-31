@@ -499,7 +499,6 @@ All notable changes to this project are documented in this file.
   and Kuebiko 0.17.1 are not in that list yet, so save their address once in
   Settings → Plugins (usually `http://127.0.0.1:8752` and
   `http://127.0.0.1:8762`). Lessons need this too.
-
 - **GigRadar opens at `http://gigradar.localhost`, and the system picks the
   port (PANT-4783).** It follows the shared local-names contract, so it no
   longer needs port 3000 or 3917. The direct address

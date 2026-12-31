@@ -351,7 +351,7 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
     // http: the service answering is "connected"; its CLI alone is "installed".
     const url = pluginBaseUrl(entry, raw, env, probes.running);
     const endpoint = url ? withoutCredentials(url) : null;
-    const unlisted = `Start it, then press Check again. If it is running, this version does not tell GigRadar where it is: save its address under "Address to check".`;
+    const unlisted = `If it is running, this version does not tell GigRadar where it is: save its address under "Address to check".`;
     const [health, cli] = await Promise.all([
       url ? probes.http(joinUrl(url, probe.path)) : Promise.resolve<HttpAnswer>({ reached: false }),
       probe.versionCli ? probes.cli(probe.versionCli.command, probe.versionCli.args) : Promise.resolve<CliAnswer>({ ok: false, output: "" }),
@@ -377,10 +377,10 @@ export async function checkPlugin(entry: PluginManifestEntry, raw: Record<string
       return {
         ...found,
         status: "installed",
-        detail: endpoint ? `Installed, but nothing answers at ${endpoint}. Start it, or set its address.` : `${entry.name} is installed, but GigRadar did not find it running. ${unlisted}`,
+        detail: endpoint ? `Installed, but nothing answers at ${endpoint}. Start it, or set its address.` : `${entry.name} is installed, but GigRadar did not find it running. Start it, then press Check again. ${unlisted}`,
       };
     }
-    return { ...found, detail: endpoint ? `Nothing answers at ${endpoint}.` : `GigRadar did not find ${entry.name} running on this computer. ${unlisted}` };
+    return { ...found, detail: endpoint ? `Nothing answers at ${endpoint}.` : `GigRadar did not find ${entry.name} running on this computer. Install it, or start it if you have it, then press Check again. ${unlisted}` };
   } catch (e) {
     return { ...state, status: "error", detail: `The check failed: ${e instanceof Error ? e.message : String(e)}` };
   }
