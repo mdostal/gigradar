@@ -140,8 +140,9 @@
         "defaultUrl": "https://api.dealframe.ai",
         "path": "/functions/v1/mcp-server",
         "keyEnv": "DEALFRAME_API_KEY",
-        "keyHelp": "In DealFrame, open Settings, then API / MCP, and press Create key. DealFrame shows the key once. The check only lists tools and runs none.",
+        "keyHelp": "In DealFrame, open Settings, then API / MCP, and press Create key. DealFrame shows the key once. The check lists DealFrame's tools and reads your balance. Both are free.",
         "signUp": "https://app.dealframe.ai/?signup=1",
+        "testCall": "get_action_balance",
         "tools": [
           "get_action_balance",
           "list_icps",

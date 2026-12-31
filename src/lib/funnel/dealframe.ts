@@ -17,7 +17,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { z } from "zod";
-import { safeForKey } from "../plugins/mcp-probe.js";
+import { safeForKey, saysItSpends } from "../plugins/mcp-probe.js";
 import { FunnelProblem, FunnelRegistry, type Cost, type FunnelAdapter, type Prospect } from "./adapter.js";
 
 /** Every DealFrame tool GigRadar uses. The plugins page checks that the key can see them (plugins.manifest.json). */
@@ -99,8 +99,7 @@ export function dealframe(client: DealframeClient): FunnelAdapter {
       const result = await client.listTools(cursor ? { cursor } : undefined);
       for (const tool of result.tools) {
         found.set(tool.name, {
-          // DealFrame's documented markers for a tool that draws from the balance.
-          spends: /^\s*costs actions|metered:\s*spends actions/i.test(tool.description ?? ""),
+          spends: saysItSpends(tool.description),
           destructive: tool.annotations?.destructiveHint === true,
         });
       }
@@ -126,7 +125,7 @@ export function dealframe(client: DealframeClient): FunnelAdapter {
     const result = await client.callTool({ name: tool, arguments: args }, undefined, { timeout: CALL_TIMEOUT_MS });
     // The provider's own error text can hold anything, so only the tool is named.
     if (result.isError) {
-      throw new FunnelProblem(`DealFrame refused ${tool}. Common reasons: a read-only key, a used-up balance, or the key's daily limit.`);
+      throw new FunnelProblem(`DealFrame refused ${tool}. Common reasons: a key that no longer works, a read-only key, a used-up balance, or the key's daily limit.`);
     }
     if (result.structuredContent) return result.structuredContent;
     for (const block of Array.isArray(result.content) ? result.content : []) {

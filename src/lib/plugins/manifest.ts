@@ -38,6 +38,8 @@ const probe = z.discriminatedUnion("kind", [
     signUp: z.url({ protocol: /^https$/ }).optional(),
     /** The partner's tools GigRadar calls. Without all of them the key is not good enough to be "connected". */
     tools: z.array(z.string().min(1)).min(1).optional(),
+    /** For a server that lists its tools to anyone: the free, read-only tool that shows whether the key works. */
+    testCall: z.string().min(1).optional(),
     /** Commands whose presence means the app is installed, though not running. */
     programs: z.array(z.string().regex(/^[A-Za-z0-9._-]+$/)).max(4).optional(),
   }),

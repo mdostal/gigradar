@@ -6167,7 +6167,8 @@ manager reports what is installed and at which version.
   default address; credentials are stripped before an address is shown.
 - **Partners reached with a key (`mcp`, PANT-4914).** `checkPartner()` calls
   a partner `connected` only when it accepts the saved key and answers MCP
-  `tools/list` (`mcp-probe.ts`; no tool is called). `needs-key` means it was
+  `tools/list` (`mcp-probe.ts`; no tool is called, except one free read-only `testCall`
+  for a server that lists its tools to anyone, as DealFrame does). `needs-key` means it was
   found but has no key yet, which is not a warning at start. The address is
   `plugins[id].url`, else the env var, else the partner's entry in the list
   of running apps (`local-app.ts`, `vendor/local-names`), else the

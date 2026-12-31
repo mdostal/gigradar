@@ -26,7 +26,7 @@ describe("a partner reached with a key (PANT-4914)", () => {
   it("is connected once it accepts the key and lists its tools", async () => {
     const p = probes();
     expect(await check(p)).toMatchObject({ status: "connected", installed: "0.13.0", endpoint: "http://127.0.0.1:4555", key: { saved: true } });
-    expect(p.mcp).toHaveBeenCalledWith("http://127.0.0.1:4555/mcp", KEY);
+    expect(p.mcp).toHaveBeenCalledWith("http://127.0.0.1:4555/mcp", KEY, undefined);
   });
 
   it("says what is left to do when it is absent, closed or has no key", async () => {
@@ -41,6 +41,7 @@ describe("a partner reached with a key (PANT-4914)", () => {
 
   it.each<[string, McpAnswer, string]>([
     ["a refused key", { outcome: "refused" }, "did not accept"],
+    ["a key that was listed tools but not confirmed", { outcome: "unconfirmed" }, "did not confirm"],
     ["nothing answering", { outcome: "unreachable" }, "does not answer"],
     ["another service", { outcome: "failed", status: 500 }, "HTTP 500"],
     ["no tool allowed", { outcome: "tools", version: "0.13.0", tools: [] }, "use nothing yet"],
@@ -60,9 +61,9 @@ describe("a partner reached with a key (PANT-4914)", () => {
   it("uses a set address first, with its path only once, and never a plain http one elsewhere", async () => {
     const p = probes();
     await check(p, { plugins: { "plugin.sosia": { url: "https://sosia.example.test/mcp" } } }, { SOSIA_URL: "http://127.0.0.1:1" });
-    expect(p.mcp).toHaveBeenLastCalledWith("https://sosia.example.test/mcp", KEY);
+    expect(p.mcp).toHaveBeenLastCalledWith("https://sosia.example.test/mcp", KEY, undefined);
     await check(p, {}, { SOSIA_URL: "http://127.0.0.1:1" });
-    expect(p.mcp).toHaveBeenLastCalledWith("http://127.0.0.1:1/mcp", KEY);
+    expect(p.mcp).toHaveBeenLastCalledWith("http://127.0.0.1:1/mcp", KEY, undefined);
     p.mcp.mockClear();
     expect((await check(p, { plugins: { "plugin.sosia": { url: "http://sosia.example.test" } } })).status).toBe("error");
     expect(p.mcp).not.toHaveBeenCalled();
@@ -104,7 +105,7 @@ describe("a hosted partner, DealFrame (PANT-4914)", () => {
     expect(without.mcp).not.toHaveBeenCalled();
     const p = probes({ mcp: async () => ({ outcome: "tools", version: null, tools: [...tools, "another"] }) });
     expect((await look(p)).status).toBe("connected");
-    expect(p.mcp).toHaveBeenCalledWith("https://api.dealframe.ai/functions/v1/mcp-server", KEY);
+    expect(p.mcp).toHaveBeenCalledWith("https://api.dealframe.ai/functions/v1/mcp-server", KEY, "get_action_balance");
   });
 
   it("is not connected when the key cannot use everything GigRadar needs", async () => {

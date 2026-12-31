@@ -36,7 +36,7 @@ export interface PluginProbes {
   cli(command: string, args: string[]): Promise<CliAnswer>;
   http(url: string): Promise<HttpAnswer>;
   /** The partner probes (PANT-4914). Optional so a test that has no partner need not fake them. */
-  mcp?(url: string, key: string): Promise<McpAnswer>;
+  mcp?(url: string, key: string, testCall?: string): Promise<McpAnswer>;
   running?(localName: string): LocalApp | null;
   present?(programs: string[]): boolean;
   readKey?(variable: string): string | undefined;
@@ -241,9 +241,12 @@ async function checkPartner(entry: PluginManifestEntry, probe: Extract<PluginMan
   if (listed && entry.compatible && !satisfies(listed, entry.compatible)) return mismatch(found, listed);
   if (!key) return { ...found, status: "needs-key", detail: `${name} still needs a key. Paste it below and press Connect.` };
 
-  const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key);
+  const answer = await (probes.mcp ?? listMcpTools)(joinUrl(url, probe.path), key, probe.testCall);
   if (answer.outcome === "unreachable") return { ...found, status: "error", detail: `${name} does not answer at ${endpoint}. Check that it is open, then press Check again.` };
   if (answer.outcome === "refused") return { ...found, status: "error", detail: `${name} did not accept the saved key. Get a new one and paste it below.` };
+  if (answer.outcome === "unconfirmed") {
+    return { ...found, status: "error", detail: `${name} answers, but did not confirm the saved key. Try again, or make a new key there and paste it below.` };
+  }
   if (answer.outcome === "failed") {
     return { ...found, status: "error", detail: `${endpoint} answered, but not as ${name} should${answer.status ? ` (HTTP ${answer.status})` : ""}. Check the address, then press Check again.` };
   }

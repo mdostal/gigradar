@@ -49,7 +49,7 @@ export function standIn() {
     tools: TOOLS.filter((name) => !state.hidden.includes(name)).map((name) => ({
       name, inputSchema: { type: "object" as const },
       description: state.descriptions[name] ?? (METERED.includes(name) ? "Costs actions. Invented." : "Free."),
-      annotations: { destructiveHint: state.destructive.includes(name) },
+      annotations: { readOnlyHint: /^(get|list)_/.test(name), destructiveHint: state.destructive.includes(name) },
     })),
   });
   const call = (name: string, args: Row) => {
@@ -62,14 +62,18 @@ export function standIn() {
     callTool: async ({ name, arguments: args }: { name: string; arguments?: Row }) => call(name, args ?? {}),
   } as unknown as DealframeClient;
 
-  /** The same stand-in over real HTTP on this computer, which wants `key`. */
+  /**
+   * The same stand-in over real HTTP on this computer. Like the live service
+   * (seen 2026-12-31) it lists its tools for any key; only a call needs `key`.
+   */
   async function serve(key: string) {
     const http = createServer(async (req, res) => {
-      if (req.headers.authorization !== `Bearer ${key}`) { res.writeHead(401).end(); return; }
+      const known = req.headers.authorization === `Bearer ${key}`;
       if (req.method !== "POST") { res.writeHead(405).end(); return; }
       const server = new Server({ name: "dealframe-stand-in", version: "1.0.0" }, { capabilities: { tools: {} } });
       server.setRequestHandler(ListToolsRequestSchema, async () => list());
-      server.setRequestHandler(CallToolRequestSchema, async ({ params }) => call(params.name, params.arguments ?? {}));
+      server.setRequestHandler(CallToolRequestSchema, async ({ params }) => known ? call(params.name, params.arguments ?? {})
+        : { isError: true, content: [{ type: "text" as const, text: "UNAUTHORIZED" }] });
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       await server.connect(transport);
       await transport.handleRequest(req, res);

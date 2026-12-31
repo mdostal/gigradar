@@ -127,13 +127,20 @@ describe("DealFrame adapter (PANT-4914)", () => {
 });
 
 describe("DealFrame over HTTP", () => {
-  it("connects with the key, and the page's check runs no tool", async () => {
+  it("connects with the key, and the page's check is free but still tells a wrong key", async () => {
     const df = standIn();
     const server = await df.serve("df_live_invented");
     try {
-      expect(await listMcpTools(server.url, "df_live_invented")).toMatchObject({ outcome: "tools", tools: [...TOOLS] });
-      expect(await listMcpTools(server.url, "wrong")).toMatchObject({ outcome: "refused" });
-      expect(df.state.calls).toEqual([]);
+      const probe = pluginManifest().plugins.find((p) => p.id === "plugin.funnel.dealframe")!.probe;
+      const check = (key: string) => listMcpTools(server.url, key, probe.kind === "mcp" ? probe.testCall : undefined);
+      expect(await check("df_live_invented")).toMatchObject({ outcome: "tools", tools: [...TOOLS] });
+      expect(await check("wrong")).toEqual({ outcome: "unconfirmed" });
+      expect(df.names()).toEqual(["get_action_balance"]);
+      // Were the test call ever to cost something, it is not made.
+      df.state.descriptions.get_action_balance = "Costs actions.";
+      expect(await check("df_live_invented")).toEqual({ outcome: "unconfirmed" });
+      expect(df.names()).toHaveLength(1);
+      df.state.descriptions = {};
       const client = dealframeClient(server.url, "df_live_invented");
       expect((await walk(dealframe(client))).plan.contacts).toHaveLength(1);
       await client.close();

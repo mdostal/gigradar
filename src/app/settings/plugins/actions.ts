@@ -109,9 +109,9 @@ export async function connectPluginAction(id: string, key: string): Promise<Acti
       probes: {
         ...realProbes,
         readKey: () => value,
-        mcp: async (url, k) => {
-          const answer = await realProbes.mcp!(url, k);
-          refused = answer.outcome === "refused";
+        mcp: async (url, k, testCall) => {
+          const answer = await realProbes.mcp!(url, k, testCall);
+          refused = answer.outcome === "refused" || answer.outcome === "unconfirmed";
           return answer;
         },
       },

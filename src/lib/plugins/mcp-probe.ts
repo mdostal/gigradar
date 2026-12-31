@@ -1,19 +1,24 @@
 /**
  * Asks a partner's MCP server which tools this key may use (PANT-4914).
  *
- * It sends `initialize` and `tools/list` and nothing else: no tool is
- * called, so no record is read and nothing is changed. The key travels only
+ * It sends `initialize` and `tools/list`. Some servers (DealFrame) list their
+ * tools to anyone, so for those `testCall` names one tool to call with the key.
+ * It is called without arguments, and only while the server marks it as
+ * read-only and does not say it costs anything. No other tool is called. The key travels only
  * in the Authorization header, only over https or to this computer, and
  * never past a redirect. The partner's own error text can hold anything, so
  * it is dropped here and callers get a fixed outcome.
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport, StreamableHTTPError } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { McpError } from "@modelcontextprotocol/sdk/types.js";
 
 export type McpAnswer =
   /** `version` is what the server reports about itself, or null. */
   | { outcome: "tools"; version: string | null; tools: string[] }
   | { outcome: "refused" }
+  /** The tools were listed, but the test call was refused or was not safe to make, so the key proves nothing. */
+  | { outcome: "unconfirmed" }
   | { outcome: "unreachable" }
   /** Something answered, but not as an MCP server. `status` is its HTTP status when it gave one. */
   | { outcome: "failed"; status?: number };
@@ -32,7 +37,10 @@ export function safeForKey(url: string): boolean {
   }
 }
 
-export async function listMcpTools(url: string, key: string, timeoutMs = TIMEOUT_MS): Promise<McpAnswer> {
+/** True when a tool's own description says that calling it draws from a paid balance (DealFrame's two documented wordings). */
+export const saysItSpends = (description = "") => /^\s*costs actions|metered:\s*spends actions/i.test(description);
+
+export async function listMcpTools(url: string, key: string, testCall?: string, timeoutMs = TIMEOUT_MS): Promise<McpAnswer> {
   if (!safeForKey(url)) return { outcome: "failed" };
   const signal = AbortSignal.timeout(timeoutMs);
   let answered = false;
@@ -52,12 +60,24 @@ export async function listMcpTools(url: string, key: string, timeoutMs = TIMEOUT
   try {
     await client.connect(transport, { timeout: timeoutMs });
     const tools: string[] = [];
+    let test: { safe: boolean } | undefined;
     let cursor: string | undefined;
     for (let page = 0; page < MAX_PAGES; page++) {
       const result = await client.listTools(cursor ? { cursor } : undefined, { timeout: timeoutMs });
       tools.push(...result.tools.map((t) => t.name));
+      const found = testCall ? result.tools.find((t) => t.name === testCall) : undefined;
+      if (found) test = { safe: found.annotations?.readOnlyHint === true && !saysItSpends(found.description) };
       cursor = result.nextCursor;
       if (!cursor) break;
+    }
+    if (testCall && test) {
+      if (!test.safe) return { outcome: "unconfirmed" };
+      try {
+        if ((await client.callTool({ name: testCall }, undefined, { timeout: timeoutMs })).isError) return { outcome: "unconfirmed" };
+      } catch (e) {
+        if (e instanceof McpError) return { outcome: "unconfirmed" };
+        throw e;
+      }
     }
     return { outcome: "tools", version: client.getServerVersion()?.version ?? null, tools };
   } catch (e) {

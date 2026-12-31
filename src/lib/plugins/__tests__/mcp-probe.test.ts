@@ -72,7 +72,7 @@ describe("listMcpTools (PANT-4914)", () => {
 
   it("gives up on a partner that never answers", async () => {
     const url = await serve(() => undefined);
-    expect((await listMcpTools(url, KEY, 200)).outcome).toBe("unreachable");
+    expect((await listMcpTools(url, KEY, undefined, 200)).outcome).toBe("unreachable");
   });
 
   it.each([
