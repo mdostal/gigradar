@@ -1341,6 +1341,8 @@ export interface LedgerNoteTitleRepair {
   /** The title without its note. */
   to: string;
   note: string;
+  /** False when the gig's raw payload is not an object, so the note is dropped rather than kept in `raw.ledgerNote`. */
+  noteKept: boolean;
 }
 
 /**
@@ -1363,16 +1365,19 @@ export function repairLedgerNoteTitles({ dryRun = true }: { dryRun?: boolean } =
     for (const row of rows) {
       const { title, note } = splitLedgerNote(row.title);
       if (note === null) continue;
-      repaired.push({ gigKey: row.key, from: row.title, to: title, note });
-      if (dryRun) continue;
       let raw = row.raw;
+      let noteKept = false;
       try {
         const parsed: unknown = raw === null ? {} : JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = JSON.stringify({ ...parsed, ledgerNote: note });
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          raw = JSON.stringify({ ...parsed, ledgerNote: note });
+          noteKept = true;
+        }
       } catch {
         // A payload that cannot be read is kept as it is; the title is still repaired.
       }
-      update.run(title, raw, row.key);
+      repaired.push({ gigKey: row.key, from: row.title, to: title, note, noteKept });
+      if (!dryRun) update.run(title, raw, row.key);
     }
     return { dryRun, repaired };
   });

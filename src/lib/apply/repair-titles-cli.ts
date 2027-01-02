@@ -14,7 +14,9 @@ const USAGE = "Usage: apply:repair-titles [--apply]";
 export function runRepairTitles(argv: string[], print: (line: string) => void = (l) => console.log(l), opts: DbOption = {}) {
   for (const arg of argv) if (arg !== "--apply") throw new Error(`unknown argument "${arg}". ${USAGE}`);
   const result = repairLedgerNoteTitles({ dryRun: !argv.includes("--apply") }, opts);
-  for (const r of result.repaired) print(`  ${r.gigKey}: "${r.from}" -> "${r.to}"`);
+  for (const r of result.repaired) {
+    print(`  ${r.gigKey}: "${r.from}" -> "${r.to}"${r.noteKept ? "" : ` (raw payload is not an object: note "${r.note}" is not kept)`}`);
+  }
   print(result.dryRun
     ? `${result.repaired.length} titles carry a ledger note; nothing changed (dry run, pass --apply).`
     : `${result.repaired.length} titles repaired.`);

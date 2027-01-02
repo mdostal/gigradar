@@ -147,7 +147,7 @@ const isGenderTag = (segment: string[]): boolean => segment.length >= 2 && segme
 // which job it is, so it is dropped from the title like a work-arrangement
 // trailer. It is recognised only when every part of it is a note, and at
 // least one part is a pay or hands-on note (the mark of a ledger note):
-// "(Backend, pay unknown)" and "(Remote Sensing)" are kept.
+// "(Backend, pay unknown)", "(Remote Sensing)" and "(Compensation)" are kept.
 
 /** Words a pay note is made of, besides amounts ("pay unknown", "rate $150/hr", "$180k-$220k", "comp TBD"). */
 const PAY_WORDS = new Set([
@@ -159,16 +159,27 @@ const PAY_WORDS = new Set([
 /** The words that say a part is about pay rather than merely made of words a pay note could contain. */
 const PAY_ANCHORS = new Set(["pay", "rate", "rates", "comp", "compensation", "salary", "budget"]);
 
+/** The words that say how much, or that nobody knows ("pay unknown", "comp TBD", "rate not listed"). */
+const PAY_QUALIFIERS = new Set(["unknown", "unclear", "unlisted", "unstated", "undisclosed", "tbd", "doe", "negotiable"]);
+
 /** Words a hands-on share note is made of, besides the percentage ("80% hands-on", "50% coding"). */
 const HANDS_ON_WORDS = new Set(["hands", "on", "handson", "coding", "code", "ic", "individual", "contributor", "technical", "tech", "building", "travel"]);
 
 const isAmount = (token: string): boolean => /^\d[\d.]*k?$/.test(token);
 
-/** "pay unknown", "rate $150/hr", "$180k-$220k", "€90k". */
+/**
+ * "pay unknown", "rate $150/hr", "$180k-$220k", "€90k". A pay word alone
+ * is not a note but a team or desk ("Analyst (Compensation)", "Trader
+ * (Rates)"): it needs an amount or a qualifier with it.
+ */
 function isPayNote(part: string): boolean {
   const tokens = keyTokens(part).map(plain);
   if (tokens.length === 0 || !tokens.every((w) => PAY_WORDS.has(w) || isAmount(w))) return false;
-  return tokens.some((w) => PAY_ANCHORS.has(w)) || (/[$€£]/.test(part) && tokens.some(isAmount));
+  if (/[$€£]/.test(part) && tokens.some(isAmount)) return true;
+  const has = (w: string) => tokens.includes(w);
+  const qualified = tokens.some((w) => isAmount(w) || PAY_QUALIFIERS.has(w)) ||
+    (has("not") && (has("listed") || has("posted"))) || (has("n") && has("a"));
+  return tokens.some((w) => PAY_ANCHORS.has(w)) && qualified;
 }
 
 /** "80% hands-on", "50% coding". */
@@ -179,13 +190,19 @@ function isHandsOnNote(part: string): boolean {
 
 /**
  * Where the work is, as a ledger note writes it ("remote", "Seattle or US
- * remote", "hybrid NYC"): a remote, hybrid or on-site marker and at most a
- * few other words. Only ever dropped inside a bracket that also has a pay
- * or hands-on note.
+ * remote", "remote in Austin"): a remote, hybrid or on-site marker as the
+ * last word after a short place, or as the first word followed by a region
+ * or a joining word ("in", "or", "based", ...). A marker word inside a team
+ * name is not a place: "Remote Sensing" and "Hybrid Cloud" are kept. Only
+ * ever dropped inside a bracket that also has a pay or hands-on note; a
+ * contract or full-time part is caught as an arrangement, not here.
  */
 function isWhereNote(part: string): boolean {
-  const tokens = words(normalizeArrangement(part));
-  return tokens.length > 0 && tokens.length <= 6 && tokens.some((w) => BARE_ARRANGEMENT_WORDS.has(plain(w)) || ENGAGEMENT_WORDS.has(plain(w)));
+  const tokens = words(normalizeArrangement(part)).map(plain);
+  if (tokens.length === 0 || tokens.length > 6) return false;
+  if (BARE_ARRANGEMENT_WORDS.has(tokens[tokens.length - 1]!)) return true;
+  const next = tokens[1];
+  return BARE_ARRANGEMENT_WORDS.has(tokens[0]!) && next !== undefined && (REGION_WORDS.has(next) || FILLER_WORDS.has(next));
 }
 
 /** The parts of a bracket: split on semicolons, commas, pipes, spaced dashes and spaced slashes. */

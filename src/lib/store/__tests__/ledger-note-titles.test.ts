@@ -36,7 +36,7 @@ describe("repairLedgerNoteTitles (#807)", () => {
   it("lists in a dry run and changes nothing", () => {
     const key = storeApplied("a1", NOTED);
     const result = repairLedgerNoteTitles({}, { db: temp.db() });
-    expect(result).toEqual({ dryRun: true, repaired: [{ gigKey: key, from: NOTED, to: "Head of Engineering", note: "remote; pay unknown" }] });
+    expect(result).toEqual({ dryRun: true, repaired: [{ gigKey: key, from: NOTED, to: "Head of Engineering", note: "remote; pay unknown", noteKept: true }] });
     expect(getGig(key, { db: temp.db() })?.title).toBe(NOTED);
   });
 
@@ -45,11 +45,18 @@ describe("repairLedgerNoteTitles (#807)", () => {
     const other = storeApplied("a2", "Head of Engineering (Seattle or US remote, 80% hands-on, pay unknown)", ["not", "an", "object"]);
     const plain = storeApplied("a3", "Staff Engineer (Backend)");
     const result = repairLedgerNoteTitles({ dryRun: false }, { db: temp.db() });
-    expect(result.repaired.map((r) => r.gigKey)).toEqual([noted, other]);
+    expect(result.repaired.map((r) => [r.gigKey, r.noteKept])).toEqual([[noted, true], [other, false]]);
     expect(getGig(noted, { db: temp.db() })).toMatchObject({ title: "Head of Engineering", raw: { board: "example", ledgerNote: "remote; pay unknown" } });
     expect(getGig(other, { db: temp.db() })).toMatchObject({ title: "Head of Engineering", raw: ["not", "an", "object"] });
     expect(getGig(plain, { db: temp.db() })?.title).toBe("Staff Engineer (Backend)");
     expect(repairLedgerNoteTitles({ dryRun: false }, { db: temp.db() }).repaired).toEqual([]);
+  });
+
+  it("says in the CLI output when a note cannot be kept", () => {
+    storeApplied("a1", NOTED, ["not", "an", "object"]);
+    const lines: string[] = [];
+    runRepairTitles([], (l) => lines.push(l), { db: temp.db() });
+    expect(lines[0]).toContain('note "remote; pay unknown" is not kept');
   });
 
   it("leaves a gig nobody applied to alone", () => {
@@ -62,6 +69,7 @@ describe("repairLedgerNoteTitles (#807)", () => {
     const lines: string[] = [];
     expect(runRepairTitles([], (l) => lines.push(l), { db: temp.db() }).dryRun).toBe(true);
     expect(lines.at(-1)).toContain("1 titles carry a ledger note");
+    expect(lines[0]).not.toContain("not kept");
     runRepairTitles(["--apply"], (l) => lines.push(l), { db: temp.db() });
     expect(getGig(key, { db: temp.db() })?.title).toBe("Head of Engineering");
     expect(() => runRepairTitles(["--force"], () => {}, { db: temp.db() })).toThrow("unknown argument");
