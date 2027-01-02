@@ -1,24 +1,24 @@
 # GigRadar
 
-**A free job and contract finder that runs on your own computer.** It checks listings against your rules, flags reposts, ghost jobs and scams, and tracks every application. Use it from Claude or another AI agent, or from a local page in your browser.
+**A free job and contract finder that runs on your own computer.** It checks listings against your rules, spots reposts and signs of a scam, and tracks every application. Use it from Claude or another AI agent, or from a local page in your browser.
 
 <img src="docs/assets/readme-listing-check.webp" width="300" align="right" alt="A GigRadar listing page with made-up data: a Fractional CTO role marked Scam risk and delisted, rejected because it is on-site only, with a pass or fail line for each rule">
 
 - **Says why.** Every listing gets a pass or fail for each of your rules: pay, hours, remote, role, contract type. Nothing disappears without a reason.
-- **Flags jobs that may not be real.** It links reposts of the same role into a chain, and checks the company and recruiter for warning signs such as a days-old domain or a look-alike name.
+- **Helps you avoid dead ends.** Ask it to link reposts of the same role, or to check a company or recruiter for warning signs such as a very young domain or a link that goes somewhere else. It remembers scams you marked, even when the name is respelled with look-alike letters.
 - **Remembers everything you sent.** Applications, replies, interviews and deadlines in one place, from your mail and the job sites. A queued application is never sent twice by accident.
-- **Drafts from what you have really done.** Each claim in a draft is matched to your own record. What it can't match, it asks you about.
+- **Drafts from what you have really done.** Each claim in a draft is matched to your own record. What it can't match, it marks for you to check.
 - **Yours.** There is no account with us, and your data is stored on your machine. AI features send what they need to the AI service you choose. Nothing goes to an employer until you turn that on.
 
 Works for full-time, contract and fractional work. Flags are warnings to check, not verdicts.
 
-*The picture uses made-up data.* Not connected to gigradar.io, a separate paid Upwork product.
+*The picture uses made-up data.*
 
 <br clear="right">
 
 ## Install
 
-You need [Node.js](https://nodejs.org) 22 or newer.
+You need [Node.js](https://nodejs.org) 22.12 or newer.
 
 ```
 git clone https://github.com/mdostal/gigradar.git
@@ -39,7 +39,7 @@ xattr -cr /Applications/gigradar.app
 
 **Native desktop window instead of a browser tab:** `npm run electron` runs the exact same app inside Electron (spawns the same server as a child process — server code never runs inside Electron's own process). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)'s "Two runtime modes" section for the details, and the roadmap entry for a fully packaged, auto-updating `.app`/`.dmg` (Tauri) beyond the unsigned build above.
 
-**What you need to bring:** your rules, and a one-time sign-in for each job site that requires one. Writing drafts and reading sites without a built-in connector also need your own Anthropic API key. Matching and tracking do not.
+**What you need to bring:** your rules, and a one-time sign-in for each job site that requires one. Drafts, job-alert emails and sites without a built-in connector also need AI access: your Claude Code login, or your own Anthropic, OpenAI or Google key. Matching does not.
 
 ## How it works
 
@@ -70,7 +70,7 @@ Day to day you run GigRadar by asking an AI agent: Claude Code, Claude Desktop, 
 
 - **Your profile & needs** — roles, skills, rate/hours thresholds (see `Needs`/`EngagementProfile` below), remote-only, etc.
 - **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial Search, plus custom-source presets such as Indeed, Greenhouse and BTG) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
-- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered in the LLM key form on the local page; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
+- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, job-alert emails, assisted-apply drafting) use your Claude Code login or your own Anthropic, OpenAI or Google key, set on the local page; profile-assist needs an Anthropic key; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
 
 **Connect your agent:** `npm run mcp` starts the MCP server. Its tools cover the daily loop: sweep, shortlist, explain a rejection, drafts, the apply queue, the inbox, companies and interviews. [`docs/mcp-setup.md`](docs/mcp-setup.md) has settings to copy for Claude Code, Claude Desktop and T3 Code.
 
@@ -150,7 +150,7 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 - **Scheduler:** cron-driven scans with per-source backoff.
 - **Notifications:** a popup only for what you must do or want to know now (a reply, an interview, a call about to start, an application that needs your answer, a board that signed you out), and one daily summary for the rest. Choose per kind, quiet hours and a daily maximum in Settings > Notifications.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). Docs, including the design and process story: [mdostal.github.io/gigradar/docs](https://mdostal.github.io/gigradar/docs/).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). More docs are in [`docs/`](docs/).
 
 ## Support this project
 
