@@ -5,7 +5,8 @@ import { listIssues } from "../../notify/issues.js";
 import { getGig, listApplicationLedger, listInterviewRounds, listStageHistory, recordApplication, recordApplicationEvent, recordScan } from "../../store/index.js";
 import { useTempDb } from "../../store/__tests__/apply-store-helpers.js";
 import { listCardeaEvents, listCardeaQuestions } from "../../store/cardea-events.js";
-import { listInteractions, recordInteraction } from "../../store/people.js";
+import { listInteractions, recordInteraction, setRelationshipContext, upsertPerson } from "../../store/people.js";
+import { approveWarmOutreach, getWarmLead, recordWarmLeadOutcome, recordWarmOutreachSent, upsertWarmLead } from "../../store/warm-leads.js";
 import { cardeaContextRequestSchema, cardeaEventSchema, type CardeaEventInput } from "../contract.js";
 import { answerCardeaQuestion } from "../ingest.js";
 import { FakeCardea, sampleEvents, type FakeConfig } from "./fake-cardea.js";
@@ -33,6 +34,26 @@ function kestrel(id: string, extra: Record<string, unknown> = {}, text = "Do you
     contractVersion: "1", eventId: id, type: "message.received", occurredAt: "2026-07-04T10:00:00Z", account: "owner@mail.example", channel: "email",
     sourceUrl: `https://cardea.example/e/${id}`, person: { name: "Sam Okoro", address: "sam@kestrelanalytics.example" }, thread: { id: "th-k" },
     message: { id: `<${id}@k.example>`, subject: "Your application", text, listMail: false }, ...extra,
+  } as CardeaEventInput;
+}
+
+/** A LinkedIn draft GigRadar wrote, the owner approved and Cardea sent: person 1, draft (warm lead) 1, unless more exist. */
+function sentDraft(name = "Rin Vale", gigKey = SRE, channel = "linkedin-message"): { personId: number; draftId: number } {
+  const db = temp.db();
+  const person = upsertPerson({ name }, { db });
+  setRelationshipContext(person.id, { howKnown: "Worked together before", warmthTier: "warm" }, { db });
+  const lead = upsertWarmLead({ personId: person.id, gigKey, relation: "connection", source: "detect" }, { db });
+  const message = `Hi ${name}, would you refer me?`;
+  approveWarmOutreach(lead.id, { message, approach: "referral-ask", channel, ownerApproved: true }, { db });
+  recordWarmOutreachSent(lead.id, { sentAt: "2026-07-02T09:00:00Z" }, { db });
+  return { personId: person.id, draftId: lead.id };
+}
+
+/** A LinkedIn outcome from Cardea. */
+function outcome(id: string, type: "linkedin.accepted" | "linkedin.replied", outreach: Record<string, unknown>, extra: Record<string, unknown> = {}): CardeaEventInput {
+  return {
+    contractVersion: "1.1", eventId: id, type, occurredAt: "2026-07-08T14:00:00Z", account: "owner-linkedin", channel: "linkedin",
+    sourceUrl: `https://cardea.example/e/${id}`, outreach, ...extra,
   } as CardeaEventInput;
 }
 
@@ -85,11 +106,12 @@ describe("the sample events, sent by a fake Cardea", () => {
   });
 
   it("the same events again change nothing, nor does the same message under a new event id", async () => {
+    sentDraft();
     const cardea = fake();
     for (const event of sampleEvents()) await cardea.send(event);
     await cardea.send(kestrel("k1"));
     const before = everything();
-    for (const event of [...sampleEvents(), kestrel("k1"), { ...sampleEvents()[0]!, eventId: "evt-1-again" }]) {
+    for (const event of [...sampleEvents(), kestrel("k1"), { ...sampleEvents()[0]!, eventId: "evt-1-again" }, { ...sampleEvents()[8]!, eventId: "evt-9-again" }]) {
       expect(await cardea.send(event)).toMatchObject({ receipt: "already-had", changes: [] });
     }
     expect(everything()).toEqual(before);
@@ -332,6 +354,98 @@ describe("late, mixed up and look-alike events", () => {
     expect(notice.changes).not.toContain("waiting for your reply");
     expect(notice.threadIsTheirs).toBe("not-sure");
     expect((await from("h3", "kim@harborlight.example", "Hello", "Do you have time for a chat?")).match.gigKey).toBe(harbor);
+  });
+});
+
+describe("what came of a LinkedIn outreach", () => {
+  const lead = (id: number) => getWarmLead(id, { db: temp.db() });
+  const cardeaHistory = (personId: number) => listInteractions({ personIds: [personId] }, { db: temp.db() }).filter((i) => i.source === "cardea");
+
+  it("the sample events: an accepted request goes into the history, an answer marks the draft replied", async () => {
+    const { personId, draftId } = sentDraft();
+    const cardea = fake();
+    const [accepted, replied] = sampleEvents().slice(7);
+    expect(await cardea.send(accepted!)).toMatchObject({ receipt: "taken", changes: ["history", "connection accepted"] });
+    expect(lead(draftId)).toMatchObject({ status: "sent" });
+    expect(cardeaHistory(personId)).toMatchObject([{ kind: "fact", summary: "Accepted the LinkedIn connection request." }]);
+
+    expect(await cardea.send(replied!)).toMatchObject({ receipt: "taken", changes: ["history", "replied"] });
+    expect(lead(draftId)).toMatchObject({ status: "replied" });
+    expect(listCardeaEvents({}, { db: temp.db() }).map((e) => e.sourceUrl)).toEqual(["https://cardea.example/e/evt-8", "https://cardea.example/e/evt-9"]);
+  });
+
+  it("is sent once: the same event, or the same outcome for the same draft under a new id, changes nothing", async () => {
+    const { draftId } = sentDraft();
+    const cardea = fake();
+    await cardea.send(outcome("o1", "linkedin.accepted", { draftId }));
+    await cardea.send(outcome("o2", "linkedin.replied", { draftId }));
+    const before = [everything(), lead(draftId)];
+    for (const event of [outcome("o1", "linkedin.accepted", { draftId }), outcome("o3", "linkedin.accepted", { draftId }), outcome("o4", "linkedin.replied", { draftId }, { occurredAt: "2026-07-09T08:00:00Z" })]) {
+      expect(await cardea.send(event)).toMatchObject({ receipt: "already-had", changes: [] });
+    }
+    expect([everything(), lead(draftId)]).toEqual(before);
+  });
+
+  it("an id GigRadar does not know is refused, never guessed, and leaves no trace", async () => {
+    const { personId, draftId } = sentDraft();
+    const other = sentDraft("Kit Lowe", DATA);
+    const cardea = fake();
+    const before = [everything(), lead(draftId), lead(other.draftId)];
+    const cases: [CardeaEventInput, string][] = [
+      [outcome("u1", "linkedin.replied", { draftId: 999 }), "outreach.draftId"],
+      [outcome("u2", "linkedin.accepted", { personId: 999 }), "outreach.personId"],
+      [outcome("u3", "linkedin.replied", { draftId, personId: other.personId }), "different people"],
+      [outcome("u4", "linkedin.replied", {}), "outreach"],
+    ];
+    for (const [event, reason] of cases) {
+      const answer = await cardea.send(event);
+      expect(answer).toMatchObject({ receipt: "refused", reason: expect.stringContaining(reason) });
+    }
+    expect((await cardea.post("events", JSON.stringify(outcome("u5", "linkedin.replied", { personId: 4242 })))).status).toBe(422);
+    expect([everything(), lead(draftId), lead(other.draftId)]).toEqual(before);
+    expect(personId).not.toBe(other.personId);
+  });
+
+  it("carries no text of the answer, nor anything else: such an event is refused", async () => {
+    const { draftId } = sentDraft();
+    const cardea = fake();
+    const before = everything();
+    for (const extra of [
+      { outreach: { draftId, text: "Happy to help, call me." } },
+      { message: { id: "m1", text: "Happy to help, call me.", listMail: false } },
+      { thread: { id: "t1", messages: [{ at: "2026-07-08T14:00:00Z", fromOperator: false, text: "Happy to help, call me." }] } },
+      { person: { name: "Rin Vale" } },
+      { channel: "email" },
+    ]) {
+      const answer = await cardea.send(outcome("x1", "linkedin.replied", { draftId }, extra));
+      expect(answer.receipt).toBe("refused");
+      expect(JSON.stringify(answer)).not.toContain("call me");
+    }
+    expect(everything()).toEqual(before);
+    expect(lead(draftId)).toMatchObject({ status: "sent" });
+  });
+
+  it("with only a person, moves their one sent LinkedIn draft, and none when several are out", async () => {
+    const { personId, draftId } = sentDraft();
+    expect(await fake().send(outcome("p1", "linkedin.replied", { personId }))).toMatchObject({ receipt: "taken", changes: ["history", "replied"] });
+    expect(lead(draftId)).toMatchObject({ status: "replied" });
+
+    const two = sentDraft("Kit Lowe", DATA);
+    const db = temp.db();
+    const second = upsertWarmLead({ personId: two.personId, gigKey: LEAD, relation: "connection", source: "detect" }, { db });
+    approveWarmOutreach(second.id, { message: "Hi again, would you refer me?", approach: "referral-ask", channel: "linkedin-message", ownerApproved: true }, { db });
+    recordWarmOutreachSent(second.id, { sentAt: "2026-07-03T09:00:00Z" }, { db });
+    const answer = await fake().send(outcome("p2", "linkedin.replied", { personId: two.personId }));
+    expect(answer).toMatchObject({ receipt: "taken", changes: ["history", "several drafts are out to this person: send draftId to move one"] });
+    expect([lead(two.draftId)?.status, lead(second.id)?.status]).toEqual(["sent", "sent"]);
+    expect(cardeaHistory(two.personId)).toMatchObject([{ kind: "inbound-message" }]);
+  });
+
+  it("an answer to a draft the owner already closed keeps what the owner said", async () => {
+    const { draftId } = sentDraft();
+    recordWarmLeadOutcome(draftId, "declined", { at: "2026-07-05T09:00:00Z" }, { db: temp.db() });
+    expect(await fake().send(outcome("c1", "linkedin.replied", { draftId }))).toMatchObject({ receipt: "taken", changes: ["history", "draft already declined: kept"] });
+    expect(lead(draftId)).toMatchObject({ status: "declined" });
   });
 });
 

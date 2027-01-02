@@ -4,7 +4,7 @@ GigRadar keeps jobs and the career record. Cardea, the assistant that owns mail,
 They share no database: Cardea posts events to GigRadar and asks it for context, over the two addresses below. Nothing here
 sends a message; approvals stay where they are.
 
-- Contract version: `1.0`. Send `contractVersion: "1"` or `"1.x"`. New optional fields and event types raise the minor version.
+- Contract version: `1.1` (1.1 added `linkedin.accepted` and `linkedin.replied`). Send `contractVersion: "1"` or `"1.x"`. New optional fields and event types raise the minor version.
 - Code: `src/lib/cardea/contract.ts`. Change it together with this file.
 - One sample of every event type: [cardea-events.samples.json](cardea-events.samples.json). GigRadar's own tests send exactly these.
 - A fake Cardea for tests: `src/lib/cardea/__tests__/fake-cardea.ts`.
@@ -47,6 +47,7 @@ Send events in the order they happened, one at a time. After no answer or a `500
 | `booking.made`, `booking.moved`, `booking.cancelled` | `booking`: `id` (the same for all three), `calendarUid`, `title`, `startsAt`, `endsAt`, `timeZone` (IANA), `people` (`name`, `email`), `link`, `location`. A move carries the new times. |
 | `call.completed` | `call`: `id`, `bookingId` or `calendarUid` when it was booked, `startedAt`, `endedAt`, `summary`, `purpose` (`interview`, `screen`, `other`), `nextStep` (`text`, `by`: `operator` or `them`, `dueAt`). |
 | `sender.judged` | `person` and `judgement`: `verdict` (`vendor`, `spam`, `scam`), `reason`. |
+| `linkedin.accepted`, `linkedin.replied` | `outreach` only (below). `channel` must be `linkedin`. No `person`, `thread`, `message` or `about`. |
 
 ### `message`
 
@@ -65,7 +66,7 @@ GigRadar reads the text to decide what it is about, then drops it. It keeps the 
 
 ```json
 {
-  "contractVersion": "1.0",
+  "contractVersion": "1.1",
   "eventId": "evt-1",
   "receipt": "taken",
   "match": { "status": "matched", "gigKey": "exampleboard:platform-lead" },
@@ -94,6 +95,32 @@ never move back, and an old event never undoes a newer one. A booking event that
 booking changes nothing, and so does an older invite in a message. A call is written up on the interview its `bookingId` or `calendarUid`
 names; with neither, on one that began within 30 minutes of it. A call with `purpose: "other"` that names no booking only goes
 into the history. A call held on a cancelled booking puts that interview back on. A scam verdict raises an issue and an unverified report; it blocks nothing by itself.
+
+## What came of a LinkedIn outreach
+
+GigRadar picks the people and writes the drafts. Cardea sends a text the owner approved, once a LinkedIn sign-in works, and
+tells GigRadar what came of it with two events:
+
+- `linkedin.accepted`: a connection request was accepted.
+- `linkedin.replied`: the person answered.
+
+```json
+{ "contractVersion": "1.1", "eventId": "evt-9", "type": "linkedin.replied", "occurredAt": "2026-07-08T14:00:00Z", "account": "owner-linkedin", "channel": "linkedin", "sourceUrl": "https://cardea.example/e/evt-9", "outreach": { "draftId": 1, "personId": 1 } }
+```
+
+- `outreach` names GigRadar's own ids, never Cardea's: `draftId` (the warm lead the draft belongs to) or `personId`, or both.
+  At least one is required. Nothing else may be in it.
+- **The answer's text is never in the event.** It stays in Cardea; `sourceUrl` links to it. An event carrying text, a thread
+  or any other field is refused.
+- **An id GigRadar does not know is refused, never guessed** (`receipt: "refused"`, HTTP 422, with a `reason` that names the
+  field). So is a `draftId` and `personId` that name different people. Nothing of a refused event is kept; Cardea shows the
+  refusal to its operator.
+- **Each is sent once.** The same `eventId` twice changes nothing, and neither does a second event of the same type for the
+  same draft under a new `eventId`: `already-had`.
+- With only a `personId`, the event applies to that person's one sent LinkedIn draft. If several are out, it goes into the
+  person's history and moves no draft; send `draftId` to move one.
+- `linkedin.replied` marks a sent draft `replied`, which closes its follow-up. A draft the owner already closed keeps what they
+  said. `linkedin.accepted` goes into the person's history.
 
 ## Context before answering
 
