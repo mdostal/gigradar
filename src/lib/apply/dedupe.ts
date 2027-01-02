@@ -12,7 +12,8 @@
 // misses is still caught by the same-gig checks and by the site itself; a
 // false duplicate silently drops a real role. So seniority, team, region
 // and technology words are all kept, and the only trailers dropped from a
-// title are ones that say purely how or where the work is done.
+// title are ones that say purely how or where the work is done, and a
+// bracketed ledger note about pay or hands-on share (#807).
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { listingIdsOf } from "../store/listing-identity.js";
@@ -328,7 +329,8 @@ function parseRole(role: string): ParsedRole {
  * Role: only a trailer that is purely a work-arrangement marker is dropped
  * (remote, hybrid, on-site, contract, full-time, part-time, a gender tag
  * like "(m/f/d)"), together with a place that directly follows a remote
- * marker ("Remote, US"). Everything else is kept: seniority ("Senior" vs
+ * marker ("Remote, US"), and a bracketed ledger note ("(remote; pay
+ * unknown)", see splitLedgerNote()). Everything else is kept: seniority ("Senior" vs
  * "Staff"), team ("(Backend)" vs "(Frontend)"), territory ("- EMEA" vs
  * "- APAC"), and any other trailer ("- Platform").
  */
