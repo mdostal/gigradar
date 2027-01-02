@@ -1,0 +1,53 @@
+name: hiring-posts-source
+title: "Hiring posts: find people who hire by post, check that they really do, and write to them"
+description: "A hiring post is a person to write to, not a listing to apply to. The run's agent reads the post and core checks its quotes. The first story goes from one post to a researched draft. Planned from triage t-045, revised after the grill."
+target_codebase: github.com/mdostal/gigradar (repository root)
+methodology: tdd
+version_bump: minor
+sidecar_retention: committed
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+planning_team:
+  matched_tags:
+    - architecture
+    - data
+  roster:
+    - planner
+    - independent grill
+  per_tag_reasoning:
+    architecture: "A new record beside Gig that reuses people, research, networking and the approval route."
+    data: "Three tables on first use; a blind trial on invented posts and a live count."
+  confidence: matched
+  gate_decisions:
+    architecture: included
+    data: included
+review_rule: "Four weeks after hp-03 or at 20 answered posts, whichever is first. Under 60% right: fix skill or searches before hp-04. Under 2 real hires: stop the searches, keep the hand-over. See design 3.3."
+external_dependencies:
+  - story: hp-05-hand-over-for-approval
+    needs: "PANT-3743 merged to dev"
+stories:
+  - id: hp-01-post-to-draft
+    title: "One hiring post becomes a checked record, researched, with a message draft"
+    complexity: high
+    depends_on: []
+  - id: hp-02-never-twice
+    title: "Before a draft it is clear whether we already wrote, and what was sent gets a follow-up"
+    complexity: medium
+    depends_on:
+      - hp-01-post-to-draft
+  - id: hp-03-searches-in-the-tab
+    title: "Runs read the due post searches in the visible tab, within daily limits"
+    complexity: medium
+    depends_on:
+      - hp-01-post-to-draft
+  - id: hp-04-routes-and-comment
+    title: "The best way to reach each person, notes used this month, and an optional comment afterwards"
+    complexity: low
+    depends_on:
+      - hp-02-never-twice
+  - id: hp-05-hand-over-for-approval
+    title: "The message goes to the owner's approval page, and the post knows when it was sent"
+    complexity: low
+    depends_on:
+      - hp-02-never-twice

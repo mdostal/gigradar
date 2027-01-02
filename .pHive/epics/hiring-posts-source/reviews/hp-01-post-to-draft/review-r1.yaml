@@ -1,0 +1,131 @@
+skill_invoked: skills/review/SKILL.md
+story: hp-01-post-to-draft
+pr: 717
+head: b85129cf
+round: 1
+earlier_findings: none
+change_verdict: needs_revision
+verdict_reason: >
+  audit-first walk: complete (16/17 ACs evidenced, LIVE absent before a deploy, 1/1 refs re-read).
+  spec-fidelity fails on two points: a common LinkedIn link form gives no post id, and the skill
+  sets no pace for signed-in pages. Both fixes are small. Everything else holds.
+rubric:
+  spec-fidelity: fail            # critical: F1, F2
+  domain-compliance: pass        # critical: only files the story names, plus their tests
+  security: pass                 # critical: nothing sends; outside text is marked; no secrets
+  architecture: pass             # critical: core knows no owner, role or country
+  convention-adherence: pass     # improvement
+  performance: pass              # improvement
+  test-coverage: fail            # improvement: F1, F3 and F5 have no test
+findings:
+  - id: F1
+    severity: critical
+    category: spec-fidelity
+    file: src/lib/hiring-posts/post-key.ts:18
+    fix_before_merge: true
+    finding: >
+      `\b` before activity|share|ugcPost does not match after an underscore. LinkedIn's link for a post
+      without words in the slug is /posts/<name>_activity-<id>-<code>. It gets a key from the path, not
+      the id, so the same post opened from the feed is a second row. An erased or answered post comes
+      back as new that way.
+    why_now: Only the hash is stored. For an erased post a wrong key can't be corrected later.
+    suggestion: >
+      Use (?<![a-z0-9]) instead of \b, and add `_activity-` and `_ugcPost-` links to post-key.test.ts:8.
+  - id: F2
+    severity: critical
+    category: spec-fidelity
+    file: .claude/skills/gigradar-hiring-posts/SKILL.md:167
+    fix_before_merge: true
+    finding: >
+      Design 3.4 wants signed-in pages read "at a person's pace". The skill has the visible tab, never
+      headless and stop at a warning, but nothing on pace or number. The rule also comes only in step 5,
+      while step 3 already sends the agent to the author's profile. Core has no limit before hp-03.
+    why_now: The plan rates a restricted account as a high risk, and the LIVE check opens real pages.
+    suggestion: >
+      Move the paragraph before step 1 and add: one page at a time, at a person's pace, only the post, its
+      author's profile and the thread; no scrolling through feeds or lists.
+  - id: F3
+    severity: improvement
+    category: test-coverage
+    file: src/lib/hiring-posts/reading.ts:31-37
+    fix_before_merge: true
+    finding: >
+      A quote of only "." or only a zero-width space passes, for the hire and the role alike, so a post can
+      be stored as hiring with no words as proof. Also \w knows ASCII only: "Architekt" is accepted from
+      "Architektür", and "CTO" from "CTOé", the case the comment says is refused.
+    why_now: The quotes are the only check core makes. One line, next to F1.
+    suggestion: Require at least one \p{L} or \p{N}, and use \p{L}\p{N}_ with the u flag at both ends.
+  - id: F4
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/hiring-posts.ts:248
+    fix_before_merge: false
+    finding: >
+      A post joined with `sameAs` stays aside even when the post it points to is gone or erased. A founder
+      removes a post and writes it again: the live one is hidden behind "same need as #1" and #1 is under
+      gone. After #1 is erased the reason points to a post that can't be opened. Both reproduced.
+    suggestion: Let same_as set a post aside only while the other one is open. Needed before hp-02 at the latest.
+  - id: F5
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/hiring-posts.ts:207-213
+    fix_before_merge: false
+    finding: >
+      Author, profile link, headline and posted day given for a known post are dropped without a word, and
+      no tool can add them. A post first handed over as bare text can never get its author, so a scam mark
+      on that author is never found. Reproduced.
+    suggestion: Fill empty fields for `known` and `cut-off` too, never replacing a value with null.
+  - id: F6
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/store/hiring-posts.ts:167-170
+    fix_before_merge: false
+    finding: >
+      After any change of the text the owner's answer no longer counts. The owner says "sells a service",
+      the author adds "Thanks", the agent reads hiring, and the post is back in the list with no hint that
+      the owner had answered. The pull request names this as a choice, and it is right for "filled". But
+      design 3.3 says the owner's word is never overwritten.
+    suggestion: Keep the rule, but show the earlier answer in the reasons, e.g. "you read an earlier text as offering".
+  - id: F7
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/hiring-posts/post-key.ts:5
+    fix_before_merge: false
+    finding: >
+      Shared links of the two hand-over places keep their tracking: X's `s` and `t`, Reddit's `share_id`.
+      x.com/i/status/<id> and x.com/<name>/status/<id> differ, and so do www and old Reddit. Each gives a second row.
+    suggestion: Drop these names per host and take the id for X and Reddit. Best done with F1, since keys can't be recomputed after an erase.
+  - id: F8
+    severity: improvement
+    category: security
+    file: src/lib/store/hiring-posts.ts:145-149
+    fix_before_merge: false
+    finding: >
+      Erasing empties the columns, but SQLite keeps freed pages (secure_delete is 0). After an erase and a
+      checkpoint 886 of 900 markers of a long text were still in the file, and a copy of the file takes them along.
+      docs/hiring-posts.md says the text is erased and names only backups.
+    suggestion: Turn on PRAGMA secure_delete around the erase, or say it in the docs.
+  - id: F9
+    severity: improvement
+    category: convention-adherence
+    file: src/mcp/tools/hiring-posts.ts:73
+    fix_before_merge: false
+    finding: >
+      `erase` can't be undone, but the tool says destructiveHint false. remove_resume and merge_gigs say true.
+      The outline asked for WRITE_IDEMPOTENT, so this is a question for the plan.
+    suggestion: Mark the tool as destructive, or let the skill ask the owner first.
+  - id: F10
+    severity: improvement
+    category: spec-fidelity
+    file: src/lib/hiring-posts/__tests__/fixtures/trial.json
+    fix_before_merge: false
+    finding: >
+      The 40 post links use real platform hosts with made-up ids. The story allows such hosts only for a link
+      test, and no test reads this file.
+    suggestion: Use .example hosts, or note the exception. The trial need not be repeated for that.
+notes:
+  - The trial does not prove a rate. 0 of 30 allows a true error near 10%, 10 of 10 a true find rate near 74%, 5 of 5 recruiters says little.
+  - The posts are invented, English and complete. Cut-off views, reposts, comments, research, corrections, the record tool and the draft were not part of it.
+  - Core checks that a quote is there, not that it means what the reading says. "need a fractional CTO" out of "You don't need a fractional CTO" is accepted. That is the design; the agent, the owner and the counts carry it.
+  - Older builds accept a config with hiringPosts and drop it on the next save, as the docs say. The section is strict, so a build of this story rejects the whole config if a later story adds a key inside it.
+  - Two processes opening a database that still lacks columns of an older story can collide in db.ts ("duplicate column name"). Seen once in a probe; that code is not part of this change.
