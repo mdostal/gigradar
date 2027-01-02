@@ -39,6 +39,14 @@ test("rewriteLinks sends mirrored assets to /repo and other files to GitHub", ()
   );
 });
 
+test("rewriteLinks rewrites an HTML image the same way, but not one written as code", () => {
+  const html = '<img src="m7-ui/after.webp" width="300" alt="A page">';
+  const out = rewriteLinks(`${html}\n\n\`${html}\` <img src="https://x.test/a.png">`, "docs/m7-ui-review.md", published, mirrored);
+  assert.match(out, /^<img src="[^"]*\/repo\/docs\/m7-ui\/after\.webp" width="300" alt="A page">/);
+  assert.ok(out.includes(`\`${html}\``));
+  assert.ok(out.includes('src="https://x.test/a.png"'));
+});
+
 test("rewriteLinks rewrites links whose text is a code span", () => {
   const out = rewriteLinks("See [`docs/mcp-setup.md`](./mcp-setup.md) and `[z](./mcp-setup.md)`.", "docs/a.md", published, mirrored);
   assert.equal(out, `See [\`docs/mcp-setup.md\`](${BASE}/setup/mcp/) and \`[z](./mcp-setup.md)\`.`);
