@@ -3821,9 +3821,14 @@ disagree.
   80% hands-on, pay unknown)", is dropped like a marker when every part of
   it (split on `;`, `,`, `|`, spaced dashes and slashes) is a pay note
   ("pay unknown", "$180k-$220k", "rate $150/hr"), a hands-on share ("80%
-  hands-on"), a marker, or a short phrase with a remote/hybrid/on-site
-  marker, and at least one part is a pay or hands-on note. "(Backend, pay
-  unknown)" and "(Remote Sensing)" are kept. `;` is also a trailer
+  hands-on"), a marker, or a short place with a remote/hybrid/on-site
+  marker as its last word, or as its first word followed by a region or a
+  joining word ("remote in Austin"), and at least one part is a pay or
+  hands-on note. A pay word needs an amount or a qualifier ("unknown",
+  "TBD", "not listed", ...), so "(Compensation)" and "(Rates)" are desks,
+  not notes. "(Backend, pay unknown)", "(Remote Sensing, pay unknown)" and
+  "(Remote Sensing)" are kept, and so is a bare city without a marker
+  ("(Seattle, pay unknown)", on the safe side). `;` is also a trailer
   separator outside brackets. `splitLedgerNote()` takes such a note out of
   a title: `importApplications()` and record_application store the bare
   title on a new gig and keep the note in `raw.ledgerNote`, and `npm run
