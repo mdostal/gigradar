@@ -11,7 +11,7 @@ import { claimNextApplyItem, completeApplyItem, enqueueApplication, recoverStale
 import { closeDb, getDb } from "../../store/db.js";
 import { recordScan } from "../../store/gigs.js";
 import type { Gig } from "../../types.js";
-import { companyRoleKey, DEFAULT_DUPLICATE_WINDOW_DAYS, findDuplicateApplication, sameCompanyRole, similarCompanyRole } from "../dedupe.js";
+import { companyRoleKey, DEFAULT_DUPLICATE_WINDOW_DAYS, findDuplicateApplication, sameCompanyRole, similarCompanyRole, splitLedgerNote } from "../dedupe.js";
 
 describe("companyRoleKey", () => {
   const base = companyRoleKey("Example Robotics", "Staff Engineer");
@@ -499,5 +499,58 @@ describe("similarCompanyRole (#475)", () => {
     [["", "Senior Platform Engineer"], ["", "Senior Platform Engineer"]],
   ])("does not match %j and %j", ([ca, ra], [cb, rb]) => {
     expect(similarCompanyRole({ company: ca!, role: ra! }, { company: cb!, role: rb! })).toBe(false);
+  });
+});
+
+describe("ledger notes in a title (#807)", () => {
+  const same = (a: string, b: string) => sameCompanyRole({ company: "Harbor Freightworks", role: a }, { company: "Harbor Freightworks", role: b });
+
+  it.each([
+    ["Head of Engineering", "Head of Engineering (remote; pay unknown)"],
+    ["Head of Engineering (Seattle or US remote, 80% hands-on, pay unknown)", "Head of Engineering (remote; pay unknown)"],
+    ["Fractional CTO", "Fractional CTO (pay $180k-$220k)"],
+    ["Fractional CTO", "Fractional CTO [rate $150/hr, remote]"],
+    ["Interim CFO", "Interim CFO (50% hands-on; comp TBD)"],
+    ["Head of Engineering - Remote", "Head of Engineering; remote"],
+    ["Head of Engineering", "Head of Engineering (remote in Austin, rate not listed)"],
+    ["Head of Engineering", "Head of Engineering (hybrid, pay n/a)"],
+    ["Fractional CTO", "Fractional CTO ($150/hr)"],
+  ])("%s is %s", (a, b) => {
+    expect(same(a, b)).toBe(true);
+  });
+
+  it.each([
+    ["Staff Engineer (Backend)", "Staff Engineer (Frontend)"],
+    ["Staff Engineer (Backend, pay unknown)", "Staff Engineer"],
+    ["Engineer (Remote Sensing)", "Engineer"],
+    ["Head of Engineering (remote; pay unknown)", "Head of Engineering (Onsite)"],
+    ["Head of Engineering (full-time, pay unknown)", "Head of Engineering (Contract, pay unknown)"],
+    ["Staff Engineer (Backend; remote)", "Staff Engineer (Frontend; remote)"],
+    // A pay word alone is a team or desk, not a note.
+    ["Analyst (Compensation)", "Analyst"],
+    ["Analyst (Compensation)", "Analyst (Budget)"],
+    ["Trader (Rates)", "Trader"],
+    ["Manager (Pay)", "Manager"],
+    ["Analyst (Compensation, remote)", "Analyst"],
+    // A marker word inside a team name is not a place.
+    ["Engineer (Remote Sensing, pay unknown)", "Engineer"],
+    ["Engineer (Contract Management, pay unknown)", "Engineer"],
+    ["Engineer (Hybrid Cloud, pay unknown)", "Engineer"],
+    // A bare city with no remote marker stays in the title (erring on the safe side).
+    ["Head of Engineering (Seattle, pay unknown)", "Head of Engineering"],
+  ])("%s is not %s", (a, b) => {
+    expect(same(a, b)).toBe(false);
+  });
+
+  it("splits the note from the title and keeps any other bracket", () => {
+    expect(splitLedgerNote("Head of Engineering (remote; pay unknown)")).toEqual({ title: "Head of Engineering", note: "remote; pay unknown" });
+    expect(splitLedgerNote("Head of Engineering (Seattle or US remote, 80% hands-on, pay unknown)"))
+      .toEqual({ title: "Head of Engineering", note: "Seattle or US remote, 80% hands-on, pay unknown" });
+    expect(splitLedgerNote("Staff Engineer (Backend)")).toEqual({ title: "Staff Engineer (Backend)", note: null });
+    expect(splitLedgerNote("Staff Engineer (Remote)")).toEqual({ title: "Staff Engineer (Remote)", note: null });
+    expect(splitLedgerNote("(pay unknown)")).toEqual({ title: "(pay unknown)", note: null });
+    expect(splitLedgerNote("Analyst (Compensation)")).toEqual({ title: "Analyst (Compensation)", note: null });
+    expect(splitLedgerNote("Trader (Rates)")).toEqual({ title: "Trader (Rates)", note: null });
+    expect(splitLedgerNote("Engineer (Remote Sensing, pay unknown)")).toEqual({ title: "Engineer (Remote Sensing, pay unknown)", note: null });
   });
 });

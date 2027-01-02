@@ -12,7 +12,8 @@
 // misses is still caught by the same-gig checks and by the site itself; a
 // false duplicate silently drops a real role. So seniority, team, region
 // and technology words are all kept, and the only trailers dropped from a
-// title are ones that say purely how or where the work is done.
+// title are ones that say purely how or where the work is done, and a
+// bracketed ledger note about pay or hands-on share (#807).
 import { getDb } from "../store/db.js";
 import type { DbOption } from "../store/gigs.js";
 import { listingIdsOf } from "../store/listing-identity.js";
@@ -139,6 +140,112 @@ const isRegionOnly = (segment: string[]): boolean =>
 
 const isGenderTag = (segment: string[]): boolean => segment.length >= 2 && segment.every((w) => GENDER_TAG_LETTERS.has(w));
 
+// Ledger notes (#807). An applications ledger, or an agent recording an
+// application, writes its own notes about the job into a bracket after the
+// title: "Head of Engineering (remote; pay unknown)", "(Seattle or US
+// remote, 80% hands-on, pay unknown)". Such a bracket says nothing about
+// which job it is, so it is dropped from the title like a work-arrangement
+// trailer. It is recognised only when every part of it is a note, and at
+// least one part is a pay or hands-on note (the mark of a ledger note):
+// "(Backend, pay unknown)", "(Remote Sensing)" and "(Compensation)" are kept.
+
+/** Words a pay note is made of, besides amounts ("pay unknown", "rate $150/hr", "$180k-$220k", "comp TBD"). */
+const PAY_WORDS = new Set([
+  "pay", "rate", "rates", "comp", "compensation", "salary", "budget", "unknown", "unclear", "unlisted", "unstated", "undisclosed", "tbd", "doe",
+  "negotiable", "usd", "eur", "gbp", "cad", "aud", "hr", "hour", "hourly", "yr", "year", "annual", "annually", "mo", "month", "monthly", "day",
+  "daily", "week", "weekly", "per", "to", "up", "k", "base", "ote", "not", "listed", "posted", "n", "a",
+]);
+
+/** The words that say a part is about pay rather than merely made of words a pay note could contain. */
+const PAY_ANCHORS = new Set(["pay", "rate", "rates", "comp", "compensation", "salary", "budget"]);
+
+/** The words that say how much, or that nobody knows ("pay unknown", "comp TBD", "rate not listed"). */
+const PAY_QUALIFIERS = new Set(["unknown", "unclear", "unlisted", "unstated", "undisclosed", "tbd", "doe", "negotiable"]);
+
+/** Words a hands-on share note is made of, besides the percentage ("80% hands-on", "50% coding"). */
+const HANDS_ON_WORDS = new Set(["hands", "on", "handson", "coding", "code", "ic", "individual", "contributor", "technical", "tech", "building", "travel"]);
+
+const isAmount = (token: string): boolean => /^\d[\d.]*k?$/.test(token);
+
+/**
+ * "pay unknown", "rate $150/hr", "$180k-$220k", "€90k". A pay word alone
+ * is not a note but a team or desk ("Analyst (Compensation)", "Trader
+ * (Rates)"): it needs an amount or a qualifier with it.
+ */
+function isPayNote(part: string): boolean {
+  const tokens = keyTokens(part).map(plain);
+  if (tokens.length === 0 || !tokens.every((w) => PAY_WORDS.has(w) || isAmount(w))) return false;
+  if (/[$€£]/.test(part) && tokens.some(isAmount)) return true;
+  const has = (w: string) => tokens.includes(w);
+  const qualified = tokens.some((w) => isAmount(w) || PAY_QUALIFIERS.has(w)) ||
+    (has("not") && (has("listed") || has("posted"))) || (has("n") && has("a"));
+  return tokens.some((w) => PAY_ANCHORS.has(w)) && qualified;
+}
+
+/** "80% hands-on", "50% coding". */
+function isHandsOnNote(part: string): boolean {
+  const tokens = keyTokens(part).map(plain);
+  return /\d\s*%/.test(part) && tokens.some((w) => !isAmount(w)) && tokens.every((w) => HANDS_ON_WORDS.has(w) || isAmount(w));
+}
+
+/**
+ * Where the work is, as a ledger note writes it ("remote", "Seattle or US
+ * remote", "remote in Austin"): a remote, hybrid or on-site marker as the
+ * last word after a short place, or as the first word followed by a region
+ * or a joining word ("in", "or", "based", ...). A marker word inside a team
+ * name is not a place: "Remote Sensing" and "Hybrid Cloud" are kept. Only
+ * ever dropped inside a bracket that also has a pay or hands-on note; a
+ * contract or full-time part is caught as an arrangement, not here.
+ */
+function isWhereNote(part: string): boolean {
+  const tokens = words(normalizeArrangement(part)).map(plain);
+  if (tokens.length === 0 || tokens.length > 6) return false;
+  if (BARE_ARRANGEMENT_WORDS.has(tokens[tokens.length - 1]!)) return true;
+  const next = tokens[1];
+  return BARE_ARRANGEMENT_WORDS.has(tokens[0]!) && next !== undefined && (REGION_WORDS.has(next) || FILLER_WORDS.has(next));
+}
+
+/** The parts of a bracket: split on semicolons, commas, pipes, spaced dashes and spaced slashes. */
+const noteParts = (inner: string): string[] =>
+  inner.split(/\s*[;,|]\s*|\s+-\s+|\s*[–—]\s*|\s+\/\s+/).map((p) => p.trim()).filter((p) => keyTokens(p).length > 0);
+
+/** Whether the text inside one bracket is a ledger note (see above). */
+function isLedgerNote(inner: string): boolean {
+  const parts = noteParts(foldText(inner));
+  if (!parts.some((p) => isPayNote(p) || isHandsOnNote(p))) return false;
+  return parts.every((p) => isPayNote(p) || isHandsOnNote(p) || isWhereNote(p) || isArrangement(words(normalizeArrangement(p))) || isRegionOnly(words(normalizeArrangement(p))));
+}
+
+const BRACKETS = /\(([^()]*)\)|\[([^\]]*)\]|\{([^}]*)\}/g;
+
+/**
+ * A title with its ledger notes taken out (#807): "Head of Engineering
+ * (remote; pay unknown)" is `{ title: "Head of Engineering", note:
+ * "remote; pay unknown" }`. Any other bracket stays in the title ("Staff
+ * Engineer (Backend)"); `note` is null when there was none.
+ */
+export function splitLedgerNote(title: string): { title: string; note: string | null } {
+  const notes: string[] = [];
+  const bare = title.replace(BRACKETS, (match, a?: string, b?: string, c?: string) => {
+    const inner = (a ?? b ?? c ?? "").trim();
+    if (!isLedgerNote(inner)) return match;
+    notes.push(inner);
+    return " ";
+  }).replace(/\s+/g, " ").replace(/\s+([,;:.])/g, "$1").replace(/[\s,;:–—|-]+$/, "").trim();
+  return notes.length > 0 && bare ? { title: bare, note: notes.join("; ") } : { title, note: null };
+}
+
+/** The spellings of a work arrangement in one form ("Full Time" -> "fulltime", "United States" -> "us"). */
+function normalizeArrangement(text: string): string {
+  return text
+    .replace(/\bfull[\s-]?time\b/g, "fulltime")
+    .replace(/\bpart[\s-]?time\b/g, "parttime")
+    .replace(/\bon[\s-]?site\b/g, "onsite")
+    .replace(/\bwork(?:ing)? from home\b/g, "wfh")
+    .replace(/\bunited states(?: of america)?\b/g, "us")
+    .replace(/\bunited kingdom\b/g, "uk");
+}
+
 interface ParsedRole {
   /** The title with its work-arrangement trailer dropped. */
   title: string;
@@ -149,19 +256,22 @@ interface ParsedRole {
 }
 
 function parseRole(role: string): ParsedRole {
-  const text = fold(role)
-    .replace(/\bfull[\s-]?time\b/g, "fulltime")
-    .replace(/\bpart[\s-]?time\b/g, "parttime")
-    .replace(/\bon[\s-]?site\b/g, "onsite")
-    .replace(/\bwork(?:ing)? from home\b/g, "wfh")
-    .replace(/\bunited states(?: of america)?\b/g, "us")
-    .replace(/\bunited kingdom\b/g, "uk");
+  // A ledger note in a bracket is dropped first; what it said about the
+  // arrangement is remembered below like any dropped marker.
+  const notes: string[][] = [];
+  const text = normalizeArrangement(fold(role).replace(BRACKETS, (match, a?: string, b?: string, c?: string) => {
+    const inner = a ?? b ?? c ?? "";
+    if (!isLedgerNote(inner)) return match;
+    notes.push(...noteParts(inner).filter((p) => !isPayNote(p) && !isHandsOnNote(p)).map((p) => words(normalizeArrangement(p))));
+    return " ";
+  }));
   // Segments: brackets and the separators titles put before a trailer (a
-  // spaced hyphen, an en/em dash, a pipe, a comma, " @ ", a spaced slash).
-  // Bracketed text is a segment like any other: it is only dropped if it
-  // is a marker, so "(Backend)" and "(Frontend)" stay different roles.
+  // spaced hyphen, an en/em dash, a pipe, a comma, a semicolon, " @ ", a
+  // spaced slash). Bracketed text is a segment like any other: it is only
+  // dropped if it is a marker, so "(Backend)" and "(Frontend)" stay
+  // different roles.
   const segments = text
-    .split(/[()[\]{}]|\s+-\s+|\s*[–—|]\s*|\s*,\s*|\s+@\s+|\s+\/\s+/)
+    .split(/[()[\]{}]|\s+-\s+|\s*[–—|;]\s*|\s*,\s*|\s+@\s+|\s+\/\s+/)
     .map(words)
     .filter((segment) => segment.length > 0);
 
@@ -175,6 +285,8 @@ function parseRole(role: string): ParsedRole {
       else if (REGION_WORDS.has(w)) regions.add(REGION_ALIASES[w] ?? w);
     }
   };
+
+  for (const note of notes) remember(note);
 
   const kept: string[][] = [];
   let previousWasArrangement = false;
@@ -234,7 +346,8 @@ function parseRole(role: string): ParsedRole {
  * Role: only a trailer that is purely a work-arrangement marker is dropped
  * (remote, hybrid, on-site, contract, full-time, part-time, a gender tag
  * like "(m/f/d)"), together with a place that directly follows a remote
- * marker ("Remote, US"). Everything else is kept: seniority ("Senior" vs
+ * marker ("Remote, US"), and a bracketed ledger note ("(remote; pay
+ * unknown)", see splitLedgerNote()). Everything else is kept: seniority ("Senior" vs
  * "Staff"), team ("(Backend)" vs "(Frontend)"), territory ("- EMEA" vs
  * "- APAC"), and any other trailer ("- Platform").
  */

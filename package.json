@@ -32,6 +32,7 @@
     "apply:drain": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/drain-cli.ts",
     "apply:check": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/check-cli.ts",
     "apply:import-log": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/import-log-cli.ts",
+    "apply:repair-titles": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/apply/repair-titles-cli.ts",
     "history:import": "NODE_OPTIONS=--experimental-sqlite tsx src/lib/history/import-cli.ts",
     "dealframe:check": "NODE_OPTIONS=--experimental-sqlite tsx scripts/dealframe-check.ts",
     "outreach:approval": "NODE_OPTIONS=--experimental-sqlite tsx scripts/outreach-approval.ts",
