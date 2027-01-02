@@ -359,7 +359,7 @@ describe("late, mixed up and look-alike events", () => {
 
 describe("what came of a LinkedIn outreach", () => {
   const lead = (id: number) => getWarmLead(id, { db: temp.db() });
-  const cardeaHistory = (personId: number) => listInteractions({ personId }, { db: temp.db() }).filter((i) => i.source === "cardea");
+  const cardeaHistory = (personId: number) => listInteractions({ personIds: [personId] }, { db: temp.db() }).filter((i) => i.source === "cardea");
 
   it("the sample events: an accepted request goes into the history, an answer marks the draft replied", async () => {
     const { personId, draftId } = sentDraft();
