@@ -1,0 +1,119 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-08-application-snapshot
+epic_id: pay-levels-and-top-end
+round: 3
+pull_request: 704
+reviewed_commit: 3c12025be503b03ab61673b2fd1ffa87dbfff5de
+evidence: verify-r3.md
+claims: { supported: 39, failed: 3, absent: 2 }
+audit: "audit-first walk: complete (15/15 pre-deploy ACs evidenced, 2 LIVE ACs absent until a deploy)"
+change_verdict: needs_optimization
+merge_blockers: 0
+rubric: default rubric of hive/agents/reviewer.md (no rubric file was passed)
+
+criteria:
+  - id: spec-fidelity
+    severity: critical
+    result: pass
+    evidence: "All pre-deploy criteria and all REWORK and REWORK 2 items are supported in verify-r3.md."
+  - id: domain-compliance
+    severity: critical
+    result: pass
+    evidence: "No team write domain was given. For files outside the story's list see developer_points."
+  - id: security
+    severity: critical
+    result: pass
+    evidence: "R2-1 is closed: src/lib/apply/apply-loop.ts:323. Copies are private and in one folder: src/lib/apply/resume-copies.ts, writeResumeCopy()."
+  - id: architecture
+    severity: critical
+    result: pass
+    evidence: "The actuator says whether its page stays open (src/lib/apply/engine/types.ts, leavesOpen); the loop no longer guesses from the status. No owner data in core."
+  - id: convention-adherence
+    severity: improvement
+    result: pass
+    evidence: "readResumeAttachment() is reused for the name and the bytes: src/lib/apply/apply-loop.ts:566."
+  - id: performance
+    severity: improvement
+    result: pass
+    evidence: "One small folder listing per run: src/lib/apply/apply-loop.ts:289."
+  - id: test-coverage
+    severity: improvement
+    result: fail
+    evidence: "R3-1 and R3-2 are not covered: src/lib/apply/__tests__/apply-loop.test.ts:395 tests the clean-up through runNextApplication() only, and no test cleans up while a result is being recorded."
+
+round_2_findings:
+  - { id: R2-1, result: fixed, evidence: "src/lib/apply/apply-loop.ts:323; apply-loop.test.ts:290, :304, :312, :329, :395. Rest: R3-1, R3-2" }
+  - { id: R2-2, result: fixed, evidence: "src/lib/apply/apply-loop.ts:434-442; apply-loop.test.ts:411. The .enc path is no longer handed to a page" }
+  - { id: R2-3, result: fixed, evidence: "src/lib/store/gig-merges.ts:127-133; gig-merges.test.ts:109, undo included" }
+  - { id: F4, result: open, evidence: "Not part of this rework. Does not hold this pull request" }
+
+developer_points:
+  - point: "A scheduled run with an empty queue does not clear copies."
+    judgment: "Correct. Follow-up (R3-2)."
+    why: >-
+      A run that crashes leaves its queue item unfinished, and that item is work for a later
+      scheduled run, which then clears the copy. Proven with a throwaway test. A copy stays only
+      if the item was settled another way first, or in the T3 case. The file is private.
+  - point: "T3 copies go when the item no longer waits, the tab is reused, or a day has passed. The one-day limit is not in the spec."
+    judgment: "Accept. No code change needed; add the limit to the story."
+    why: >-
+      gigradar has no signal that a T3 tab was closed, so some limit is needed. If a person sends
+      after more than a day the browser no longer finds the file. The resume must be attached
+      again. The document says when the copy is deleted.
+  - point: "Files outside the story's list: resume-copies.ts, leavesOpen in the engine types, the Playwright and T3 actuators."
+    judgment: "Accept."
+    why: >-
+      REWORK 2 needs to know if a page is really left open, and only the actuator knows. The
+      field is optional, so other actuators are not affected. No other story in the epic lists
+      these files. Two test files of other stories also changed, fixtures and one test only.
+  - point: "gig-merges.ts is also edited by PR 705."
+    judgment: "No problem, in either order."
+    why: >-
+      3c12025b and 886d2463 merge without conflict; the edits are in different statements.
+      Typecheck passes. All tests pass on the merged tree; two files that did not report in the
+      full run because of machine load passed when run again.
+
+findings:
+  - id: R3-1
+    severity: improvement
+    priority: low
+    category: test-coverage
+    file: src/lib/apply/apply-loop.ts:323
+    also: ["src/lib/apply/resume-copies.ts:67", "src/lib/apply/resume-copies.ts:100"]
+    fix_before_merge: false
+    finding: >-
+      New in this rework. For a T3 tab, keepFor() hands the copy over to the rule "the item is
+      parked" before the item is parked. When the submit was clicked and no confirmation was seen,
+      the loop first waits for raiseCheckIssue(). Another run that starts in that moment sees an
+      item that is still running and deletes the resume of a tab that waits for a person.
+      Proven with a throwaway test.
+    why: >-
+      It needs a second run to start within a short window, in one kind of outcome, and only for
+      T3 tabs. The person has to attach the resume again. Nothing wrong is sent and nothing leaks.
+    suggestion: "Call keepFor() after recordApplyResult(), and test a clean-up during the notification."
+  - id: R3-2
+    severity: improvement
+    priority: low
+    category: test-coverage
+    file: src/scheduler/daily-apply.ts:33
+    also: ["docs/application-snapshot.md:50"]
+    fix_before_merge: false
+    finding: >-
+      runDailyApply() clears copies only through the loop, so a day with an empty queue clears
+      nothing. A T3 copy can then stay longer than the day the document gives, until the next run
+      with work. The document says "every run", which is not exact.
+    why: "Rare after a crash (see developer_points), private files, and the next run with work clears them."
+    suggestion: "Call sweepResumeCopies({ db }) at the start of runDailyApply(), with a test. That makes the document true."
+
+checked_without_a_finding:
+  - "Two runs at once, in one process and in two: neither clears the other's copy."
+  - "A copy is not deleted during an upload: the clean-up runs after the engine has returned."
+  - "A real local Chromium page: the copy goes when the page or the browser closes."
+  - "Interrupted item: the scheduled run parks it for a check, does not send it again, and clears its copy."
+
+ci: "Green on this head (job 161400719904). The three commands also pass locally."
+
+summary: >-
+  All three round 2 findings are closed, with tests that prove them. Nothing has to be fixed
+  before the merge. Two small gaps in the clean-up of copies are left for a follow-up. The LIVE
+  criteria are open until the deploy.

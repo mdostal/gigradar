@@ -1,0 +1,126 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-15-reopen-returned-jobs
+epic_id: pay-levels-and-top-end
+round: 2
+pull_request: 705
+reviewed_commit: 886d2463
+verify_report: verify-r2.md
+audit: "audit-first walk: complete (14/15 ACs with evidence, one of them failed; AC-15 is LIVE and absent before a deploy; 1/1 refs re-read)"
+change_verdict: needs_revision
+verdict_note: >
+  One small gap, R2-F1, fails a critical criterion, and the rubric allows no other verdict then. The fix is one line.
+  Everything else that round 1 asked for is in place, and no way to a second application was found.
+
+rubric:
+  source: "hive/agents/reviewer.md default rubric (the workflow passed no other one)"
+  criteria:
+    - {id: spec-fidelity, severity: critical, outcome: fail, evidence: "R2-F1: AC-10 is broken for rows from before this change; reproduced on an upgraded database."}
+    - {id: domain-compliance, severity: critical, outcome: pass, evidence: "No write domain is declared; every file outside the story list serves a REWORK item."}
+    - {id: security, severity: critical, outcome: pass, evidence: "Bound SQL parameters; no secrets or personal data; invented listings (closed-page-reopen.test.ts:1-4)."}
+    - {id: architecture, severity: critical, outcome: pass, evidence: "The store holds no source names; a source declares readsClosedGigPages (source.ts:71-77). Every path to recordScan registers the sources first (ops.ts:57, scheduler/index.ts:1096, app/actions.ts:304)."}
+    - {id: convention-adherence, severity: improvement, outcome: pass, evidence: "ensureColumn() for new columns; queue-revive.ts follows queue-pay.ts."}
+    - {id: performance, severity: improvement, outcome: pass, evidence: "Key lookups per listed gig (gigs.ts:557-571); page reads stay at 15 per scan."}
+    - {id: test-coverage, severity: improvement, outcome: fail, evidence: "R2-F1 has no test."}
+
+round_1_findings:
+  F1: "fixed. Said closed and missing are stored apart; a list alone no longer opens a gig that was said closed."
+  F2: "fixed for every choice made after this change (24 cases tried). Older rows: see R2-F1."
+  F3: "fixed."
+  F4: "fixed. One row comes back, and only when it was parked because the gig was closed."
+  F5: "accepted limit, documented. See R2-F2 for its size."
+  F6: "accepted limit, documented."
+  F7: "fixed. The new tests run the real source code on stored pages."
+
+findings:
+  - id: R2-F1
+    severity: critical
+    category: spec-fidelity
+    must_fix_before_merge: true
+    why: "It breaks AC-10 and the first DO NOT item, no accepted limit covers it, and at the first deploy every stored row is an older row."
+    file: src/lib/store/gigs.ts:503
+    summary: "A person's older archive with a note is undone when the page of the gig shows it open."
+    detail: >
+      Before this change, archiving a scan-closed withdrawn gig replaced the note but left the outcome source as "scan".
+      The expired_unapplied branch checks that the note is still the scan's own sentence (line 499). The withdrawn branch
+      does not. On a source that reads pages such a row now gets a page reading, and an open page sets it to applied and
+      erases the note. Reproduced on fractionaljobs and linkedin with a database written by the old code. It never becomes
+      new, so no second application follows. It also needs applicationDue.closeWhenPostingCloses, which is off by default.
+    suggestion: >
+      In the withdrawn branch, return false unless the note matches
+      /^Listing .* while our application was in progress/. Tried on a copy: both reopen test files still pass (65 tests).
+      Add the case to closed-page-reopen.test.ts.
+  - id: R2-F2
+    severity: improvement
+    category: spec-fidelity
+    must_fix_before_merge: false
+    why: "The spec accepts this limit. Its size should be known before the story is called done."
+    file: src/lib/store/gigs.ts:490
+    summary: "Rows with no outcome source stay closed even when their note is the scan's own sentence."
+    detail: >
+      On the live install 130 such rows carry the scan's own note and are listed again now, next to 251 rows that this
+      change covers. So about a third of the stuck live gigs stays hidden, and the metric does not show it, because it
+      counts only outcome source scan.
+    suggestion: >
+      Follow-up: treat a NULL source as the scan's when reason and note are exactly what the scan writes. Until then,
+      report this count next to the LIVE result.
+  - id: R2-F3
+    severity: improvement
+    category: spec-fidelity
+    must_fix_before_merge: false
+    why: "Rare, and it only delays reopening."
+    file: src/lib/store/gigs.ts:543
+    related: [src/lib/store/gigs.ts:565]
+    summary: "A listing merged into another gig of the same source can hold a page turn forever."
+    detail: >
+      listAwaitingPageRead() lets it wait because the source is the same, but reopenFromMirror() stamps page_read_at only
+      when the closing kind names this source. When the kind is unknown or names another source, the row is never stamped,
+      sorts first in every scan and never opens. Reproduced. Three such rows would use up the whole share.
+    suggestion: "Stamp the reading whenever one was made, and use one test for who may wait and who may open."
+  - id: R2-F4
+    severity: improvement
+    category: spec-fidelity
+    must_fix_before_merge: false
+    why: "The gig stays closed, which is the safe side."
+    file: src/lib/store/gigs.ts:545
+    summary: "The two LinkedIn sources do not accept each other's page readings."
+    detail: >
+      Both read the same public posting page. A gig stored by linkedin and said closed there does not open when
+      linkedin-feed reads its page as open (reproduced), so it waits until the guest search lists it again.
+    suggestion: "Follow-up: name the page's site in the closing kind instead of the source id."
+
+live_database_check:
+  method: "Read-only counts on the live store, before the deploy."
+  scan_closed_expired_unapplied_and_listed_again: 251
+  of_which_source_reads_no_pages: 248
+  of_which_source_reads_pages: 3
+  no_outcome_source_and_scan_note_and_listed_again: 130
+  note: "The 248 open on the next successful scan of their source. The 3 need one page reading each."
+
+live_criterion:
+  is_it_fair_as_written: false
+  reason: >
+    It excepts only gigs whose source said closed. An older "disappeared" row of a source that reads pages may rightly
+    stay closed after one scan: its turn has not come, or its page did not load. It is not known to be said closed, so the
+    criterion would fail although the code does what the spec asks. The backlog is bounded, because rows never read come
+    first and a failed page also passes its turn on. With 3 waiting rows today, one or two scans are enough.
+  proposed_text: >
+    LIVE: after one successful full scan of a source, no gig of that source that is listed again is still archived by a
+    scan as expired_unapplied, with two exceptions: (a) its page or its note says it was marked closed; (b) its source
+    reads the pages of closed gigs and no reading has shown it open yet. For (b), count the waiting rows W per source
+    after the first scan. After ceil(W / 3) more successful scans of that source, every one of them that stayed listed has
+    a page_read_at, and none whose page was read as open is still archived. Record as counts: reopened, said closed,
+    still waiting, read but unclear, and rows with no outcome source (accepted limit).
+  metric_change: "Take rows of case (b) out of gigs.returned_but_closed, and record them as a second count that must reach 0 never-read rows. Listed again means unavailable_since is null."
+
+second_application_check:
+  result: "No second application found."
+  tried:
+    - "The same job applied to, or running, under another source while the parked row comes back: the duplicate check finds it."
+    - "Gig with an application set to new by hand: the queue row does not come back (closed-page-reopen.test.ts:412)."
+    - "Applied gig said closed and later open: it becomes applied, never new."
+    - "Queue row parked for any other reason: stays parked (closed-page-reopen.test.ts:398)."
+
+notes:
+  - "A gig that was only missing and returns with a closed page is new for one scan, then closed for good (reproduced). The spec allows it."
+  - "The reason given in source.ts:73 and gigs.ts:522 holds for FractionalJobs only: the LinkedIn sources always returned closed postings as closed. The rule follows the spec; the comment is too broad."
+  - "On a source that reads no pages, a gig that was said closed opens only by hand, also when its card later shows it open. Documented; no such row exists on the live install today."

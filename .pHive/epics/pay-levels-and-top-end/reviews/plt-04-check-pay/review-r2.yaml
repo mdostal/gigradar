@@ -1,0 +1,102 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-04-check-pay
+round: 2
+pr: 710
+head: bd3ba3ca34c9444d62c7e55768ed6e470b8927e3
+change_verdict: needs_revision
+audit: "audit-first walk: complete (13/13 testable ACs evidenced, LIVE absent until deploy, 1 REWORK item failed)"
+earlier_findings:
+  - {id: F1, status: partly fixed, note: "All spellings from round 1 are flagged. Many other plain ones are not, see R2-F1."}
+  - {id: F2, status: fixed, note: "As the story words it. The case where a group is added is R2-F2."}
+  - {id: F3, status: fixed}
+  - {id: F4, status: "moved to plt-18", note: "The pay flag part is new in this change, see R2-F3."}
+  - {id: F5, status: fixed}
+  - {id: F6, status: fixed}
+  - {id: F7, status: fixed}
+rubric:
+  spec-fidelity: fail  # R2-F1
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass
+  test-coverage: fail  # R2-F2, R2-F3
+  correctness: fail  # R2-F1, R2-F2, R2-F3
+findings:
+  - id: R2-F1
+    severity: critical
+    category: spec-fidelity
+    where: src/lib/matching/comp-detection.ts:20
+    must_fix_before_merge: true
+    finding: >
+      A missed spelling still puts a wrong figure in an ask. After a figure, only a short list of words and signs may stand before the unit.
+      134 of 412 invented spellings are missed for a gig stored as hourly. Examples: "$1,200 | per day", "$1,200 – per day", "$1,200 paid weekly",
+      "$1,200 ex VAT per day", "$1,200 (W2) per day", "$1,200 on a daily basis", "$1,200 pcm", "$1,200 per workday", "**$1,200**/day", "$1,200&#x2F;day",
+      "€1.200 per day", "1 200 € per day", "2026 daily rate: $1,200", "Monthly retainer" with the figure in a list item under it, and the lower end of
+      "$1,800 -- $2,400 per week". Structured raw data such as {"rate":1200,"unit":"day"} is missed too.
+      Of 11 such gigs that dev had flagged, the rules run cleared 10, and the draft instruction went from "quote USD 145/hour" to "quote USD 1200/hour".
+    why: >
+      It is the fault of round 1 F1 with other spellings, and REWORK 1 says "when in doubt, flag". Dev holds every hourly figure over 1,000; this change removes that
+      guard up to 2,500. Automatic mode can send the draft. The spellings were chosen to break the test, so 134 of 412 is not a real-world rate.
+    suggestion: >
+      Do not add spellings one by one. For hourly pay over the old limit of 1,000, use a wide test: flag when text or raw data names a day, week, month or year unit
+      anywhere (short forms and "period" or "unit" fields included) and never ties the figure to an hour. Few gigs are that high, so false flags stay few, and 1,400 with neutral text stays unflagged.
+      For the rest, allow up to three words or signs between figure and unit, as is done before the figure. Decode numeric entities and read "1.200" and "1 200".
+  - id: R2-F2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/gigs.ts:855
+    must_fix_before_merge: true
+    finding: >
+      A gig without text whose stored group list is null loses a level tied to another group when one group newly matches. Null means every group of the source
+      (`priority-level.ts:53`); the list becomes only the new group. Reproduced: a green gig at 60 an hour with a level tied to group g went from `tied` to `low`
+      when group `easy` was added, in the rules run and in a pay confirmation. The same gig with the stored list [g] kept its level.
+      In the store test 21 gigs went from a level to none this way.
+    why: >
+      It breaks "a re-check only adds". The pull request names it as outside the story, but the story's objective covers it. It is silent: `matchesLost` counts 0, and the LIVE
+      comparison of groups and tiers does not show it either. Level eligibility for `auto` can go with it. Not critical: it needs a null list and a level tied to a group that
+      the title and pay do not match, tier and band stay, and how many stored gigs have a null list is not known here.
+    suggestion: >
+      Keep null when null was stored, and still add the per-group tiers and bands. In a scratch copy this one-line change kept both levels, and all 24 tests of
+      `matching-rules.test.ts` passed. The cost: such a gig still shows in no group filter, as today. AC-1 says a newly matching group is added, so state in the story that a null list already holds it.
+      Add a test, and compare levels, not only groups and tiers, at the LIVE step.
+  - id: R2-F3
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/runner.ts:376
+    must_fix_before_merge: true
+    finding: >
+      A scan whose card has no description clears a flag that came from the stored text. Reproduced: hourly 1,200 with "$1,200/day" was flagged; a second scan listed the gig
+      without text; the stored text stayed, the flag went, and the ask became 1,200 an hour. Maintenance flags it again.
+    why: >
+      `store/gigs.ts` keeps the stored description for exactly such cards, so they occur. On dev the figure alone kept a rate over 1,000 flagged, so this is new for 1,000 to 2,500.
+      The scheduler runs maintenance before it drafts, so automatic drafts there are safe. A scan started any other way leaves the wrong ask until the next scheduler cycle.
+      plt-18 covers match, tier and level, not the pay flag.
+    suggestion: When the listing has no text, judge the pay with the stored description. Add a test with two scans. If it moves to plt-18, say so there and release both together.
+  - id: R2-F4
+    severity: improvement
+    category: correctness
+    where: src/lib/matching/comp-detection.ts:20
+    must_fix_before_merge: false
+    finding: >
+      The unit after a figure may stand in the next paragraph and may describe something else. "Salary: $150,000 - $200,000", an empty line, then "Daily tasks include" is flagged.
+      So are "Weekly hours: 40", "Monthly on-site" and, on an hourly gig, "Hourly rate: $75 to $95" followed by a paragraph "Annual performance bonus". Before the figure,
+      "Free daily lunch" on the line above does it too. In 1,008 invented ordinary postings 184 were flagged, against 64 on dev. All 184 come from what follows the pay.
+    why: >
+      Ordinary pay lines alone were not flagged, whatever stood in the header, so this is not bulk by itself. But four of the nine invented endings begin with such a word, so the share is
+      not a real-world rate. A flagged gig goes first in its level, so many false flags would push real top jobs down, and the metric target is 0.1.
+    suggestion: >
+      Take a lone "daily", "weekly", "monthly" or "annual" after a figure only when it ends the phrase or a pay word follows, and not across an empty line or a paragraph end.
+      Let a unit in the same phrase before the figure win over one in the next paragraph. Count the new flags at the LIVE step.
+  - id: R2-F5
+    severity: nit
+    category: performance
+    where: src/lib/matching/comp-detection.ts:47
+    must_fix_before_merge: false
+    finding: "`<[^>]*>` takes quadratic time on many \"<\" without \">\": 7 seconds for 100,000 of them. Other long inputs took under 60 ms."
+    why: Only a broken or hostile page has such text, but it would block a scan.
+    suggestion: "Use `<[^<>]*>`."
+checked_without_a_finding:
+  - "Store test, 1,638 gigs: without text no group in scope lost, no tier lowered and no manual level changed, except tiers and groups after an AI no. A second rules run changes nothing."
+  - "Thousands with a comma, k, currency codes USD, EUR and GBP, \"a day\", \"/wk\", line breaks, tags, named spaces and dashes, and ranges with one dash or \"to\" are read correctly."
+  - "CI on this head was cancelled because no runner took the job. It has to run again before a merge."

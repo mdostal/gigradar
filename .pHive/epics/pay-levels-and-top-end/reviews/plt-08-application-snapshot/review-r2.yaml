@@ -1,0 +1,119 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-08-application-snapshot
+epic_id: pay-levels-and-top-end
+round: 2
+pull_request: 704
+reviewed_commit: 348dfa8c918133436a027a858702b58484ffa3a9
+evidence: verify-r2.md
+claims: { supported: 25, failed: 5, absent: 3 }
+audit: "audit-first walk: complete (12/12 pre-deploy ACs evidenced, 2 LIVE ACs absent until a deploy)"
+change_verdict: needs_revision
+rubric: default rubric of hive/agents/reviewer.md (no rubric file was passed)
+
+criteria:
+  - id: spec-fidelity
+    severity: critical
+    result: pass
+    evidence: "All pre-deploy criteria and all five rework items are supported in verify-r2.md."
+  - id: domain-compliance
+    severity: critical
+    result: pass
+    evidence: "No team write domain was given."
+  - id: security
+    severity: critical
+    result: fail
+    evidence: "R2-1: src/lib/apply/apply-loop.ts:313 leaves decrypted resumes on disk after the page is closed."
+  - id: architecture
+    severity: critical
+    result: pass
+    evidence: "One write path and one transaction: src/lib/store/applications.ts:464-492. No owner data in core."
+  - id: convention-adherence
+    severity: improvement
+    result: pass
+    evidence: "readResumeAttachment() is reused, so both send paths name and hash the file the same way: src/lib/apply/apply-loop.ts:562."
+  - id: performance
+    severity: improvement
+    result: pass
+    evidence: "One read and one small file per run: src/lib/apply/apply-loop.ts:552-566."
+  - id: test-coverage
+    severity: improvement
+    result: fail
+    evidence: "R2-1, R2-2, R2-3: no test covers these cases, and src/lib/apply/__tests__/apply-loop.test.ts:241 pins the leftover copy with a page that was closed."
+
+round_1_findings:
+  - { id: F1, result: fixed, evidence: "src/lib/store/applications.ts:484; record-application-config.test.ts:101" }
+  - { id: F2, result: fixed, evidence: "src/lib/store/gig-merges.ts:128; gig-merges.test.ts:86. Side effect: R2-3" }
+  - { id: F3, result: fixed, evidence: "src/mcp/tools/applications.ts:199; record-application-config.test.ts:121 and :129" }
+  - { id: F4, result: open, evidence: "Not part of this rework. src/app/navigation-wake.tsx is unchanged. Does not hold this pull request." }
+  - { id: F5, result: fixed, evidence: "src/lib/apply/apply-loop.ts:552-566; apply-loop.test.ts:210 now reads the file it uploads" }
+  - { id: F6, result: fixed, evidence: "src/lib/store/applications.ts:464-492; application-snapshot.test.ts:251" }
+  - { id: pre_existing (encrypted file uploaded), result: "fixed, except R2-2", evidence: "apply-loop.test.ts:210 reads a readable PDF from the uploaded path" }
+
+findings:
+  - id: R2-1
+    severity: critical
+    category: security
+    file: src/lib/apply/apply-loop.ts:313
+    also: ["src/lib/apply/apply-loop.ts:563", "src/lib/apply/engine/run.ts:592", "src/scheduler/daily-apply.ts:78", "src/lib/apply/__tests__/apply-loop.test.ts:241", "docs/application-snapshot.md"]
+    fix_before_merge: true
+    finding: >-
+      Stored resumes are encrypted on disk. The loop now writes a decrypted copy to
+      os.tmpdir() and keeps it for every run that ends as filled or needs-human. The reason
+      given is that the open page may still read it. But the page is only open after a hand-off,
+      in a headed drain or in a T3 tab. The scheduled run and the headless drain close it, so
+      the copy has no use there and still stays. Each new attempt adds one. Nothing in the
+      repository removes them, deleting the resume does not either, and a process that is
+      killed leaves its copy too. If TMPDIR points to an ordinary folder, they stay for good.
+      Proven with a throwaway test, also through runDailyApply().
+    in_its_favor: >-
+      The file mode is 600 and the folder mode 700, so other accounts cannot read it. Tailored
+      resumes are already kept as plain PDF files in the data folder. The remaining exposure is
+      programs of the same user and backups.
+    why_before_merge: >-
+      The change itself creates these files, in the unattended path, against the documented
+      behavior. Copies made on users' machines are not removed by a later fix. The fix is small.
+    suggestion: >-
+      Remove the copy whenever the page was closed, whatever the status; let the loop know if
+      the page stayed open (hand-off, headed drain, T3 tab). Put copies in one private folder
+      in the data folder and clear old ones when a run starts, which also covers open T3 tabs
+      and killed processes. Test both a closed and an open page, and the file modes. Correct
+      the document.
+  - id: R2-2
+    severity: improvement
+    priority: high
+    category: test-coverage
+    file: src/lib/apply/apply-loop.ts:567
+    fix_before_merge: false
+    finding: >-
+      One catch covers "the resume cannot be read" and "the copy cannot be written". With a full
+      disk or a missing temporary folder, a good resume is uploaded as its encrypted .enc file
+      and the application is recorded as submitted. A damaged or undecryptable .enc file goes
+      out the same way. A sent application cannot be taken back. Proven with a throwaway test.
+    why: >-
+      Not a regression: dev uploads the encrypted file every time, so this pull request makes it
+      much rarer. It is in the same function as R2-1 and is best fixed with it.
+    suggestion: >-
+      Stop the item as needs-human before a browser opens when the copy cannot be made. The
+      submit adapters already refuse a resume they cannot read. Never upload an .enc file.
+  - id: R2-3
+    severity: improvement
+    priority: low
+    category: test-coverage
+    file: src/lib/store/gig-merges.ts:128
+    also: ["src/lib/store/applications.ts:409"]
+    fix_before_merge: false
+    finding: >-
+      A merge gives the active application the duplicate's snapshot but keeps its own
+      resume_used. If two resumes were sent, the row names one and the snapshot the other, which
+      a comment says never happens. A snapshot from another send is also not marked as such.
+    why: "Rare, it can be undone, and the story asks for the snapshot to be kept."
+    suggestion: "Record in the document that a merged snapshot can be of the duplicate's send, and correct the comment."
+
+ci: >-
+  The CI job shows as failed because no runner picked it up; no step ran. Run it again before
+  the merge. The three commands pass locally on this commit.
+
+summary: >-
+  The rework does what the story asks: F1, F2, F3, F5 and F6 are fixed with tests that prove
+  them, and the loop now uploads a readable resume. One new fault blocks: decrypted resumes stay
+  on disk after runs whose page is already closed. Fix R2-1, and R2-2 in the same edit, then merge.

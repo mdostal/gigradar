@@ -1,0 +1,204 @@
+id: plt-13-market-check
+epic: pay-levels-and-top-end
+title: "Market check, first version: what we know about pay, and what we do not"
+status: pending
+tracker_id: mdostal/gigradar#694
+complexity: medium
+methodology: tdd
+depends_on: [plt-08-application-snapshot, plt-11-sources-keep-pay]
+wave: W9
+action_id: PLT-13
+
+description: |
+  Objective: one report says how asks compare with posted ranges and what the market shows, and says plainly when replies cannot answer yet.
+
+  What the owner sees after this: "Too high or too low: not known yet, needs N more replies", next to facts that are already useful.
+
+  Context. `getAnalyticsScoreboard()` groups applications by resume, role track, channel and
+  approach, but reads the gig as it is now. `maturePositiveRate` divides all positive
+  outcomes by mature applications only, so it can pass 100%. Replies are rare, so any
+  winner named today would be noise. Snapshots from plt-08 hold the facts at sending.
+
+  DO:
+  - Fix `maturePositiveRate` in both places in `src/lib/analytics/scoreboard.ts` (lines 430
+    and 897): count only positive outcomes of mature applications.
+  - Create `src/lib/analytics/market-check.ts` and return it as `marketCheck` from
+    `get_analytics_scoreboard`. It has two parts.
+  - Part one needs no replies: asks against `postedRange` (`below`, `lower-half`,
+    `upper-half`, `above`, `not-posted`, `not-comparable`) in the same unit only; share of
+    open postings and of applications with no posted pay; open gigs per position and
+    source from `pay-yield.ts`; snapshot completeness; and total size of stored posting text.
+  - Part two reads outcomes from snapshots: groups by level, ask against range, posted
+    range, role family, channel and resume id, each with mature count, no reply,
+    rejected, positive, and a 95% Wilson interval for the positive share.
+  - Name a difference only when each group has at least 10 of the compared outcome and
+    the intervals do not overlap. Otherwise return `not-known-yet` with `repliesNeeded`:
+    the sum over the two compared groups of what each lacks to reach 10.
+  - The headline question compares asks in the lower half or below with asks in the upper
+    half or above. Until it can be answered, the text is "Too high or too low: not known
+    yet, needs N more replies".
+  - Put rows without a snapshot in a group `unknown`. Count them and never compare them.
+  - Link `docs/application-snapshot.md` from `docs/mcp-setup.md`.
+
+  DO NOT:
+  - Do not say that pay caused a difference.
+  - Do not compare immature applications, or fill a missing fact from today's gig.
+  - Do not turn hourly asks into yearly ones to compare them.
+  - Do not write asks or ranges to logs, issues or fixtures. The report shows them only to
+    the owner's own session.
+  - Do not add another metrics engine or change `get_metrics`.
+
+  Overlap: #666 wants a weekly review by resume and layout; it can add layout as one more
+  group. #680 owns market ranges for prices; this report does not suggest a price. #658 may
+  show the unposted share.
+
+files_to_modify:
+  - file: src/lib/analytics/market-check.ts
+    change: "New: facts and outcome groups"
+  - file: src/lib/analytics/scoreboard.ts
+    change: Mature rate; marketCheck
+  - file: src/mcp/tools/analytics.ts
+    change: Description
+  - file: src/lib/analytics/__tests__/market-check.test.ts
+    change: New tests
+  - file: src/lib/analytics/__tests__/scoreboard.test.ts
+    change: Mature rate cases
+  - file: docs/mcp-setup.md
+    change: Scoreboard row and snapshot link
+  - file: docs/ARCHITECTURE.md
+    change: How to read the market check
+  - file: .pHive/CONTEXT.md
+    change: Posted range; snapshot
+
+acceptance_criteria:
+  - "Given positive outcomes on immature applications, when the scoreboard is read, then `maturePositiveRate` never passes 1."
+  - "Given asks below, inside and above their posted ranges, when the check is read, then each is in the right group; an hourly ask against a yearly range is `not-comparable`."
+  - "Given two groups with 9 and 30 positive outcomes, when they are compared, then the answer is `not-known-yet` with `repliesNeeded: 1`."
+  - "Given two groups with 10 or more each and overlapping intervals, when they are compared, then no difference is named; with separate intervals the higher group is named without a cause."
+  - "Given no replies at all, when the check is read, then part one is complete and the headline says not known yet."
+  - "Given a gig whose rate and level change after the application, when the check is read, then the application's groups do not change."
+  - "Given applications without snapshots, when the check is read, then they are counted as unknown and not compared."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
+  - "LIVE: `get_analytics_scoreboard` on the live install returns the market check. It states the share of unposted pay, open gigs per level and source, and either a difference or how many more replies are needed. Only counts are recorded."
+
+metric:
+  applies: true
+  name: market_check.unsupported_winners_named
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: 30d post-merge
+  source:
+    kind: manual
+    ref: "Read marketCheck weekly; count named differences where a group has under 10 outcomes or intervals overlap"
+  verify_at: 30d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the scoreboard's maturity rules and positive stages, and check how complete live snapshots are, as a share."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover the rate bound, range groups, units, 9 against 10, overlap, no replies, drift and unknown rows."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Fix the rate, then write part one and part two. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-13-market-check` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/analytics/market-check.ts
+      purpose: "New: facts and outcome groups"
+    - path: src/lib/analytics/scoreboard.ts
+      purpose: Mature rate; marketCheck
+    - path: src/mcp/tools/analytics.ts
+      purpose: Description
+    - path: src/lib/analytics/__tests__/market-check.test.ts
+      purpose: New tests
+    - path: src/lib/analytics/__tests__/scoreboard.test.ts
+      purpose: Mature rate cases
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Answer without replies first.
+    rationale: The owner gets something useful on day one (U3).
+  - decision: Wilson intervals.
+    rationale: "They behave well when successes are few, which is the case here."
+  - decision: At least 10 of the compared outcome.
+    rationale: Ten applications prove little when replies are rare.
+
+risks:
+  - severity: medium
+    description: The report is read as proof.
+    mitigation: Fixed wording, no cause, and "not known yet" by default.
+  - severity: medium
+    description: Too few snapshots at first.
+    mitigation: Completeness is part of the report.
+  - severity: low
+    description: "An interval no longer overlapping by chance across many groups."
+    mitigation: The report states how many comparisons it made.
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/structured-outline.md"
+    relevant_excerpt: "Phase 9: OutcomeGroup and MarketAnswer."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
+    relevant_excerpt: "U3: What can the first version state without replies?"
+
+code_examples:
+  - path: src/lib/analytics/scoreboard.ts
+    note: All positives over mature applications only.
+    snippet: |
+      const n = list.length;
+      const matureN = list.filter((a) => a.isMature).length;
+      const inFlight = list.filter((a) => a.inFlight).length;
+      const viewed = list.filter((a) => a.viewed).length;
+      const positiveStage = list.filter((a) => a.positiveStage).length;
+      const rejected = list.filter((a) => a.rejected).length;
+      const withdrawn = list.filter((a) => a.withdrawn).length;
+      const rolePulled = list.filter((a) => a.rolePulled).length;
+      const silentExpired = list.filter((a) => a.silentExpired).length;
+
+      buckets.push({
+        key,
+        n,
+        matureN,
+        inFlight,
+        viewed,
+        positiveStage,
+        rejected,
+        withdrawn,
+        rolePulled,
+        silentExpired,
+        viewedRate: n > 0 ? round4(viewed / n) : 0,
+        positiveRate: n > 0 ? round4(positiveStage / n) : 0,
+        maturePositiveRate: matureN > 0 ? round4(positiveStage / matureN) : null,
+        rejectionRate: n > 0 ? round4(rejected / n) : 0,
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: groups, intervals and wording. docs/mcp-setup.md: scoreboard row and a link to docs/application-snapshot.md. .pHive/CONTEXT.md: Posted range and Snapshot."
+  - concern: security
+    action: Asks and ranges appear only in the owner's session.
+  - concern: rollback
+    action: Revert. Nothing is stored.

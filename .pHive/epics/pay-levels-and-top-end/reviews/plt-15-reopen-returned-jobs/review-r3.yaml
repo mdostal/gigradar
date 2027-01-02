@@ -1,0 +1,68 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-15-reopen-returned-jobs
+epic_id: pay-levels-and-top-end
+round: 3
+pull_request: 705
+reviewed_commit: 4abcb11ec7dff19c9e44a698fba3e021dd6bd627
+reviewed_range: 886d2463..4abcb11e
+verify_report: verify-r3.md
+audit: "audit-first walk: complete (14/15 ACs with evidence, none failed; AC-15 is LIVE and absent before a deploy)"
+change_verdict: needs_optimization
+verdict_note: >
+  Nothing blocks the merge. R2-F1 is closed, and nothing round 2 confirmed is broken. The verdict is not "passed" only
+  because of R3-F1, a small untested side effect on the safe side that affects no stored row today.
+
+rubric:
+  source: "hive/agents/reviewer.md default rubric (the workflow passed no other one)"
+  criteria:
+    - {id: spec-fidelity, severity: critical, outcome: pass, evidence: "AC-10 holds: closed-page-reopen.test.ts:253, and 120 probe cases. REWORK 4 is done as written."}
+    - {id: domain-compliance, severity: critical, outcome: pass, evidence: "Two files, both within the story."}
+    - {id: security, severity: critical, outcome: pass, evidence: "One fixed pattern on a stored note; no new SQL, no personal data."}
+    - {id: architecture, severity: critical, outcome: pass, evidence: "Same place and same form as the check in the expired_unapplied branch (gigs.ts:499)."}
+    - {id: convention-adherence, severity: improvement, outcome: pass, evidence: "Follows the sibling branch."}
+    - {id: performance, severity: improvement, outcome: pass, evidence: "One pattern test per scan-closed row that is seen again."}
+    - {id: test-coverage, severity: improvement, outcome: fail, evidence: "R3-F1: the other writer of a withdrawn outcome with source scan has no test."}
+
+round_2_findings:
+  R2-F1: "fixed. The new test fails without the condition."
+  R2-F2: "open, logged in triage; not in this story."
+  R2-F3: "open, logged in triage; not in this story."
+  R2-F4: "open, logged in triage; not in this story."
+
+findings:
+  - id: R3-F1
+    severity: improvement
+    category: test-coverage
+    must_fix_before_merge: false
+    why: "The gig stays closed with its application on record, which is the safe side. It needs an option that is off by default, and no stored row on the live install is affected."
+    file: src/lib/store/gigs.ts:505
+    related: [src/lib/store/application-due.ts:313]
+    summary: "An applied gig closed by the application-due rule no longer reopens when its page shows it open."
+    detail: >
+      A scan is not the only writer that signs a withdrawn outcome with source "scan". The application-due rule does too,
+      with the note "Posting closed". It acts when a gig was already unavailable at the time closeWhenPostingCloses was
+      turned on. At 886d2463 an open page reading took such a gig back to applied; at 4abcb11e it stays archived
+      (reproduced on both). When the board itself reported the closing, the gig stayed closed before this commit too.
+    suggestion: >
+      Follow-up: either accept the exact note "Posting closed" as well, with a test, or name this as a limit in
+      docs/ARCHITECTURE.md. The spec speaks only of closings by a scan, so both are open.
+
+live_database_check:
+  method: "Read-only counts on the live store, before the deploy."
+  withdrawn_with_outcome_source_scan: 5
+  accepted_by_new_check: 1
+  refused_by_new_check: 4
+  refused_notes: "All 4 read \"Posting closed\", written by the application-due rule. All 4 have a posting-closed event, so they stayed closed before this commit too."
+  refused_notes_written_by_a_scan: 0
+  source_names: "33, all lower-case letters, digits and dashes; each kind was tried."
+
+live_criterion:
+  is_it_fair_as_written: true
+  note: >
+    Count W over every row that waits for a page reading of that source, also withdrawn ones, because they share the
+    same 3 reads per scan. Otherwise ceil(W / 3) can be too small. Today 3 such rows are listed, all on one source, so
+    one successful scan is enough if their pages load or fail in turn.
+
+second_application_check:
+  result: "No second application found."
+  reason: "The new condition only returns earlier. It adds no path to new and none to the queue. In 140 returning applied gigs each kept one application and got no queued row."

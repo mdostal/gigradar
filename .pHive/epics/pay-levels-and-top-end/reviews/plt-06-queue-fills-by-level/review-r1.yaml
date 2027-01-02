@@ -1,0 +1,103 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-06-queue-fills-by-level
+round: 1
+pr: 721
+head: 6a73630db5accbe1db052b69c17781b27c1f4ebe
+change_verdict: needs_revision
+audit: "audit-first walk: complete (9/9 testable ACs evidenced, LIVE absent until deploy, 2/2 refs re-read)"
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  correctness: fail  # critical here, F1 to F3: under `auto` a wrong entry can become a sent application
+  convention-adherence: pass
+  performance: fail  # improvement, F4
+  test-coverage: fail  # improvement, F1 and F3 have no test, F2 has one that expects the wrong result
+findings:
+  - id: F1
+    severity: critical
+    category: correctness
+    where: src/lib/apply/queue-fill.ts:83-92
+    must_fix_before_merge: true
+    finding: >
+      Between judging and writing, only the gig's status is looked at again. What else changed in that time is missed.
+      Reproduced, with the change made during the duplicate checks: draft rejected, draft submitting, gig pinned to no level, listing unavailable,
+      and a parked row on another platform. Each time the gig was added and counted as added. Except for the unavailable listing, the next claim handed it out.
+    why: >
+      The gap is 10 to 15 s at the live size (F4), after every scan. For a rejected draft and a pin to no level nothing later stops the send on the browser route:
+      `evaluateAutoFire()` with `route: "browser"` allowed both under `auto`. It is unlikely in any one scan, but it breaks a decision of the owner.
+    suggestion: "In the write transaction, judge the chosen gigs again with the same function and add only those that still have no reason. At most `perRun` gigs, so it is cheap. Test a rejected draft and a pin made in between."
+  - id: F2
+    severity: critical
+    category: correctness
+    where: src/lib/apply/queue-fill.ts:141
+    must_fix_before_merge: true
+    finding: >
+      A gig that matched only groups that no longer exist is added. An empty list is left out as `check-failed`, a list of deleted groups is not.
+      Reproduced with a gig in a level that is eligible under `auto`: added, and `evaluateAutoFire()` allowed the send.
+      The test at `queue-fill.test.ts:219` ("unknown-group") expects this. The other deleted-group case, a red title, is right.
+    why: >
+      Saving groups does not match stored gigs again; only a new scan of the gig or a new rules version does. An owner who deletes a group no longer wants its jobs,
+      and the fill would queue all of them that still have a level.
+    suggestion: "Count only groups in the config: no list stored may pass, a list without an existing group is `check-failed`, unless the level was set by hand. After a group is renamed this leaves gigs out until the next scan, which is the safe side."
+  - id: F3
+    severity: critical
+    category: correctness
+    where: src/lib/apply/queue-fill.ts:133-148
+    must_fix_before_merge: true
+    finding: >
+      A gig marked as a scam, by its key or through its company, is added, listed first by `list_apply_batch` and given a reservation.
+    why: >
+      The send itself is refused by `evaluateAutoFire()` and by the runner, so this alone sends nothing. But a run in the browser gets the gig as its next job,
+      `check_submit` is advisory there, and the gig uses up a place in `perRun` and a daily slot. Until now such a gig had to be queued by hand.
+    suggestion: "Leave it out as `check-failed` with the marks that `postingHold()` uses, read once per fill, not per gig."
+  - id: F4
+    severity: improvement
+    category: performance
+    where: src/lib/apply/queue-fill.ts:72
+    must_fix_before_merge: false
+    finding: >
+      5,000 gigs, 1,000 open, 800 applications: 10.6 to 15.5 s per fill at load 40 to 60, of which 9 to 12 s is processor time. It does not get faster with later fills,
+      because every candidate is checked again to add 20.
+    why: >
+      It is one synchronous block. In the scheduler that is acceptable. In the dashboard, and in an MCP server that scans or imports a snapshot, nothing else is answered meanwhile.
+      Other programs can write: the lock is held under a second as a rule, though 5.1 s was seen once at load 84, just over the 5 s busy timeout.
+    suggestion: "Sort first, then check down the list until `perRun` gigs are free, plus those `topLeftOut` names. That is about 30 checks instead of 880, and the rule for `already-applied` becomes the same for all reasons. It also closes most of the gap in F1. Best done together with F1."
+  - id: F5
+    severity: improvement
+    category: clarity
+    where: src/mcp/tools/apply.ts:131
+    must_fix_before_merge: false
+    finding: >
+      `already-applied` is a lower bound. With 14 gigs in an unchosen level that were applied to at another board, and better paid gigs above them, it said 0 and `level-not-chosen` 29.
+    why: >
+      The counting itself is acceptable: each gig is counted once, the sum is right, and the names in `topLeftOut` are right. But only ARCHITECTURE.md says it.
+      A reader of the tool's result will take 0 for a fact.
+    suggestion: "One sentence in the tool description and in `docs/mcp-setup.md`: gigs without a position or in an unchosen level are checked for an application only when they would be named."
+  - id: F6
+    severity: nit
+    category: performance
+    where: src/lib/apply/queue-fill.ts:70
+    must_fix_before_merge: false
+    finding: "A dry run changes no content, but it takes the write lock and commits rolled back pages: the WAL file of a 30-gig store grew from 0 to 712 kB. It also fails when another program holds the lock."
+    suggestion: "Roll the whole transaction back instead of committing it, or say in the docs that a dry run needs the write lock."
+  - id: F7
+    severity: nit
+    category: correctness
+    where: src/lib/apply/queue-fill.ts:133-148
+    must_fix_before_merge: false
+    finding: "A gig whose board asks for payment and that has no employer link is added, though `evaluateAutoFire()` always refuses it. It uses a place in `perRun`."
+    suggestion: "Leave it out as `check-failed` with `checkNotPaywalled()`, or note it for a later story."
+answers:
+  counts_rule: "Acceptable, but say it where the counts are read (F5)."
+  size_and_two_fills: "Acceptable for the scheduler, not good for the dashboard or an MCP server (F4). Two fills at once added 20 rows and no gig twice; the second counts 20 as `already-queued`."
+  ready_false: "Nothing stops. No code reads `ready`; it is only shown by `get_level_readiness`. The LIVE criterion and the later stories name single checks. `ready` stays false while filling is off on purpose, which the docs say."
+  cases_outside_the_spec: "Right for all three. A gig no group lets through, a weak gig without posted pay and a rejected draft would be evicted at once or go against the owner. The rule for the first is too narrow (F2)."
+  two_small_changes: "Both fine. `RED_EVICTION` has the same text as before. `gigKeys` is optional and no other caller passes it."
+  copies: "Two boards' copies of one role can both be queued, as the PR says. The batch and the claim take only one. A copy of a gig the owner ignored on another board is also added; `enqueue_application` does the same."
+checked_without_fault:
+  - 24 random fills: sums right, dry equal to real, no applied, ignored, closed, rejected or submitting gig among the rows.
+  - A deleted level and a source that is not in the config.
+  - An application recorded on another board's copy during the fill. The gig is added, and the claim sets it aside.
+  - Failure twice and then success gives one issue, closed again, without the error text.

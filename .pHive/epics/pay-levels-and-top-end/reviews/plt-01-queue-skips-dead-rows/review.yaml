@@ -1,0 +1,93 @@
+skill_invoked: skills/review/SKILL.md
+story_id: plt-01-queue-skips-dead-rows
+epic_id: pay-levels-and-top-end
+pull_request: 699
+merge_commit: 1f8127dd
+reviewed_at_commit: 5f9d63b6
+evidence: verify.md
+audit: "audit-first walk: complete (5/6 ACs evidenced, 1/1 refs re-read); the sixth is LIVE and absent before a deploy"
+rubric:
+  source: "default rubric in hive/agents/reviewer.md; the workflow passed no other"
+  criteria:
+    - id: spec-fidelity
+      severity: critical
+      outcome: pass
+      evidence: "AC-1 to AC-5 are supported in verify.md. AC-6 (LIVE) belongs to the activate step, is not scored here and stays open. The failed DO example is outside the acceptance criteria; see F3."
+    - id: domain-compliance
+      severity: critical
+      outcome: pass
+      evidence: "No team config or write domain was given, so there is none to break. Files outside the story's own list are scored under convention-adherence."
+    - id: security
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-queue.ts:307-308 puts only a stored status in the reason. No figures, secrets or personal data in reasons, tests or docs."
+    - id: architecture
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-queue.ts:301: the filter is in the function shared by preview and claim, as decided. No send path or submit policy changes."
+    - id: convention-adherence
+      severity: improvement
+      outcome: fail
+      evidence: "F2 (src/app/navigation-wake.tsx:1) and F5 (src/lib/store/apply-queue.ts:113)."
+    - id: performance
+      severity: improvement
+      outcome: pass
+      evidence: "src/lib/store/apply-queue.ts:307-308 adds two columns to an existing join. src/lib/apply/queue.ts:629 reads one gig per row, only when nothing was claimed."
+    - id: test-coverage
+      severity: improvement
+      outcome: fail
+      evidence: "F3 (src/lib/sources/__tests__/ladders.test.ts:76) and F2 (src/app/__tests__/navigation-wake.test.ts:17)."
+change_verdict: needs_optimization
+findings:
+  - id: F1
+    severity: improvement
+    category: spec-fidelity
+    affects_outcome: false
+    file: src/lib/apply/pacing.ts:510
+    title: "A reopened gig does not come back to the queue once the rescorer has parked its row"
+    detail: "With pacing or ranking configured, the rescorer parks the row of a closed gig as skipped. plt-15 later sets the gig back to new, but nothing requeues the row. Reproduced in a temporary store: scan closes the gig, rescore, gig seen again. The gig was new, the row stayed parked, and enqueueGigForApply() did not change that. The eviction is older than this story, but it defeats plt-15's stated result (live jobs are back in the queue) and limits the new text at docs/ARCHITECTURE.md:2700."
+    suggestion: "Requeue rows parked with an 'evicted before apply' note for a closed or unavailable gig when plt-15 reopens it. plt-05 plans a revival, but only for a gig that has a position. Until then, state the limit in ARCHITECTURE.md."
+  - id: F2
+    severity: improvement
+    category: convention-adherence
+    file: src/app/navigation-wake.tsx:1
+    title: "Unrequested navigation change shipped in this pull request and not mentioned in its description"
+    detail: "A component mounted on every page (src/app/layout.tsx:124) re-renders itself every 250 ms for ten seconds after each click or submit. No DO item or acceptance criterion asks for it, and one story is meant to be one small pull request. The same change is in the plt-08 pull request; the merge left one copy. Its test (src/app/__tests__/navigation-wake.test.ts:17) counts timer calls. It does not show that a stalled navigation recovers. Reverting this story, its stated rollback, also touches the navigation fix."
+    suggestion: "Give it its own issue with the failing end-to-end case as evidence, and name it in the pull request. No code has to be removed for this story."
+  - id: F3
+    severity: improvement
+    category: test-coverage
+    file: src/lib/sources/ladders-parse.ts:62
+    title: "The story's own example `$150K - 180,000` still loses its top figure"
+    detail: "The pattern needs a dollar sign on the second figure, so the result is a minimum of 150,000 and no maximum. The test uses a different text, `$150K - $180,000` (src/lib/sources/__tests__/ladders.test.ts:76). The queue then sorts this gig by 150,000. No figure is inflated, and the gap is older than this change."
+    suggestion: "Make the dollar sign optional on the second figure and add the exact text as a case, or correct the example in the story."
+  - id: F4
+    severity: improvement
+    category: architecture
+    affects_outcome: false
+    file: src/lib/store/apply-reservations.ts:124
+    title: "A closed gig can still be reserved by key"
+    detail: "reserveApplySlots() refuses only unknown gigs. Reproduced: a gig that the batch skipped as archived was given a live reservation, which uses one place of the daily target for 30 minutes. The design names this as the second way to hand out a gig. The story limits itself to the batch and the claim, and the tool tells agents to reserve from the batch, so this needs an outdated list."
+    suggestion: "Apply the same closed or unavailable test there, with the same needs-check exception. plt-07 is a fitting place."
+  - id: F5
+    severity: improvement
+    category: convention-adherence
+    file: src/lib/store/apply-queue.ts:113
+    title: "The payTop comment contradicts the new rule"
+    detail: "It still says the figure is in whatever one unit the caller ranks by. docs/ARCHITECTURE.md:2745 now says it is always yearly."
+    suggestion: "Say that payTop is yearly posted pay, from effectiveAnnualPostedPay()."
+  - id: F6
+    severity: improvement
+    category: spec-fidelity
+    affects_outcome: false
+    file: src/scheduler/daily-apply.ts:145
+    title: "Closed rows are counted as Deferred in the daily summary"
+    detail: "Found by reading, not run. Without pacing or ranking, closed rows now stay queued on purpose, and this count includes every queued row. The owner would see the same closed jobs reported as deferred each day."
+    suggestion: "Leave closed rows out of the count, or report them apart. plt-07 groups skips by reason."
+notes:
+  - "src/lib/apply/queue.ts:627-656 is not in the story's file list but is needed: without it, a platform with only closed gigs would be reported as in flight or held back. It is tested at src/lib/apply/__tests__/queue.test.ts:357."
+  - "One existing test fixture changed (src/lib/apply/__tests__/queue.test.ts:693). It ran a full scan per gig, which archived the earlier ones. No assertion changed, and the pull request says so."
+  - "The parser also ignores an M suffix on a figure of 10,000 or more. The story names only k; the effect is the same correction."
+  - "With plt-15, setting a gig to new also clears unavailable_since, so the way back described in the docs works for a row that is still queued. No conflict with plt-08 was found."
+  - "Severity labels follow the rubric, which has only critical and improvement. Findings with affects_outcome: false are follow-ups outside this story's scope and fail no criterion."
+  - "Story status, scope-drift metrics and episode files were not written, because the caller limited output to these two files."

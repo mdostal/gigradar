@@ -1,0 +1,131 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-07-first-run-from-core
+round: 1
+pr: 726
+head: c5a079c16c505221a51e3518e75495daa099c21e
+change_verdict: needs_optimization
+merge: "yes"
+first_live_slot: "after F1, F2 and F3"
+audit: "audit-first walk: complete (10/10 testable ACs evidenced, LIVE absent until deploy, 3/3 refs re-read)"
+earlier_findings: none, first round
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  correctness: fail  # improvement, F1 to F3: a run stops early or repeats old work; no check is weakened
+  convention-adherence: pass
+  performance: pass
+  clarity: fail  # improvement, F4, F5, F7
+  test-coverage: pass
+findings:
+  - id: F1
+    severity: improvement
+    category: correctness
+    where: .claude/skills/gigradar-apply/SKILL.md:79-98; src/lib/store/gigs.ts:1084
+    must_fix_before_merge: false
+    must_fix_before_live_slot: true
+    finding: >
+      A gig that is closed as no fit, or refused by `check_submit` after its slot was reserved, holds that slot for up to 30 minutes.
+      Reproduced with a daily target of 5: five gigs closed in a row, then every reservation is refused with "daily target reached" and the batch is empty,
+      with nothing sent. The same slots also count against the platform budget and the level ceiling.
+    why: >
+      The skill says to skip a refusal without waiting, so the run ends. Judging several gigs in a row is what this story asks for. Nothing wrong is sent,
+      but the day then fails for lack of an application.
+    suggestion: >
+      Two small changes. (1) In `setStatus()`, when the status becomes `ignored`, set that gig's live reservation to `released`. Not for `applied`, which must stay
+      `consumed`, and not for `archived`, since a scan can archive a gig while its form is open. (2) In the skill, call `check_submit` before `reserve_apply_slots`
+      for new work; it needs no slot, except for resumed work.
+    caps: >
+      Neither change opens a way around a cap. The daily target and platform caps count recorded applications and submitted attempts, the company cap counts
+      applications, and none of them counts a released slot. `check_submit` and a new reservation both refuse an ignored gig. A `blocked` report already
+      releases a slot in the same way. `cutover` still counts the gig, as it accepts a reservation in any state. Tried on a store: seven closed, five sent,
+      the next refused with "daily target reached", and the day passed.
+  - id: F2
+    severity: improvement
+    category: correctness
+    where: .claude/skills/gigradar-apply/SKILL.md:73, 166
+    must_fix_before_merge: false
+    must_fix_before_live_slot: true
+    finding: >
+      A run can apply twice when an earlier run ended between the send and `record_application`. Once the slot runs out, the batch offers the gig again without a mark.
+      Reproduced: a gig reported `started` and then left is back in first place after 33 minutes, and can be reserved.
+      By the code, `check_submit` does not see it either: `started` alone makes no `stuck_work` row. Only the stuck list in `get_status_summary` and
+      `get_apply_overview` shows it, and the skill does not say what to do with it. "Reconcile ambiguous outcomes" is about a send of the same run.
+    why: "Not new in this change, but a scheduled run without a person makes it likelier, and a second application cannot be taken back."
+    suggestion: >
+      One rule in step 1: when the gig is on the stuck list of `get_status_summary` as started without an outcome, look for proof of a send first (the site's own
+      applied mark, the confirmation mail). Found: record it. Not certain: park it as `blocked` and go on. Later, let core mark such a gig in the batch.
+  - id: F3
+    severity: improvement
+    category: correctness
+    where: .claude/skills/gigradar-apply/SKILL.md:95-97, 133-136
+    must_fix_before_merge: false
+    must_fix_before_live_slot: true
+    finding: >
+      A gig in doubt must be reported as `blocked` with `other`, and "on any blocker" the turn ends with a question. So the first doubtful gig ends a scheduled run.
+      Reported without a checkpoint, the gig is also offered again in the next run (reproduced); with one it is held back.
+    suggestion: "For doubt about fit only: report it with a checkpoint, leave the tab open, go on with the next gig, and ask about all of them at the end. Real walls keep today's rule."
+  - id: F4
+    severity: improvement
+    category: clarity
+    where: src/lib/apply/queue.ts:412-425
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "Gigs behind the `limit` are counted nowhere. Reproduced: 25 open gigs in a level give 20 items and an empty summary. The story says that no gig in a level is dropped without being counted. The 50-row cap itself loses nothing, and the grouping by name adds up."
+    suggestion: "Return `notReached`, the number of candidates after the break."
+  - id: F5
+    severity: improvement
+    category: clarity
+    where: src/lib/status/level-readiness.ts:185-202; docs/ARCHITECTURE.md, "A day from core"
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      `passed` proves slots, not order. Reproduced: a run that took three gigs of the lowest level while the top level waited passes. Applications sent without a slot are not mentioned
+      either. The story's risk list relies on this count to show a prompt with its own order, which it does only when that prompt reserves nothing.
+    suggestion: "Say so in the docs, and add a count of the day's applications without a slot. For the LIVE criterion, also compare the day's reservations with the batch order by hand."
+  - id: F6
+    severity: nit
+    category: security
+    where: src/lib/apply/queue-ranking.ts:49-62; docs/ARCHITECTURE.md, "What a batch says"
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      The order still narrows down a private floor. When a gig of a higher level stands behind one of a lower level, both with posted pay, the higher one is below a floor.
+      With their pay from `get_gig` the floor lies between known figures. The first criterion allows this difference, and the order cannot be used without it.
+      The exact step and the score are gone, and `skippedSummary` and readiness add nothing.
+    suggestion: "One sentence in the docs that the order itself can still hint at a floor."
+  - id: F7
+    severity: nit
+    category: clarity
+    where: .claude/skills/gigradar-apply/SKILL.md:167-171
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "`cutover` is about the day, the summary about a run. A later run that sent nothing can report `passed: true` from an earlier one. The skill also does not say what to report for an empty batch."
+    suggestion: "Give the number this run sent first; with none, say that it was not a worked run and give `skippedSummary`."
+  - id: F8
+    severity: nit
+    category: test-coverage
+    where: src/lib/config/__tests__/config-schema-version.test.ts
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      The test catches new keys at any depth, but not in the free `sources[].settings` and `memory.settings`. When two branches add keys, both take number 2; after
+      the conflict in `config-keys.json` is joined, the number no longer tells the two builds apart, and the test passes. A branch whose checks ran before this merge can turn dev red.
+      No other open pull request changes `config/schema.ts` today.
+    suggestion: "Say in the comment that the second branch to merge takes the next number."
+answers:
+  skill: >
+    It stops on a missing `core`, a stale build, a policy refusal and a dry run, does not push weak applications, and holds no owner preference, order, floor or level name.
+    Each step is possible with the tools. Open: F1, F2, F3 and F7.
+  privacy: "Only the order still hints at a floor (F6). No reader in the code used `rankKey` or the full `skipped` list; only tests did."
+  cutover_wrong_pass: "A run in its own order that reserves slots (F5). Rows added during the day also count as waiting at the start."
+  cutover_wrong_fail: >
+    A gig reserved before midnight and sent after it counts on neither day. A slot that ran out and was swept before the record does not count. Both are safe, and the slot repeats the next day.
+    Read on a later day, the waiting rows are those of that later day, which the docs say.
+  cutover_no_fault: >
+    Imports on a live slot count as taken and fail the day for lack of a snapshot. An unknown date is left out. A gig judged twice in a day counts once, on two days once each.
+    A snapshot of another version counts as none. One made by GigRadar's own sender counts, which is right.
+  dry_run_wording: "One line changed, the reason text. No decision changed, and no code reads the old text."
+  closed_gig_slot: "Yes, fix it before the first live slot, as F1 describes."
+  comment_on_525: "Each claim is true."

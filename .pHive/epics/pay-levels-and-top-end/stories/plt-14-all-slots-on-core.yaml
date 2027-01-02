@@ -1,0 +1,213 @@
+id: plt-14-all-slots-on-core
+epic: pay-levels-and-top-end
+title: "Every scheduled run works from core, and a standing measure keeps proving it"
+status: pending
+tracker_id: mdostal/gigradar#695
+complexity: medium
+methodology: tdd
+depends_on: [plt-07-first-run-from-core, plt-09-levels-take-turns, plt-10-pay-score-keeps-rising, plt-12-high-pay-searches-in-runs, plt-13-market-check, plt-16-run-health]
+wave: W10
+action_id: PLT-14
+
+description: |
+  Objective: all scheduled slots take their order from core, a lasting measure shows it, and the old prompt is retired.
+
+  What the owner sees after this: one line in the daily report, such as "47 of the last 50 applications followed the level order".
+
+  Context. plt-07 moved one slot. The others still use an old prompt with its own order.
+  Nothing would show if a run went around core later, or if a level stopped getting
+  work. Slots granted by core are in `apply_reservations`, but not whether the gig was
+  the next one in order.
+
+  DO:
+  - Add the nullable column `apply_reservations.in_order INTEGER`. When a slot is granted,
+    set 1 if the gig was the first eligible candidate for that platform scope at that
+    moment, counting the slots just granted in the same call, else 0. Do this in both
+    hand-out paths.
+  - Create `src/lib/status/level-order.ts` with `levelOrderShare({ last = 50 })`:
+
+        { applications: number; inOrder: number; outOfOrder: number; aroundCore: number;
+          foundInRun: number;
+          share: number | null; byLevel: { levelId: string | null; applications: number; inOrder: number }[] }
+
+    Look at the last N live applications. One without a consumed slot is `aroundCore`.
+    `foundInRun` counts those among them whose gig was first stored on the same day, so
+    a good find is told apart from ignored order. The
+    share is `inOrder / applications`, and null when there are none. Leave out imports,
+    undated rows and rows older than the first stored `in_order`.
+  - Show it in `getDailyReport()` and in `get_level_readiness`. Add two warnings to the
+    report: "N applications went around core", and "level <label> had work but no
+    application for 3 days". The second counts only rows that could have been handed out.
+  - Move every scheduled slot to the skill. Run one clean day under the plt-07 pass
+    conditions for every slot. Then archive the old prompt outside this repository.
+  - Before the old prompt is archived, write `docs/scheduled-runs.md`: one row for each
+    rule a run must keep, with its new home (core check, skill step or run health) and
+    the test that covers it. It has at least: the visible browser only; sign in with the
+    stored account and prove it; every expected board checked; one repeat of an
+    unfinished run; one application per job; success read from the site; nothing in a
+    form that is not on file; the employer's page beats a stored "closed"; tabs closed at
+    the end. A rule without a home blocks the archive step.
+  - Close #519, #526 and #527 with the measured results as a notice.
+
+  DO NOT:
+  - Do not block an application that goes around core. Report it.
+  - Do not ask the owner to approve the move. The conditions decide.
+  - Do not remove the old prompt before the clean day has passed.
+  - Do not put slot times, prompts or paths of an install into this repository.
+
+  Overlap: closes #526 and #527, and #519 if still open. #524 already shows level counts for a
+  day; this adds order. #668 may use the same report for days from posting to applying.
+
+files_to_modify:
+  - file: docs/scheduled-runs.md
+    change: "New: each rule of a run and where it lives"
+  - file: src/lib/status/level-order.ts
+    change: "New: the standing measure"
+  - file: src/lib/store/apply-reservations.ts
+    change: in_order when a slot is granted
+  - file: src/lib/apply/queue.ts
+    change: in_order on the scheduler path
+  - file: src/lib/store/db.ts
+    change: ensureColumn in_order
+  - file: src/lib/status/daily-report.ts
+    change: Share and two warnings
+  - file: src/lib/status/level-readiness.ts
+    change: Share
+  - file: src/lib/status/__tests__/level-order.test.ts
+    change: New tests
+  - file: docs/ARCHITECTURE.md
+    change: Standing measure
+  - file: docs/mcp-setup.md
+    change: Daily report and readiness rows
+  - file: docs/t3-integration.md
+    change: Scheduled runs take their order from core
+
+acceptance_criteria:
+  - "Given a batch reserved from the top, when the slots are granted, then each has `in_order` 1; given a gig taken from the middle, then it has 0."
+  - "Given 50 live applications of which 45 were in order, 3 out of order and 2 without a slot, when the measure is read, then the share is 0.9 and `aroundCore` is 2."
+  - "Given the skill and `docs/scheduled-runs.md`, when a test reads them, then every rule in the table has a home, and each skill step it names exists."
+  - "Given an application recorded with no slot today, when the daily report is read, then it warns that a run went around core."
+  - "Given a level with eligible rows and no application for three days, when the report is read, then it warns once; a level whose rows are all held gives no warning."
+  - "Given a store from before this change, when it is opened, then the column is added, old rows are left out, and the share is null until new ones exist."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: every scheduled slot takes its work from core for one day, and `cutover.passed` is true for that day. Run health shows each expected run as complete with every expected board. The share over that day's applications is at least 0.9. The old prompt is then archived, and `get_level_readiness` reports ready."
+
+metric:
+  applies: true
+  name: apply_order.in_level_order_share
+  direction: up
+  unit: ratio
+  baseline: null
+  target: 0.9
+  window: 14d post-merge
+  source:
+    kind: manual
+    ref: "levelOrderShare({ last: 50 }).share"
+  verify_at: 14d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read insert() and take() in reservationPlan(), the daily report parts and the issues to close."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover in order, out of order, around core, both warnings, held levels and an old store."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Store in_order on both paths, then the measure, report and readiness. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-14-all-slots-on-core` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Move the remaining slots, watch one clean day, then archive the old prompt. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/status/level-order.ts
+      purpose: "New: the standing measure"
+    - path: src/lib/store/apply-reservations.ts
+      purpose: in_order when a slot is granted
+    - path: src/lib/apply/queue.ts
+      purpose: in_order on the scheduler path
+    - path: src/lib/store/db.ts
+      purpose: ensureColumn in_order
+    - path: src/lib/status/daily-report.ts
+      purpose: Share and two warnings
+    - path: src/lib/status/level-readiness.ts
+      purpose: Share
+    - path: src/lib/status/__tests__/level-order.test.ts
+      purpose: New tests
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Measure what was sent.
+    rationale: "The first levels work was complete and had no effect; only sent applications prove effect (P3)."
+  - decision: Decide order when the slot is granted.
+    rationale: "Later the queue has changed, and the question cannot be answered."
+  - decision: Warn, never block.
+    rationale: "Recording a real application is never refused, and the owner may apply by hand."
+
+risks:
+  - severity: medium
+    description: Hand-made applications count as around core.
+    mitigation: "The warning gives a number, not an alarm, and the by-level view shows the rest."
+  - severity: medium
+    description: The clean day fails because work is thin.
+    mitigation: The day repeats, and the old prompt stays until it passes.
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/vertical-plan.md
+    relevant_excerpt: "Step 10 hard gate: the old prompt stays available until the clean day has passed."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
+    relevant_excerpt: "P3: What standing measure proves that levels are in effect after cutover, and what warns when they stop?"
+
+code_examples:
+  - path: src/lib/store/apply-reservations.ts
+    note: Where a slot is stored.
+    snippet: |2
+          (gig_key,platform,level_id,local_day,lane,created_at,expires_at,state) VALUES (?,?,?,?,?,?,?,'live')`)
+          .run(gigKey, platform, levelOf(gigKey) ?? null, day, lane, now, expiresAt);
+        take(gigKey, platform);
+        return { gigKey, reservationId: Number(result.lastInsertRowid), expiresAt };
+      }
+      function hold(platform: string, r: Refusal) {
+        recordHoldEvent({ platform, gigKey: r.gigKey, limitType: "daily-target", clock: "local-day",
+          windowStart: start, detail: r.reason, reasonCode: r.limitType }, { db, now });
+      }
+      function platformLive(platform: string) {
+        return [...live.values()].filter(p => p === platform).length;
+  - path: src/lib/status/daily-report.ts
+    note: Where the report is put together.
+    snippet: |2
+        return {
+          day, timezone, start, end, asOf, state: closed ? "closed" as const : "in-progress" as const,
+          platformInboxes: platformRuns(day, { db }),
+          reconstructed: closed, addedAfterClose: [] as string[], summary, applied, boards, stuck, outcomes,
+          tally: tally.map(r => ({ ...r, count: measurement(r.count) })), ...dayPacing(w, day, timezone, closed, boards.boards.map(b => b.platformId), applied, summary.applied),
+        };
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: the measure and its warnings. docs/mcp-setup.md: get_daily_report and get_level_readiness rows. docs/t3-integration.md: scheduled runs take their order from core."
+  - concern: data-migration
+    action: One nullable column; old rows are left out of the share.
+  - concern: rollback
+    action: Point the slots back at the archived prompt, then revert.

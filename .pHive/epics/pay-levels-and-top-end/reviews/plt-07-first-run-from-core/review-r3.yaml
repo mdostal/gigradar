@@ -1,0 +1,98 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-07-first-run-from-core
+round: 3
+pr: 726
+head: 32f9e6bbd64720b3bb1daa8f7e10dff8c284b8d5
+scope: "commits 57da5dc4 and 32f9e6bb; the merge of dev 97181c20 is reviewed elsewhere"
+change_verdict: needs_revision
+merge: "no, H1: CI is red on this head and the branch conflicts with dev. Yes once both are settled and CI is green, with no further round for that"
+first_live_slot: "no while H1 is open. Yes after the merge and deploy; none of H2 to H6 has to wait for a fix"
+earlier_findings:
+  G1: fixed. No order of reserve, start and check gives a stranger a slot for a held gig.
+  G2: fixed for the reported cases. H2 is a narrow rest.
+  G3: waits by choice.
+  G4: fixed, shown with and without `liveSend`.
+  G5: waits by choice. It now also covers a parked `other` that was abandoned, since that clears its checkpoint; undo opens it.
+  G6: fixed in the skill. The copy stays listed until it is closed, see H6.
+  G7: fixed with the default settings. H3 is the exception.
+rubric:
+  correctness: fail  # H1; H2 to H4 are improvements
+  test-coverage: fail  # CI is red
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: pass  # H5 is a nit
+  clarity: pass
+findings:
+  - id: H1
+    severity: critical
+    category: correctness
+    where: src/lib/config/__tests__/config-keys.json; docs/mcp-setup.md
+    must_fix_before_merge: true
+    must_fix_before_live_slot: true
+    finding: >
+      `npm test` fails on GitHub for this head (run 52459601580): the merge of dev brought 15 `boardCare` config keys that `config-keys.json` does not list. The evals and
+      e2e tests were skipped because of it. Since then dev moved on, and the branch conflicts in `docs/mcp-setup.md`.
+    why: "CI has to be green, and the version test is doing its job: the keys are new to this branch."
+    suggestion: >
+      Merge dev again, settle the one conflict, and list the new keys. Under "1" is right as long as no build with CONFIG_SCHEMA_VERSION has been merged or deployed; dev has
+      none today. Otherwise raise the version to 2. Then wait for typecheck, tests, evals and e2e.
+  - id: H2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/apply-started.ts:24-34
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "A wall reported after an unsettled error lifts the hold. Reproduced: `started`, `page-error` without a checkpoint, `captcha` without a checkpoint, then a slot and `allowed: true`."
+    why: "Click on submit, error page, reload, captcha is a plausible order. The skill asks for a checkpoint on both reports, which parks the gig, so it takes a second slip."
+    suggestion: "A wall ends the attempt only when no `page-error`, `form-tool-failure` or `other` without a checkpoint lies between it and the start."
+  - id: H3
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/stuck.ts:142; .claude/skills/gigradar-apply/SKILL.md, step 4
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      The honest run's way out opens `stuckAfterMinutes` after `started`, not when the hold begins. With `started` 15 minutes after the slot it was closed for 5 minutes;
+      with `stuckAfterMinutes` above 30 it is closed for longer. The run sees "No matching open stuck episode", and "a row without an `episodeId`: leave it alone" fits its own gig.
+    why: "With the default 20 minutes and `started` right after the slot, as the skill says, it does not happen. Nothing is sent wrongly."
+    suggestion: "Treat a held start as stuck as soon as it is held. Or say in step 4: refresh the batch for the `episodeId`; when your own gig has none yet, wait a few minutes and keep the tab."
+  - id: H4
+    severity: improvement
+    category: correctness
+    where: .claude/skills/gigradar-apply/SKILL.md, "Work on a stuck application together", step 2
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      After a parked question is answered, the run goes on without a new `started`. When it sends and dies, only the work row holds the gig. The automatic abandonment after
+      7 days ends that, and then a slot and `allowed: true` are given. Reproduced with a captcha.
+    why: "Older than this change, and for 7 days the owner sees the gig as stuck. With a new `started` after the resume the hold stayed; that was tested up to the end of the lease."
+    suggestion: "One sentence in step 2: after the slot, report `started` again before you go on."
+  - id: H5
+    severity: nit
+    category: performance
+    where: src/lib/store/apply-started.ts:23-37
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "The query over all gigs grows with the square of the reports: about 80 ms with 1,000 reports and 1.4 s with 5,000, on a loaded machine. One gig took under 1 ms."
+    suggestion: "Later: join on the last ending report per gig (`GROUP BY gig_key`) instead of `NOT EXISTS` over the same list."
+  - id: H6
+    severity: nit
+    category: clarity
+    where: .claude/skills/gigradar-apply/SKILL.md, "Proof"; src/lib/apply/autofire.ts:541-546
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      For `already-applied` the skill says what not to do, but not how the copy leaves the list, so every run meets it again. The code comment and the one at `unsettledStart()` say a live
+      slot belongs to the run that started or looked first; in a cleared lease another lane can take the slot, and only `workTogether` names the holder.
+    suggestion: "Add: close the copy as `ignored` and name the other record (tested, it leaves the held rows). Soften the comment, or refuse the slot to a lane that is not the holder."
+answers:
+  orders: "All orders of reserve, start and check hold for a stranger. While the first run's slot is live `check_submit` says yes to anyone, but the reservation is refused and the skill stops there."
+  past_30_minutes: "Possible with and without a daily target at the default settings; see H3 for the exception. A reservation can still be refused when the day's target was reached meanwhile, which is right."
+  abandon_undo: "Held after both. After undo, resume and `owner-cleared` work."
+  lease_ends_mid_form: "Held again, and the same run can clear it again."
+  parked_doubt: "Works from the question to the send. The answer needs its `questionId`."
+  design_choice: "Better than the suggestion of round 2: refusing the slot leaves no order to exploit, and the earliest start counts."
+  skill_text: "Clear enough for the first run. H3, H4 and H6 name the sentences worth adding."

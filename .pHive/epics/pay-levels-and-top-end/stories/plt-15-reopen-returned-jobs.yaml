@@ -1,0 +1,185 @@
+id: plt-15-reopen-returned-jobs
+epic: pay-levels-and-top-end
+title: A job that comes back live is open again
+status: complete
+tracker_id: mdostal/gigradar#700
+complexity: medium
+methodology: tdd
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+wave: W0
+action_id: PLT-15
+
+description: |
+  Objective: a gig that a scan closed and later sees again is open again, without inviting a second application.
+
+  What the owner sees after this: live jobs that had left the queue are back in it.
+
+  Context. `flagOneUnavailable()` in `src/lib/store/gigs.ts` archives a gig that a scan
+  no longer sees, with outcome source `scan` and reason `expired_unapplied`. When the
+  gig is seen again, the upsert clears `unavailable_since` and sets `reappeared_at`, but
+  the status stays `archived`. plt-01 then hides it with a reason that looks correct,
+  and the submit check refuses it.
+
+  DO:
+  - When a gig is seen again and the scan itself archived it as `expired_unapplied`, set
+    the status to `new` and clear the three outcome fields.
+  - Use the same condition for rows that came back in an earlier scan, so old rows heal
+    on their next sighting.
+  - A gig with an application on record never becomes `new`. Restore an applied gig that
+    a scan closed only if its earlier stage is on record.
+  - Make the submit refusal say that the stored record is closed, and that a posting seen
+    live can be reopened with `update_gig_status`.
+
+  REWORK after review (reviews/plt-15-reopen-returned-jobs/review.yaml):
+  - Tell two closings apart. *Missing*: the scan no longer saw the gig. *Said closed*: the
+    source's own page said so. Store which one it was when a scan closes a gig. A missing
+    gig reopens when it is seen again. A gig that was said closed reopens only after a
+    reading of its page that shows it open (F1).
+  - `fractionaljobs` and the LinkedIn repost source skip the page of an archived gig, or
+    run out of page budget. A gig in a list without a page reading is no proof that it
+    is open. Give such gigs a small share of the page budget, oldest reading first.
+  - For a row closed before this change, the stored note tells the kind: "Listing
+    disappeared from ..." is missing, "was marked closed on ..." is said closed. A row
+    whose note tells neither counts as said closed. (Corrected: an earlier version of this
+    spec treated all old rows as said closed. That would have left every stuck live job
+    closed, which is the fault this story exists for.)
+  - An old "disappeared" note proves nothing for a source that reads posting pages, because
+    such a source used to drop closed postings from its list. There a page reading decides.
+  - Merging two gigs carries the closing kind along with the status and outcome it belongs to.
+  - When a person or an agent archives or ignores a gig, also one a scan had closed as
+    `withdrawn`, that choice and its note stay after a new sighting (F2).
+  - The submit refusal names the way to reopen only when no application is on record (F3).
+  - When a gig reopens, a queue row that was parked because its gig was closed is active
+    again, once, with no second row (plt-01 review F1, F4 here).
+  - Each of these cases gets a test that runs the real source code on a stored page, not a
+    `closed` flag set by hand (F7).
+  - Accepted limits, to be named in the docs. A row with no outcome source stays closed,
+    whatever its note says. A gig that a scan closed and a person archived again before
+    this change, without a reason, looks like the scan's own closing and may reopen once;
+    archived again after this change, it stays closed.
+
+  DO NOT:
+  - Do not reopen what a person or an agent archived or ignored.
+  - Do not reopen a gig that its source lists as closed.
+  - Do not send anything while the stored record is closed.
+
+  REWORK 4 after round 2 (reviews/plt-15-reopen-returned-jobs/review-r2.yaml):
+  - The `withdrawn` branch of `reopenIfScanClosed` also checks that the note is the scan's own,
+    as the `expired_unapplied` branch does. An archive by a person before this change, with
+    their own note, stays closed and keeps its note. Cover the exact notes the scan wrote for
+    applied gigs, old and new. Test first: applied gig, closed by a scan, archived by a person
+    with a note through the old code path, page then read as open.
+  Not in this story, logged in triage: rows with no outcome source, merged listings that hold a
+  page read, and linkedin / linkedin-feed not accepting each other's readings.
+
+  Overlap: plt-01 hides archived gigs, so this must be live before the first run in plt-07.
+
+files_to_modify:
+  - file: src/lib/sources/fractionaljobs.ts
+    change: "Page reading for closed gigs, within the budget"
+  - file: src/lib/sources/linkedin-repost.ts
+    change: "The same"
+  - file: src/lib/store/apply-queue.ts
+    change: Revive a parked row
+  - file: src/lib/store/gigs.ts
+    change: Reopen on a new sighting
+  - file: src/lib/apply/autofire.ts
+    change: Refusal text
+  - file: src/lib/store/__tests__/gigs.test.ts
+    change: Reopen tests
+  - file: docs/ARCHITECTURE.md
+    change: Availability
+
+acceptance_criteria:
+  - "Given a gig archived by a scan as `expired_unapplied`, when a scan sees it again, then its status is `new` and the outcome fields are empty."
+  - "Given such a gig that came back in an earlier scan, when it is seen once more, then it is reopened too."
+  - "Given a gig that a person archived or ignored, when a scan sees it, then its status does not change."
+  - "Given a gig with an application on record, when it is seen again, then it never becomes `new`."
+  - "Given a gig whose source page said closed, when six more scans see it in the list without reading its page, then it stays archived in all six."
+  - "Given a gig closed before this change whose note says it disappeared, when a scan of any source sees it again, then it is reopened; with a note that says it was marked closed, it is not."
+  - "Given an old closing with a disappeared note on a source that reads pages, when the gig is only seen in a list, then it stays closed until its page shows it open."
+  - "Given a merge that copies a scan's closing from one gig to the other, when it is done, then the closing kind is copied too."
+  - "Given such a gig, when a later reading of its page shows it open, then it is reopened."
+  - "Given an applied gig that a scan closed and a person then archived with a note, when it is seen again, then status and note do not change."
+  - "Given a queue row parked because its gig was closed, when the gig reopens, then exactly one active row exists."
+  - "Given a closed record with an application, when the submit check runs, then the refusal does not suggest reopening."
+  - "Given a stored record that is closed, when the submit check runs, then it refuses and names the way to reopen it."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: after one successful full scan of a source, no gig of that source that is listed again is still archived by a scan as `expired_unapplied`, except (a) gigs whose page or note says closed and (b) gigs whose source reads the pages of closed gigs and no reading has shown them open yet. For (b), with W waiting rows after the first scan: after ceil(W / 3) more successful scans every one that stayed listed has a `page_read_at`, and none whose page was read as open is still archived. Record as counts: reopened, said closed, still waiting, read but unclear, and rows with no outcome source (accepted limit)."
+
+metric:
+  applies: true
+  name: gigs.returned_but_closed
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: first full scan post-merge
+  source:
+    kind: manual
+    ref: "count of gigs with reappeared_at set, unavailable_since null, outcome_source scan and outcome_reason expired_unapplied, without gigs whose source said closed and without rows still waiting for a page reading; second count: waiting rows never read, target 0 after ceil(W / 3) more scans"
+  verify_at: first full scan post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the upsert, flagOneUnavailable(), the stage history and the freshness check."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover scan-closed, healed, person-closed, applied and the refusal text."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Change the upsert, then the refusal text. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-15-reopen-returned-jobs` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the count before the deploy as the baseline. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/gigs.ts
+      purpose: Closes and re-sees gigs
+    - path: src/lib/apply/autofire.ts
+      purpose: Freshness refusal
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Reopen only what the scan closed.
+    rationale: "A choice by a person stays."
+  - decision: Heal on the next sighting, with no migration.
+    rationale: "A new sighting is evidence that the gig is live; an old row alone is not (H11)."
+
+risks:
+  - severity: high
+    description: A second application goes to the same job.
+    mitigation: "An application on record always wins, with its own test."
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record.md
+    relevant_excerpt: "H11: What brings a returned gig back, and how does that avoid reviving one that the source itself lists as closed?"
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: availability."
+  - concern: rollback
+    action: "Revert. Reopened gigs stay open and are closed again by the next scan that does not see them."

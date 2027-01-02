@@ -1,0 +1,99 @@
+name: pay-levels-and-top-end
+title: "Pay levels and the top end: levels decide what is found, ranked and applied to"
+target_codebase: github.com/mdostal/gigradar (repository root)
+methodology: tdd
+version_bump: minor
+sidecar_retention: committed
+
+git_flow:
+  base_branch: dev
+  branch_strategy: per-story
+
+planning_team:
+  matched_tags: [architecture, data]
+  roster: [researcher, technical-writer, tpm, architect]
+  per_tag_reasoning:
+    architecture: "One ordering contract is shared by the preview, claims, reservations, drain, company slots and the queue filler."
+    data: "New tables and columns, a re-evaluation of stored gigs, and an application snapshot that later reports read."
+  confidence: matched
+  gate_decisions:
+    architecture: included
+    data: included
+
+stories:
+  - id: plt-01-queue-skips-dead-rows
+    title: "The apply queue shows only live work, with correct pay figures"
+    complexity: low
+    depends_on: []
+  - id: plt-02-level-readiness
+    title: "One read-only tool names each setting that stops levels from taking effect"
+    complexity: low
+    depends_on: [plt-01-queue-skips-dead-rows]
+  - id: plt-03-infer-work-type
+    title: "Work out the kind of job from title, source or pay unit, and re-place stored gigs"
+    complexity: medium
+    depends_on: [plt-02-level-readiness]
+  - id: plt-04-check-pay
+    title: Doubtful pay is marked "check pay" and never holds a job
+    complexity: medium
+    depends_on: [plt-03-infer-work-type]
+  - id: plt-05-good-gigs-keep-their-place
+    title: "Good gigs keep their place: unposted pay has a position, and one red word does not evict"
+    complexity: medium
+    depends_on: [plt-04-check-pay]
+  - id: plt-06-queue-fills-by-level
+    title: The queue fills itself by level after each scan
+    complexity: medium
+    depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs, plt-18-scan-keeps-the-text]
+  - id: plt-07-first-run-from-core
+    title: The first scheduled run takes its work from core
+    complexity: medium
+    depends_on: [plt-06-queue-fills-by-level, plt-08-application-snapshot, plt-15-reopen-returned-jobs]
+  - id: plt-08-application-snapshot
+    title: Every live application keeps what was true when it was sent
+    complexity: medium
+    depends_on: []
+  - id: plt-09-levels-take-turns
+    title: "Two levels side by side take turns, the same way in the preview and in every claim"
+    complexity: high
+    depends_on: [plt-07-first-run-from-core]
+  - id: plt-10-pay-score-keeps-rising
+    title: "More pay always ranks higher inside a level, and unknown pay is neutral"
+    complexity: medium
+    depends_on: [plt-09-levels-take-turns]
+  - id: plt-11-sources-keep-pay
+    title: "Sources keep the pay they see, and a report shows which ones bring top gigs"
+    complexity: medium
+    depends_on: [plt-06-queue-fills-by-level]
+  - id: plt-12-high-pay-searches-in-runs
+    title: "High-pay searches on signed-in boards are work items in every run"
+    complexity: medium
+    depends_on: [plt-07-first-run-from-core, plt-11-sources-keep-pay]
+  - id: plt-13-market-check
+    title: "Market check, first version: what we know about pay, and what we do not"
+    complexity: medium
+    depends_on: [plt-08-application-snapshot, plt-11-sources-keep-pay]
+  - id: plt-14-all-slots-on-core
+    title: "Every scheduled run works from core, and a standing measure keeps proving it"
+    complexity: medium
+    depends_on: [plt-07-first-run-from-core, plt-09-levels-take-turns, plt-10-pay-score-keeps-rising, plt-12-high-pay-searches-in-runs, plt-13-market-check, plt-16-run-health]
+  - id: plt-15-reopen-returned-jobs
+    title: A job that comes back live is open again
+    complexity: medium
+    depends_on: []
+  - id: plt-16-run-health
+    title: "A run that did not happen, or did not finish, is seen the same day"
+    complexity: medium
+    depends_on: [plt-07-first-run-from-core, plt-12-high-pay-searches-in-runs]
+  - id: plt-17-running-programs
+    title: "Every running GigRadar program is seen, with the code it runs"
+    complexity: medium
+    depends_on: [plt-02-level-readiness]
+  - id: plt-18-scan-keeps-the-text
+    title: "A scan judges a known job with the text it already has"
+    complexity: low
+    depends_on: [plt-04-check-pay]
+  - id: plt-19-checks-on-linux
+    title: "Pull request checks run on Linux and start at once"
+    complexity: low
+    depends_on: []

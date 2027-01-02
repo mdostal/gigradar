@@ -1,0 +1,228 @@
+id: plt-01-queue-skips-dead-rows
+epic: pay-levels-and-top-end
+title: "The apply queue shows only live work, with correct pay figures"
+status: complete
+tracker_id: mdostal/gigradar#682
+complexity: small
+methodology: tdd
+depends_on: []
+wave: W0
+action_id: PLT-01
+
+description: |
+  Objective: closed work never appears in the apply batch or a claim, and queued pay is a correct yearly figure.
+
+  What the owner sees after this: `list_apply_batch` lists only open gigs and says why every other row was left out.
+
+  Context. `orderedCandidates()` in `src/lib/store/apply-queue.ts` feeds both the
+  preview and the real claim. It joins `gigs` but never reads the gig's status, so
+  an archived, applied, ignored or unavailable gig can be handed out. The cleanup in
+  `rescoreAndPruneApplyQueue()` runs only with pacing or ranking configured. Two pay
+  bugs feed the same queue. `parseLaddersPay()` turns "$150,000 - $180,000k/yr" into
+  180,000,000. The rescorer writes the raw posted maximum to `pay_top`, although
+  every other writer stores yearly effective pay.
+
+  DO:
+  - In `orderedCandidates()`, read `status` and `unavailable_since` from the existing
+    gig join. Skip a row when its gig exists and either `status` is not `new` or
+    `unavailable_since` is set. Use the reason `gig is <status>` or
+    `listing unavailable`.
+  - Keep a row with `needs_check = 1` whatever the gig's status, because someone must
+    verify the earlier attempt.
+  - Leave a row whose gig is missing as it is today.
+  - In `parseLaddersPay()`, ignore a `k` suffix on a figure of 10,000 or more. This
+    covers a suffix inherited from the first figure too ("$150K - 180,000").
+  - In `rescoreAndPruneApplyQueue()`, compute the latest `pay_top` with
+    `effectiveAnnualPostedPay(refreshedGig)`. When no rate is posted, keep the
+    stored value.
+
+  REWORK after review (reviews/plt-01-queue-skips-dead-rows/review.yaml):
+  - `$150K - 180,000`, with no dollar sign on the second figure, is 150,000 to 180,000 (F3).
+  - Reserving a closed gig by key is refused with the same reason as in the batch, unless
+    the row needs a check (F4).
+  - The comment on `payTop` says yearly (F5). The daily summary counts closed rows as
+    closed, not as deferred (F6).
+  - The row of a gig that reopens is handled in plt-15.
+
+  REWORK 2 (review-r2.yaml R2-1):
+  - A second figure without a dollar sign never takes the `k` of the first. It is dropped
+    when it is lower than the first, or when the first is an hourly rate and it is 10,000
+    or more. A number of people, a postal code or a year is never read as pay.
+
+  DO NOT:
+  - Do not delete or park rows from the preview. It is read-only.
+  - Do not change `scoreQueueCandidate()` (`pacing.ts:385`). Flagged pay still counts
+    there until plt-10, because unknown pay scores zero today.
+  - Do not add a yearly upper limit here. That is plt-04.
+
+  Overlap: none of #525, #526, #527, #657, #658, #666, #668 or #680 changes these lines.
+  #668 and #680 benefit from the corrected figures.
+
+  REWORK 3 after round 3 (reviews/plt-01-queue-skips-dead-rows/review-r3.yaml, R3-1 and R3-2):
+  - Replace the list of special cases in ladders-parse.ts with one rule. A second figure without a
+    dollar sign counts only when all of these hold: it has a comma, a suffix or its own unit; its
+    period matches the first figure's; it is 1 to 3 times the first figure; and the end of the text,
+    a separator or a pay word follows it. Otherwise it is dropped, and its unit with it.
+  - Tests first: every text in the R3-1 table gives no false maximum, and `$150K - 180,000` and the
+    other ranges in the acceptance criteria are kept. Developer tests that no criterion names may
+    change; list each one and why in the PR.
+  - Remove the exceptions the rule makes needless (postal code, year, number of people).
+
+files_to_modify:
+  - file: src/lib/store/apply-reservations.ts
+    change: Refuse a closed gig
+  - file: src/scheduler/daily-apply.ts
+    change: Count closed rows apart
+  - file: src/lib/store/apply-queue.ts
+    change: "orderedCandidates(): skip rows whose gig is closed or unavailable, except needs-check rows"
+  - file: src/lib/sources/ladders-parse.ts
+    change: "parseLaddersPay(): ignore k on a figure that is already in full"
+  - file: src/lib/apply/pacing.ts
+    change: "rescoreAndPruneApplyQueue(): pay_top is yearly effective pay"
+  - file: src/lib/store/__tests__/apply-queue.test.ts
+    change: Skip and needs-check cases
+  - file: src/lib/sources/__tests__/ladders.test.ts
+    change: k suffix cases
+  - file: src/lib/apply/__tests__/pacing.test.ts
+    change: pay_top unit case
+  - file: docs/ARCHITECTURE.md
+    change: "Apply queue section: which rows a claim skips"
+
+acceptance_criteria:
+  - "Given queued rows whose gigs are `archived`, `applied`, `ignored` and unavailable, when the batch is listed or a claim is made, then none is returned and each appears in `skipped` with its reason."
+  - "Given a row that needs a check and whose gig is archived, when a claim is made, then that row is still handed out."
+  - "Given the text `$150,000 - $180,000k/yr`, when it is parsed, then the range is 150,000 to 180,000 a year; and `$150K - $200K` still gives 150,000 to 200,000."
+  - "Given the text `$150K - 180,000`, when it is parsed, then the range is 150,000 to 180,000."
+  - "Given `$150K - 1,000 employees`, `$150K - 5,000+ employees` or `$95/hr - 94105`, when it is parsed, then there is no maximum; `$5K - 7,500 per month` never gives more than 7,500 a month."
+  - "Given an archived gig, when it is reserved by key, then the call is refused with `gig is archived` and no place is used."
+  - "Given a queued gig at 120 an hour, when the queue is rescored, then `pay_top` holds the same yearly figure that `enqueueGigForApply()` would store."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: on the live install, `list_apply_batch` returns no gig whose stored status is not `new`, and the number of rows skipped as closed is recorded. Before this first deploy, the deployed commit is compared with `dev`, and patches carried only there (#406, #421 or others) are merged or applied again."
+
+metric:
+  applies: true
+  name: apply_queue.closed_gigs_in_batch
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "list_apply_batch each day; count items whose get_gig status is not new"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read orderedCandidates(), its callers and the existing skip tests. Compare the deployed commit with dev."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover each gig status, unavailable gigs, needs-check rows, a missing gig, the k cases and the pay_top unit."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Extend the SQL join, the parser and the rescorer. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-01-queue-skips-dead-rows` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/store/apply-queue.ts
+      purpose: "orderedCandidates(): skip rows whose gig is closed or unavailable, except needs-check rows"
+    - path: src/lib/sources/ladders-parse.ts
+      purpose: "parseLaddersPay(): ignore k on a figure that is already in full"
+    - path: src/lib/apply/pacing.ts
+      purpose: "rescoreAndPruneApplyQueue(): pay_top is yearly effective pay"
+    - path: src/lib/store/__tests__/apply-queue.test.ts
+      purpose: Skip and needs-check cases
+    - path: src/lib/sources/__tests__/ladders.test.ts
+      purpose: k suffix cases
+    - path: src/lib/apply/__tests__/pacing.test.ts
+      purpose: pay_top unit case
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Filter in orderedCandidates(), not in the preview.
+    rationale: "The preview and the claim share it, so both improve at once and stay equal."
+  - decision: Correct the k figure at parse time.
+    rationale: "A figure already in full followed by k has only one sensible reading."
+
+risks:
+  - severity: medium
+    description: A gig closed by mistake disappears from the batch.
+    mitigation: "The reason names the status, and the owner can set the gig back to new."
+  - severity: low
+    description: Many old rows make a long skip list.
+    mitigation: plt-07 groups skips by reason.
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
+    relevant_excerpt: "Slice 1: Dead rows leave the preview and the claim, with a reason, except rows that still need a check on an earlier attempt."
+
+code_examples:
+  - path: src/lib/store/apply-queue.ts
+    note: The join has no gig status today.
+    snippet: |2
+            WHEN EXISTS (SELECT 1 FROM apply_queue r WHERE r.gig_key=q.gig_key AND r.state='running') THEN 'already running'
+            ${lease}
+          END AS reason,
+          q.needs_check = 1 AND EXISTS (SELECT 1 FROM apply_attempts a WHERE a.queue_id=q.id
+            AND (a.status='interrupted' OR a.outcome_unknown=1) AND a.finished_at > :since) AS counted
+        FROM apply_queue q LEFT JOIN (SELECT key,company,priority_level FROM gigs) g ON g.key=q.gig_key
+        WHERE q.state IN ('queued','deferred') AND (:platform IS NULL OR q.platform=:platform)
+        ORDER BY ${DRAIN_ORDER}`).all({
+          now, platform: input.platform ?? null, since: new Date(Date.parse(now) - DAY_MS).toISOString(),
+        }) as unknown as (ApplyQueueRow & {
+          employer: string | null; priority_level: string | null; reason: string | null; counted: number;
+        })[];
+      const skipped: { gigKey: string; reason: string }[] = [];
+      const items: { item: StoredApplyQueueItem; rankKey: readonly number[]; levelId: string | null;
+        countedCheck: boolean; companyKey: string; remaining: number | null }[] = [];
+  - path: src/lib/sources/ladders-parse.ts
+    note: The k multiplies every figure.
+    snippet: |
+      if (!m) return undefined;
+      const amount = (digits: string | undefined, suffix: string | undefined): number | undefined => {
+        if (digits === undefined) return undefined;
+        const n = Number(digits.replaceAll(",", ""));
+        if (!Number.isFinite(n)) return undefined;
+        const mult = suffix?.toLowerCase() === "k" ? 1_000 : suffix?.toLowerCase() === "m" ? 1_000_000 : 1;
+        return Math.round(n * mult);
+      };
+      const min = amount(m[1], m[2]);
+  - path: src/lib/apply/pacing.ts
+    note: Raw unit written to a yearly column.
+    snippet: |
+      // Sync queue row's pay_top and has_draft from the latest gig/draft records.
+      const latestDraft = getDraft(item.gigKey, { db }) !== undefined;
+      const latestPayTop = refreshedGig.rate?.max ?? refreshedGig.rate?.min ?? item.payTop;
+      if (latestDraft !== item.hasDraft || latestPayTop !== item.payTop) {
+        updateQueueMeta.run(latestPayTop ?? null, latestDraft ? 1 : 0, nowIso, item.id);
+        updated += 1;
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md, 'Apply queue, result log, needs-answer and consent stores': add closed and unavailable gigs to the list of what claims skip."
+  - concern: rollback
+    action: Revert the pull request. No stored shape changes.

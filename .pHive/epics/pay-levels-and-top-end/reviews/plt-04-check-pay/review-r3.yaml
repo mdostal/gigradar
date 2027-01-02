@@ -1,0 +1,105 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-04-check-pay
+round: 3
+pr: 710
+head: 32a84d9275b260dedcfb3e592cfc8abd74a341ea
+change_verdict: needs_revision
+audit: "audit-first walk: complete (13/14 testable ACs evidenced, AC-7 failed, LIVE absent until deploy, 2 REWORK 2 items failed)"
+earlier_findings:
+  - {id: F1, status: "fixed below the high figures", note: "Patterns only, as the story sets the bar."}
+  - {id: F2, status: fixed}
+  - {id: F3, status: fixed}
+  - {id: F4, status: "moved to plt-18"}
+  - {id: F5, status: fixed}
+  - {id: F6, status: fixed}
+  - {id: F7, status: fixed}
+  - {id: R2-F1, status: partly fixed, note: "All spellings named in round 2 are flagged. R3-F1 is new in this rework, R3-F2 is what is left of the old fault."}
+  - {id: R2-F2, status: fixed}
+  - {id: R2-F3, status: "moved to plt-18", note: "It is an acceptance criterion there."}
+  - {id: R2-F4, status: fixed}
+  - {id: R2-F5, status: partly fixed, note: "The reported input is fast. Another pattern is still quadratic, see R3-F3."}
+rubric:
+  spec-fidelity: fail  # R3-F1, R3-F2, R3-F3
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  convention-adherence: pass
+  performance: fail  # R3-F3
+  test-coverage: fail  # R3-F1, R3-F3
+  correctness: fail  # R3-F1, R3-F2
+findings:
+  - id: R3-F1
+    severity: critical
+    category: correctness
+    where: src/lib/matching/comp-detection.ts:85, :137
+    must_fix_before_merge: true
+    finding: >
+      New in this rework. For high figures the unit field of raw data is now read as text ("unit":"hour" becomes "per hour"), so it also counts as proof that the figure is right.
+      A gig stored at 1,200 an hour with the text "$1,200/day" and the raw data {"cardRate":{"min":1200,"max":1200,"unit":"hour"}} is not flagged. The round 2 head and dev flag it.
+      In the store test the rules run cleared the flag of all 72 open gigs of this kind, and the ask became 1,200 an hour. {"rate":1200,"unit":"hour"},
+      {"rateMax":1200,"rateUnit":"hour"}, {"hourlyRate":1200} and, for monthly pay, {"max":45000,"unit":"month"} do the same.
+    why: >
+      The raw field is most often where the stored unit came from, so it repeats the error and proves nothing. `fractionaljobs.ts` stores exactly this `cardRate` shape beside the detail page's text,
+      and own or private sources can store the like. "$1,200/day" is the main case of the story (AC-7), and automatic mode can send the draft. No test has a text and a raw field that disagree.
+    suggestion: >
+      Let the description win. For a high figure, first run the narrow test on `plain(gig.description)` alone, and flag when it ties the figure only to another unit. A raw field may still excuse
+      words elsewhere, such as "Daily calls.". In a scratch copy this passed all 154 tests of the three files (together with the fixes for R3-F2 and R3-F3). Add the case to the unit test and to `comp-anomaly.test.ts:149`.
+  - id: R3-F2
+    severity: critical
+    category: spec-fidelity
+    where: src/lib/matching/comp-detection.ts:17, :139
+    must_fix_before_merge: true
+    finding: >
+      The rule for high figures still depends on spelling. A unit word counts only after "per", "a", "each", "every" or "/", as an adverb, or before a pay word. "$1,200 day", "$1,200 week", "$1,200 by the day",
+      "$1,200 for one day", "$1,200 for the week", "Rate: $1,200 (1 day)" and "$1,200 per on-site day" are not flagged. The rules run clears such old flags and the ask becomes 1,200 an hour.
+    why: >
+      REWORK 2 asks for any other unit of pay anywhere, and the first DO list for the own figure "directly followed by another unit". Dev flags all of them at 1,200. These forms are rarer than "per day",
+      so this ranks below R3-F1, but the harm is the same and the story made this rule so that spellings would no longer matter.
+    suggestion: >
+      For high figures only: also flag when the plain word day, week, month or year stands within about three words after the figure on the same line, unless the description ties the figure to its own unit.
+      Do not count the bare words anywhere in the text: "5 years of experience" and "day-to-day" would then flag every real top rate. A trial in a scratch copy caught six of the seven examples and kept the tests green;
+      the hyphen in "on-site" needs care. Foreign words, "per quarter" and "pm" can stay out.
+  - id: R3-F3
+    severity: improvement
+    category: performance
+    where: src/lib/matching/comp-detection.ts:35, :112
+    must_fix_before_merge: true
+    finding: >
+      `SHARES_UNIT` takes quadratic time on white space between two figures when the first has a unit: "$5/day", 100,000 spaces, "$6" takes 8 to 10 seconds, at any rate. 10,000 spaces take 80 ms, 40,000 take 1.3 seconds.
+      About 40 other repeated parts, each with several starts and ends, were linear.
+    why: >
+      REWORK 2 says no pattern may take more than linear time. Only a broken or hostile page has such text, but it would block a scan, maintenance and the rules run. The test at `comp-detection.test.ts:141` misses it, because its texts have no figure with a unit before the spaces.
+    suggestion: "Test `gap.trim()`; 80,000 spaces then took 1 ms. Add a case with a figure and unit before the spaces."
+  - id: R3-F4
+    severity: nit
+    category: correctness
+    where: src/lib/matching/comp-detection.ts:29
+    must_fix_before_merge: false
+    finding: >
+      "20h/week" and "10-20 h/wk" are read as weekly pay, so a real 1,200 an hour without its unit in the text is flagged. "20 hours per week" and "10 hrs/wk" are read correctly. "Half a day of travel" flags too.
+    why: A false flag costs little and few gigs are this high. Working hours should name no unit of pay, as the story says.
+    suggestion: Take "h" after a number as hours in `NO_PAY_UNIT`.
+  - id: R3-F5
+    severity: nit
+    category: correctness
+    where: src/lib/store/gigs.ts:849
+    must_fix_before_merge: false
+    finding: >
+      A gig without text, with a null list, no tier map and a yellow flat tier, whose first group newly matches as green, gets the flat tier green but the map entry yellow. A second re-check makes the entry green. 13 rows in the store test.
+    why: "Readers prefer the map, so the raise is not seen until the next re-check. Nothing gets worse than before."
+    suggestion: Let the tier map take the raised tier for the added group also when no map is stored.
+  - id: R3-F6
+    severity: nit
+    category: correctness
+    where: src/lib/matching/comp-detection.ts:26, :56
+    must_fix_before_merge: false
+    finding: >
+      Below the high figures, "$200 Daily contract", "$200 Daily paid" and "$200 Weekly in arrears" are no longer tied, because the word has a capital and another word follows. The round 2 head flagged them.
+    why: A missed spelling below the thresholds is a note, by the story's bar.
+    suggestion: None needed.
+checked_without_a_finding:
+  - "Store test, 7,920 gigs: without text no group in scope lost, no tier lowered, no null list turned into a list, no stored band or profile list replaced and no manual level changed, except tiers and groups after an AI no. Applied gigs did not change."
+  - "Levels lost without text: gigs whose matching group is out of scope (F7), and 60,000 a month without weekly hours whose old flag cleared (noted in round 1). A pay confirmation of 150 a year loses its level, because the pay is then known and below every floor."
+  - "Head against round 2 after the rules run: gigs with text differ only through the flag, gigs without text mostly in the null-list shapes; the empty-map shape differs only in the order of the map entries."
+  - "A second rules run changes nothing except the 12 open rows of R3-F5 that it corrects."
+  - "CI on this head was cancelled because no runner took the job. It has to run again before a merge."

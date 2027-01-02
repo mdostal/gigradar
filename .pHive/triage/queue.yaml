@@ -1,4 +1,961 @@
 entries:
+  - id: t-050
+    state: prioritized
+    kind: bug
+    title: "Leftovers of the hold on a gig started without an outcome (plt-07 reviews 2 and 3)"
+    description: |
+      None can send twice in a normal run. H2: `page-error` then `captcha`, both without a checkpoint, lifts the hold.
+      H3: with `stuckAfterMinutes` above 30, or a late `started`, an honest run cannot settle its own gig at the moment the hold begins.
+      H4: a gig parked at a wall, answered, sent and left by a dead run is held only until the 7-day abandon; the skill should
+      report `started` again after a resume. G5: after 7 days or an abandonment the batch gives no `episodeId`, so no run is told the way out.
+      G3: items with `needs_check` count against the target and can leave a run without work (0 such rows live on 2026-12-29).
+      H5: the query over all gigs is slow at thousands of reports; index `apply_browser_reports(gig_key, status, observed_at)`.
+      H6: the skill should close an `already-applied` copy as `ignored`; a second run can take the slot of a gig another one cleared.
+    reporter: "reviewer (plt-07 r2, r3)"
+    reported_at: "2026-12-29T06:10:00Z"
+    priority: p2
+    severity: minor
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    state_history:
+      - state: inbox
+        at: "2026-12-29T06:10:00Z"
+      - state: prioritized
+        at: "2026-12-29T06:10:00Z"
+  - id: t-049
+    state: prioritized
+    kind: bug
+    title: "A queue fill would add a legal role and a note about a board"
+    description: |
+      plt-06 dry run on the live store, 20 rows. "... Counsel" passes because the red words name only "General Counsel";
+      this is a word list in the owner's config. One row is a hand-made note about a board, not a job, so it needs another
+      status. Marketing and growth roles sit in a contract level by pay alone: the owner's rule is to read the description,
+      so the run judges them; check after plt-07 how often that happens. Blocks switching `queueFill` on.
+    reporter: "integrator (plt-06)"
+    reported_at: "2026-12-29T03:10:00Z"
+    priority: p1
+    severity: minor
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-06-queue-fills-by-level
+    state_history:
+      - state: inbox
+        at: "2026-12-29T03:10:00Z"
+      - state: prioritized
+        at: "2026-12-29T03:10:00Z"
+  - id: t-048
+    state: prioritized
+    kind: bug
+    title: "Text filled in for a scan can overwrite newer text from another scan"
+    description: |
+      plt-18 G3. runRadar() fills in the stored text and recordScan() writes it back. When another scan stored newer text
+      meanwhile, the older text wins. Rare: it needs two overlapping scans and a changed posting. Write the text only
+      when the listing itself brought it. With it G4: when every imported group is gone, the first scan still says "kept".
+    reporter: "reviewer (plt-18 round 2)"
+    reported_at: "2026-12-28T20:50:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:50:00Z"
+      - state: clarified
+        at: "2026-12-28T20:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:50:00Z"
+  - id: t-047
+    state: prioritized
+    kind: bug
+    title: "A group a scan adds to an imported match never leaves"
+    description: |
+      plt-18 G2. An imported match without text only gains. So a group added later by title alone stays, also when the
+      owner tightens that group's criteria. It follows the plt-04 rule. Needs a mark of which groups came from the title.
+    reporter: "reviewer (plt-18 round 2)"
+    reported_at: "2026-12-28T20:50:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:50:00Z"
+      - state: clarified
+        at: "2026-12-28T20:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:50:00Z"
+  - id: t-046
+    state: prioritized
+    kind: feature
+    title: "Grants section, and where programs cross-apply to the owner's work"
+    description: |
+      An epic of its own, after the work in progress. Start from docs/funding-advisor-spec.md, the funding store and its tools,
+      the owner's recorded decisions (read these first), and open pull requests and issues (PR 406 is open).
+      The bug to design for: a pursuit the owner had closed in conversation stayed open in the tracker, so an agent raised
+      it again. A decision closes its pursuit. A program that is passed or parked never shows as due, suggested or overdue.
+      1. Dashboard section: programs, decision and reasons, deadlines, blockers, next action. Only open pursuits and
+         prerequisites that are overdue show in the daily brief.
+      2. Cross-apply map: only from work that exists today. A wished-for prototype, or work that did not happen, is never
+         shown as fundable. Per piece of work: programs it fits, what to pitch, the unproven claim, what is missing,
+         prerequisites that open several programs. Say plainly when it does not fit. The teaching track comes first; its programs share inputs.
+      3. Award research in free public records (SBIR.gov, NSF award search). Learn from patterns; never copy proposal text or
+         invent facts; leave blank what only the owner knows. Programs the owner has not decided on get no pitch.
+      4. Program feeds (Grants.gov, SBIR.gov, state portals), every fact dated and linked to its official source.
+      5. When the profile and a prerequisite disagree about one fact, one wins, with evidence.
+      Limits: core stays generic, personal data stays in the owner's store. Loans are only tracked. No outreach, no drafts for closed
+      programs, nothing submitted without approval of the exact text (PANT-3743). No paid third-party tools.
+    reporter: "owner request"
+    reported_at: "2026-12-28T20:00:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T20:00:00Z"
+      - state: clarified
+        at: "2026-12-28T20:20:00Z"
+      - state: prioritized
+        at: "2026-12-28T20:20:00Z"
+  - id: t-045
+    state: prioritized
+    kind: feature
+    title: "Hiring posts as a source, not only job listings"
+    description: |
+      linkedin-feed reads listings and alerts, not posts. Wanted: find posts by people who hire for fractional or
+      interim CTO, technical cofounder, founding or principal engineer; LinkedIn first, then other public places.
+      Tell hiring apart from selling, job seeking and agency ads: in a first sample 1 of 7 posts was a real hire, so this
+      check matters most. Keep author, link, date, text, wanted contact way, equity-only or paid, country. Dedupe
+      reposts. Research company and founder before ranking. Then draft a message and hand it to the approval route that
+      PANT-3743 builds; build no second one.
+      Limits: signed-in pages only in the visible browser, at a person's pace. Phrases and limits live in config,
+      core stays generic, fixtures are invented. Only the hand-over of drafts waits for PANT-3743.
+      Steps: post found, research, message draft, optional short public comment under the post. The comment comes after
+      the message was sent, and message and comment are approved one by one through PANT-3743. Comments get their
+      own action there, `comment.publish`, in a later version. Until then a comment stays a draft that the owner posts.
+      Contact routes are recorded per person: direct when connected, shared group, connection request without a note,
+      email. A free LinkedIn plan has a monthly limit on notes with a request: record the limit and its use, never
+      suggest a paid plan. A message through a shared group worked, free and with the full text.
+      Follow-on, open: a link to the owner's content engine. Which one is not decided; do not plan it before it is.
+    reporter: "owner request"
+    reported_at: "2026-12-28T17:05:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T17:05:00Z"
+      - state: clarified
+        at: "2026-12-28T17:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T17:05:00Z"
+  - id: t-044
+    state: closed
+    kind: feature
+    title: "Outgoing messages go through Human Review and Votum"
+    description: |
+      Rule: an agent may send a message only when the owner approved that exact text. Not planned or built in this
+      epic: PANT-3743 builds GigRadar's part against the Votum message contract, so there is one approval route.
+      This epic's thread reviews that pull request where it touches GigRadar code, and keeps the merge order clear.
+    reporter: "owner request"
+    reported_at: "2026-12-28T17:05:00Z"
+    priority: p1
+    severity: major
+    closed_reason: "moved to PANT-3743, which was already in progress"
+    closed_at: "2026-12-28T19:00:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-12-28T17:05:00Z"
+      - state: clarified
+        at: "2026-12-28T17:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T17:05:00Z"
+      - state: closed
+        at: "2026-12-28T19:00:00Z"
+  - id: t-043
+    state: prioritized
+    kind: bug
+    title: "A board tab that still says Interview reopens a closed application on every sync"
+    description: |
+      One LinkedIn application, its posting closed, went from expired back to interview at each tracker sync, 11 times
+      since 2026-12-10. Cause: the card stands in LinkedIn's own Interview tab, whose name becomes the row's label
+      (trackers/linkedin.ts, normalizeRow). shouldMoveStage() (trackers/reconcile.ts) lets any progress label replace
+      "expired", and nothing checks that this board said the same before the posting closed. So an old, unchanged label
+      counts as news. One more gig does the same with "proposed". applyApplicationDueRules() already closes only once per closure,
+      so since then the last word is the tracker's. Whether LinkedIn or a person put the card in that tab is not known.
+      Wanted: a progress label reopens an expired or ghosted application only when this tracker did not record that
+      stage for it before; the stored false stage is corrected once. A new label, and mail, still reopen it.
+    reporter: "daily work thread"
+    reported_at: "2026-12-28T16:55:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:55:00Z"
+      - state: clarified
+        at: "2026-12-28T16:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:55:00Z"
+  - id: t-042
+    state: prioritized
+    kind: bug
+    title: "A feed card without pay clears the stored pay, and the level can go with it"
+    description: |
+      plt-18 review F1. A scan writes pay, hours and type from the card over the stored ones, also when the card shows
+      none. Older than plt-18 and outside its scope. Live on 2026-12-28: no stored pay was lost since the last backup;
+      about 50 open gigs without text have both pay and a level. Decide when a missing pay means "not shown" and when
+      it means "removed". Do it with or before plt-11, which keeps the pay sources show.
+    reporter: "reviewer (plt-18, F1)"
+    reported_at: "2026-12-28T16:55:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:55:00Z"
+      - state: clarified
+        at: "2026-12-28T16:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:55:00Z"
+  - id: t-040
+    state: closed
+    kind: bug
+    title: "The heartbeat test can lose its lock when the helper process collects garbage"
+    description: |
+      Failed once on CI on PR 710. The helper kept no reference to its connection. Reproduced with a forced garbage
+      collection, fixed in a test-only pull request of its own.
+    reporter: "reviewer (plt-04, R4-F2)"
+    reported_at: "2026-12-28T16:20:00Z"
+    priority: p2
+    severity: minor
+    closed_reason: "shipped in PR #714 (test only); dev passed on that commit"
+    closed_at: "2026-12-28T16:55:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:20:00Z"
+      - state: clarified
+        at: "2026-12-28T16:30:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:30:00Z"
+      - state: closed
+        at: "2026-12-28T16:55:00Z"
+  - id: t-041
+    state: prioritized
+    kind: bug
+    title: "Rare pay-unit spellings do not flag a high hourly figure"
+    description: |
+      plt-04 R4-F1: per weekday, per shift, per night, "p. a.", p.c.m., annualised, a one-letter raw unit. Dev flags
+      them today at 1,200. Rare; do it with the next change to comp-detection.ts.
+    reporter: "reviewer (plt-04, R4-F1)"
+    reported_at: "2026-12-28T16:20:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T16:20:00Z"
+      - state: clarified
+        at: "2026-12-28T16:30:00Z"
+      - state: prioritized
+        at: "2026-12-28T16:30:00Z"
+  - id: t-039
+    state: closed
+    kind: bug
+    title: "A scan that lists a known job without its text judges it by title and overwrites the match"
+    description: |
+      Found by the plt-04 developer by reading the code, no test yet. A feed card has no description. runRadar()
+      judges the card, and recordScan() writes that match and tier over the stored ones, even when the store still
+      holds the description from an earlier reading. Wanted: judge with the stored description when the listing has
+      none; with no text at all, only add (the plt-04 helper). Must be live before plt-06 fills the queue.
+    reporter: "developer (plt-04)"
+    reported_at: "2026-12-28T12:20:00Z"
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-18-scan-keeps-the-text
+    closed_reason: "shipped in PR #713; live check met, see reviews/integration/w4-live.md"
+    closed_at: "2026-12-28T23:20:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-12-28T12:20:00Z"
+      - state: clarified
+        at: "2026-12-28T12:20:00Z"
+      - state: prioritized
+        at: "2026-12-28T12:20:00Z"
+      - state: plan-ready
+        at: "2026-12-28T12:30:00Z"
+      - state: closed
+        at: "2026-12-28T23:20:00Z"
+  - id: t-038
+    state: prioritized
+    kind: feature
+    title: "Changes that only a live copy has should come to dev"
+    description: |
+      The live install carries ten commits that are not on dev (funding advisor, ladders and A.Team reading, unattended
+      visits allowlist, page inside T3 Code, small fixes). On 2026-12-28 they clashed with plt-17 and held the update.
+      Bring each to dev through Hive, or drop it, so that live is plain dev.
+    reporter: "orchestrator"
+    reported_at: "2026-12-28T09:05:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T09:05:00Z"
+      - state: clarified
+        at: "2026-12-28T09:05:00Z"
+      - state: prioritized
+        at: "2026-12-28T09:05:00Z"
+
+  - id: t-037
+    state: prioritized
+    kind: bug
+    title: "Small leftovers of the running-programs check"
+    description: |
+      From plt-17 round 1 (review-r1.yaml, F1 to F4). The dashboard records the commit on disk, not the one it was
+      built from. A client named only by a home folder is stored by its last part, a user name. While the heartbeat's
+      own store connection cannot be opened, each failed beat leaves two files open. An earlier once-only stop
+      handler would be cut off (none exists today).
+    reporter: "reviewer (plt-17 round 1)"
+    reported_at: "2026-12-28T08:15:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T08:15:00Z"
+      - state: clarified
+        at: "2026-12-28T08:15:00Z"
+      - state: prioritized
+        at: "2026-12-28T08:15:00Z"
+
+  - id: t-036
+    state: closed
+    kind: feature
+    title: "Pull requests wait for a Mac that is often not available"
+    description: |
+      The whole ci workflow runs on macos-latest because one test starts real Chrome the Mac way. On 2026-12-28 three of
+      twelve runs ended after 15 minutes without a single step. Wanted: typecheck, tests, evals and e2e on Linux, only
+      the real Chrome test on a Mac, and no full run for a change that touches only .pHive.
+    reporter: "orchestrator"
+    reported_at: "2026-12-28T07:50:00Z"
+    priority: p2
+    severity: moderate
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-19-checks-on-linux
+    closed_reason: "shipped in PR #712; live check met, see reviews/integration/plt-19-live.md"
+    closed_at: "2026-12-28T16:55:00Z"
+    state_history:
+      - state: inbox
+        at: "2026-12-28T07:50:00Z"
+      - state: clarified
+        at: "2026-12-28T07:50:00Z"
+      - state: prioritized
+        at: "2026-12-28T07:50:00Z"
+      - state: plan-ready
+        at: "2026-12-28T14:45:00Z"
+      - state: closed
+        at: "2026-12-28T16:55:00Z"
+
+  - id: t-035
+    state: prioritized
+    kind: bug
+    title: "A packaged app may not report its version"
+    description: |
+      From the grill of plt-17 (H8), read in the code and not tested: the packaged app sets no version or mode, so
+      its version is probably 0.0.0 and it cannot be told apart from another build.
+    reporter: "grill (plt-17)"
+    reported_at: "2026-12-28T06:55:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T06:55:00Z"
+      - state: clarified
+        at: "2026-12-28T06:55:00Z"
+      - state: prioritized
+        at: "2026-12-28T06:55:00Z"
+
+  - id: t-034
+    state: closed
+    kind: bug
+    title: "An old program that is still running can go unseen after an update"
+    description: |
+      From plt-02 round 1 (review-r1.yaml, F1 and F2). The process table keeps one row per role. A newer MCP
+      client hides an older one that is still serving, so `current-build` passes wrongly. A process that
+      stopped long ago can fail the check forever and is called running.
+      Wanted: one row per process with a sign of life, and rows without one are dropped.
+      Must be live before plt-06, whose new config key is only safe once every client runs the new code.
+    reporter: "reviewer (plt-02 round 1)"
+    reported_at: "2026-12-28T05:45:00Z"
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-17-running-programs
+    state_history:
+      - state: inbox
+        at: "2026-12-28T05:45:00Z"
+      - state: clarified
+        at: "2026-12-28T05:46:00Z"
+      - state: prioritized
+        at: "2026-12-28T05:46:00Z"
+      - state: plan-ready
+        at: "2026-12-28T06:55:00Z"
+      - state: closed
+        at: "2026-12-28T09:20:00Z"
+    closed_reason: "shipped in PR #709, live check met"
+    closed_at: "2026-12-28T09:20:00Z"
+
+  - id: t-033
+    state: prioritized
+    kind: bug
+    title: "The Fractionus list comes and goes, so its jobs open and close between scans"
+    description: |
+      On 2026-12-27 one scan listed 54 fewer Fractionus jobs than the scan five hours earlier. 75 of its jobs
+      had been stuck closed for the same reason. Find out whether the source reads only part of the list
+      (pages, order, a limit) or the board really rotates jobs. A job missing from one scan should not close
+      when the scan read fewer jobs than usual.
+    reporter: "live check of plt-15"
+    reported_at: "2026-12-28T04:15:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T04:15:00Z"
+      - state: clarified
+        at: "2026-12-28T04:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T04:16:00Z"
+
+  - id: t-032
+    state: prioritized
+    kind: bug
+    title: "Pay written as `$150K - 180K` or `$180-250K` loses its top figure or gives no pay"
+    description: |
+      From plt-01 round 4 (review-r4.yaml, R4-3; also R4-1, R4-2 and R4-4 as smaller cases). Of 1,212
+      stored listings with a dollar figure, 7 use the first form and 14 the second. The first keeps only
+      its minimum, the second gives no pay at all, so good jobs rank too low. The patterns that cut pay
+      out of descriptions and cards stop before a figure without a dollar sign and need the same change.
+      `$150K - 401k, dental` must stay a single figure.
+    reporter: "reviewer (plt-01 round 4)"
+    reported_at: "2026-12-28T03:20:00Z"
+    priority: p2
+    severity: moderate
+    state_history:
+      - state: inbox
+        at: "2026-12-28T03:20:00Z"
+      - state: clarified
+        at: "2026-12-28T03:21:00Z"
+      - state: prioritized
+        at: "2026-12-28T03:21:00Z"
+
+  - id: t-031
+    state: prioritized
+    kind: bug
+    title: "Resume copies: keep a parked tab's copy sooner, and clear leftovers when the queue is empty"
+    description: |
+      From plt-08 round 3 (review-r3.yaml, R3-1 and R3-2). Nothing wrong is ever sent.
+      1. apply-loop.ts: call `keepFor()` after `recordApplyResult()`. Today another run that starts in
+         between can delete the resume of a tab still waiting for a person.
+      2. daily-apply.ts: call `sweepResumeCopies()` at the start of `runDailyApply()`, so a run with an
+         empty queue clears copies too, as the docs say.
+      Also write the one-day limit for tab copies into the plt-08 story.
+    reporter: "reviewer (plt-08 round 3)"
+    reported_at: "2026-12-28T01:40:00Z"
+    priority: p2
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:40:00Z"
+      - state: clarified
+        at: "2026-12-28T01:41:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:41:00Z"
+
+  - id: t-030
+    state: prioritized
+    kind: bug
+    title: "Four small gaps in reopening jobs by page reading"
+    description: |
+      A listing merged into another gig of the same source can hold one of the three page reads forever.
+      `linkedin` and `linkedin-feed` do not accept each other's readings, so a live gig can stay closed.
+      Both are on the safe side. Detail: review-r2.yaml of plt-15.
+      Third gap (R3-F1, review-r3.yaml): an applied gig closed by the application-due rule does not
+      reopen when its page shows it open. Accept that exact note with a test, or name the limit in the docs.
+      Fourth gap: merging an open, queued duplicate into a gig closed by a scan hides it until the kept
+      gig's own source lists it (gigs.ts, apply-queue.ts).
+    reporter: "reviewer (plt-15 round 2)"
+    reported_at: "2026-12-28T01:15:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:15:00Z"
+      - state: clarified
+        at: "2026-12-28T01:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:16:00Z"
+
+  - id: t-029
+    state: prioritized
+    kind: bug
+    title: "130 listed jobs stay closed because their old record does not say who closed them"
+    description: |
+      These rows carry the scan's own note but no outcome source, and are listed again now. plt-15 leaves
+      them closed on purpose, so about a third of the stuck jobs stay hidden and its metric does not count
+      them. Wanted: reopen the ones whose note is exactly the scan's own and that have no choice by a
+      person, with the same rules as plt-15. Plan it after plt-15 is live.
+      All 64 queued rows whose gig is archived are in this state too, so the queue passes over them.
+    reporter: "reviewer (plt-15 round 2)"
+    reported_at: "2026-12-28T01:15:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T01:15:00Z"
+      - state: clarified
+        at: "2026-12-28T01:16:00Z"
+      - state: prioritized
+        at: "2026-12-28T01:16:00Z"
+
+  - id: t-028
+    state: prioritized
+    kind: bug
+    title: "The top-end job list runs dry by the last slot of the day"
+    description: |
+      Only slot 1 refills the high-pay list, by pay alone. By slot 4 one open row was left, so that slot
+      judged 9 jobs, most outside the owner's field (clinical, call centre, network hardware, ML research) and sent none.
+      The slot check passed it, because 8 judged counts as good as 4 sent.
+      Wanted: any slot refills when fewer than 8 rows are open; the refill filters by role before a job
+      goes on the list; the check counts only judged jobs in the owner's field.
+    reporter: "daily run check 2026-12-27"
+    reported_at: "2026-12-28T00:50:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:50:00Z"
+      - state: clarified
+        at: "2026-12-28T00:51:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:51:00Z"
+
+  - id: t-027
+    state: prioritized
+    kind: bug
+    title: "A job a run skipped or found closed stays new in GigRadar and is offered again"
+    description: |
+      Runs log skips, closed postings and earlier applications in their own file, but nothing writes the
+      decision back to the gig. 17 handled jobs still headed the never-applied list on 2026-12-27,
+      including four already applied to weeks earlier, so every slot re-reads them. Corrected by hand that day.
+      Wanted: one recorded decision per job (applied, skipped with reason, closed) that every list reads,
+      including copies of the same job from another source. Check against plt-01 and plt-07 before planning.
+    reporter: "daily run check 2026-12-27"
+    reported_at: "2026-12-28T00:50:00Z"
+    priority: p1
+    severity: major
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:50:00Z"
+      - state: clarified
+        at: "2026-12-28T00:51:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:51:00Z"
+
+  - id: t-026
+    state: prioritized
+    kind: feature
+    title: "Trial Obscura as the headless engine for public, no-login job pages"
+    description: |
+      Obscura (github.com/h4ckf0r0day/obscura, Apache-2.0, Rust, own renderer, speaks CDP) could
+      replace headless Chromium where a source or test only reads public pages. Checked 2026-12-27
+      from its docs, releases and issue list; not installed or run.
+
+      Not for signed-in boards, sign-ins, forms or anything the owner watches: no visible mode found,
+      and open issues cover what applying needs (#807 fill/click/select hang over Playwright CDP,
+      #2034 Entra ID sign-in stalls, #2031 setStorageState fails). RULE 0 also rules it out there.
+
+      Trial scope: a spike only, in a container, pinned release, no credentials, stealth off.
+      Same public job pages through Obscura and Chromium; compare jobs found, fields read, time,
+      memory and crashes. Adopt behind a config switch with Chromium as the fallback only when it
+      finds the same jobs on every page tried. Do after the pay-levels epic; re-check releases first.
+    reporter: "owner request"
+    reported_at: "2026-12-28T00:26:00Z"
+    priority: p3
+    severity: minor
+    state_history:
+      - state: inbox
+        at: "2026-12-28T00:26:00Z"
+      - state: clarified
+        at: "2026-12-28T00:27:00Z"
+      - state: prioritized
+        at: "2026-12-28T00:27:00Z"
+
+  - id: t-025
+    state: prioritized
+    kind: bug
+    title: The web framework is behind on security releases
+    description: |
+      The installed Next.js 15.5 patch version is older than later 15.5 releases with security fixes. Confirm against the release notes, update and run the full suite.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-024
+    state: prioritized
+    kind: bug
+    title: The 30-day cleanup is stored as a person's choice
+    description: |
+      Its closings carry the source `manual`, so nothing can tell them from a decision by a person.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p2
+    severity: moderate
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-023
+    state: prioritized
+    kind: bug
+    title: A click can look dead for up to 30 seconds
+    description: |
+      The server answers at once, but the page does not change until something else renders. It also fails about one in ten end-to-end runs. A workaround (navigation-wake: 40 empty updates after each click on every page) was merged inside two unrelated stories. Plan a real story: find the cause, prove it with a test of a stalled click, then keep or remove the workaround.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-022
+    state: prioritized
+    kind: bug
+    title: The apply loop may upload a stored resume in its encrypted form
+    description: |
+      Found by reading, not yet shown: no production caller gives the browser code a way to decrypt a stored resume, so an `.enc` file could be uploaded (apply-loop.ts, near line 414). Tailored resumes are not affected. Must be settled before core's own loop sends anything.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-021
+    state: closed
+    kind: bug
+    title: Three stories were merged on green tests, without verify and review
+    description: |
+      The merged code passed all tests and held two critical errors that verify and review found within minutes. Green CI is not evidence for a story.
+    reporter: review of plt-01, plt-08 and plt-15
+    reported_at: '2026-12-27T21:39:24Z'
+    priority: p0
+    severity: critical
+    linked_epic: null
+    linked_story: null
+    closed_reason: 'fixed outside this repository: the updater of the install refuses a dev commit without a verify and review on file. The errors themselves went back to plt-15, plt-08 and plt-01.'
+    closed_at: '2026-12-27T21:39:24Z'
+    state_history:
+      - state: inbox
+        at: '2026-12-27T21:39:24Z'
+      - state: clarified
+        at: '2026-12-27T21:39:24Z'
+      - state: prioritized
+        at: '2026-12-27T21:39:24Z'
+      - state: closed
+        at: '2026-12-27T21:39:24Z'
+
+  - id: t-020
+    state: closed
+    kind: bug
+    title: Scheduled runs start on a model whose limit is used up
+    description: |
+      Runs that open a new thread took the default model, which had reached its weekly limit, and died in seconds.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: null
+    linked_story: null
+    closed_reason: 'fixed outside this repository: the install now names a model for every scheduled run. The missing warning is t-010.'
+    closed_at: '2026-12-27T19:11:23Z'
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: closed
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-019
+    state: prioritized
+    kind: bug
+    title: Some application forms drop typed values
+    description: |
+      On one common application system, text typed into a field can disappear when the field loses focus. The form then submits empty fields or shows an error. Values set through the native setter with input and change events stay, and reading each field back before the next step catches a loss.
+      Hint for planning: a shared fill-and-read-back step in the apply skill and the form adapters.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p2
+    severity: moderate
+    linked_epic: null
+    linked_story: null
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-018
+    state: plan-ready
+    kind: bug
+    title: Rules outside core would be lost when the old run prompt is retired
+    description: |
+      Sign-in, proof, repeats, closing tabs and "write nothing in a form that is not on file" are in the old prompt only. In one day of runs, a free-text answer held a preference that was not on file.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-14-all-slots-on-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-017
+    state: plan-ready
+    kind: bug
+    title: A required number of applications rewards weak ones
+    description: |
+      A run that must reach a number sends applications with a poor fit to pass its check. Gigs that were read and skipped with a reason should count.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-016
+    state: plan-ready
+    kind: bug
+    title: A board's old pay range is used although the employer shows another one
+    description: |
+      A board can keep an old copy of a posting. Level, order and pay ask are then built from the old range.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-04-check-pay
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-015
+    state: plan-ready
+    kind: bug
+    title: The recorded resume can differ from the file that was sent
+    description: |
+      The application row takes the resume chosen by rule. When a run sends another file, the record is wrong, and reports by resume are wrong too.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: moderate
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-08-application-snapshot
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-014
+    state: plan-ready
+    kind: bug
+    title: Runs that log to a file and import later never get a snapshot
+    description: |
+      The import path is deliberately not captured. An install whose real sends arrive by import would have no snapshot at all, while every test passes.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-08-application-snapshot
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-013
+    state: plan-ready
+    kind: bug
+    title: Moving a run to core while dryRun is on stops all applications
+    description: |
+      Runs that apply in the visible browser treat the submit check as advice and send while dryRun is on. The apply skill treats a dry run as a stop. The first run moved to core would send nothing.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: critical
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-07-first-run-from-core
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-012
+    state: plan-ready
+    kind: bug
+    title: A live posting stays closed after a scan sees it again
+    description: |
+      A scan archives a gig it no longer sees. When the gig comes back, unavailable_since is cleared but the status stays archived. The submit check then refuses a live posting.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p1
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-15-reopen-returned-jobs
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-011
+    state: plan-ready
+    kind: bug
+    title: A board can count as checked while the run is signed out
+    description: |
+      A visit is recorded with a tab address and a count. A sign-in page also has an address, and a count of 0 is accepted, so a signed-out board looks like a board with nothing new.
+      Repro: call record_board_worked with a sign-in URL of the board and listingsSeen 0.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: major
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-12-high-pay-searches-in-runs
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
+  - id: t-010
+    state: plan-ready
+    kind: bug
+    title: A run that never starts, or dies early, leaves nothing to see
+    description: |
+      After an update of the tool that starts the runs, its checker tasks stopped starting, and nobody was told. Another run stopped within seconds at a model limit. Core has no record of expected runs, so both looked like quiet days.
+      Repro: do not start a scheduled run; the daily report shows no warning.
+    reporter: agent (one day of real scheduled runs)
+    reported_at: '2026-12-27T19:11:23Z'
+    priority: p0
+    severity: critical
+    linked_epic: pay-levels-and-top-end
+    linked_story: plt-16-run-health
+    closed_reason: null
+    closed_at: null
+    state_history:
+      - state: inbox
+        at: '2026-12-27T19:11:23Z'
+      - state: clarified
+        at: '2026-12-27T19:11:23Z'
+      - state: prioritized
+        at: '2026-12-27T19:11:23Z'
+      - state: plan-ready
+        at: '2026-12-27T19:11:23Z'
+
   - id: t-009
     state: closed
     kind: bug

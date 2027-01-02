@@ -1,0 +1,65 @@
+skill_invoked: skills/review/SKILL.md
+round: 2
+story_id: plt-01-queue-skips-dead-rows
+epic_id: pay-levels-and-top-end
+pull_request: 703
+reviewed_at_commit: 89d37d36
+evidence: verify-r2.md
+audit: "audit-first walk: complete (7/8 ACs evidenced, 1/1 refs re-read); the eighth is LIVE and absent before a deploy"
+rubric:
+  source: "default rubric in hive/agents/reviewer.md; the caller passed no other"
+  criteria:
+    - id: spec-fidelity
+      severity: critical
+      outcome: pass
+      evidence: "AC-1 to AC-7 and every REWORK item are supported in verify-r2.md. AC-8 (LIVE) belongs to the activate step and stays open. R2-1 concerns texts that no criterion names."
+    - id: domain-compliance
+      severity: critical
+      outcome: pass
+      evidence: "No write domain was given. All changed source files are in the story's list."
+    - id: security
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:21,135 uses bound parameters. Reasons hold only a stored status."
+    - id: architecture
+      severity: critical
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:141: the refusal is inside the existing transaction. No send path or submit policy changes."
+    - id: convention-adherence
+      severity: improvement
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:15-25 repeats two conditions of orderedCandidates(). The comment says so, and the tests at src/lib/store/__tests__/apply-reservations.test.ts:37,51 compare both outputs."
+    - id: performance
+      severity: improvement
+      outcome: pass
+      evidence: "src/lib/store/apply-reservations.ts:141 adds two indexed reads per key, at most 20 keys a call. src/scheduler/daily-apply.ts:147 reads one gig per remaining row, once a run."
+    - id: test-coverage
+      severity: improvement
+      outcome: fail
+      evidence: "R2-1: src/lib/sources/__tests__/ladders.test.ts:87 has no negative case with a comma, which is where the new pattern goes wrong."
+change_verdict: needs_optimization
+round_1_findings:
+  - {id: F1, status: moved, note: "Handled in plt-15 (its REWORK section and a criterion). Not claimed here."}
+  - {id: F2, status: not_addressed, note: "Not in this story's REWORK list. The navigation change is already merged, and this pull request does not touch it. No code change was asked for."}
+  - {id: F3, status: fixed, note: "The exact text gives 150,000 to 180,000. The wider pattern brought R2-1."}
+  - {id: F4, status: fixed, note: "Refused with the batch's reason; no place and no hold event."}
+  - {id: F5, status: fixed}
+  - {id: F6, status: fixed}
+findings:
+  - id: R2-1
+    severity: improvement
+    category: test-coverage
+    kind: correctness, new in this pull request
+    file: src/lib/sources/ladders-parse.ts:63
+    must_fix_before_merge: true
+    why: "The story exists to remove inflated pay from the queue, and this adds a new way to create it. The pull request is still open, and the correction is small."
+    title: "A plain number with a comma after a K figure is read as pay and multiplied by 1,000"
+    detail: "The lookahead accepts any comma-grouped number as written in full, but line 87 still gives it the first figure's K when it is below 10,000. Run on both versions: `$150K - 1,000 employees` gave a minimum of 150,000 before and now also a maximum of 1,000,000; `$150K - 5,000+ employees` now gives 5,000,000. effectiveAnnualPostedPay() returns these figures, and detectCompAnomaly() does not flag them, so such a gig would sort near the top. `$5K - 7,500 per month` now gives 7,500,000 a month. `$95/hr - 94105` (a postal code) now gives a maximum of 94,105 an hour. Those two are flagged as anomalies, which takes a valid rate out of the ranking. The text must follow a dash or `to` in the pay element or in an alert mail line, so it should be rare. No real listing with it was looked for."
+    suggestion: "Do not pass the first figure's suffix to a second figure without a dollar sign, and drop that second figure when it is lower than the first or when the first is hourly and it is 10,000 or more. Add `$150K - 1,000 employees`, `$5K - 7,500 per month` and `$95/hr - 94105` as cases."
+notes:
+  - "Not a regression: `$150K - $1,000 bonus` also gives 1,000,000, because the suffix is passed on when the dollar sign is there. It did so before. The test table keeps `$150K - $200` as 200,000 on purpose."
+  - "`$150K - 180K`, with a suffix but no dollar sign, still loses its top figure, as before. The story does not ask for it."
+  - "The needs-check exception ignores the row's state. A finished or parked row that still needs a check can be reserved although the batch does not list it. This was tried in a temporary store. It matches the story's wording and lets someone verify the earlier attempt."
+  - "The daily summary also counts a row that another lane is running as closed when its gig is closed. Before, it was counted as deferred. Found by reading, not run; no change asked."
+  - "The new limitType value `gig-closed` breaks no reader found: hold events never receive it, and the apply skill stops on any refusal and reports the reason."
+  - "Story status, scope-drift metrics and episode files were not written, because the caller limited output to these two files."

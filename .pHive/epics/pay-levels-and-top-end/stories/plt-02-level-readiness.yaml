@@ -1,0 +1,187 @@
+id: plt-02-level-readiness
+epic: pay-levels-and-top-end
+title: "One read-only tool names each setting that stops levels from taking effect"
+status: complete
+tracker_id: mdostal/gigradar#683
+complexity: small
+methodology: tdd
+depends_on: [plt-01-queue-skips-dead-rows]
+wave: W1
+action_id: PLT-02
+
+description: |
+  Objective: `get_level_readiness` says in one call whether levels act on this install, and if not, which settings are missing.
+
+  What the owner sees after this: a short list such as "daily target: not set, so slots are never reserved", with the fix.
+
+  Context. Levels shipped before and changed nothing, because the settings they
+  depend on sit in many places and are silent when unset. `reserveApplySlots()`
+  returns empty lists without `apply.pacing.dailyTarget`. Automatic modes ignore
+  levels unless `submitPolicy.eligibleLevels` names them. `submitPolicy.dryRun`
+  makes every passing check a refusal. An old process may still be serving.
+  `evaluateCodeFreshness()` in `src/lib/status/code-freshness.ts` already detects
+  that last case.
+
+  DO:
+  - Create `src/lib/status/level-readiness.ts` with this shape:
+
+        type ReadinessCheck = { id: string; ok: boolean; setting: string; why: string; fix: string };
+        type LevelReadiness = {
+          ready: boolean;
+          checks: ReadinessCheck[];
+          counts: { levelId: string | null; openGigs: number; queued: number }[];
+          causes: Record<string, number>;   // unleveled cause -> open gigs
+        };
+        export function getLevelReadiness(config: Partial<Config>, opts?: DbOption): LevelReadiness;
+
+  - Checks in this story: `levels-configured`, `open-gigs-in-levels`,
+    `queued-gigs-in-levels`, `daily-target`, `eligible-levels` (only when the default
+    mode or an override is `graduated` or `auto`), `dry-run-off`, `kill-switch-off`,
+    `current-build`. `ready` is true when every check is ok.
+  - Build the checks from a plain list of functions, so later stories add one each.
+  - `queued` counts rows in state `queued` or `deferred` whose gig is open.
+  - Register `get_level_readiness` in `src/mcp/tools/apply.ts` with `READ_ONLY`,
+    reading `peekRawConfig()` like `list_apply_batch`.
+  - Add it to `docs/mcp-setup.md` and to the lists in `annotations.test.ts` and
+    `server.test.ts`.
+
+  DO NOT:
+  - Do not return a threshold, floor, target figure or pay figure. Name the setting only.
+  - Do not change a setting, and do not raise issues from this tool.
+  - Do not import `src/app` from `src/mcp`.
+
+  REWORK after review (reviews/plt-02-level-readiness/review-r1.yaml), all small:
+  - F1: the ok text of `current-build` and `docs/mcp-setup.md` say that an older MCP client
+    that is still open may not be seen, so restart every client after an update.
+  - F3: with no submit policy, the fix text of `eligible-levels` also names `submitPolicy.default`,
+    so that following it gives a valid config. Test: apply the named settings and parse the config.
+  - F5: a test proves that the tool uses no network.
+  Not here: F1's cause and F2 (triage t-034), F4 (plt-07).
+
+  Overlap: #519 asks the owner to review the share of gigs with no level. The `counts`
+  and `causes` here give that number, so #519 can close once levels are set.
+
+files_to_modify:
+  - file: src/lib/status/level-readiness.ts
+    change: "New: the checks and counts"
+  - file: src/mcp/tools/apply.ts
+    change: Register get_level_readiness
+  - file: src/lib/status/__tests__/level-readiness.test.ts
+    change: New tests
+  - file: src/mcp/__tests__/annotations.test.ts
+    change: READ_ONLY row
+  - file: src/mcp/__tests__/server.test.ts
+    change: Tool list
+  - file: docs/mcp-setup.md
+    change: Tool table row
+
+acceptance_criteria:
+  - "Given an empty config, when readiness is read, then `ready` is false and `levels-configured` and `daily-target` fail, each with a setting name and a fix."
+  - "Given levels, a target, open gigs in levels, queued rows, eligible levels, no dry run and a current build, when readiness is read, then `ready` is true and no check fails."
+  - "Given mode `manual` with no override, when readiness is read, then `eligible-levels` is ok."
+  - "Given a config with thresholds and private floors, when the result is serialized, then none of those figures appears in it."
+  - "Given a store before and after the call, when the two are compared, then nothing changed, and the tool is `READ_ONLY` in the annotations test."
+  - "Given the finished change, when `npm test` and `npm run typecheck` run, then all pass."
+  - "LIVE: `get_level_readiness` is called on the live install. Every failing check names a real gap, and the settings that need no later story are fixed or listed on the pull request by check id."
+
+metric:
+  applies: true
+  name: levels.readiness_checks_failing
+  direction: down
+  unit: count
+  baseline: null
+  target: 0
+  window: epic-close
+  source:
+    kind: manual
+    ref: get_level_readiness; count checks with ok=false
+  verify_at: epic-close
+  owner: tester
+
+steps:
+  - id: research
+    description: "List every setting that changes whether levels act, with the code that reads it."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover empty, partial and complete configs, manual mode, masked values and no writes."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write the check list, the counts and the tool. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-02-level-readiness` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/status/level-readiness.ts
+      purpose: "New: the checks and counts"
+    - path: src/mcp/tools/apply.ts
+      purpose: Register get_level_readiness
+    - path: src/lib/status/__tests__/level-readiness.test.ts
+      purpose: New tests
+    - path: src/mcp/__tests__/annotations.test.ts
+      purpose: READ_ONLY row
+    - path: src/mcp/__tests__/server.test.ts
+      purpose: Tool list
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: One tool that later stories extend.
+    rationale: "The grill found that no slice owned the full set of switches (P2)."
+  - decision: Names, not values.
+    rationale: Thresholds stay masked in every tool output.
+
+risks:
+  - severity: low
+    description: A check fails for an owner who chose that setting.
+    mitigation: '`why` explains the effect; nothing is blocked.'
+
+references:
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
+    relevant_excerpt: "P2: Which slice delivers one readiness check that names each inactive setting?"
+
+code_examples:
+  - path: src/lib/store/apply-reservations.ts
+    note: No target means no reservations, silently.
+    snippet: |
+      export function reserveApplySlots(input: { platform: string; gigKeys: string[]; lane: string }, opts: Options) {
+        const db = opts.db ?? getDb();
+        const { platform, lane } = input;
+        const reserved: Slot[] = [];
+        const refused: Refusal[] = [];
+        if (!opts.config.apply?.pacing?.dailyTarget) return { reserved, refused };
+        return withTransaction(db, () => {
+  - path: src/mcp/tools/apply.ts
+    note: Pattern for a read-only tool on the raw config.
+    snippet: |
+      server.registerTool("list_apply_batch", {
+        title: "Preview the next applications",
+        description: "Show eligible applications in claim order, remaining platform budgets and reasons for skips. Reserves nothing.",
+        inputSchema: {
+          platform: z.string().trim().min(1).optional(),
+          limit: z.number().int().min(1).max(100).default(20),
+        },
+        annotations: READ_ONLY,
+      }, input => runTool(() => listApplyBatch(peekRawConfig() as Partial<Config>, input)));
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md tool table: a row for get_level_readiness."

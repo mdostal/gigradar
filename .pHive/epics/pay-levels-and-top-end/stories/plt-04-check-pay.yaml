@@ -1,0 +1,298 @@
+id: plt-04-check-pay
+epic: pay-levels-and-top-end
+title: Doubtful pay is marked "check pay" and never holds a job
+status: complete
+tracker_id: mdostal/gigradar#685
+complexity: medium
+methodology: tdd
+depends_on: [plt-03-infer-work-type]
+wave: W3
+action_id: PLT-04
+
+description: |
+  Objective: a gig with odd-looking pay stays near the top of its level, can still be sent, and never feeds a pay ask.
+
+  What the owner sees after this: such gigs show "check pay" in their level reason. Real top contract rates are no longer flagged.
+
+  Context. `detectCompAnomaly()` flags pay. A flagged gig then loses its pay for
+  levels (`priority-level.ts:69`), so the best-paid gig can drop out of its level.
+  The text test is too broad: "Salaried, not an hourly role" flags a real salary.
+  Yearly pay has no upper limit. The hourly limit is low enough to catch real top
+  rates. `postedAsk()` already returns nothing for a flagged gig, because
+  `normalizeRate()` returns null. That guard must stay.
+
+  DO:
+  - In `detectCompAnomaly(gig, limits?)`, use default limits of 2,500 an hour,
+    150,000 a month and 5,000,000 a year, plus today's lower limits. Read overrides
+    from a new optional `apply.payCheck` with `hourlyAbove`, `monthlyAbove` and
+    `annualAbove`. Add the triggers `hourly-over-limit` and `annual-over-limit`. Keep
+    the old trigger names readable for stored rows.
+  - Make `text-unit-mismatch` narrow: flag only when the text shows the gig's own
+    minimum or maximum figure directly followed by another unit, for example
+    "$150 per hour" for a gig stored as 150 a year.
+  - In `assignPriorityLevel()`, use a flagged figure to place the gig, with the reason
+    "check pay: placed on the posted figure". Read the posted figure through a helper
+    that ignores the flag, and leave `normalizeRate()` alone.
+  - In `buildRankKey()`, add an element after the level: 1 when pay is flagged and
+    unverified, else 0. Such a gig comes first inside its level.
+  - In `evaluateAutoFire()`, a check-pay gig in an eligible level passes the fit check
+    like any other. Add the note "pay unknown: the posted figure needs a check" to the
+    decision's reasons.
+  - When pay is confirmed or corrected through `setCompAnomaly()`, set the level again
+    unless it is manual.
+  - The employer's own posting beats a board's copy. When the agent opens it and the
+    range differs, it calls the same tool with the range it read and
+    `readFrom: "employer"`. Core stores that range as the gig's pay, keeps the board's
+    range beside it, and sets the level again before an ask is written. A later scan of
+    the board does not put the old range back.
+  - Raise `MATCHING_RULES_VERSION`. The run clears flags whose source is `heuristic`
+    and status is `flagged-unverified` when no trigger applies any more. It keeps
+    flags from the owner or the model.
+  - In the apply skill's per-gig step, say: when the batch marks pay as "check pay",
+    read the pay in the open posting and call `resolve_comp_anomaly`. Go on either way.
+
+  FOUND LIVE after plt-03 (reviews/integration/w3-live.md); do this first, before the rules version goes up:
+  - Many stored gigs have no description. Their match and tier came from an importer or an agent that had read the
+    posting, and no score is stored for them. The first rules run judged them by title only and took the match from
+    339 gigs and the green tier from 301. The data was put back from the backup by hand.
+  - When the stored gig has no description, a re-check (`rematchGroups()`, so the rules run and `setCompAnomaly()`)
+    only adds: it may add groups and raise a tier; it never removes a matched group, lowers a tier or replaces a
+    stored tier, band or profile list of a group that was already matched. The flat fields follow the same rule. A gig with a
+    description is judged as now. A `confirmed: false` AI flag still removes.
+  - The same tier rule holds in `runStaleGigMaintenance()` and `rescoreAndPruneApplyQueue()`: without a description
+    they may raise a tier, never lower it. Use one shared helper for the rule in all places. Bands come from the
+    stored pay, not from the text, so those two keep working them out as now. No other write of tier, matched groups
+    or profiles from a stored gig may skip the helper; search for `setTier`, `classifyTier` and `matchGroups`.
+  - Store in `matching_rules_runs` and show in readiness how many gigs lost a match in the run and how many kept one
+    because there was no text to judge (counts only).
+
+  REWORK 1 after round 1 (reviews/plt-04-check-pay/review-r1.yaml):
+  - F1: the text test covers every other unit: hour, day, week, month, year, in words, "/x", "per x" and "a x". It
+    flags when the text ties the gig's own minimum or maximum to another unit, with the unit after the figure or after
+    the range it belongs to ("$1,200/day", "$1,800 - $2,400 per week"), or in the same phrase at most three words
+    before it ("Monthly retainer: $1,800 - $2,400"). It does not flag when the text also ties that figure to the
+    gig's own unit. A false flag costs little: the gig keeps its place. A missed one can put a wrong figure in an
+    ask, so when in doubt, flag. "Salaried, not an hourly role" stays unflagged. The rules run clears no flag that
+    this test still raises.
+  - F2: a stored group list that is null stays null when nothing is added; the gig keeps its level.
+  - F3: an added group never hides a stored flat tier, also when the stored group map is empty or lacks the kept group.
+  - F5: tests that a scan and the maintenance sweep use the `apply.payCheck` limits.
+  - F7: a gig without text drops a group that no longer exists or is no longer in scope for its source.
+  - F6: docs, rollback: remove `apply.payCheck`, and put the match fields back from the deploy backup.
+  F4 (scan) is plt-18.
+
+  REWORK 2 after round 2 (review-r2.yaml). Spellings are endless, so high figures get a rule that does not read them:
+  - R2-F1: for an hourly figure above 500 or a monthly figure above 30,000 (constants in core), flag when the text
+    names any other unit of pay anywhere (hour, day, week, month, year, "pcm", "p.a.", a `unit` field in raw data) and
+    does not tie the figure to the gig's own unit. The rules run keeps an old flag by the same rule. Below those
+    figures the REWORK 1 patterns decide, without more spellings. Working hours, "a week ago" and "not an hourly role"
+    still name no unit of pay. A real top rate with its own unit in the text, or with no other unit, is not flagged.
+  - R2-F2: a stored group list that is null stays null, also when a group newly matches; tier, band and profile entries
+    of that group may be added. Null means every group, so there is nothing to add.
+  - R2-F4: a unit word that starts a new line or sentence and goes on as another phrase ("Daily tasks", "Weekly hours:
+    40", "Monthly on-site") is not tied to the figure before it. When in doubt, flag.
+  - R2-F5: no pattern may take more than linear time; test with 100,000 unclosed "<" in under 200 ms.
+  - R2-F3 needs no code here: plt-18 puts the stored text on the listing before the pay check. plt-04 and plt-18 go
+    live together, in one deploy.
+
+  REWORK 3 after round 3 (review-r3.yaml). Replaces the high-figure rule of REWORK 2 (R2-F1). It must not read sentences:
+  - An hourly figure above 500 or a monthly one above 30,000 is flagged when the title or description holds any word or
+    short form of another unit (day, daily, week, weekly, month, monthly, year, yearly, annual, hour, hourly for monthly
+    pay, and short forms such as wk, mo, yr, pcm, p.a.), wherever it stands and whatever it means there, "5 years of
+    experience" included, unless the description ties the figure to the gig's own unit. No list of exceptions.
+    That is wide on purpose: such figures are rare, the gig stays first in its level, and the run reads the posting.
+  - R3-F1: raw data never proves the gig's own unit when there is a description. Without a description, a raw `unit`
+    counts as text for both sides.
+  - R3-F2: solved by the rule above; no spelling list for high figures. Hyphens count as spaces.
+  - R3-F3: linear time also for long white space between figures; test each gap pattern with 100,000 characters.
+  - Below those figures nothing changes. "Salaried, not an hourly role" on a yearly gig stays unflagged.
+
+  DO NOT:
+  - Do not add a refusal, hold, setting or skip for check pay in any mode.
+  - Do not build an ask, a market figure or a scale from a flagged figure.
+  - Do not put figures into rule reasons. They must stay free of digits.
+  - Do not write `apply.payCheck` to a live config before every client is restarted.
+
+  Overlap: #657 owns unknown pay in submit checks. Use its wording "pay unknown" and add
+  no second marker. #680 must leave flagged pay out of its ranges.
+
+files_to_modify:
+  - file: src/lib/matching/comp-detection.ts
+    change: New limits and narrow text test
+  - file: src/lib/matching/priority-level.ts
+    change: Provisional placement
+  - file: src/lib/apply/queue-ranking.ts
+    change: Check-pay element
+  - file: src/lib/apply/autofire.ts
+    change: levelEligibility() and the decision note
+  - file: src/lib/store/gigs.ts
+    change: "setCompAnomaly(): level again"
+  - file: src/lib/store/matching-rules.ts
+    change: Version up; clear stale heuristic flags
+  - file: src/lib/config/schema.ts
+    change: apply.payCheck
+  - file: src/lib/types.ts
+    change: payCheck and trigger names
+  - file: .claude/skills/gigradar-apply/SKILL.md
+    change: Resolve check pay from the open posting
+  - file: docs/ARCHITECTURE.md
+    change: Matching and submit policy sections
+
+acceptance_criteria:
+  - "Given a gig without a description whose match and green tier came from an import, when the rules run or a pay correction re-checks it, then group, tier, band and profiles stay, and a newly matching group is added."
+  - "Given a green gig without a description that is four days old or queued, when maintenance or the queue re-score runs, then it stays green; with a description it is judged as today."
+  - "Given a gig with a description that no longer matches, when the rules run, then it loses the match as today and is counted."
+  - "Given a board range and a different range read on the employer's page, when it is recorded, then level, order and ask use the employer's range, and the next scan of the board does not change it."
+  - "Given a gig at 400,000 a year whose text says \"Salaried, not an hourly role\", when it is checked, then it is not flagged."
+  - "Given a gig stored as 150 a year whose text says \"$150 per hour\", when it is checked, then it is flagged."
+  - "Given a gig stored at 1,200 an hour whose text says \"$1,200/day\", or a range with \"per week\" after it, or \"Monthly retainer:\" before it, when it is checked, then it is flagged and no ask uses the figure; when the text also says \"$1,200 per hour\", it is not flagged."
+  - "Given the missed spellings of review round 2 on a gig stored at 1,200 an hour, when it is checked or the rules run, then each is flagged and no ask uses the figure; given 1,200 an hour with \"$1,200/hr\" or with no unit in the text, then it is not flagged."
+  - "Given an hourly rate of 1,400 and a monthly rate of 90,000, when they are checked with default limits, then neither is flagged; 180,000,000 a year is."
+  - "Given a flagged gig whose posted figure clears a level, when the queue is ranked, then it is first among the rows of that level that need no check and pass the floor, and below every higher level."
+  - "Given mode `auto` with that level eligible, when the submit decision is made, then nothing refuses the gig because of its pay, and the reasons say pay unknown."
+  - "Given a flagged gig, when an ask is built from the posting, then no posted figure is used."
+  - "Given a correction that puts pay below the level, when it is saved, then the level is set again at once; a manual level stays."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: compared row by row with the backup taken at the deploy, no open gig without a description lost a matched group or a tier. After the restart, the stored rules run shows how many heuristic flags were cleared and how many remain. One gig marked check pay, if there is one, is seen in the batch at the top of its level and is not refused for its pay."
+
+metric:
+  applies: true
+  name: comp_flags.false_flag_ratio
+  direction: down
+  unit: ratio
+  baseline: null
+  target: 0.1
+  window: 14d post-merge
+  source:
+    kind: manual
+    ref: "Open the posting of each newly flagged gig; count flags where the stored pay was right"
+  verify_at: 14d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read the readers of compAnomaly, the refusal rules in evaluateAutoFire() and resolve_comp_anomaly."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover limits, both text cases, placement, order, automatic mode, the ask guard, corrections and stale flags."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Change detection, then placement and order, then the submit note. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-04-check-pay` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/matching/comp-detection.ts
+      purpose: New limits and narrow text test
+    - path: src/lib/matching/priority-level.ts
+      purpose: Provisional placement
+    - path: src/lib/apply/queue-ranking.ts
+      purpose: Check-pay element
+    - path: src/lib/apply/autofire.ts
+      purpose: levelEligibility() and the decision note
+    - path: src/lib/store/gigs.ts
+      purpose: "setCompAnomaly(): level again"
+    - path: src/lib/store/matching-rules.ts
+      purpose: Version up; clear stale heuristic flags
+    - path: src/lib/config/schema.ts
+      purpose: apply.payCheck
+    - path: src/lib/types.ts
+      purpose: payCheck and trigger names
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Never hold a send for odd pay.
+    rationale: "Applying to a job with a typo costs little. Skipping a real top job costs a lot (U1)."
+  - decision: Top of the level, not neutral inside it.
+    rationale: A real but unusual rate must not lose to average pay (U2).
+  - decision: Handling and levelEligibility() together.
+    rationale: "The gig enters levels and the automatic mode at the same moment, so both must be right at once."
+
+risks:
+  - severity: medium
+    description: A typo takes the first place in a level.
+    mitigation: "Accepted. The run opens the posting, which settles the pay, and no ask uses the figure."
+  - severity: medium
+    description: The narrow text test misses a real unit error.
+    mitigation: "The limits still catch extreme figures; an error in the normal range changes order only."
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
+    relevant_excerpt: "Check pay. It never blocks or holds a send. No pay ask is built from the figure."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
+    relevant_excerpt: "U1 and U2: is a hold needed when no ask may be built from the figure, and which position is intended?"
+
+code_examples:
+  - path: src/lib/matching/comp-detection.ts
+    note: Limits and text test today.
+    snippet: |
+      export function detectCompAnomaly(gig: Gig): Triggers {
+        const rate = gig.rate;
+        const amount = rate?.max ?? rate?.min;
+        const triggers: Triggers = [];
+        if (!rate || amount == null) return triggers;
+        if (rate.unit === "hour" && amount > 1000) triggers.push("hourly-over-1000");
+        if (rate.unit === "year" && amount < 20000) triggers.push("annual-under-20000");
+        if (rate.unit === "month" && (amount < 500 || amount > 50000)) triggers.push("monthly-out-of-range");
+        const text = listing(gig);
+        if (
+          (rate.unit !== "year" && /(?:\b(?:per year|annually|annual (?:salary|pay|compensation)|yearly|base salary)|\/(?:yr|year))\b/i.test(text)) ||
+          (rate.unit !== "hour" && /(?:\b(?:per hour|hourly)|\/(?:hr|hour))\b/i.test(text)) ||
+          (rate.unit !== "month" && /(?:\b(?:per month|monthly (?:salary|pay|compensation|rate))|\/(?:mo|month))\b/i.test(text))
+        ) triggers.push("text-unit-mismatch");
+        return triggers;
+      }
+
+      export function flagCompAnomaly(originalRate: Rate, triggers: Triggers): CompAnomaly {
+  - path: src/lib/matching/priority-level.ts
+    note: A flagged gig is treated as having no rate.
+    snippet: |
+      const point = rate?.compareAt ?? "upper-mid";
+      const value = bandPoint(gig.rate, point);
+      let reason = `matches ${label}`;
+      if (value == null || gig.compAnomaly?.status === "flagged-unverified") {
+        if (level.unbanded !== "include") {
+          cause ??= "no-rate";
+          reasons.push(`no verified rate for ${label}`);
+          continue;
+        }
+        reason = `${label} includes unbanded roles`;
+      } else if (rate && gig.rate) {
+  - path: src/lib/apply/autofire.ts
+    note: Level eligibility for automatic modes.
+    snippet: |
+      function levelEligibility(gig: Gig, config: Config, mode: "graduated" | "auto"): { eligible: boolean; levelId: string | null } | null {
+        const eligible = config.submitPolicy?.eligibleLevels?.[mode];
+        if (!config.apply?.priorityLevels?.length || !eligible?.length) return null;
+        const { levelId } = assignPriorityLevel(gig, config);
+        return { eligible: levelId !== null && eligible.includes(levelId), levelId };
+      }
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/ARCHITECTURE.md: pay checks in the matching section; one line in the submit policy section that check pay never refuses. Apply skill: resolve pay from the open posting."
+  - concern: rollback
+    action: "Remove apply.payCheck if set, restart clients, revert, then save the apply section once."
+  - concern: security
+    action: Reasons and notes carry no figures.

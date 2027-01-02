@@ -1,0 +1,98 @@
+id: plt-19-checks-on-linux
+epic: pay-levels-and-top-end
+title: "Pull request checks run on Linux and start at once"
+status: complete
+complexity: low
+methodology: classic
+depends_on: []
+parallel_allowed: true
+parallel_rationale: bounded-slice
+wave: W3
+action_id: PLT-19
+
+description: |
+  Objective: a finished change no longer waits for a Mac that is not available.
+
+  What the owner sees after this: tested changes go live sooner. On 2026-12-28 five of fifteen runs ended after 15
+  minutes without one step.
+
+  Context. `.github/workflows/ci.yml` uses macos-latest because `real-chrome.test.ts` once needed a real Mac. That
+  test now sets the platform itself, and the full suite passes on Linux.
+
+  Grill, and the answers:
+  - *Does anything still need a Mac?* Real Chrome on a Mac, desktop notices and the packaged app. So a change to those
+    files also runs the tests on a Mac, on pull requests only.
+  - *Would a Mac run on `dev` block an install?* The owner's updater wants every check on a dev commit to pass. So no
+    Mac job on `dev`.
+  - *Same coverage?* Same steps in the same order. The packaged Mac build keeps its own workflow.
+  - *A plan-only change?* It runs nothing that can fail, so a change to only `.pHive/**` skips the workflow. `dev` has no
+    required checks, so a skipped run does not hold a merge.
+
+  DO:
+  - `ci.yml`: `ubuntu-latest`, same steps, same Node version, and `paths-ignore: [".pHive/**"]` on pull requests only.
+    Replace the old comment. Cancel an older run of the same pull request when a new commit comes in.
+  - New `ci-macos.yml`: on pull requests that touch `src/lib/auth/**`, `src/lib/notify/**`, `electron/**`,
+    `src-tauri/**`: typecheck and tests on `macos-latest`.
+  - Fix a test only when it wrongly assumes a Mac. Name each one.
+
+  DO NOT:
+  - Do not skip, loosen or retry a test to get green.
+  - Do not change `tauri-release.yml`.
+
+files_to_modify:
+  - file: .github/workflows/ci.yml
+    change: Linux, plan-only skip, cancel older runs
+  - file: .github/workflows/ci-macos.yml
+    change: "New: Mac tests for Mac code"
+
+acceptance_criteria:
+  - "Given this pull request, when it is opened, then the `ci` job starts on Linux and all steps pass, e2e included."
+  - "Given the test counts of a Mac run on dev and of the Linux run, when they are compared, then no more tests are skipped."
+  - "Given a pull request that touches only `.pHive/**`, when it is opened, then `ci` does not run."
+  - "Given a push to `dev`, when it lands, then `ci` always runs and no Mac job does."
+  - "LIVE: the next three pull request runs start within two minutes."
+
+metric:
+  applies: true
+  name: ci.runs_without_a_runner
+  direction: down
+  unit: ratio
+  baseline: 0.33
+  target: 0
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "gh run list --workflow ci: runs that failed without a step / all runs"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: implement
+    description: "Change the workflow, open the pull request, compare counts."
+    agent: developer
+  - id: review
+    description: "Check coverage, triggers and permissions."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "Merge to `dev` when green. Nothing to deploy."
+    agent: developer
+    depends_on: [review]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  tech_stack: "GitHub Actions, Node 22, vitest, Playwright"
+
+risks:
+  - severity: low
+    description: A Mac-only fault in other files goes unseen until a release.
+    mitigation: "The release workflow still builds on a Mac."
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+
+cross_cutting:
+  - concern: rollback
+    action: "Revert the two workflow files."

@@ -1,0 +1,247 @@
+id: plt-06-queue-fills-by-level
+epic: pay-levels-and-top-end
+title: The queue fills itself by level after each scan
+status: in_progress
+tracker_id: mdostal/gigradar#687
+complexity: medium
+methodology: tdd
+depends_on: [plt-05-good-gigs-keep-their-place, plt-17-running-programs, plt-18-scan-keeps-the-text]
+wave: W5
+action_id: PLT-06
+
+description: |
+  Objective: open gigs in the chosen levels enter the apply queue after each scan, and each fill says what it added and what it left out.
+
+  What the owner sees after this: new well-paid gigs in the batch without adding them by hand.
+
+  Context. Nothing fills `apply_queue` by level. `enqueue_application` adds one gig at a
+  time. The scan already queues inbox leads with `enqueueGigForApply()` at
+  `src/lib/apply/runner.ts:700`, without needing research on file; the run does the
+  research later. The same path fits here.
+
+  DO:
+  - Create `src/lib/apply/queue-fill.ts`:
+
+        export type LeftOutReason = "limit" | "no-position" | "level-not-chosen" | "red-title"
+          | "already-applied" | "already-queued" | "check-failed";
+        export function fillApplyQueue(config: Config, opts?: DbOption & { dryRun?: boolean; now?: string }): {
+          dryRun: boolean;
+          added: Record<string, number>;                    // level id or "pay-not-posted" -> rows
+          leftOut: Record<LeftOutReason, number>;
+          topLeftOut: { gigKey: string; title: string; company: string | null; reason: LeftOutReason }[];
+        };
+
+  - Look at every open, available gig. Order by position, then the queue score. Skip
+    one that `findDuplicateApplication()` finds, or that has a queue row in any state
+    other than one that plt-05 can revive. Add with
+    `enqueueGigForApply(key, { config, allowDeferredOnCap: true })`.
+  - `topLeftOut` names at most ten gigs that were left out for `limit`,
+    `level-not-chosen`, `red-title` or `no-position`, highest effective yearly pay
+    first. Return no pay figures.
+  - Added plus left out equals the number of gigs looked at.
+  - Accept `apply.queueFill`: `{ enabled: boolean; levels?: string[]; perRun?: number;
+    includePayNotPosted?: boolean }`. Defaults: off, all levels, twice
+    `pacing.dailyTarget` or 20, true. Level ids must exist.
+  - Also accept `turnGroup` (kebab-case) on a priority level. Nothing reads it yet.
+  - Call the filler in `runRadar()` after the scan is recorded and inbox leads are
+    handled, when `enabled` is true and at least one source was recorded. A failure
+    raises one issue and never fails the scan.
+  - Store each real fill in `queue_fill_runs(id INTEGER PRIMARY KEY, ran_at TEXT,
+    result_json TEXT) STRICT`.
+  - Register `fill_apply_queue({ dryRun = true })` as `WRITE_IDEMPOTENT`. The same tool
+    serves the first import that #527 asks for.
+  - Add readiness checks `queue-fill-on` and `last-fill`, with the last counts.
+
+  DO NOT:
+  - Do not require research here, and do not submit or reserve anything.
+  - Do not apply turns. That is plt-09.
+  - Do not write `queueFill` or `turnGroup` to a live config until the dashboard, the
+    scheduler and every MCP client run this build. An older strict build rejects the
+    whole config.
+
+  Overlap: #527 "existing queued work is imported, deduplicated against the ledger" is met
+  by this tool. #668 can use the same fill for its priority sources.
+
+files_to_modify:
+  - file: src/lib/apply/queue-fill.ts
+    change: "New: fillApplyQueue()"
+  - file: src/lib/apply/runner.ts
+    change: Fill after the scan
+  - file: src/lib/store/schema.ts
+    change: queue_fill_runs table
+  - file: src/lib/config/schema.ts
+    change: apply.queueFill and turnGroup
+  - file: src/lib/types.ts
+    change: The same keys
+  - file: src/mcp/tools/apply.ts
+    change: fill_apply_queue
+  - file: src/lib/status/level-readiness.ts
+    change: Two checks
+  - file: src/lib/apply/__tests__/queue-fill.test.ts
+    change: New tests
+  - file: src/mcp/__tests__/annotations.test.ts
+    change: WRITE_IDEMPOTENT row
+  - file: src/mcp/__tests__/server.test.ts
+    change: Tool list
+  - file: docs/mcp-setup.md
+    change: Tool table row
+  - file: docs/ARCHITECTURE.md
+    change: Queue filling
+
+acceptance_criteria:
+  - "Given open gigs in two chosen levels, when a fill runs, then rows are added in position order up to `perRun`, and the result counts them per level."
+  - "Given the same store, when the fill runs again, then it adds nothing."
+  - "Given a gig already applied to at another board, when a fill runs, then it is not added and counts as `already-applied`."
+  - "Given a dry run, when it returns, then the store is unchanged and its counts equal those of a real fill on the same snapshot."
+  - "Given a high-paying gig left out by the limit, when the result is read, then `topLeftOut` names it without a pay figure."
+  - "Given a fill that throws, when a scan runs, then the scan result is complete and one issue is raised."
+  - "Given research set to required and none on file, when a fill runs, then the gig is still added."
+  - "Given a config with `turnGroup` on two levels, when it is saved and loaded, then it is accepted and the order does not change."
+  - "Given the finished change, when `npm test` and `npm run typecheck` and `npm run eval:apply` run, then all pass."
+  - "LIVE: all clients are restarted on this build first, and `current-build` in `get_level_readiness` passes. Then a dry run is recorded, `apply.queueFill.enabled` is switched on for the chosen levels, and after the next scan the stored fill shows added rows in at least one level and names what it left out."
+
+metric:
+  applies: true
+  name: apply_queue.rows_added_by_fill_share
+  direction: up
+  unit: ratio
+  baseline: 0
+  target: 0.9
+  window: 7d post-merge
+  source:
+    kind: manual
+    ref: "Rows added by queue_fill_runs / all new apply_queue rows in the window"
+  verify_at: 7d post-merge
+  owner: tester
+
+steps:
+  - id: research
+    description: "Read runRadar() after recordScan(), enqueueGigForApply(), findDuplicateApplication() and the config-id checks in the schema."
+    agent: researcher
+  - id: test-spec
+    description: "Red. Write these tests first and show that they fail for the right reason. Cover order, limit, repeat, duplicates, dry run, sums, failure, research and the new keys."
+    agent: tester
+    depends_on: [research]
+  - id: implement
+    description: "Green, then tidy. Write the filler, then the scan call, the tool, the schema and readiness. Change no test to make it pass."
+    agent: developer
+    depends_on: [test-spec]
+  - id: review
+    description: "Check the DO and DO NOT lists, privacy (no owner values, no figures in reasons or logs) and scope."
+    agent: reviewer
+    depends_on: [implement]
+  - id: integrate
+    description: "One pull request from branch `feat/plt-06-queue-fills-by-level` to `dev`. Merge when CI passes."
+    agent: developer
+    depends_on: [review]
+  - id: activate
+    description: "Deploy to a live install, restart the dashboard, scheduler and every MCP client, then do the LIVE criterion. Order matters: deploy, restart, dry run, then switch on. Record the result on the pull request as counts only."
+    agent: developer
+    depends_on: [integrate]
+
+context:
+  codebase: "github.com/mdostal/gigradar (repository root; branch from dev)"
+  key_files:
+    - path: src/lib/apply/queue-fill.ts
+      purpose: "New: fillApplyQueue()"
+    - path: src/lib/apply/runner.ts
+      purpose: Fill after the scan
+    - path: src/lib/store/schema.ts
+      purpose: queue_fill_runs table
+    - path: src/lib/config/schema.ts
+      purpose: apply.queueFill and turnGroup
+    - path: src/lib/types.ts
+      purpose: The same keys
+    - path: src/mcp/tools/apply.ts
+      purpose: fill_apply_queue
+    - path: src/lib/status/level-readiness.ts
+      purpose: Two checks
+    - path: src/lib/apply/__tests__/queue-fill.test.ts
+      purpose: New tests
+  tech_stack: "TypeScript, node:sqlite, zod, vitest, MCP over stdio"
+
+design_decisions:
+  - decision: Fill in core after the scan.
+    rationale: "Every install gets it, and the queue is fresh before the next run."
+  - decision: No research at fill time.
+    rationale: "Requiring it would keep the queue thin; the run researches the gig before applying (H7)."
+  - decision: Off by default.
+    rationale: A first fill over an old store should follow a dry run.
+
+risks:
+  - severity: medium
+    description: The first fill floods the queue.
+    mitigation: "A limit per run and a dry run; caps and the submit policy still decide every send."
+  - severity: high
+    description: A new key breaks an older client.
+    mitigation: "The key is accepted by this build and written only after every client restarts."
+
+references:
+  - path: ".pHive/epics/pay-levels-and-top-end/docs/design-discussion.md"
+    relevant_excerpt: "Slice 3: Each fill reports what it added and left out, with reasons, and names high-paying gigs left out."
+  - path: .pHive/epics/pay-levels-and-top-end/docs/grill-record-r1.md
+    relevant_excerpt: "C1, H3 and H7: silent gaps, a filler that is off, and the research gate."
+
+code_examples:
+  - path: src/lib/apply/runner.ts
+    note: The scan is safe in the store after this line.
+    snippet: |
+      // source errored (nothing to record, no DB connection needs opening).
+      const newlyInsertedKeys =
+        batches.length > 0 ? recordScan(batches, { closeApplications: config.applicationDue?.closeWhenPostingCloses ?? false, ...storeOpts }).upserted.filter((u) => u.inserted).map((u) => u.key) : [];
+  - path: src/lib/apply/runner.ts
+    note: The path that already queues without research.
+    snippet: |2
+          return false;
+        }
+        const stored = recordScan([{ sourceId: source.id, gigs: [match.gig], isFullScan: false }], opts).upserted[0]!;
+        if (!stored.inserted) {
+          finishInboxLead(lead, "duplicate", opts);
+          return false;
+        }
+        if (!finishInboxLead(lead, "queued", opts)) return false;
+        enqueueGigForApply(stored.key, { ...opts, config, allowDeferredOnCap: true });
+        return true;
+      });
+  - path: src/lib/config/schema.ts
+    note: Strict level schema; add turnGroup here.
+    snippet: |
+      const levelTerms = z.array(z.string().trim().min(1)).optional();
+
+      // The MCP edit schema also accepts a masked threshold until sectionUpdate restores it.
+      export function priorityLevelsSchema<T extends z.ZodTypeAny>(threshold: T) {
+        const level = z.object({
+          id: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
+          label: z.string().trim().min(1).max(40),
+          engagement: z.object({
+            types: z.array(EngagementTypeSchema).min(1),
+            unknownType: inclusion,
+          }).strict().optional(),
+          rate: z.object({
+            atLeast: threshold,
+            unit: z.enum(["hour", "year"]),
+            compareAt: z.enum(["min", "upper-mid", "max"]).optional(),
+          }).strict().optional(),
+          unbanded: inclusion.optional(),
+          titleKeywords: levelTerms,
+          descriptionKeywords: levelTerms,
+          groupIds: levelTerms,
+        }).strict();
+        return z.array(level).max(10).refine(
+          (levels) => new Set(levels.map((entry) => entry.id)).size === levels.length,
+
+verification:
+  commands:
+    - npm test
+    - npm run typecheck
+    - "npm run eval:apply"
+
+cross_cutting:
+  - concern: documentation
+    action: "docs/mcp-setup.md: fill_apply_queue row. docs/ARCHITECTURE.md: when the queue fills, the reasons and the switch-on order."
+  - concern: data-migration
+    action: One additive table and optional config keys.
+  - concern: error-handling
+    action: One issue with a fixed core text; the scan result stays.
+  - concern: rollback
+    action: "Remove queueFill and turnGroup from the config, restart clients, then deploy the older build."

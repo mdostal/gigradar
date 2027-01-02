@@ -1,0 +1,116 @@
+skill_invoked: skills/review/SKILL.md
+story: plt-07-first-run-from-core
+round: 2
+pr: 726
+head: 4826b8f3af9c2f78c1d1ae7d097225eb1a2a9031
+change_verdict: needs_optimization
+merge: "yes"
+first_live_slot: "no, not before G1 and G2 are fixed and G3 is checked"
+audit: "audit-first walk: complete (10/10 testable ACs evidenced, LIVE absent until deploy, 3/3 refs re-read)"
+earlier_findings:
+  F1: fixed. The 5/7/5 trial passes over the tools.
+  F2: partly fixed. The batch, the claims and a plain `check_submit` hold the gig; G1 and G2 are two ways past it.
+  F3: fixed.
+  F4: fixed.
+  F5: open by choice, a check by hand at the live step.
+  F6: fixed.
+  F7: fixed.
+  F8: fixed.
+rubric:
+  spec-fidelity: pass
+  domain-compliance: pass
+  security: pass
+  architecture: pass
+  correctness: fail  # improvement, G1 to G5; still better than dev, where nothing holds such a gig
+  convention-adherence: pass
+  performance: pass
+  clarity: pass
+  test-coverage: pass
+findings:
+  - id: G1
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/autofire.ts:546-549; src/lib/store/apply-reservations.ts, reserveApplySlots()
+    must_fix_before_merge: false
+    must_fix_before_live_slot: true
+    finding: >
+      Reserving first lifts the hold. `startedByLiveRun()` takes any live slot as proof that the asker is the run that started the gig, and `reserve_apply_slots`
+      grants one for a held gig. Reproduced: refused, then reserved, then `allowed: true` with no warning.
+    why: >
+      Reserve first, then check, was the documented order until this change, and other slots keep the old prompt with its own order. Such a run can send a second application.
+    suggestion: >
+      Count a slot as the run's own only when it was reserved before the newest `started` report (`created_at` not after `observed_at`). In the skill, step 4: when the slot
+      ran out, reserve again and report `started` again. Then a stranger who reserves is refused, and the honest run goes on. Add the reserve-first case as a test.
+  - id: G2
+    severity: improvement
+    category: correctness
+    where: src/lib/store/apply-started.ts:19-21; .claude/skills/gigradar-apply/SKILL.md:53-55
+    must_fix_before_merge: false
+    must_fix_before_live_slot: true
+    finding: >
+      Any `blocked` report ends the hold, as if the attempt had stopped before its submit step. For "undecided" the skill asks for such a report. When its checkpoint is
+      forgotten, the gig is offered as new work and allowed. Reproduced. A `page-error` after the click on submit has the same effect.
+    suggestion: >
+      Undecided: send no report. The hold stays by itself and the gig is on the stuck list; only ask at the end. In core, let `page-error`, `form-tool-failure` and `other`
+      without a checkpoint keep the hold. Sign-in, captcha, verification, assessment, `needs-answer` and `filled` may end it.
+  - id: G3
+    severity: improvement
+    category: correctness
+    where: src/lib/apply/queue.ts:393-430
+    must_fix_before_merge: false
+    must_fix_before_live_slot: "check on a copy of the store; fix when such rows exist"
+    finding: >
+      Items with `check` go first, count against the target and the limit of the preview, and cannot be worked until the owner presses a button. Reproduced: target 2, two such
+      items and three normal gigs give a batch of only the two, and the others are "daily target reached". A refresh gives the same, so the run has no work. Older than this change.
+    suggestion: "List them without counting them against the target, the platform budget or the limit. Until then the owner settles them on the Apply page before the slot."
+  - id: G4
+    severity: improvement
+    category: correctness
+    where: .claude/skills/gigradar-apply/SKILL.md:42-44; src/lib/store/reservation-state.ts:5
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      Settling a sent gig on the same day can fail that day. `record_application` with `submittedAt` keeps no snapshot, and a slot that ran out but was not yet swept still becomes
+      `consumed`. Reproduced: taken 1, with snapshot 0, not passed.
+    suggestion: "In the skill, add `liveSend: true` when the proof shows a send of the last 24 hours. Until then, read this `missing` line at the live step as known."
+  - id: G5
+    severity: improvement
+    category: correctness
+    where: src/lib/store/apply-started.ts:14-23; .claude/skills/gigradar-apply/SKILL.md:37-38
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: >
+      A gig can stay held with no way out that a run is told of. After seven days, or when the owner abandons it as not sent, the stuck episode is closed but the hold stays.
+      If the gig gets a queue row again, the batch names it without `episodeId`, which the skill reads as "another run, leave it alone". An approved draft is refused as well.
+      Reproduced. Undoing the abandonment, then resuming and clearing, does work. Nothing wrong is sent.
+    suggestion: "Give the `episodeId` of the abandoned row and say that it needs undo first. Let the owner's own abandonment with a reason count as an answer."
+  - id: G6
+    severity: nit
+    category: correctness
+    where: src/lib/store/apply-queue.ts, orderedCandidates(); .claude/skills/gigradar-apply/SKILL.md:42
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "When the send was recorded on another board's copy of the job, the first copy stays held as unsettled. No second send is possible (`already-applied`), but the \"Proof\" step would record the same send again on the copy, and caps would count it twice."
+    suggestion: "In the skill: when `check_submit` says `already-applied`, do not record again; close the copy as `ignored` and name the other record."
+  - id: G7
+    severity: nit
+    category: clarity
+    where: src/lib/apply/autofire.ts:546-549
+    must_fix_before_merge: false
+    must_fix_before_live_slot: false
+    finding: "With no daily target, an honest application that takes more than 30 minutes is refused at its own send. A new `started` report lets it go on, which the skill does not say."
+    suggestion: "The sentence proposed in G1 covers this too."
+answers:
+  ignore_and_reopen: >
+    No way around a cap. After reopening, a started gig is held until someone looked, which is right and can be settled. When a gig is ignored after its send but before the record,
+    the target can be passed by one (reproduced: target 1, used 2). A `blocked` report could do that before; the next reservation is refused.
+  self_clearing: "A run may clear the hold itself with any note, even \"ok\". Core cannot test the proof. The note stays in the history, and the skill is strict about it. Accepted."
+  crash_orders: "Before or after the send, slot expired, second lane, cleared and died again: all held, apart from G1 and G2."
+  no_daily_target: "The batch holds the gig at once. For 30 minutes `check_submit` allows it with a warning; the skill tells a stranger to leave it."
+  decision_change: "Right on every route, after the kill switch and before the mode, and in the audit log with its reason. An approved draft is held too, which is right."
+  merge_657: "Settled correctly. Nothing of either side was lost."
+  skill_read_again: "Clear and possible with the tools, in the right order. To change: the lines named in G1, G2, G4 and G6."
+  open_cases:
+    old_started_reports: "Right to hold them, but the skill settles them before new work, so many of them can use up the first slot. Count them on a copy of the store first, and settle them before the slot."
+    needs_check_items: "Can leave a run without work, G3."
+    parked_then_closed: "Harmless for a run: a closed gig is neither offered nor allowed. It only clutters the owner's list."
