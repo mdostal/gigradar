@@ -3816,6 +3816,19 @@ disagree.
   Engineer (Onsite)" is not "(Remote)", and all of them still match the
   bare title. The relation is therefore not transitive, which is why it is
   a comparison and not a key.
+- Ledger notes (#807): a bracket a ledger or an agent wrote onto a title,
+  "Head of Engineering (remote; pay unknown)" or "(Seattle or US remote,
+  80% hands-on, pay unknown)", is dropped like a marker when every part of
+  it (split on `;`, `,`, `|`, spaced dashes and slashes) is a pay note
+  ("pay unknown", "$180k-$220k", "rate $150/hr"), a hands-on share ("80%
+  hands-on"), a marker, or a short phrase with a remote/hybrid/on-site
+  marker, and at least one part is a pay or hands-on note. "(Backend, pay
+  unknown)" and "(Remote Sensing)" are kept. `;` is also a trailer
+  separator outside brackets. `splitLedgerNote()` takes such a note out of
+  a title: `importApplications()` and record_application store the bare
+  title on a new gig and keep the note in `raw.ledgerNote`, and `npm run
+  apply:repair-titles [-- --apply]` (`repairLedgerNoteTitles()`, a dry run
+  by default) does the same for applied-to gigs stored before.
 - Everything else is kept: seniority ("Senior" and "Staff" are two roles),
   team ("(Backend)" and "(Frontend)"), territory ("- EMEA" and "- APAC",
   "VP Sales EMEA" and "VP Sales APAC"), any other trailer ("- Platform").
