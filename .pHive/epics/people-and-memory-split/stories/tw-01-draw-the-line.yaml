@@ -1,0 +1,60 @@
+id: tw-01-draw-the-line
+epic: people-and-memory-split
+title: Draw the line around the twin's tables, no move yet
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on: []
+description: Every twin table is reached through twinDb(), still pointing at gigs.db. Split the four places that
+  write both sides.
+acceptance_criteria:
+- Given the test suite, when a query joins a twin table with a job table, then the boundary test fails and names
+  it.
+- Given a twin call that receives the job handle after the split, when run, then it fails instead of creating tables.
+- Given an approved candidate about a person, when applied, then the fact is stored in the twin and a suggestion
+  keyed by the approval reaches GigRadar once, also after a crash between the two.
+- Given a copy of a real database, when the suite runs, then every count is the same as before.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/experience-graph/storage.ts
+  change: see description
+- file: src/lib/experience-graph/store.ts
+  change: see description
+- file: src/lib/episodes/consolidate.ts
+  change: see description
+- file: src/lib/career-graph/live-interview.ts
+  change: see description
+- file: src/lib/career-graph/gaps.ts
+  change: see description
+- file: src/mcp/tools/career-graph.ts
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

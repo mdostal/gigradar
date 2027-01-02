@@ -1,0 +1,50 @@
+id: x-01-forget
+epic: people-and-memory-split
+title: Forget by link, everywhere
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- gr-04-may-i-contact
+- tw-02-own-home
+- mn-01-save-by-link
+description: One command, a count from each program, what is left and until when.
+acceptance_criteria:
+- Given a person, when forgotten, then every program returns a count and a search finds nothing.
+- Given a later import, when it holds the same person, then they do not come back.
+- Given a program that is off, when forgetting, then the result says not finished and it completes later.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/
+  change: see description
+- file: docs/ARCHITECTURE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

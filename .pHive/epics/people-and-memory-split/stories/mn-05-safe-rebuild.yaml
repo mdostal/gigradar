@@ -1,0 +1,51 @@
+id: mn-05-safe-rebuild
+epic: people-and-memory-split
+title: Safe reindex and rebuild
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on:
+- mn-01-save-by-link
+description: Reindex in a home needs a folder inside it. Rebuild fills a new copy, checks its count and swaps.
+acceptance_criteria:
+- Given a home and no folder, when reindex is called, then it is refused and nothing is indexed.
+- Given a rebuild that stops half way, when read, then the old copy still answers.
+- Given a count that differs from the record, when rebuilt, then the swap does not happen and the difference is
+  shown.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: src/reindex-jobs.mjs
+  change: see description
+- file: src/server.mjs
+  change: see description
+- file: src/embedded/store.mjs
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 3. What must change in Mnemosyne

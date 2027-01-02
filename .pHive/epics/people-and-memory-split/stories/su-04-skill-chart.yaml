@@ -1,0 +1,50 @@
+id: su-04-skill-chart
+epic: people-and-memory-split
+title: The skill chart and what to grow next
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/suada
+depends_on:
+- su-03-twin-joint
+description: Done beside tested, for every skill. Suggestions from jobs, fading, projects, content and the owner's
+  wish.
+acceptance_criteria:
+- Given a skill, when shown, then level, proof, tested and fresh are four separate things.
+- Given jobs that keep asking for a skill, when suggested, then the reason and how often are shown, with no company
+  or person.
+- Given a planned project or post, when it needs a skill, then the skill can be suggested for it.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/suada
+files_to_modify:
+- file: apps/web/
+  change: see description
+- file: packages/core/src/planner/plan.ts
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '7. Suada: growing the chart'

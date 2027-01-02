@@ -1,0 +1,54 @@
+id: mn-01-save-by-link
+epic: people-and-memory-split
+title: 'Notes: save by link, replace, delete, many at once'
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/mnemosyne
+depends_on: []
+description: A note is keyed by its link. Saving the link again replaces it. Works on the local store first; the
+  Qdrant path refuses with a clear message until it can do the same.
+acceptance_criteria:
+- Given a link saved twice with new text, when recalled, then one hit comes back and it is the new text.
+- Given a deleted link, when recalled by meaning and by word and after a reindex, then nothing comes back.
+- Given 1000 entries in one call, when saved, then the call is accepted once and one bad entry is named without
+  losing the rest.
+- Given a caller that sends no link, when it saves, then today's behaviour is unchanged.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/mnemosyne
+files_to_modify:
+- file: src/embedded/store.mjs
+  change: see description
+- file: src/embedded/engine.mjs
+  change: see description
+- file: src/server.mjs
+  change: see description
+- file: SERVICE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 3. What must change in Mnemosyne

@@ -1,0 +1,56 @@
+id: tw-02-own-home
+epic: people-and-memory-split
+title: Move the twin to its own folder and database
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-01-draw-the-line
+description: Copy, compare, switch, keep the old tables read-only for two weeks. `twin mcp` starts without GigRadar.
+acceptance_criteria:
+- Given the move, when compared, then every table count and every evidence link matches, or the switch does not
+  happen.
+- Given GigRadar is closed, when twin.find is called, then it answers.
+- Given the switch back command within two weeks, when run, then the old place is used and nothing written since
+  is lost without being named.
+- Given a database not marked as a twin, when the module opens it, then it creates nothing and stops.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/twin/
+  change: see description
+- file: src/lib/store/db.ts
+  change: see description
+- file: src/mcp/
+  change: see description
+- file: docs/ARCHITECTURE.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

@@ -1,0 +1,52 @@
+id: gr-03-cardea-joint
+epic: people-and-memory-split
+title: Talk to Cardea in the shape it accepts
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- gr-02-outreach-list
+description: Send through dispatch.submit, read outcomes from a kept place, add suggest_cardea_rating. Replace the
+  unused funnel sender.
+acceptance_criteria:
+- Given an approved message for one person, when sent, then Cardea holds a list of one with the exact words.
+- Given the same list sent twice, when read, then there is one.
+- Given outcomes since the last place, when read twice, then each moves a step once.
+- Given Cardea asks for a rating, when answered, then the reply passes Cardea's own schema test.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/funnel/cardea.ts
+  change: see description
+- file: src/lib/funnel/adapter.ts
+  change: see description
+- file: src/mcp/tools/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '6. Cardea: all the talking'

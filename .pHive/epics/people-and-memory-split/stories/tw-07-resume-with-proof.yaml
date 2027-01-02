@@ -1,0 +1,55 @@
+id: tw-07-resume-with-proof
+epic: people-and-memory-split
+title: From a job to a resume where every line opens its source
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
+complexity: high
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-03-proof-and-who-may-see
+- tw-04-index-recordings
+description: Requirements to proven, related or not known; lines from approved bullets only; the owner's evidence
+  sheet; the employer sheet as a file when wanted.
+acceptance_criteria:
+- Given a job, when a resume is made, then every line has a link that opens and says it.
+- Given planted private lines, when the resume and employer sheet are made, then none appear in any file.
+- Given a requirement with no proof, when made, then it is left out of the resume and listed as not known.
+- Given a client that may not be named, when made, then the name is nowhere in outgoing files.
+- Given npm run eval:apply, when run, then it exits 0.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/documents/tailored-resume.ts
+  change: see description
+- file: src/lib/career-graph/requirements.ts
+  change: see description
+- file: evals/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

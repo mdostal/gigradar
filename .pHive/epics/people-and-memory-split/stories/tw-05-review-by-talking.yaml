@@ -1,0 +1,53 @@
+id: tw-05-review-by-talking
+epic: people-and-memory-split
+title: Turn the review list into short talks
+status: superseded
+superseded_by: mdostal/sosia epic twin-of-its-own
+complexity: medium
+methodology: tdd
+repo: mdostal/gigradar
+depends_on:
+- tw-03-proof-and-who-may-see
+description: Group, drop repeats, send people to the outreach list, ask in batches of eight. Levels first.
+acceptance_criteria:
+- Given repeats of one fact, when grouped, then one question is asked.
+- Given a spoken or typed answer for eight skills, when read back and accepted, then eight levels are set with the
+  answer as proof.
+- Given a person candidate, when grouped, then it goes to the outreach list and not to the twin.
+- Given no answer, when time passes, then nothing is assumed.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/gigradar
+files_to_modify:
+- file: src/lib/episodes/
+  change: see description
+- file: src/lib/career-graph/live-interview.ts
+  change: see description
+- file: src/mcp/tools/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: 4. The twin

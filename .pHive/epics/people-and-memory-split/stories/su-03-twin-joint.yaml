@@ -1,0 +1,49 @@
+id: su-03-twin-joint
+epic: people-and-memory-split
+title: Read the twin, send a level with proof
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/suada
+depends_on:
+- su-01-levels
+- tw-06-suggest-with-a-yes
+description: Use twin tools instead of the general career tools.
+acceptance_criteria:
+- Given an accepted level, when sent, then the twin has level, test, proof and the yes.
+- Given a rejected one, when sent nowhere, then the twin is unchanged.
+- Given people in evidence, when read, then no names enter Suada.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/suada
+files_to_modify:
+- file: packages/adapter-gigradar/
+  change: see description
+- file: docs/plugin.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '7. Suada: growing the chart'

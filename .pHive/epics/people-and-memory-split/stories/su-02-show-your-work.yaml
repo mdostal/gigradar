@@ -1,0 +1,48 @@
+id: su-02-show-your-work
+epic: people-and-memory-split
+title: Practice sets and photo or video answers
+status: pending
+complexity: high
+methodology: tdd
+repo: mdostal/suada
+depends_on:
+- su-01-levels
+description: Ordered sets with time and parts, checked against the list. A model suggests, a person decides.
+acceptance_criteria:
+- Given a photo, when added, then it stays on the machine unless the learner allows a model to see it.
+- Given a failed part, when marked, then only that part comes back.
+- Given no model, when judged by hand, then the set can still be passed.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/suada
+files_to_modify:
+- file: packages/core/src/sessions/
+  change: see description
+- file: apps/web/
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '7. Suada: growing the chart'

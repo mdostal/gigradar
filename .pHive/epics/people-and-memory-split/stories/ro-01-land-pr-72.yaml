@@ -1,0 +1,47 @@
+id: ro-01-land-pr-72
+epic: people-and-memory-split
+title: Land the open trust-tier work (PR 72)
+status: pending
+complexity: medium
+methodology: tdd
+repo: mdostal/rolodex
+depends_on: []
+description: Merge dev, keep both sides. The memory mirror stays off.
+acceptance_criteria:
+- Given dev merged, when tests and typecheck run, then both pass.
+- Given older databases, when opened, then no card, link or note is lost.
+- Given no memory setting, when any command runs, then nothing leaves the local store.
+steps:
+- id: research
+  description: Confirm the named files still hold on dev, and the trial facts in the brief
+  agent: researcher
+- id: test-spec
+  description: Write failing tests from the acceptance criteria
+  agent: tester
+  depends_on:
+  - research
+- id: implement
+  description: Make the tests pass without changing them
+  agent: developer
+  depends_on:
+  - test-spec
+- id: review
+  description: Review against the design and the criteria
+  agent: reviewer
+  depends_on:
+  - implement
+- id: integrate
+  description: Open a pull request to dev in the story's repo
+  agent: developer
+  depends_on:
+  - review
+context:
+  codebase: /pantheon/code/rolodex
+files_to_modify:
+- file: src/lib/store.ts
+  change: see description
+- file: CHANGELOG.md
+  change: see description
+references:
+- path: .pHive/epics/people-and-memory-split/docs/design-discussion.md
+  relevant_excerpt: '5. People: outreach list first, Rolodex later'
