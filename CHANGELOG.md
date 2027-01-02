@@ -519,6 +519,9 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **The README starts with what GigRadar does for you.** It covers full-time, contract and fractional work, shows
+  a listing being checked (made-up data), names the repost, ghost-job and scam flags, puts the source install
+  before the older Mac download, and explains what you need to bring. New issue templates for bugs and ideas.
 - **GigRadar opens at `http://gigradar.localhost`, and the system picks the
   port (PANT-4783).** It follows the shared local-names contract, so it no
   longer needs port 3000 or 3917. The direct address
