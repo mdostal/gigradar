@@ -1,17 +1,45 @@
-# gigradar
+# GigRadar
 
-**Open-source radar for fractional / contract engagements.** Define your accounts, your needs, and your role — gigradar tracks the sources you enable, finds the roles that actually fit your hard criteria, tells you *why* everything else was rejected, runs on a schedule, and assists the apply. Human-in-the-loop by default: it shortlists and drafts; you approve.
+**A free job and contract finder that runs on your own computer.** It checks listings against your rules, spots reposts and signs of a scam, and tracks every application. Use it from Claude or another AI agent, or from a local page in your browser.
 
-Built in the spirit of the other tools in this suite (allergy-locator, mapstack) — a **generic, extensible core** you configure, not a bespoke script you edit.
+<img src="docs/assets/readme-listing-check.webp" width="300" align="right" alt="A GigRadar listing page with made-up data: a Fractional CTO role marked Scam risk and delisted, rejected because it is on-site only, with a pass or fail line for each rule">
 
-## The one principle
+- **Says why.** Every listing gets a pass or fail for each of your rules: pay, hours, remote, role, contract type. Nothing disappears without a reason.
+- **Helps you avoid dead ends.** Ask it to link reposts of the same role, or to check a company or recruiter for warning signs such as a very young domain or a link that goes somewhere else. It remembers scams you marked, even when the name is respelled with look-alike letters.
+- **Remembers everything you sent.** Applications, replies, interviews and deadlines in one place, from your mail and the job sites. A queued application is never sent twice by accident.
+- **Drafts from what you have really done.** Each claim in a draft is matched to your own record. What it can't match, it marks for you to check.
+- **Yours.** There is no account with us, and your data is stored on your machine. AI features send what they need to the AI service you choose. Nothing goes to an employer until you turn that on.
 
-**The core is generic. Your implementation is config + plugins *around* it — never a fork of the core.**
+Works for full-time, contract and fractional work. Flags are warnings to check, not verdicts.
 
-- **Core OSS (this repo):** the plugin framework for adding sites, the auth/login handling, the explainable match/gate engine, and the find→interact pipeline. Knows nothing about any one user.
-- **Your layer (outside the core):** your profile, your criteria, the sources you enable, your session handling, and any *private* source adapters or apply logic you wire in. The core pulls these in through the plugin contract — you never touch core code to add a site or change your rules.
+*The picture uses made-up data.*
 
-That separation is what makes it a real OSS tool: anyone can add a source and set their own needs without forking; you can point it at your own private implementations (e.g. an existing scraper) as plugins.
+<br clear="right">
+
+## Install
+
+You need [Node.js](https://nodejs.org) 22.12 or newer.
+
+```
+git clone https://github.com/mdostal/gigradar.git
+cd gigradar
+npm install
+npm run dev
+```
+
+A local page comes up at **http://gigradar.localhost**, on your machine only. The system picks a free port, so GigRadar never fights another app for one. The terminal prints the address to open, including the direct one (`http://127.0.0.1:<port>`) that always works. On Linux the name carries a port (`http://gigradar.localhost:47080`) until port 80 is allowed once. See ["The local address"](docs/ARCHITECTURE.md#the-local-address), which also covers upgrading from an install that used port 3000.
+
+**Mac app:** there is also a [`.dmg`](https://github.com/mdostal/gigradar/releases/latest). It is an older build than the source above, so it has fewer features.
+
+The `.dmg` is currently **unsigned** — there's no Apple Developer ID certificate behind it yet (real notarized signing is on the roadmap; see `docs/ARCHITECTURE.md`). macOS Gatekeeper will block the first launch with an "unidentified developer" warning. That's Gatekeeper flagging an unsigned app, **not** a corrupted download. Fix it with one command after installing, then launch normally:
+
+```
+xattr -cr /Applications/gigradar.app
+```
+
+**Native desktop window instead of a browser tab:** `npm run electron` runs the exact same app inside Electron (spawns the same server as a child process — server code never runs inside Electron's own process). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)'s "Two runtime modes" section for the details, and the roadmap entry for a fully packaged, auto-updating `.app`/`.dmg` (Tauri) beyond the unsigned build above.
+
+**What you need to bring:** your rules, and a one-time sign-in for each job site that requires one. Drafts, job-alert emails and sites without a built-in connector also need AI access: your Claude Code login, or your own Anthropic, OpenAI or Google key. Matching does not.
 
 ## How it works
 
@@ -27,38 +55,24 @@ your sources ──fetch──▶ normalize to Gig ──gate()──▶ pass? �
 4. **Assisted apply** — stages a per-gig application draft keyed to your profile for **your review**. It does not blast auto-submissions.
 5. **Schedule** — runs on a cron; each run is logged and observable.
 
-## Install
+## The one principle
 
-**macOS:** [download the `.dmg`](https://github.com/mdostal/gigradar/releases/latest) and drag it to `/Applications`.
+**The core is generic. Your implementation is config + plugins *around* it — never a fork of the core.**
 
-The `.dmg` is currently **unsigned** — there's no Apple Developer ID certificate behind it yet (real notarized signing is on the roadmap; see `docs/ARCHITECTURE.md`). macOS Gatekeeper will block the first launch with an "unidentified developer" warning. That's Gatekeeper flagging an unsigned app, **not** a corrupted download. Fix it with one command after installing, then launch normally:
+- **Core OSS (this repo):** the plugin framework for adding sites, the auth/login handling, the explainable match/gate engine, and the find→interact pipeline. Knows nothing about any one user.
+- **Your layer (outside the core):** your profile, your criteria, the sources you enable, your session handling, and any *private* source adapters or apply logic you wire in. The core pulls these in through the plugin contract — you never touch core code to add a site or change your rules.
 
-```
-xattr -cr /Applications/gigradar.app
-```
-
-**Any OS, from source:**
-
-```
-git clone https://github.com/mdostal/gigradar.git
-cd gigradar
-npm install
-npm run dev
-```
-
-Either way, a local page comes up at **http://gigradar.localhost**, on your machine only. The system picks a free port, so GigRadar never fights another app for one. The terminal prints the address to open, including the direct one (`http://127.0.0.1:<port>`) that always works. On Linux the name carries a port (`http://gigradar.localhost:47080`) until port 80 is allowed once. See ["The local address"](docs/ARCHITECTURE.md#the-local-address), which also covers upgrading from an install that used port 3000.
-
-**Native desktop window instead of a browser tab:** `npm run electron` runs the exact same app inside Electron (spawns the same server as a child process — server code never runs inside Electron's own process). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)'s "Two runtime modes" section for the details, and the roadmap entry for a fully packaged, auto-updating `.app`/`.dmg` (Tauri) beyond the unsigned build above.
+That separation is what makes it a real OSS tool: anyone can add a source and set their own needs without forking; you can point it at your own private implementations (e.g. an existing scraper) as plugins.
 
 ## Configure
 
-Day to day you drive gigradar from a [T3 Code](docs/t3-integration.md) thread (or any MCP client) through its MCP server: profile, searches, schedule and submit policy are saved with `save_config_section` and `set_submit_policy`, and `config.example.json`/`.env.example` at the repo root show the underlying shape. The local page at `/` keeps what has to work offline or must not pass through a model: connections, sources, the LLM key, automation and the apply profile. You set:
+Day to day you run GigRadar by asking an AI agent: Claude Code, Claude Desktop, [T3 Code](docs/t3-integration.md) (a free desktop app for coding agents) or any other client that can use MCP tools. Through its MCP server, your profile, searches, schedule and submit policy are saved with `save_config_section` and `set_submit_policy`, and `config.example.json`/`.env.example` at the repo root show the underlying shape. The local page at `/` keeps what has to work offline or must not pass through a model: connections, sources, the LLM key, automation and the apply profile. You set:
 
 - **Your profile & needs** — roles, skills, rate/hours thresholds (see `Needs`/`EngagementProfile` below), remote-only, etc.
 - **Sources** — pick from the built-in adapter presets (LinkedIn, GoFractional, A.Team, Wellfound, Braintrust, Axial Search, plus custom-source presets such as Indeed, Greenhouse and BTG) or add your own via a source URL + an LLM-driven extraction recipe (no code required).
-- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, assisted-apply drafting, profile-assist) need your own Anthropic API key, entered in the LLM key form on the local page; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
+- **Credentials — BYOK.** gigradar never ships or proxies any API key on your behalf. LLM-driven features (custom-source extraction, job-alert emails, assisted-apply drafting) use your Claude Code login or your own Anthropic, OpenAI or Google key, set on the local page; profile-assist needs an Anthropic key; browser-session sources need a one-time guided login (`Capture Login`) so gigradar can replay your own authenticated session. Google-account sources (e.g. Gmail digest ingestion) need your own OAuth client — see [`docs/gmail-oauth-setup.md`](docs/gmail-oauth-setup.md) for the one-time setup.
 
-Want gigradar's data queryable from Claude Desktop/Claude Code as well as T3? It ships an MCP server (`npm run mcp`) exposing `list_gigs`/`get_gig`/`update_gig_status`/`get_status_summary`/`run_scan` over stdio — see [`docs/mcp-setup.md`](docs/mcp-setup.md) for copy-pasteable client config.
+**Connect your agent:** `npm run mcp` starts the MCP server. Its tools cover the daily loop: sweep, shortlist, explain a rejection, drafts, the apply queue, the inbox, companies and interviews. [`docs/mcp-setup.md`](docs/mcp-setup.md) has settings to copy for Claude Code, Claude Desktop and T3 Code.
 
 [Layered memory](docs/PANT-2984.md) covers standalone Markdown notes, optional Mnemosyne sync, Cardea intake search and offline retrieval comparisons.
 
@@ -136,7 +150,7 @@ The drain uses the existing submit policy and rolling 24-hour platform limits. P
 - **Scheduler:** cron-driven scans with per-source backoff.
 - **Notifications:** a popup only for what you must do or want to know now (a reply, an interview, a call about to start, an application that needs your answer, a board that signed you out), and one daily summary for the rest. Choose per kind, quiet hours and a daily maximum in Settings > Notifications.
 
-See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). Docs, including the design and process story: [mdostal.github.io/gigradar/docs](https://mdostal.github.io/gigradar/docs/).
+See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full design and build-out roadmap. Project site: [mdostal.github.io/gigradar](https://mdostal.github.io/gigradar/). More docs are in [`docs/`](docs/).
 
 ## Support this project
 

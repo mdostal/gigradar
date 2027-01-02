@@ -29,3 +29,10 @@ test("slugs are unique, auto-placed docs included", () => {
   const slugs = allPages().map((p) => p.slug);
   assert.equal(new Set(slugs).size, slugs.length);
 });
+
+test("README pictures are copied to the site, not linked to GitHub", () => {
+  const readme = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../README.md"), "utf8");
+  for (const [, src] of readme.matchAll(/<img\b[^>]*?\ssrc="([^":]+)"/g)) {
+    assert.ok(MIRROR.some((m) => src === m || src.startsWith(`${m}/`)), `${src} is not in MIRROR`);
+  }
+});

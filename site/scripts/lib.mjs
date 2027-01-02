@@ -96,7 +96,8 @@ export function privacyScrub(text, label) {
 const ASSET_EXT = /\.(png|jpe?g|gif|webp|svg|avif|ico|pdf|html)$/i;
 
 /**
- * Rewrite relative markdown links (`[x](./a.md#h)`, `![x](img.png)`) in a
+ * Rewrite relative markdown links (`[x](./a.md#h)`, `![x](img.png)`) and
+ * `<img src="img.png">` in a
  * document that lives at `srcPath` (repo-relative).
  *
  * - a published markdown source  -> its site URL (anchor kept)
@@ -150,7 +151,7 @@ export function rewriteLinks(markdown, srcPath, published, isMirroredAsset, isDi
       line.replace(
         /(`[^`]*`)|(!?\[(?:`[^`]*`|[^\]`])*\])\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g,
         (m, code, text, target, title = "") => (code ? m : `${text}(${rewriteTarget(target)}${title})`),
-      ),
+      ).replace(/(`[^`]*`)|(<img\b[^>]*?\ssrc=")([^"]+)"/gi, (m, code, before, src) => (code ? m : `${before}${rewriteTarget(src)}"`)),
     );
   }
   return out.join("\n");
