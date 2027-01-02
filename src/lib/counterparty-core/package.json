@@ -1,0 +1,6 @@
+{
+  "name": "counterparty-core",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts"
+}
