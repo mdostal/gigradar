@@ -34,7 +34,7 @@ import { isRawSecretValue } from "../../lib/config/secret-fields.js";
 import { ApplyConfigSchema, AutoFireRuleConfigSchema, GroupConfigSchema, InPersonConfigSchema, NeedsSchema, PrivateFloorSchema, ProfileSchema, SubmitPolicySchema, engagementProfileSchema, priorityLevelsSchema } from "../../lib/config/schema.js";
 import { describeCron } from "../../lib/schedule/describe-cron.js";
 import type { Config } from "../../lib/types.js";
-import { LEGACY_DEFAULT_SUBMIT_MODE, resolveSubmitDailyCap } from "../../lib/apply/submit-policy.js";
+import { LEGACY_DEFAULT_SUBMIT_MODE, rawDefaultSubmitMode, resolveSubmitDailyCap } from "../../lib/apply/submit-policy.js";
 import { AGENT_KILL_SWITCH_CLEAR_ERROR, killSwitchPatch } from "../../lib/apply/kill-switch.js";
 import { SOURCE_PRESETS } from "../../lib/sources/source-presets.js";
 import { listSubmitAdapters } from "../../lib/submit/adapter.js";
@@ -290,7 +290,7 @@ export function getSubmitPolicy(): SubmitPolicyView {
   const { killSwitch, rules } = rawAutoFire();
   return {
     policy,
-    defaultMode: typeof policy?.default === "string" ? policy.default : LEGACY_DEFAULT_SUBMIT_MODE,
+    defaultMode: rawDefaultSubmitMode(raw),
     killSwitch,
     graduatedRules: rules,
     sourcesWithSubmitAdapter: listSubmitAdapters().map((a) => a.id),

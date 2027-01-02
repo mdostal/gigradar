@@ -15,6 +15,7 @@ import { cache } from "react";
 import { isPortunusAvailable } from "@/lib/auth/session-backend";
 import type { SessionReadiness } from "@/lib/auth/session-readiness";
 import { pageReadiness } from "./readiness-cache";
+import { FRESH_INSTALL_SUBMIT_MODE } from "@/lib/apply/submit-policy";
 import { ConfigSchema } from "@/lib/config/schema";
 import { readRawConfig } from "@/lib/config/save";
 import { mailCoverage, type MailCoverage } from "@/lib/inbox/mailboxes";
@@ -85,7 +86,8 @@ export const loadConfigPageData = cache(async function loadConfigPageData(): Pro
   const raw = readRawConfig();
   const configExists = Object.keys(raw).length > 0;
   const parsed = ConfigSchema.safeParse(raw);
-  const initial: Config = parsed.success ? parsed.data : blankConfig();
+  // No config yet: the editor shows the mode the first save writes.
+  const initial: Config = parsed.success ? parsed.data : { ...blankConfig(), ...(configExists ? {} : { submitPolicy: { default: FRESH_INSTALL_SUBMIT_MODE } }) };
 
   // Real, live `portunus --version` check — the Settings editor's backend
   // picker is shown ONLY when this is true, hidden (not just disabled)
