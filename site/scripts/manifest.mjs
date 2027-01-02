@@ -85,6 +85,7 @@ export const MIRROR = [
   "docs/favicon.svg",
   "docs/m7-ui",
   "public/icons/iso-radar.png",
+  "docs/assets/readme-listing-check.webp",
 ];
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
