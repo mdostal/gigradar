@@ -18,6 +18,7 @@
     "gigradar": "scripts/gigradar-cli.mjs"
   },
   "scripts": {
+    "demo": "node server/demo.mjs",
     "dev": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs dev",
     "build": "NODE_OPTIONS=--experimental-sqlite next build",
     "start": "NODE_OPTIONS=--experimental-sqlite node server/start.mjs start",

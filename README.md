@@ -27,6 +27,12 @@ npm install
 npm run dev
 ```
 
+**Try it with made-up listings first:** after install, run `npm run demo`.
+It opens a filled, read-only sample board with match reasons, a repost and a
+scam warning. No config or key is needed, sending is unavailable, and every run
+uses its own temporary data folder without loading your real data. This offline
+preview does not scan or draft. See [the demo guide](demo/README.md).
+
 A local page comes up at **http://gigradar.localhost**, on your machine only. The system picks a free port, so GigRadar never fights another app for one. The terminal prints the address to open, including the direct one (`http://127.0.0.1:<port>`) that always works. On Linux the name carries a port (`http://gigradar.localhost:47080`) until port 80 is allowed once. See ["The local address"](docs/ARCHITECTURE.md#the-local-address), which also covers upgrading from an install that used port 3000.
 
 **Mac app:** there is also a [`.dmg`](https://github.com/mdostal/gigradar/releases/latest). It is an older build than the source above, so it has fewer features.
