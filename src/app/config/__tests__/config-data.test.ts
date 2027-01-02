@@ -74,6 +74,7 @@ describe("loadConfigPageData", () => {
     expect(data.configExists).toBe(true);
     expect(data.parsedSuccessfully).toBe(false);
     expect(data.initial.groups).toEqual(blankConfig().groups);
+    expect(data.initial.submitPolicy).toBeUndefined();
     expect(data.subtitle).toMatch(/failed validation/);
   });
 
@@ -84,6 +85,8 @@ describe("loadConfigPageData", () => {
     expect(data.parsedSuccessfully).toBe(false);
     expect(data.initial.groups).toEqual(blankConfig().groups);
     expect(data.subtitle).toMatch(/No config\.json found yet/);
+    // The submit policy editor shows what the first save writes (PANT-5048).
+    expect(data.initial.submitPolicy).toEqual({ default: "manual" });
   });
 
   it("only includes source ids with a structured, OPEN issue context.sourceId match", async () => {

@@ -3,12 +3,15 @@
 // tools act under it. What stays fixed is the mechanism around it: every
 // submission goes through evaluateAutoFire() (kill switch, caps, dry run,
 // audit row), and with no policy saved nothing is sent.
+import fs from "node:fs";
+import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../lib/notify/desktop.js", () => ({ sendDesktopNotification: vi.fn(async () => undefined) }));
 
 import { listIssues } from "../../lib/notify/issues.js";
 import { listConfirmedDraftAnswers } from "../../lib/content/answer-sources.js";
+import { getConfigPath } from "../../lib/config/load.js";
 import { readRawConfig, saveConfig } from "../../lib/config/save.js";
 import { listStuckApplications } from "../../lib/apply/stuck.js";
 import { startedWithoutOutcome, STARTED_WITHOUT_OUTCOME } from "../../lib/store/apply-started.js";
@@ -45,8 +48,20 @@ function seed(externalId: string, sourceId = SOURCE, config: Record<string, unkn
 }
 
 describe("get_submit_policy / set_submit_policy", () => {
-  it("with nothing saved, reports the graduated default and no rules", async () => {
+  it("a new install's first save starts with sending off: manual, no rules (PANT-5048)", async () => {
     saveConfig(validConfigDoc());
+    expect(parseJsonResult(await callTool("get_submit_policy"))).toEqual({
+      policy: { default: "manual" },
+      defaultMode: "manual",
+      killSwitch: false,
+      graduatedRules: [],
+      sourcesWithSubmitAdapter: expect.arrayContaining([SOURCE]),
+    });
+  });
+
+  it("an existing config saved before the policy existed still reports the graduated default", async () => {
+    fs.mkdirSync(path.dirname(getConfigPath()), { recursive: true });
+    fs.writeFileSync(getConfigPath(), JSON.stringify(validConfigDoc()));
     expect(parseJsonResult(await callTool("get_submit_policy"))).toEqual({
       policy: null,
       defaultMode: "graduated",
@@ -84,7 +99,7 @@ describe("get_submit_policy / set_submit_policy", () => {
     expect(readRawConfig().autoFire).toMatchObject({ killSwitch: true, killSwitchSetBy: "agent" });
     // Bundling the clear with another edit doesn't get it through either, and writes nothing.
     expectToolError(await callTool("set_submit_policy", { policy: { default: "manual" }, killSwitch: false }));
-    expect(readRawConfig().submitPolicy).toBeUndefined();
+    expect(readRawConfig().submitPolicy).toEqual({ default: "manual" }); // unchanged since the first save
   });
 
   it("rejects selectors with no scope or unknown source and group IDs", async () => {
@@ -93,14 +108,14 @@ describe("get_submit_policy / set_submit_policy", () => {
       expectToolError(await callTool("set_submit_policy", {
         policy: { default: "manual", overrides: [{ ...selector, mode: "auto" }] },
       }));
-      expect(readRawConfig().submitPolicy).toBeUndefined();
+      expect(readRawConfig().submitPolicy).toEqual({ default: "manual" }); // unchanged since the first save
     }
   });
 
   it("rejects an unknown mode and writes nothing", async () => {
     saveConfig(validConfigDoc());
     expectToolError(await callTool("set_submit_policy", { policy: { default: "yolo" } }));
-    expect(readRawConfig().submitPolicy).toBeUndefined();
+    expect(readRawConfig().submitPolicy).toEqual({ default: "manual" }); // unchanged since the first save
   });
 });
 
