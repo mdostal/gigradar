@@ -194,8 +194,9 @@ const FORMAT_INSTRUCTIONS: Record<DraftFormat, string> = {
     "leave answers as an empty object.",
   "form-fields":
     "This platform is typically a short application-form flow with discrete questions rather than a " +
-    "free-text cover letter. Leave coverText as an empty string unless the listing explicitly calls for a " +
-    "personal statement. Focus on concise, direct answers to any application questions the listing implies " +
+    "free-text cover letter. Still write coverText: a short, punchy statement of why you're a fit for this " +
+    "specific role in 2-4 sentences (it fills the form's free-text box, such as 'why are you interested' or " +
+    "'additional information', and is never left empty). Then focus on concise, direct answers to any application questions the listing implies " +
     "(answers, keyed by question) — e.g. years of experience, availability, or rate expectations, if implied.",
 };
 

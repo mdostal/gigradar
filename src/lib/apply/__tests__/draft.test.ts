@@ -381,6 +381,23 @@ describe("applicationTermsBlock", () => {
   // Either floor in any common spelling: 87, 163000, 163,000, 163 000, 163.000, 163k.
   const FLOOR_FIGURES = /\b113\b|\b87\b|\b163[\s,._]?000\b|\b163\s?k\b/i;
 
+  it("asks for a why-fit coverText on form-fields drafts instead of leaving it empty", async () => {
+    const seen: string[] = [];
+    const request = async <T,>(_schema: unknown, blocks: Array<{ type: string; text?: string }>): Promise<T> => {
+      seen.push(blocks.map((b) => b.text ?? "").join("\n"));
+      return { coverText: "A short why-fit statement that is long enough to pass the sanity check.", answers: {} } as T;
+    };
+    const draft = await generateDraft(
+      gig, REAL_PROFILE, { ...REAL_APPLY_PROFILE, resumes: [] }, { kind: "claude-code-harness" }, "form-fields", undefined,
+      undefined, undefined, [], [], { listContent: () => [], request: request as never },
+    );
+    const prompt = seen.join("\n");
+    expect(prompt).toContain("Still write coverText");
+    expect(prompt).toContain("never left empty");
+    expect(prompt).not.toMatch(/Leave coverText as an empty string/);
+    expect(draft.coverText.length).toBeGreaterThanOrEqual(40);
+  });
+
   it("sends no floor to the model anywhere in the whole draft request", async () => {
     const seen: string[] = [];
     const request = async <T,>(_schema: unknown, blocks: Array<{ type: string; text?: string }>): Promise<T> => {
