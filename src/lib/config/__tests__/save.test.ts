@@ -279,7 +279,21 @@ describe("saveConfig: first-run / ENOENT tolerance", () => {
 
     expect(result?.ok).toBe(true);
     expect(fs.existsSync(getConfigPath())).toBe(true);
-    expect(readAndDecryptOnDisk()).toEqual(validConfig);
+    // A new install starts with sending off (PANT-5048).
+    expect(readAndDecryptOnDisk()).toEqual({ ...validConfig, submitPolicy: { default: "manual" } });
+  });
+
+  it("keeps a submit policy the first save names itself", () => {
+    const result = saveConfig({ ...validConfig, submitPolicy: { default: "on-approval" } });
+    expect(result.ok).toBe(true);
+    expect(readAndDecryptOnDisk()).toMatchObject({ submitPolicy: { default: "on-approval" } });
+  });
+
+  it("never adds a submit policy to an existing config that has none: it keeps behaving as graduated", () => {
+    writeConfig(validConfig);
+    const result = saveConfig({ profile: { ...validConfig.profile, name: "Grace" } });
+    expect(result.ok).toBe(true);
+    expect(readAndDecryptOnDisk()).not.toHaveProperty("submitPolicy");
   });
 
   it("creates the parent XDG data directory too, if it doesn't exist yet", () => {

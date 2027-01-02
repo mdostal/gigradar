@@ -19,7 +19,7 @@ import { saveResume } from "../../documents/resume-store.js";
 import { registerSubmitAdapter } from "../../submit/adapter.js";
 import type { Config, DraftContent, Gig, SubmitPolicyConfig } from "../../types.js";
 import { evaluateAutoFire } from "../autofire.js";
-import { DEFAULT_SUBMIT_DAILY_CAP, passesAutoFit, resolveSubmitDailyCap, resolveSubmitMode } from "../submit-policy.js";
+import { DEFAULT_SUBMIT_DAILY_CAP, passesAutoFit, rawDefaultSubmitMode, resolveSubmitDailyCap, resolveSubmitMode, submitPolicySummary } from "../submit-policy.js";
 import { attemptSubmit } from "../submit-runner.js";
 
 const SOURCE = "policy-test-source";
@@ -67,6 +67,24 @@ function cfg(submitPolicy?: SubmitPolicyConfig, extra: Partial<Config> = {}): Co
   // The research gate (PANT-2754) has its own tests: off here.
   return { submitPolicy, researchGate: { applicationsMode: "off" }, ...extra } as Config;
 }
+
+describe("rawDefaultSubmitMode / submitPolicySummary (PANT-5048)", () => {
+  it("a new install with no config yet shows manual", () => {
+    expect(rawDefaultSubmitMode({})).toBe("manual");
+    expect(submitPolicySummary({})).toEqual({ mode: "manual", dailyCap: DEFAULT_SUBMIT_DAILY_CAP });
+  });
+
+  it("an existing config without submitPolicy shows graduated, the mode the engine uses for it", () => {
+    const raw = { profile: { name: "Ada" }, sources: [] };
+    expect(rawDefaultSubmitMode(raw)).toBe("graduated");
+    expect(submitPolicySummary(raw).mode).toBe(resolveSubmitMode({ sourceId: "a" } as Gig, {}).mode);
+  });
+
+  it("a configured default wins either way", () => {
+    expect(rawDefaultSubmitMode({ submitPolicy: { default: "auto" } })).toBe("auto");
+    expect(rawDefaultSubmitMode({ profile: {}, submitPolicy: { default: "on-approval" } })).toBe("on-approval");
+  });
+});
 
 describe("resolveSubmitMode", () => {
   const gig = { sourceId: "a", externalId: "1", title: "t", url: "u", tier: "yellow", matchedGroupTiers: { g1: "green", g2: "yellow" } } as Gig;

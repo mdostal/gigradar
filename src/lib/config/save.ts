@@ -54,6 +54,7 @@ import { getConfigPath, migrateApplyProfileResumes, migrateFlatNeedsRoleAreaToGr
 import { ConfigSchema } from "./schema.js";
 import { withConfigWriteLock } from "./write-lock.js";
 import { killSwitchPatchError, killSwitchTransitionError } from "../apply/kill-switch.js";
+import { FRESH_INSTALL_SUBMIT_MODE } from "../apply/submit-policy.js";
 import { newRawSecretPaths, rawSecretError } from "./secret-fields.js";
 
 /**
@@ -279,12 +280,14 @@ function mergeAndValidate(
   }
 
   let currentRaw: Record<string, unknown>;
+  let firstSave: boolean;
   try {
-    // .document only — readRawConfigDocument() never migrate-writes (see
-    // its doc comment); saveConfig()'s own write re-encrypts the whole
-    // document regardless, so there is nothing this call needs the
-    // wasLegacyPlaintext/rawBytes fields for.
-    currentRaw = readRawConfigDocument(configPath).document;
+    // readRawConfigDocument() never migrate-writes (see its doc comment);
+    // saveConfig()'s own write re-encrypts the whole document regardless.
+    // rawBytes is null only when there is no config.json yet.
+    const read = readRawConfigDocument(configPath);
+    currentRaw = read.document;
+    firstSave = read.rawBytes === null;
   } catch (e) {
     return actionErr(e);
   }
@@ -306,6 +309,10 @@ function mergeAndValidate(
   // `autoFirePatch` is the one exception: it patches only the named
   // autoFire fields onto the current section (submit policy edits).
   const merged: Record<string, unknown> = { ...currentRaw, ...edits };
+  // A new install starts with sending off (PANT-5048): the first save
+  // writes the policy, so an omitted policy keeps meaning "graduated" for
+  // configs saved before it existed.
+  if (firstSave && merged.submitPolicy === undefined) merged.submitPolicy = { default: FRESH_INSTALL_SUBMIT_MODE };
   if (autoFirePatch) {
     const previous = currentRaw.autoFire;
     merged.autoFire = {

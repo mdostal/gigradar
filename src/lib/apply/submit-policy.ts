@@ -8,8 +8,33 @@
 // and per source/tier/group overrides.
 import type { Config, Gig, SubmitMode, SubmitPolicyConfig, SubmitPolicyOverride, Tier } from "../types.js";
 
-/** What an omitted `Config.submitPolicy` means: the `autoFire` rules decide, as before this setting existed. */
+/**
+ * What an omitted `Config.submitPolicy` means in an existing config: the
+ * `autoFire` rules decide, as before this setting existed. Owners who set
+ * up gigradar before the policy keep what they had.
+ */
 export const LEGACY_DEFAULT_SUBMIT_MODE: SubmitMode = "graduated";
+
+/**
+ * The mode a new install starts in (PANT-5048): gigradar sends nothing
+ * until the owner picks another mode. The first save of a config writes it
+ * as `submitPolicy.default` (saveConfig()), so later reads see it as set.
+ */
+export const FRESH_INSTALL_SUBMIT_MODE: SubmitMode = "manual";
+
+/**
+ * The default mode a raw (unresolved) config document names: its own
+ * `submitPolicy.default`, else `manual` when there is no config yet (an
+ * empty document, as readRawConfig() returns before the first save), else
+ * LEGACY_DEFAULT_SUBMIT_MODE.
+ */
+export function rawDefaultSubmitMode(raw: Record<string, unknown>): string {
+  const policy = typeof raw.submitPolicy === "object" && raw.submitPolicy !== null
+    ? (raw.submitPolicy as Record<string, unknown>)
+    : {};
+  if (typeof policy.default === "string") return policy.default;
+  return Object.keys(raw).length === 0 ? FRESH_INSTALL_SUBMIT_MODE : LEGACY_DEFAULT_SUBMIT_MODE;
+}
 
 export const DEFAULT_AUTO_TIERS: readonly Tier[] = ["green"];
 
@@ -35,7 +60,7 @@ export function submitPolicySummary(raw: Record<string, unknown>): { mode: strin
     ? (raw.submitPolicy as Record<string, unknown>)
     : {};
   return {
-    mode: typeof policy.default === "string" ? policy.default : LEGACY_DEFAULT_SUBMIT_MODE,
+    mode: rawDefaultSubmitMode(raw),
     dailyCap: typeof policy.dailyCap === "number" ? policy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP,
   };
 }
@@ -62,7 +87,11 @@ function overrideMatches(o: SubmitPolicyOverride, gig: Gig): boolean {
   return gigTierEntries(gig).some((e) => (o.groupId === undefined || e.groupId === o.groupId) && (o.tier === undefined || e.tier === o.tier));
 }
 
-/** The mode for `gig`: the first matching override, else the policy's default, else `graduated` when no policy is set. */
+/**
+ * The mode for `gig`: the first matching override, else the policy's
+ * default, else `graduated` when no policy is set (a config saved before
+ * the policy existed; a new install's first save writes `manual`).
+ */
 export function resolveSubmitMode(gig: Gig, config: Pick<Config, "submitPolicy">): ResolvedSubmitMode {
   const policy = config.submitPolicy;
   if (!policy) return { mode: LEGACY_DEFAULT_SUBMIT_MODE, from: "unset" };

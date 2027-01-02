@@ -35,10 +35,14 @@ describe("readTodayStrip()", () => {
     expect(readTodayStrip({ submitPolicy: { default: "auto", dailyCap: 500 } }, NOW)).toMatchObject({ appliedToday: 2, dailyCap: 500, submitMode: "auto" });
   });
 
-  it("uses the engine's own defaults when no policy is set", () => {
+  it("says manual on a new install with no config yet (PANT-5048)", () => {
     expect(readTodayStrip({}, NOW)).toEqual({
-      appliedToday: 0, dailyCap: 3, submitMode: "graduated", nextCallLabel: null, placeholders: [], staleHoldCount: 0,
+      appliedToday: 0, dailyCap: 3, submitMode: "manual", nextCallLabel: null, placeholders: [], staleHoldCount: 0,
     });
+  });
+
+  it("keeps graduated for an existing config with no policy, as the engine decides", () => {
+    expect(readTodayStrip({ profile: { name: "Ada" } }, NOW)).toMatchObject({ dailyCap: 3, submitMode: "graduated" });
   });
 
   it("never names a past hold, counts it as stale, and the dismiss button's route clears it", async () => {

@@ -2,7 +2,7 @@ import { incidents } from "@/lib/store/incident-log";
 import { IncidentChart } from "./incident-chart";
 import Link from "next/link";
 import { Suspense } from "react";
-import { DEFAULT_SUBMIT_DAILY_CAP } from "@/lib/apply/submit-policy";
+import { submitPolicySummary } from "@/lib/apply/submit-policy";
 import { readRawConfig } from "@/lib/config/save";
 import { scamAlertBadge } from "@/lib/forensics/scam-alert-badge";
 import { payMarkers } from "@/lib/matching/pay-unknown";
@@ -112,13 +112,8 @@ function ScamAlertChip({ alert }: { alert: ScamAlertSummary }) {
 /** The submit mode, daily cap and kill switch, read raw for the collapsed safety summary. */
 function sendingSafety(): { mode: string; dailyCap: number; killSwitch: boolean } {
   const raw = readRawConfig();
-  const policy = typeof raw.submitPolicy === "object" && raw.submitPolicy !== null ? (raw.submitPolicy as Record<string, unknown>) : {};
   const autoFire = typeof raw.autoFire === "object" && raw.autoFire !== null ? (raw.autoFire as Record<string, unknown>) : {};
-  return {
-    mode: typeof policy.default === "string" ? policy.default : "graduated",
-    dailyCap: typeof policy.dailyCap === "number" ? policy.dailyCap : DEFAULT_SUBMIT_DAILY_CAP,
-    killSwitch: autoFire.killSwitch === true,
-  };
+  return { ...submitPolicySummary(raw), killSwitch: autoFire.killSwitch === true };
 }
 
 /** The people to write to today, on top. The texts and approvals are on /two. */
