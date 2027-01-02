@@ -238,3 +238,38 @@ describe("record_application without a gigKey (#564)", () => {
     expect(recorded.gigMatch).toMatchObject({ key: "ladders:81234567", by: "gigKey", sourceId: "ladders", created: false });
   });
 });
+
+describe("check_submit on a repost whose earlier title carries a ledger note (#807)", () => {
+  const LEDGER_URL = "https://careers.example.org/openings/head-of-engineering";
+  const REPOST = "https://www.linkedin.com/jobs/view/3900000777/";
+
+  /** An application whose gig title kept the ledger's bracketed note, as imports stored it before #807. */
+  async function recordNotedTitle(title: string): Promise<string> {
+    const gig = makeGig({ sourceId: "import", externalId: "ledger807", title, company: "Harbor Freightworks", url: LEDGER_URL });
+    recordScan([{ sourceId: "import", gigs: [gig] }]);
+    const recorded = parseJsonResult(await callTool("record_application", {
+      gigKey: "import:ledger807", channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null,
+    })) as { gigKey: string };
+    return recorded.gigKey;
+  }
+
+  it.each([
+    ["the page's bare title", "Head of Engineering (remote; pay unknown)", "Head of Engineering"],
+    ["another ledger note", "Head of Engineering (remote; pay unknown)", "Head of Engineering (Seattle or US remote, 80% hands-on, pay unknown)"],
+  ])("reports already-applied by employer and title for %s", async (_label, stored, checked) => {
+    setup();
+    const first = await recordNotedTitle(stored);
+    const check = parseJsonResult(await callTool("check_submit", { url: REPOST, title: checked, company: "Harbor Freightworks" })) as Check;
+    expect(check).toMatchObject({ allowed: false, alreadyApplied: true });
+    expect(check.priorApplications.map((p) => [p.gigKey, p.match])).toEqual([[first, "same-employer-title"]]);
+  });
+
+  it("record_application stores the bare title and keeps the note apart", async () => {
+    setup();
+    const recorded = parseJsonResult(await callTool("record_application", {
+      boardUrl: LEDGER_URL, title: "Head of Engineering (remote; pay unknown)", company: "Harbor Freightworks",
+      channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null,
+    })) as { gigKey: string };
+    expect(getGig(recorded.gigKey)).toMatchObject({ title: "Head of Engineering", raw: { ledgerNote: "remote; pay unknown" } });
+  });
+});
