@@ -10,7 +10,7 @@ import { sourceForUrls, type SourceHosts } from "../sources/source-for-url.js";
 export { listingIdentity } from "./listing-identity.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { sameCompanyRole } from "../apply/dedupe.js";
+import { sameCompanyRole, splitLedgerNote } from "../apply/dedupe.js";
 import { jobIdentities, resolveJobUrl } from "../apply/job-url.js";
 import { linkedJobIdentities } from "./job-links.js";
 import { utcToZonedTime, zonedTimeToUtc } from "../apply/zoned-time.js";
@@ -1001,7 +1001,7 @@ function gigForListing(
   const externalId = row.externalId ?? createHash("sha256").update(identity).digest("hex").slice(0, 16);
   const description = row.description?.trim() || undefined;
   const made = ensureGig(
-    { sourceId, externalId, title: row.title.trim(), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
+    { sourceId, externalId, ...titleAndNote(row.title), company: row.company?.trim() || undefined, url: row.url, ...(description && { description }) },
     { db, assess: opts.assess },
   );
   key = made.key;
@@ -1068,6 +1068,16 @@ function findGigForApplication(
 }
 
 /**
+ * The title a new gig is stored under, with a ledger note the caller wrote
+ * into it ("Head of Engineering (remote; pay unknown)") kept apart in
+ * `raw.ledgerNote` (#807), so the stored title is the job's own.
+ */
+function titleAndNote(title: string): Pick<Gig, "title" | "raw"> {
+  const { title: bare, note } = splitLedgerNote(title.trim());
+  return note ? { title: bare, raw: { ledgerNote: note } } : { title: bare };
+}
+
+/**
  * The gig an application given by URL would be filed under when no stored
  * gig matches (#564): keyed by the URL's listing identity, under the
  * configured source whose host the board URL (or else the ATS URL) is on,
@@ -1090,7 +1100,7 @@ function newGigForApplication(
     ? `filed under source "${sourceId}", the configured source for ${source.host}`
     : `filed under "import": no configured source reads ${[urls.boardUrl, urls.atsUrl].filter(Boolean).map((u) => new URL(u!).hostname).join(" or ")}`;
   return {
-    gig: { sourceId, externalId, title: input.title.trim(), company: input.company?.trim() || undefined, url },
+    gig: { sourceId, externalId, ...titleAndNote(input.title), company: input.company?.trim() || undefined, url },
     reason: `${why}; ${filed}`,
   };
 }
@@ -1321,4 +1331,49 @@ export function backfillApplicationTags(
     return { dryRun, scanned: rows.length, filled, byProvenance, skipped: rows.length - filled };
   }
   return dryRun ? scan() : withTransaction(db, scan);
+}
+
+/** One gig whose stored title carried a ledger note, as `repairLedgerNoteTitles()` reports it. */
+export interface LedgerNoteTitleRepair {
+  gigKey: string;
+  /** The title as it was stored. */
+  from: string;
+  /** The title without its note. */
+  to: string;
+  note: string;
+}
+
+/**
+ * One-off repair (#807): re-derives the stored title of every gig with an
+ * application on record whose title carries a ledger note ("Head of
+ * Engineering (remote; pay unknown)"), storing the bare title and keeping
+ * the note in `raw.ledgerNote` (a `raw` that is not an object is left as it
+ * is). Such titles already match a repost in sameCompanyRole(); the repair
+ * makes the stored title the job's own, as an import now stores it. A dry
+ * run (the default) reports the same and changes nothing. Running it again
+ * changes nothing.
+ */
+export function repairLedgerNoteTitles({ dryRun = true }: { dryRun?: boolean } = {}, opts: DbOption = {}): { dryRun: boolean; repaired: LedgerNoteTitleRepair[] } {
+  const db = opts.db ?? getDb();
+  return withTransaction(db, () => {
+    const rows = db.prepare(`SELECT key, title, raw FROM gigs WHERE key IN (SELECT gig_key FROM applications) ORDER BY key`)
+      .all() as unknown as { key: string; title: string; raw: string | null }[];
+    const update = db.prepare("UPDATE gigs SET title = ?, raw = ? WHERE key = ?");
+    const repaired: LedgerNoteTitleRepair[] = [];
+    for (const row of rows) {
+      const { title, note } = splitLedgerNote(row.title);
+      if (note === null) continue;
+      repaired.push({ gigKey: row.key, from: row.title, to: title, note });
+      if (dryRun) continue;
+      let raw = row.raw;
+      try {
+        const parsed: unknown = raw === null ? {} : JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) raw = JSON.stringify({ ...parsed, ledgerNote: note });
+      } catch {
+        // A payload that cannot be read is kept as it is; the title is still repaired.
+      }
+      update.run(title, raw, row.key);
+    }
+    return { dryRun, repaired };
+  });
 }
