@@ -519,6 +519,12 @@ All notable changes to this project are documented in this file.
 
 ### Changed
 
+- **New installs start with sending off (PANT-5048).** The first save of a
+  config writes `submitPolicy.default: "manual"`, and with no config yet
+  the Today strip, settings and `get_submit_policy` show `manual` instead
+  of `graduated`. Existing configs without a `submitPolicy` are not
+  rewritten and behave as before (`graduated`, the `autoFire` rules decide).
+
 - **The README starts with what GigRadar does for you.** It covers full-time, contract and fractional work, shows
   a listing being checked (made-up data), names the repost links and scam checks, puts the source install
   before the older Mac download, and explains what you need to bring. New issue templates for bugs and ideas.

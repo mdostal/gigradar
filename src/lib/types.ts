@@ -1083,7 +1083,8 @@ export interface AutoFireRuleConfig {
  * - `manual`: gigradar never submits. The owner applies by hand and records it.
  * - `on-approval`: a draft is submitted as soon as the owner approves it.
  * - `graduated`: the `autoFire` rules decide (per source/tier, after
- *   `minApprovals` approvals). This is what an omitted policy means.
+ *   `minApprovals` approvals). This is what an omitted policy means in an
+ *   existing config; a new install's first save writes `manual`.
  * - `auto`: every drafted gig that passes the checks is submitted with no
  *   per-draft approval.
  */

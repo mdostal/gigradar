@@ -343,7 +343,7 @@ export const AutoFireConfigSchema = z.object({
 const SubmitModeSchema = z.enum(["manual", "on-approval", "graduated", "auto"]);
 const MissingInfoSettingSchema = z.enum(["block", "allow"]);
 
-/** Mirrors `SubmitPolicyConfig` in src/lib/types.ts. `submitPolicy` itself stays `.optional()` on ConfigSchema: omitted means "graduated" everywhere. */
+/** Mirrors `SubmitPolicyConfig` in src/lib/types.ts. `submitPolicy` itself stays `.optional()` on ConfigSchema: omitted means "graduated" everywhere (a new install's first save writes "manual": saveConfig()). */
 export const SubmitPolicySchema = z
   .object({
     default: SubmitModeSchema,

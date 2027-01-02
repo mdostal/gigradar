@@ -2710,8 +2710,15 @@ Whether and when an application is sent is the owner's setting,
 | --- | --- |
 | `manual` | gigradar never submits. The owner applies and records it. |
 | `on-approval` | A draft is submitted when the owner approves it. No tier/band check: the owner approved that draft. |
-| `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy means this, so configs from before the policy existed behave the same. |
+| `graduated` | The `Config.autoFire` rules decide (per source/tier, after `minApprovals` approvals; then green + in-band). An omitted policy in an existing config means this, so configs from before the policy existed behave the same. |
 | `auto` | A gig that passes the checks is submitted with no per-draft approval. Fit check: tier in `autoTiers` (default green) and, unless `requireInBand: false`, in-band for the same group (the group an override named, when one did). Today the scheduler only attempts this right after it auto-drafts a green, in-band gig; drafts that already exist, or that a cap, dry run or failure held back, are not retried on a later cycle (tracked in #263). A tier-scoped override narrows, never widens: an `auto` override for a tier only fires when that tier is also in `autoTiers`. |
+
+A new install starts in `manual` (PANT-5048): the first save of a config
+(`saveConfig()` with no config.json yet) writes `submitPolicy: { default:
+"manual" }` unless the save names a policy itself, and the dashboard, Today
+strip and `get_submit_policy` show `manual` while there is no config at all
+(`rawDefaultSubmitMode()`). An existing config that never set a policy is
+not rewritten and keeps `graduated`.
 
 `submitPolicy.default` is the mode; `overrides` (matched on
 `sourceId`/`tier`/`groupId`, first match wins) change it per gig.
