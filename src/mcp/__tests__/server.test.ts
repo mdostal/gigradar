@@ -457,7 +457,7 @@ describe("list_application_due", () => {
       const gigKey = `test:${gig.externalId}`;
       recordApplication({ gigKey, channel: "manual", resumeUsed: null, answersUsed: null, confirmation: null });
       saveApplicationDeadline(gigKey, {
-        kind: "assessment", dueAt: gig.externalId === "sooner" ? "2027-01-01T15:00Z" : "2027-01-01T16:00Z",
+        kind: "assessment", dueAt: gig.externalId === "sooner" ? "2099-01-01T15:00Z" : "2099-01-01T16:00Z",
         source: "tracker", evidence: gig.url, observedAt: "2026-12-05T00:00Z",
       });
     }
@@ -465,8 +465,8 @@ describe("list_application_due", () => {
     try {
       expect(parseJsonResult(await client.callTool({ name: "list_application_due", arguments: {} }))).toMatchObject({
         items: [
-          { gigKey: "test:sooner", at: "2027-01-01T15:00:00.000Z" },
-          { gigKey: "test:later", at: "2027-01-01T16:00:00.000Z" },
+          { gigKey: "test:sooner", at: "2099-01-01T15:00:00.000Z" },
+          { gigKey: "test:later", at: "2099-01-01T16:00:00.000Z" },
         ],
         nextCursor: null, total: 2, omitted: { waiting: 0, expired: 0 },
       });
