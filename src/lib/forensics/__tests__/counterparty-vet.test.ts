@@ -1,10 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   evaluateScamAlertGate,
   getCounterpartyVerification,
   setCounterpartyDisposition,
   verifyCounterparty,
+  verifyCounterpartySync,
   type RdapFetcher,
 } from "../counterparty-vet.js";
 import { openIsolatedDb } from "../../store/db.js";
@@ -22,6 +23,28 @@ describe("counterparty-vet (PANT-2895)", () => {
 
   beforeEach(() => {
     db = createTestDb();
+  });
+
+  it("preserves stored cache, ledger matches and dispositions across the core boundary", async () => {
+    const input = { domain: "cached-example.com", entityName: "Cached Example" };
+    const fetchRdap = vi.fn(async (domain: string) => ({
+      domain, createdAt: "2010-01-01T00:00:00Z", country: "US", registrar: null,
+    }));
+    await verifyCounterparty(input, { db, now: NOW, fetchRdap });
+    setCounterpartyDisposition(input.domain, "record_scam", {
+      db, now: NOW, entityName: input.entityName, note: "Confirmed incident",
+    });
+    const cached = await verifyCounterparty(input, { db, now: NOW, fetchRdap });
+    expect(fetchRdap).toHaveBeenCalledTimes(1);
+    expect(cached.signals.some(signal => signal.code === "scam_ledger_match")).toBe(true);
+    const sync = verifyCounterpartySync(input, { db, now: NOW });
+    expect(sync.signals).toEqual(cached.signals);
+    expect(sync.userDisposition).toBe(cached.userDisposition);
+    expect(sync.rdapCreatedAt).toBe(cached.rdapCreatedAt);
+    await verifyCounterparty({ ...input, forceRefresh: true }, { db, now: NOW, fetchRdap });
+    expect(fetchRdap).toHaveBeenCalledTimes(2);
+    await verifyCounterparty(input, { db, now: "2026-12-24T18:00:00.000Z", fetchRdap });
+    expect(fetchRdap).toHaveBeenCalledTimes(3);
   });
 
   it("1. flags sanitized Nuvellis-style fixture as high_risk with all 4+ forensic signals", async () => {
